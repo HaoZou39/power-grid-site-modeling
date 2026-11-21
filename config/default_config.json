@@ -143,7 +143,9 @@
                 "local_include_rest": false,
                 "global_fraction": 0.15,
                 "global_min_new": 2,
-                "stagnation_limit": 20
+                "stagnation_limit": 20,
+                "bispace_samples": 16,
+                "corridor_separation_factor": 0.25
             },
             "enabled_mechanisms": [
                 "astar",
@@ -152,8 +154,11 @@
                 "distinct_parents",
                 "path_mutation",
                 "shorten",
+                "preserve_shortens",
                 "smooth",
                 "elite_local_search",
+                "preserve_vns",
+                "corridor_bispace",
                 "global_injection",
                 "population_dedup"
             ],

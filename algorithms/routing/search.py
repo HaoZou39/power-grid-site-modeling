@@ -9,8 +9,11 @@ import numpy as np
 
 from config.project_config import RoutingConfig
 from modeling.routing.context import RoutingProblem
+from modeling.routing.endpoint_preflight import unreachable_endpoints
+from modeling.routing.evaluator import RouteEvaluator
 from .evaluation_budget import EvaluationBudget
-from .types import RoutingResult
+from .ranges import minimum_towers
+from .types import ENDPOINT_UNREACHABLE, RoutingResult
 from .archive import archive_result
 
 
@@ -24,15 +27,28 @@ def run_with_components(problem, config, components, reporter=None):
     """Python research composition; the Jobs/config/public search contract stays unchanged."""
     from modeling.routing.evaluation_session import evaluation_session
     search_started = time.perf_counter()
+    if reporter:
+        reporter(0., "preflight", "正在检查两端是否可在最大档距内接出")
+    blocked = unreachable_endpoints(problem)
+    preflight_s = time.perf_counter() - search_started
+    if blocked:
+        RouteEvaluator(problem)  # Preserve the fixed-endpoint DEM validation.
+        lower = minimum_towers(problem)
+        return RoutingResult([], [], [], 0, lower, lower, lower, [],
+                             ENDPOINT_UNREACHABLE, 0, 0,
+                             execution={"devices": ["cpu"], "requested_devices": config.devices,
+                                        "timings": {"endpoint_preflight_s": preflight_s}},
+                             unreachable_endpoints=blocked)
     with evaluation_session(problem, config) as evaluator:
-        return _routing_search(problem, config, reporter, evaluator, search_started, components)
+        return _routing_search(problem, config, reporter, evaluator, search_started, preflight_s, components)
 
 
-def _routing_search(problem, config, reporter, evaluator, search_started, components):
+def _routing_search(problem, config, reporter, evaluator, search_started, preflight_s, components):
     rng = np.random.default_rng(config.seed)
     budget = EvaluationBudget(evaluator, None, search_started)
     records = budget.records
-    stage_times = {"evaluator_setup_s": time.perf_counter() - search_started, "evaluation_s": 0.,
+    stage_times = {"evaluator_setup_s": time.perf_counter() - search_started - preflight_s,
+                   "endpoint_preflight_s": preflight_s, "evaluation_s": 0.,
                    "initialization_s": 0., "ranking_s": 0., "variation_and_repair_s": 0.}
 
     def report(stage: str, message: str):

@@ -7,16 +7,23 @@ import torch
 
 from .tensor_types import TowerBatch, connected_points
 from .compiled_evaluator import CompiledRouteEvaluator, VIOLATION_NAMES, total_violation
-from .evaluator import RouteEvaluator
+from .evaluator import RouteEvaluator, tower_cache_budget
 from .geometry import DISTANCE_TOL_M
 from .device_memory import require_workspace
 from .clearance import zone_mask
 from .context import mask_distance
-from .tensor_geometry import clearance_miss, crossing_lengths, sample_dem, tower_flags
+from .tensor_crossing_cache import CrossingSpanCache
+from .tensor_geometry import clearance_miss, crossing_lengths, crossing_lengths_reusing_spans, sample_dem, tower_flags
 from .types import RouteEvaluation
 
 
 class TensorRouteEvaluator(CompiledRouteEvaluator):
+    def _objective_crossings(self, starts, ends, mask, workspace_bytes):
+        if self._span_cache is not None:
+            return self._span_cache.lengths(starts, ends, mask, workspace_bytes)
+        evaluate = crossing_lengths_reusing_spans if self.device.type == "cpu" else crossing_lengths
+        return evaluate(starts, ends, mask, workspace_bytes)
+
     def __init__(self, problem, config):
         super().__init__(problem)
         self.config = config
@@ -43,6 +50,10 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         self.blocked = torch.tensor(blocked, device=self.device)
         self.crossing = torch.tensor(np.array(problem.crossing_mask), device=self.device)
         self._has_crossing_mask = bool(np.asarray(problem.crossing_mask).any())
+        # The entry estimate budgets the key, value and Python mapping overhead.
+        capacity = min(16384, tower_cache_budget(problem, config.context_cache_mib) // 256)
+        self._span_cache = (CrossingSpanCache(capacity)
+                            if self.device.type == "cpu" and self._has_crossing_mask and capacity else None)
         self.start = torch.tensor(np.asarray(problem.start), device=self.device, dtype=torch.float64)
         self.end = torch.tensor(np.asarray(problem.end), device=self.device, dtype=torch.float64)
         self.blocked_distance = self._distance_tensor(problem.blocked_distance)
@@ -64,6 +75,7 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         return torch.tensor(field, device=self.device)
 
     def close(self):
+        self._span_cache = None
         self.dem = self.blocked = self.crossing = None
         self.blocked_distance = self.missing_distance = self.tower_zone_distance = self.nocross_mask = None
         self.no_tower_bounds = self.no_cross_bounds = None
@@ -139,7 +151,8 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         crossings = xy.new_zeros(horizontal.shape)
         if self._has_crossing_mask:
             traversal = spans_valid & (horizontal > 0) & within[:, :-1] & within[:, 1:]
-            planar = crossing_lengths(points[:, :-1][traversal], points[:, 1:][traversal], self.crossing, self.workspace_bytes)
+            planar = self._objective_crossings(points[:, :-1][traversal], points[:, 1:][traversal],
+                                               self.crossing, self.workspace_bytes)
             crossings[traversal] = spatial[traversal] * planar / horizontal[traversal]
         if p.no_tower_zones:
             missed = clearance_miss(self.tower_zone_distance, xy[tower_valid], c.tower_radius_m + DISTANCE_TOL_M)

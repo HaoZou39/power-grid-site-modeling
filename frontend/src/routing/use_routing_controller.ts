@@ -14,7 +14,7 @@ import { readRoutingExperiment } from "./routing_experiment";
 import type { FilterSnapshot } from "../results/filter_snapshot";
 import type { FilterCaseSource } from "../results/use_filter_case_source";
 import type { RoutingBundle } from "./routing_result";
-import { retainedRoutingChoices, routingRouteNumbers } from "./routing_result";
+import { retainedRoutingChoices, routingEndpointNotice, routingRouteNumbers } from "./routing_result";
 import { DEFAULT_ROUTING_MODE, readRoutingPortfolio, routingModeContent, routingFileRoutes } from "./routing_portfolio";
 import type { RoutingDisplayMode, RoutingPortfolio } from "./routing_portfolio";
 import type { RoutingInspection, RoutingMapState } from "./routing_layer";
@@ -108,8 +108,9 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
       setError("当前线路已绑定起终点，请先清空线路后再修改。"); return;
     }
     generation.current.advance(); setEdit(next); setError("");
+    if (routingEndpointNotice(resultSummary)) setNotice("");
     if (bundle) setResultStale(true);
-  }, [bundle, edit, endpointsLocked]);
+  }, [bundle, edit, endpointsLocked, resultSummary]);
   const onPick = useCallback((point: LocalPoint) => {
     if (!frame || busy || endpointsLocked || (pick !== "start" && pick !== "end")) return;
     if (!frame.inside(point)) { setError("请在当前场景范围内点选。"); return; }
@@ -214,7 +215,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
       : (parsed.routes.find((item) => item.is_pareto && item.is_feasible) ?? parsed.routes[0])?.id;
     setSelectedId(opening ?? null);
     setEdit(restored);
-    setNotice("");
+    setNotice(routingEndpointNotice(record.summary));
   }, [scene?.id, scene?.frame]);
 
   useEffect(() => {

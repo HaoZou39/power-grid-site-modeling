@@ -40,3 +40,5 @@ def test_pilot_tensor_explanation_and_execution_limits_are_in_the_local_prompt()
     assert "助手目前不支持启动选线或设置接入点" in text
     assert f"默认种群 {routing.popsize}、默认迭代 {routing.max_generations} 代" in text
     assert "搜索跑满迭代次数后停止" in text and "初始化不计入代数" in text
+    assert "在最大档距内无法落塔" in text and "任务正常完成并保存空线路" in text
+    assert "四目标各自的最优代表" in text

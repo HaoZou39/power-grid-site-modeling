@@ -1,4 +1,4 @@
-"""Equal elite quotas, all elites as parallel VNS lanes, and post-encoding acceptance on device candidates."""
+"""Equal elite quotas and ordered submission of parallel VNS improvements."""
 
 import torch
 
@@ -7,11 +7,50 @@ from .tensor_refinement import vns
 from .tensor_variation import encode_candidate
 
 
-def refine_population(population, bounds, state, select):
+def _encode_improvements(current, candidate, bounds, state):
+    routes = encode_candidate(candidate, current.routes.counts, bounds, state)
+    width = max(routes.xy.shape[1], candidate.routes.xy.shape[1])
+    first, second = routes.padded(width), candidate.routes.padded(width)
+    same = (first.counts == second.counts) & ((first.xy == second.xy) | ~first.valid[..., None]).all(-1).all(-1)
+    state.count("local_encoded_reuses", same.sum())
+    before = len(state.budget.records)
+    rescored = state.score(routes, state.budget.window("local_search", int((~same).sum())), allowed=~same,
+                           origin="local_encoding")
+    state.count("local_encoding_evaluations", len(state.budget.records) - before)
+    encoded = candidate.where(same, rescored)
+    accepted = state.better(current, encoded)
+    state.count("local_encoded_accepts", accepted.sum())
+    return encoded, accepted.nonzero().flatten()
+
+
+def _submissions(current, candidate, bounds, state, start, preserve_improvements):
+    if not preserve_improvements:
+        encoded, accepted = _encode_improvements(current, candidate, bounds, state)
+        return encoded.take(accepted), None
+
+    counts = candidate.routes.counts
+    retain = (candidate.ids >= start) & (candidate.values.violation <= 0)
+    retain &= (counts >= bounds.lower) & (counts <= bounds.upper)
+    kept = retain.nonzero().flatten()
+    state.count("local_retained_raw", len(kept))
+    pending = (~retain).nonzero().flatten()
+    if not len(pending):
+        return candidate, retain
+    encoded, accepted = _encode_improvements(current.take(pending), candidate.take(pending), bounds, state)
+    submitted = torch.cat((kept, pending[accepted]))
+    order = submitted.argsort()
+    additions = TensorPopulation.concatenate([candidate.take(kept), encoded.take(accepted)]).take(order)
+    return additions, retain[submitted[order]]
+
+
+def refine_population(population, bounds, state, select, *, preserve_improvements=False, bispace_samples=0):
     if not state.budget.remaining_for("local_search"):
         return population
     rank, crowd = ranked(population, state.config, state.geometry.geometry.workspace_bytes)
-    priority, exhaustive = elite_indices(population, rank, crowd, state.config)
+    priority, exhaustive = (
+        elite_indices(population, rank, crowd, state.config, shape_samples=bispace_samples, problem=state.problem)
+        if bispace_samples else elite_indices(population, rank, crowd, state.config)
+    )
     if not len(priority):
         return population
     state.count("local_calls")
@@ -33,23 +72,17 @@ def refine_population(population, bounds, state, select):
     if not bool(raw.any()):
         state.count("local_evaluations", len(state.budget.records)-start)
         return population
-    current, candidate = current.take(raw.nonzero().flatten()), candidate.take(raw.nonzero().flatten())
-    routes = encode_candidate(candidate, current.routes.counts, bounds, state)
-    width = max(routes.xy.shape[1], candidate.routes.xy.shape[1])
-    first, second = routes.padded(width), candidate.routes.padded(width)
-    same = (first.counts == second.counts) & ((first.xy == second.xy) | ~first.valid[..., None]).all(-1).all(-1)
-    state.count("local_encoded_reuses", same.sum())
-    rescored = state.score(routes, state.budget.window("local_search", int((~same).sum())), allowed=~same,
-                           origin="local_encoding")
-    encoded = candidate.where(same, rescored)
-    accepted = state.better(current, encoded)
-    state.count("local_encoded_accepts", accepted.sum())
+    improved = raw.nonzero().flatten()
+    added, retained = _submissions(current.take(improved), candidate.take(improved), bounds, state, start,
+                                   preserve_improvements)
     state.count("local_evaluations", len(state.budget.records)-start)
-    if not bool(accepted.any()):
+    if not len(added):
         return population
-    added = encoded.take(accepted.nonzero().flatten())
     result = select(TensorPopulation.concatenate([population, added]))
     joined = type(added.routes).concatenate([added.routes, result.routes])
     groups, _ = identity_groups(joined, state.config.gpu_memory_budget_mib)
-    state.count("local_surviving_proposals", (groups[:len(added), None] == groups[None, len(added):]).any(1).sum())
+    survived = (groups[:len(added), None] == groups[None, len(added):]).any(1)
+    state.count("local_surviving_proposals", survived.sum())
+    if retained is not None:
+        state.count("local_retained_survivors", (survived & retained).sum())
     return result

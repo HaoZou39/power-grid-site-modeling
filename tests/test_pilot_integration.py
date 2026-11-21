@@ -18,10 +18,13 @@ def cpu_config():
 
 def test_default_routing_uses_full_pilot_mainline():
     config = load_default_config().routing
-    required = {"astar", "rrt", "elite_local_search", "global_injection"}
+    required = {"astar", "rrt", "elite_local_search", "global_injection",
+                "preserve_shortens", "preserve_vns", "corridor_bispace"}
     assert config.search_strategy == "pilot_reference"
     assert config.pilot.initialization_mode == "hybrid"
     assert required <= set(config.pilot.enabled_mechanisms)
+    assert config.pilot.core.bispace_samples == 16
+    assert config.pilot.core.corridor_separation_factor == 0.25
     assert config.evolution_backend == config.evaluation_backend == "tensor"
     from algorithms.routing.components import builtin_components
     components = builtin_components(config)
@@ -61,6 +64,11 @@ def test_empty_pilot_strategy_reproduces_current_numpy_search():
     assert sum(phases.values()) == migrated.evaluation_count
     assert phases["initialization"] == migrated.initialization_evaluations
     assert migrated.execution["search_strategy"] == "pilot_reference"
+
+
+def test_corridor_config_rejects_one_shape_sample():
+    with pytest.raises(ValueError, match="bispace_samples"):
+        replace(load_default_config().routing.pilot.core, bispace_samples=1)
 
 
 def test_nested_pilot_config_roundtrips_json_without_coercing_numbers():

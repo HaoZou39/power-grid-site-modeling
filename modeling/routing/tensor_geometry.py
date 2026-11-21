@@ -156,3 +156,16 @@ def crossing_lengths(starts, ends, mask, workspace_bytes):
         amounts = torch.where(valid & hit, right - left, 0).sum(1)
         result[begin:begin + len(a)] = amounts * torch.linalg.vector_norm(d, dim=1)
     return result
+
+
+def crossing_lengths_reusing_spans(starts, ends, mask, workspace_bytes):
+    """Evaluate each bit-identical directed span once within the current batch."""
+    if len(starts) < 2:
+        return crossing_lengths(starts, ends, mask, workspace_bytes)
+    keys = torch.cat((starts, ends), dim=1).view(torch.int64)
+    unique_keys, inverse = torch.unique(keys, dim=0, return_inverse=True)
+    if len(unique_keys) == len(keys):
+        return crossing_lengths(starts, ends, mask, workspace_bytes)
+    coordinates = unique_keys.view(starts.dtype)
+    values = crossing_lengths(coordinates[:, :2].contiguous(), coordinates[:, 2:].contiguous(), mask, workspace_bytes)
+    return values[inverse]

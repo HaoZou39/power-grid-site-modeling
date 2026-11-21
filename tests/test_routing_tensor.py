@@ -102,6 +102,7 @@ def test_tensor_repair_moves_blocked_towers_in_batch():
 def test_large_population_runs_in_small_explicit_cuda_budget():
     if not torch.cuda.is_available():
         pytest.skip("CUDA required")
+    torch.cuda.init()
     torch.cuda.empty_cache()
     before = torch.cuda.memory_allocated("cuda:0")
     torch.cuda.reset_peak_memory_stats("cuda:0")

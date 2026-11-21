@@ -3,6 +3,7 @@
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import replace
+from functools import partial
 import math
 import time
 
@@ -63,7 +64,7 @@ def _unique_population_size(population, state):
     return len({state.budget.records[index][0].towers.tobytes() for index in population.ids.cpu().tolist()})
 
 
-def _expand_initial_population(population, bounds, state, window, select):
+def _expand_initial_population(population, bounds, state, window, select, generate):
     target = state.config.popsize
     if len(population) >= target:
         return population
@@ -77,7 +78,7 @@ def _expand_initial_population(population, bounds, state, window, select):
     state.count("initial_gpu_expansion_parent_retries", retries.sum())
     first, second = population.take(pairs[:, 0]), population.take(pairs[:, 1])
     hint = second.routes.counts.where(state.better(first, second), first.routes.counts)
-    children = offspring(first, second, bounds, state, window, target_count=hint)
+    children = generate(first, second, bounds, state, window, target_count=hint)
     state.count("initial_gpu_expansion_submitted", len(children))
     expanded = select(TensorPopulation.concatenate([population, children]))
     evaluations = len(state.budget.records) - before
@@ -93,7 +94,7 @@ def _expand_initial_population(population, bounds, state, window, select):
     return expanded
 
 
-def _inject(population, bounds, state, select, old_routes, old_survival, fresh_builder):
+def _inject(population, bounds, state, select, old_routes, old_survival, fresh_builder, generate):
     if not state.budget.remaining_for("global_search"):
         return population
     rank, _ = ranked(population, state.config, state.geometry.geometry.workspace_bytes)
@@ -127,7 +128,7 @@ def _inject(population, bounds, state, select, old_routes, old_survival, fresh_b
         pairs = torch.rand((target-count, len(pool)), device=state.device, dtype=torch.float64,
                            generator=state.generator).argsort(dim=1, stable=True)[:, :min(2, len(pool))]
         first, second = pool[pairs[:, 0]], pool[pairs[:, -1]]
-        added = offspring(population.take(first), population.take(second), bounds, state, window)
+        added = generate(population.take(first), population.take(second), bounds, state, window)
         additions.append(added)
         state.count("global_offspring_submitted", len(added))
     added = TensorPopulation.concatenate(additions)
@@ -151,9 +152,12 @@ def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=Non
         raise ValueError("PILOT tensor driver requires tensor evolution and evaluation")
     if max_generations is not None:
         config = replace(config, max_generations=max_generations)
-    if set(config.pilot.enabled_mechanisms) <= {"cpu_driver", "rrt", "astar"}:
+    mechanisms = set(config.pilot.enabled_mechanisms)
+    if mechanisms <= {"cpu_driver", "rrt", "astar"}:
         from ..components import tensor_driver
         return tensor_driver(evaluator, config, initial, budget, rng, report)
+    shape_samples = config.pilot.core.bispace_samples if "corridor_bispace" in mechanisms else 0
+    generate = partial(offspring, preserve_shortens="preserve_shortens" in mechanisms)
     engine = evaluator.engines[0] if hasattr(evaluator, "engines") else evaluator
     geometry = PilotTensorGeometry(TensorRouteGeometry(engine), config)
     state = TensorRunState(initial.run_state, geometry, torch.Generator(device=engine.device).manual_seed(config.seed))
@@ -162,7 +166,8 @@ def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=Non
     def select(population):
         started = time.perf_counter()
         result = select_population(population, config.popsize, config, geometry.geometry.workspace_bytes,
-                                   state.diagnostics, deduplicate="population_dedup" in config.pilot.enabled_mechanisms)
+                                   state.diagnostics, deduplicate="population_dedup" in mechanisms,
+                                   shape_samples=shape_samples, problem=state.problem)
         # Crossover/repair scratch capacity is not an inherited chromosome length.
         width = int(result.routes.counts.max()) if len(result) else 0
         result.routes = type(result.routes)(result.routes.xy[:, :width].contiguous(), result.routes.counts)
@@ -176,7 +181,7 @@ def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=Non
         window = budget.window("offspring", UNBOUNDED)
         if config.pilot.initialization_mode == "hybrid":
             started = time.perf_counter()
-            population = _expand_initial_population(population, bounds, state, window, select)
+            population = _expand_initial_population(population, bounds, state, window, select, generate)
             elapsed["initial_expansion_s"] = time.perf_counter() - started
         survival = updated_survival(None, None, population.routes, config.gpu_memory_budget_mib)
         while len(population) and generation < config.max_generations:
@@ -201,18 +206,21 @@ def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=Non
             if expanded:
                 hint[0] = bounds.probe_upper if bounds.probe_upper is not None else bounds.upper
             started, before_evaluation = time.perf_counter(), budget.evaluation_s
-            children = offspring(first, second, bounds, state, window, target_count=hint)
+            children = generate(first, second, bounds, state, window, target_count=hint,
+                                forced_target_index=0 if expanded else None)
             elapsed["variation_and_repair_s"] += time.perf_counter()-started-(budget.evaluation_s-before_evaluation)
             state.count("offspring_submitted", len(children))
             population = select(TensorPopulation.concatenate([population, children]))
             if "elite_local_search" in config.pilot.enabled_mechanisms and local_due(generation, state.core):
                 state.diagnostics.setdefault("local_generations", []).append(generation)
                 started = time.perf_counter()
-                population = refine_population(population, bounds, state, select)
+                population = refine_population(population, bounds, state, select,
+                                             preserve_improvements="preserve_vns" in mechanisms,
+                                             bispace_samples=shape_samples)
                 elapsed["local_search_s"] += time.perf_counter()-started
             if global_enabled:
                 started = time.perf_counter()
-                population = _inject(population, bounds, state, select, old_routes, old_survival, fresh_builder)
+                population = _inject(population, bounds, state, select, old_routes, old_survival, fresh_builder, generate)
                 elapsed["global_search_s"] += time.perf_counter()-started
             survival = updated_survival(old_routes, old_survival, population.routes, config.gpu_memory_budget_mib)
             inherited = inherited_survival(old_routes, old_survival, population.routes, config.gpu_memory_budget_mib)

@@ -26,6 +26,14 @@ export type RoutingBundle = { schema_version: number; problem_type: "routing"; s
 export type RoutingSortKey = keyof RoutingObjectives | "tortuosity_k";
 export type RoutingSort = { objective: RoutingSortKey; direction: "ascending" | "descending" };
 
+export function routingEndpointNotice(summary: Record<string, unknown> | null): string {
+  const names = summary?.unreachable_endpoints;
+  if (summary?.stop_reason !== "endpoint_unreachable" || !Array.isArray(names)) return "";
+  const endpoints = (["start", "end"] as const).filter(which => names.includes(which));
+  const label = endpoints.map(which => which === "start" ? "起点" : "终点").join("和");
+  return label ? `${label}在最大档距内无可落塔位置。本次选线已完成，线路结果为空。` : "";
+}
+
 export function retainedRoutingChoices(bundle: RoutingBundle | null, summary: Record<string, unknown> | null): RoutingSolution[] {
   if (summary?.is_case === true || summary?.algorithm === "routing_workspace") return bundle?.routes ?? [];
   return bundle?.routes.filter((route) => route.is_pareto && route.is_feasible) ?? [];

@@ -93,6 +93,43 @@ def test_similar_front_routes_keep_the_most_balanced_one():
     assert merge_similar_front(routes, evaluations, [], 10.) == []
 
 
+def test_similar_front_does_not_hide_any_objective_extreme():
+    from types import SimpleNamespace
+    from algorithms.routing.archive import merge_similar_front
+    from modeling.routing.types import Route
+
+    routes = [Route([[i, 0]]) for i in range(4)]
+    values = np.asarray([[1, 90, 4, 5], [1, 98, 1, 7], [1, 100, 6, 0], [1, 95, 3, 3]])
+    evaluations = [SimpleNamespace(objectives=objectives) for objectives in values]
+    kept = merge_similar_front(routes, evaluations, list(range(len(routes))), 10.)
+    assert kept == [0, 1, 2]
+    np.testing.assert_array_equal(values[kept].min(0), values.min(0))
+
+
+def test_plugin_publishes_certified_empty_routing_result(tmp_path, monkeypatch):
+    from plugins.routing_plugin import RoutingPlugin
+
+    task, scene = routing_task(tmp_path, monkeypatch, max_span_m=8)
+    landuse = np.zeros((32, 32), dtype=np.int32)
+    landuse[:, 16:] = 5
+    np.save(scene / "landuse_1m.npy", landuse)
+    monkeypatch.setenv("EXPERIMENT_OUTPUT_ROOT", str(tmp_path / "runs"))
+    updates = []
+    result = RoutingPlugin().run(task.model_dump(), lambda *args: updates.append(args))
+    assert result.status == "succeeded" and result.data["optimizer_executed"] is False
+    output = tmp_path / "runs" / result.data["experiment_id"]
+    summary = json.loads((output / "run_summary.json").read_text(encoding="utf-8"))
+    assert summary["stop_reason"] == "endpoint_unreachable"
+    assert summary["unreachable_endpoints"] == ["end"]
+    assert summary["evaluation_count"] == summary["generation_count"] == summary["n_solutions"] == 0
+    assert json.loads((output / "routes.json").read_text(encoding="utf-8"))["routes"] == []
+    assert json.loads((output / "routes_all_pareto.json").read_text(encoding="utf-8"))["routes"] == []
+    manifest = json.loads((output / "routing_portfolio_manifest.json").read_text(encoding="utf-8"))
+    assert summary["three_mode_status"] == manifest["status"] == "complete"
+    assert manifest["filtered_route_ids"] == []
+    assert "终点" in updates[-1][2]
+
+
 def test_cancel_before_publication_preserves_finished_experiment(tmp_path, monkeypatch):
     from backend.app.domain.jobs import JobCancelled
     task, _ = routing_task(tmp_path, monkeypatch)

@@ -425,6 +425,8 @@ AGENT_API_KEY     密钥
 
 `routing.nsga2` 已提供 Jobs API 和 `experiments.launch_routing_run` CLI。助手尚无选线编辑或提交工具，只能说明其四目标及「净空未校核」范围，不能用站址 `run_search` 代替。对应能力事实在 `agent/prompts.py` 的 `UNSUPPORTED` 就地维护；评测用例 `refuse_routing_search` 保护这一边界。地图顶部「选线」已提供点选/经纬度输入、参数、两类区域、运行和历史回读入口；对应说明已同步。
 
+解释选线预检或发布方案时采用 `markdown/ALGORITHMS_MODULE_SUMMARY.md` 的「选线算法规格」与「发布前沿」。摘要给出不可达端点时可以说明最大档距内无法落塔。只读到普通代数用尽的空结果时，说明本次搜索未找到可行线路。
+
 选线高级参数支持独立选择演化/评价后端、CPU/CUDA 设备列表、评价批次、每卡显存与上下文缓存预算。助手只解释这些参数，不承诺 GPU 或双卡一定更快，不修改四目标或工程约束；实测推荐与运行方法见 `markdown/LOCAL_RUN_GUIDE.md`，加速验收和最佳已知质量记录只在 `markdown/EXPERIMENT_LOG.md` 维护。
 
 助手已同步选线按迭代次数停止：初始化不计入代数，评价次数只记录。默认种群和默认迭代次数由 `agent/prompts.py` 从 `config/default_config.json` 的 `routing.popsize` 与 `routing.max_generations` 写入说明，不在提示里另写数字。历史算法配置的显式默认恢复入口仍在；交互口径见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`。

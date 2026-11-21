@@ -25,6 +25,12 @@ def test_score_ranks_by_the_worst_class_ratio_and_eliminates_empty_fronts():
     assert result["candidates"]["x"]["ratios"]["short"] == pytest.approx(1.0)
 
 
+def test_score_records_instances_when_no_candidate_has_a_feasible_front():
+    result = score([run("baseline", "long", []), run("candidate", "long", [])], FLOOR)
+    assert result == {"ranking": [], "candidates": {}, "eliminated": [],
+                      "skipped_instances": [{"class": "long", "draw": 0}]}
+
+
 def test_candidate_overrides_merge_nested_fields_and_reject_unknown_names():
     config = candidate_config({"pilot": {"core": {"local_search_interval": 9}, "local_budget_factor": 4}}, 7)
     assert config.pilot.core.local_search_interval == 9 and config.pilot.local_budget_factor == 4 and config.seed == 7

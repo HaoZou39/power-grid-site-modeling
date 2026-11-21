@@ -185,3 +185,25 @@ def test_offspring_zero_budget_returns_only_completed_and_reuses_rechecked_paren
     assert result.ids.tolist() == [1] and len(state.budget.records) == 2
     exhausted = tensor.offspring(parent, parent, TowerRange(0, 4, 4), state, state.budget.window("offspring", 0))
     assert exhausted.ids.tolist() == parent.ids.tolist()
+
+
+def test_offspring_preserves_scored_shorten_and_encodes_forced_probe(tensor_state, monkeypatch):
+    state = tensor_state
+    state.config = replace(state.config, pilot=replace(state.config.pilot, enabled_mechanisms=["shorten"]))
+    parent = scored(state, [[[8., 8.], [20., 8.]], [[8., 8.], [20., 8.]]])
+    shortened = TowerBatch.from_routes([Route([[14., 8.]]), Route([[13., 8.]])], state.device)
+    monkeypatch.setattr(tensor, "shorten", lambda current, state, window: state.score(shortened, window))
+    hints = []
+    def encode(best, hint, *args):
+        hints.extend(hint.tolist())
+        return parent.routes.take([0])
+    monkeypatch.setattr(tensor, "encode_candidate", encode)
+    window = state.budget.window("offspring", 5)
+    result = tensor.offspring(parent, parent, TowerRange(0, 2, 3), state, window,
+                              target_count=torch.tensor([3, 2], device=state.device),
+                              preserve_shortens=True, forced_target_index=0)
+    assert hints == [3]
+    assert result.routes.counts.tolist() == [2, 1]
+    assert result.ids.tolist() == [4, 3]
+    assert window.used == 3
+    assert state.diagnostics["shorten_retained_offspring"] == state.diagnostics["shorten_forced_targets"] == 1

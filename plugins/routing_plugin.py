@@ -1,5 +1,8 @@
 """Routing Jobs adapter; task schemas are independent of plugin execution."""
 
+import json
+
+from algorithms.routing.types import ENDPOINT_UNREACHABLE
 from backend.app.domain.plugins import PluginResult, PluginSpec
 from config.routing_task import ConnectionPoint, RoutingParameters, RoutingRunConfig
 from plugins.schema import plugin_schema
@@ -22,5 +25,7 @@ class RoutingPlugin:
     def run(self, config: dict, reporter) -> PluginResult:
         from experiments.launch_routing_run import launch_routing_run
         directory = launch_routing_run(RoutingRunConfig.model_validate(config), reporter)
+        summary = json.loads((directory / "run_summary.json").read_text(encoding="utf-8"))
         return PluginResult("succeeded", {}, {"experiment_id": directory.name, "problem_type": "routing",
-            "optimizer_executed": True, "expected_artifacts": ["routes.json", "run_summary.json", "solutions.csv", "pareto_solutions.csv"]})
+            "optimizer_executed": summary["stop_reason"] != ENDPOINT_UNREACHABLE,
+            "expected_artifacts": ["routes.json", "run_summary.json", "solutions.csv", "pareto_solutions.csv"]})

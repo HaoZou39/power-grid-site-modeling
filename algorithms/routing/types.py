@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 import numpy as np
 from modeling.routing.types import Route, RouteEvaluation
 
+ENDPOINT_UNREACHABLE = "endpoint_unreachable"
+
 @dataclass
 class RoutingResult:
     routes: list[Route]
@@ -21,6 +23,7 @@ class RoutingResult:
     evaluation_indices: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=np.int64))
     evaluation_times_s: np.ndarray = field(default_factory=lambda: np.empty(0))
     published_indices: list[int] = field(default_factory=list)
+    unreachable_endpoints: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

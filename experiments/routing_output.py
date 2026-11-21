@@ -101,6 +101,7 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
         "validation_evaluations": result.execution.get("validated_routes", 0),
         "output_evaluations": len(published),
         "stop_reason": result.stop_reason, "elapsed_s": elapsed_s + output_s, "clearance_status": "净空未校核",
+        **({"unreachable_endpoints": result.unreachable_endpoints} if result.unreachable_endpoints else {}),
         "execution": "CPU" if result.execution.get("devices", ["cpu"]) == ["cpu"] else "CUDA + CPU exact checks",
         "execution_details": result.execution, "git_commit": commit, "python_version": platform.python_version(),
         "numpy_version": np.__version__, "torch_version": torch.__version__, "source_hashes": source_hashes,

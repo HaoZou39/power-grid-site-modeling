@@ -1,3 +1,5 @@
+import { solutionContext } from "../map/solution_context.js";
+import type { SceneFrameInfo } from "../map/site_frame.js";
 import { exportSolutionsCsv, exportSolutionsJson } from "../map/solution_export.js";
 import type { ParetoChoice } from "../map/decision_run.js";
 import { routingCsv, routingJson } from "../routing/routing_export.js";
@@ -15,8 +17,11 @@ export function exportFilterResult(snapshot: FilterSnapshot, format: "csv" | "js
   let content: string;
   if (snapshot.problem_type === "site") {
     const choices = retained as ParetoChoice[];
-    content = format === "csv" ? exportSolutionsCsv(choices)
-      : exportSolutionsJson(snapshot.scene_name, Number(snapshot.context.widthM), Number(snapshot.context.heightM), choices, snapshot.captured_at);
+    const frame = snapshot.context.frame as SceneFrameInfo | undefined;
+    if (!frame) throw new Error("筛选结果缺少原始坐标网格，不能导出选址坐标。");
+    const context = solutionContext(snapshot.scene_name, frame);
+    content = format === "csv" ? exportSolutionsCsv(context, choices)
+      : exportSolutionsJson(context, Number(snapshot.context.widthM), Number(snapshot.context.heightM), choices, snapshot.captured_at);
   } else {
     const numbers = new Map(snapshot.candidates.map((item) => [item.id, item.original_number]));
     const bundle: RoutingBundle = { schema_version: 1, problem_type: "routing", scene_name: snapshot.scene_name,

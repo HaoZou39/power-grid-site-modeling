@@ -55,7 +55,103 @@ def ranked(population, config, workspace_bytes):
     tile = max(1, workspace_bytes // 8)
     require_workspace(population.ids.device, min(tile, size * size) * 8, config.gpu_memory_budget_mib)
     rank = nondominated_rank(population.values.objectives, population.values.violation, tile_pairs=tile)
-    return rank, crowding_distance(population.values.objectives, rank)
+    crowding = crowding_distance(population.values.objectives, rank)
+    return rank, crowding
+
+
+def _polyline_samples(routes, start, end, samples, budget_mib):
+    from modeling.routing.geometry import DISTANCE_TOL_M
+    from modeling.routing.tensor_types import connected_points
+
+    if not len(routes):
+        return routes.xy.new_empty((0, samples, 2))
+    safe = torch.where(routes.valid[..., None], routes.xy, 0)
+    points = connected_points(safe, routes.counts, safe.new_tensor(start.copy()), safe.new_tensor(end.copy()))
+    sizes = routes.counts + 2
+    require_workspace(points.device, len(points) * max(1, points.shape[1] + samples) * 96, budget_mib)
+    lengths = torch.linalg.vector_norm(points[:, 1:] - points[:, :-1], dim=-1)
+    spans = torch.arange(lengths.shape[1], device=points.device)[None, :] < sizes[:, None] - 1
+    cumulative = torch.cat((lengths.new_zeros((len(points), 1)), torch.where(spans, lengths, 0).cumsum(1)), 1)
+    locations = torch.arange(1, samples + 1, device=points.device)[None, :] * (cumulative[:, -1] / (samples + 1))[:, None]
+    right = torch.searchsorted(cumulative.contiguous(), locations.contiguous(), right=True).clamp_min(1)
+    right = right.minimum((sizes[:, None] - 1).clamp_min(1))
+    left = right - 1
+    a = points.gather(1, left[..., None].expand(-1, -1, 2))
+    b = points.gather(1, right[..., None].expand(-1, -1, 2))
+    lower, upper = cumulative.gather(1, left), cumulative.gather(1, right)
+    ratio = (locations - lower) / (upper - lower).clamp_min(torch.finfo(points.dtype).tiny)
+    sampled = a + ratio[..., None] * (b - a)
+    return torch.where((cumulative[:, -1] <= DISTANCE_TOL_M)[:, None, None], points[:, :1], sampled)
+
+
+def _shape_distance(a, b):
+    return (a - b).square_().sum(-1).mean(-1).sqrt_()
+
+
+def _corridor_partition(shapes, order, separation, forced_leaders=1):
+    """Assign to the closest earlier representative, visiting routes in priority order."""
+    ordered = shapes[order]
+    nearest = shapes.new_full((len(order),), torch.inf)
+    cluster = torch.zeros_like(order)
+    leaders = []
+    i = 0
+    while i < len(order):
+        cluster[i] = len(leaders)
+        leaders.append(i)
+        tail = slice(i + 1, None)
+        distances = _shape_distance(ordered[tail], ordered[i])
+        closer = distances < nearest[tail]
+        cluster[tail].masked_fill_(closer, len(leaders) - 1)
+        nearest[tail] = torch.where(closer, distances, nearest[tail])
+        if i + 1 < forced_leaders:
+            i += 1
+        else:
+            uncovered = (nearest[tail] >= separation).nonzero().flatten()
+            if not len(uncovered):
+                break
+            i += 1 + int(uncovered[0])
+    original_cluster = torch.empty_like(order)
+    original_cluster[order] = cluster
+    return order[leaders], original_cluster
+
+
+def _front_shape_scores(shapes, representatives, cluster, budget_mib):
+    # One RMS pair needs two coordinates and their squared norm at each station.
+    n = len(shapes)
+    pair_bytes = (3 * shapes.shape[1] + 4) * shapes.element_size()
+    workspace = min(64 * 1024**2, int(budget_mib * 1024**2) // 16)
+    rows = min(n, max(1, workspace // (n * pair_bytes)))
+    require_workspace(shapes.device, rows * n * pair_bytes, budget_mib)
+    score = shapes.new_empty(n)
+    sizes = torch.bincount(cluster)
+    is_leader = torch.zeros_like(cluster, dtype=torch.bool)
+    is_leader[representatives] = True
+    for start in range(0, n, rows):
+        tile = slice(start, start + rows)
+        d = _shape_distance(shapes[tile, None], shapes[None, :])
+        nearest = d.masked_fill(~(d > 1e-9), torch.inf).amin(1)
+        nearest.masked_fill_(~torch.isfinite(nearest), 0.)
+        leader_score = nearest
+        if len(representatives) > 1:
+            inter = d.masked_fill_(cluster[tile, None] == cluster[None, :], torch.inf).amin(1)
+            leader_score = torch.where(torch.isfinite(inter), inter, nearest)
+        score[tile] = torch.where(is_leader[tile], leader_score, nearest / sizes[cluster[tile]])
+    return score
+
+
+def _split_front_crowding(routes, objective_crowding, problem, samples, config):
+    shapes = _polyline_samples(routes, problem.start, problem.end, samples, config.gpu_memory_budget_mib)
+    separation = config.pilot.core.corridor_separation_factor * problem.constraints.max_span_m
+    order = torch.argsort(-_finite_crowding(objective_crowding), stable=True)
+    representatives, cluster = _corridor_partition(shapes, order, separation)
+    shape = _front_shape_scores(shapes, representatives, cluster, config.gpu_memory_budget_mib)
+    finite = torch.isfinite(objective_crowding)
+    positive = finite & (objective_crowding > 0)
+    obj_mean = objective_crowding[positive].mean() if bool(positive.any()) else objective_crowding.new_tensor(1.)
+    positive_shape = shape > 0
+    shape_mean = shape[positive_shape].mean() if bool(positive_shape.any()) else shape.new_tensor(1.)
+    objective = torch.where(finite, objective_crowding / obj_mean.clamp_min(1e-12), torch.inf)
+    return torch.maximum(objective, shape / shape_mean.clamp_min(1e-12))
 
 
 def _finite_crowding(values):
@@ -142,7 +238,8 @@ def deduplicated_indices(population, config):
     return representatives.sort().values
 
 
-def select_population(population, size, config, workspace_bytes, diagnostics, *, deduplicate):
+def select_population(population, size, config, workspace_bytes, diagnostics, *, deduplicate,
+                      shape_samples=0, problem=None):
     if deduplicate:
         unique = deduplicated_indices(population, config)
         if len(unique) >= size:
@@ -151,22 +248,53 @@ def select_population(population, size, config, workspace_bytes, diagnostics, *,
         else:
             diagnostics["population_dedup_rollbacks"] = diagnostics.get("population_dedup_rollbacks", 0) + 1
     rank, distance = ranked(population, config, workspace_bytes)
+    if shape_samples and problem is not None and len(population) > size:
+        order = torch.argsort(rank, stable=True)
+        cutoff_rank = rank[order[size - 1]]
+        crit = (rank == cutoff_rank).nonzero().flatten()
+        n_before = int((rank < cutoff_rank).sum())
+        if len(crit) > size - n_before and len(crit) > 2:
+            distance[crit] = _split_front_crowding(population.routes.take(crit), distance[crit], problem,
+                                                   shape_samples, config)
+            diagnostics["bispace_selection_calls"] = diagnostics.get("bispace_selection_calls", 0) + 1
     return population.take(tensor_order(rank, distance, size))
 
 
-def elite_indices(population, rank, crowding, config):
+def elite_indices(population, rank, crowding, config, *, shape_samples=0, problem=None):
     front = ((population.values.violation <= 0) & (rank == 0)).nonzero().flatten()
     if not len(front):
         return front, torch.empty(0, device=front.device, dtype=torch.bool)
     core = config.pilot.core
     boundary = torch.unique(front[population.values.objectives[front].argmin(0)])
     pool = front[(front[:, None] != boundary[None, :]).all(1)]
+    corridor_reps = torch.empty(0, device=front.device, dtype=torch.long)
+    if shape_samples and problem is not None and len(pool):
+        sep = core.corridor_separation_factor * problem.constraints.max_span_m
+        shapes = _polyline_samples(population.routes.take(front), problem.start, problem.end,
+                                   shape_samples, config.gpu_memory_budget_mib)
+        is_bound = (front[:, None] == boundary[None, :]).any(1)
+        mandatory = is_bound.nonzero().flatten()
+        pool_local_t = (~is_bound).nonzero().flatten()
+        obj_f = population.values.objectives.index_select(0, front)
+        f_min = obj_f.amin(0)
+        f_span = torch.where(obj_f.amax(0) > f_min, obj_f.amax(0) - f_min, 1.0)
+        norm_sum = ((obj_f - f_min) / f_span).sum(1)
+        c_order = torch.argsort(-_finite_crowding(crowding.index_select(0, front)[pool_local_t]), stable=True)
+        p_sorted = pool_local_t.index_select(0, c_order)
+        s_order = torch.argsort(norm_sum.index_select(0, p_sorted), stable=True)
+        order = torch.cat((mandatory, p_sorted.index_select(0, s_order)))
+        chosen, _ = _corridor_partition(shapes, order, sep, forced_leaders=len(mandatory))
+        corridor_reps = front[chosen[len(mandatory):]]
+        is_bound[chosen] = True
+        pool = front[~is_bound]
     count = min(len(pool), max(core.sparse_min_elites, math.ceil(core.sparse_fraction * len(front))))
     sparse = pool[torch.argsort(-_finite_crowding(crowding[pool]), stable=True)[:count]]
-    priority = torch.cat((boundary, sparse))
+    priority = torch.cat((boundary, corridor_reps, sparse))
     exhaustive_count = len(priority)
     if core.local_include_rest:
-        rest = front[(front[:, None] != priority[None, :]).all(1)]
+        selected = torch.zeros_like(rank, dtype=torch.bool)
+        selected[priority] = True
+        rest = front[~selected[front]]
         priority = torch.cat((priority, rest))
     limit = min(len(priority), max(core.local_min_elites, math.ceil(config.popsize * core.local_fraction)))
     return priority[:limit], torch.arange(limit, device=front.device) < exhaustive_count

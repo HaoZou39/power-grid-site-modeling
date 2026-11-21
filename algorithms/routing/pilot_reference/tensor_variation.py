@@ -85,6 +85,8 @@ def mutate(current, state, window, *, active=None, indices=None, proposals=None)
     projection = (radius / state.scale).round().clamp_min(state.core.projection_min_radius) * state.scale
     points = state.points(routes)
     best = current
+    geometry = state.geometry.geometry
+    reusable = geometry.stable_paths(routes, active)
     for attempt in range(max(1, state.core.mutation_tries)):
         if not window.remaining or not bool(active.any()):
             break
@@ -97,10 +99,10 @@ def mutate(current, state, window, *, active=None, indices=None, proposals=None)
             moved = proposals[attempt]
         state.count("mutation_draws", active.sum())
         moved = state.geometry.project(moved, projection, prefer_clearance=state.core.mutation_clearance_bias)
-        allowed = active & state.geometry.geometry.spans(points[rows, indices], moved)
-        allowed &= state.geometry.geometry.spans(moved, points[rows, indices + 2])
+        allowed = active & geometry.spans(points[rows, indices], moved)
+        allowed &= geometry.spans(moved, points[rows, indices + 2])
         candidate = state.geometry.deduplicate(_replace(routes, indices, moved))
-        allowed &= state.geometry.geometry.paths(candidate)
+        allowed = geometry.paths_after_move(candidate, indices, allowed, reusable & (candidate.counts == routes.counts))
         best, _ = _fold(best, candidate, allowed, state, window, "mutation")
     return best
 
@@ -134,6 +136,8 @@ def smooth(current, state, window):
     angles = ((a * b).sum(-1) / denominator).clamp(-1, 1).acos().masked_fill(~routes.valid, -torch.inf)
     priority = angles.argsort(dim=1, descending=True, stable=True)
     rows = torch.arange(len(routes), device=routes.xy.device)
+    geometry = state.geometry.geometry
+    reusable = geometry.stable_paths(routes, routes.counts > 0)
     for position in range(min(routes.xy.shape[1], state.core.smooth_max_points)):
         index = priority[:, position]
         previous, center, following = points[rows, index], points[rows, index + 1], points[rows, index + 2]
@@ -145,7 +149,8 @@ def smooth(current, state, window):
                 return best
             moved = state.geometry.project(moved, projection, prefer_clearance=state.core.smooth_clearance_bias)
             candidate = state.geometry.deduplicate(_replace(routes, index, moved))
-            allowed = (position < routes.counts) & state.geometry.geometry.paths(candidate)
+            allowed = geometry.paths_after_move(candidate, index, position < routes.counts,
+                                                reusable & (candidate.counts == routes.counts))
             best, _ = _fold(best, candidate, allowed, state, window, "smooth", target=2, margin=state.core.smooth_margin)
     return best
 
@@ -164,7 +169,20 @@ def encode_candidate(best, hint, bounds, state):
     return route
 
 
-def offspring(first, second, bounds, state, window, *, target_count=None):
+def _finish_encoded_offspring(best, first, hint, bounds, state, window, since):
+    routes = encode_candidate(best, hint, bounds, state)
+    reused = state.reuse(routes, since)
+    state.count("evaluated_offspring_reuses", (reused.ids >= 0).sum())
+    before = len(state.budget.records)
+    scored = state.score(routes, window, allowed=reused.ids < 0, origin="offspring_encoding")
+    state.count("offspring_encoding_evaluations", len(state.budget.records) - before)
+    complete = reused.where(reused.ids >= 0, scored)
+    valid = (best.routes.counts >= bounds.lower) & (best.routes.counts <= bounds.upper)
+    fallback = best.where(valid, first)
+    return complete.where(complete.ids >= 0, fallback)
+
+
+def offspring(first, second, bounds, state, window, *, target_count=None, preserve_shortens=False, forced_target_index=None):
     since = len(state.budget.records)
     best = second.where(state.better(first, second), first)
     hint = best.routes.counts.clone() if target_count is None else target_count
@@ -177,16 +195,32 @@ def offspring(first, second, bounds, state, window, *, target_count=None):
         state.count("crossover_calls" if name == "nearby_crossover" else "mutation_calls", active.sum())
         candidate = operation(first, second, state, window, active=active) if name == "nearby_crossover" else operation(best, state, window, active=active)
         best = candidate.where(state.better(best, candidate), best)
+    shortened = None
     for name, operation in (("shorten", shorten), ("smooth", smooth)):
         if name in mechanisms:
             state.count(name + "_calls", len(best))
             candidate = operation(best, state, window)
-            best = candidate.where(state.better(best, candidate), best)
-    routes = encode_candidate(best, hint, bounds, state)
-    reused = state.reuse(routes, since)
-    state.count("evaluated_offspring_reuses", (reused.ids >= 0).sum())
-    scored = state.score(routes, window, allowed=reused.ids < 0, origin="offspring_encoding")
-    complete = reused.where(reused.ids >= 0, scored)
-    valid = (best.routes.counts >= bounds.lower) & (best.routes.counts <= bounds.upper)
-    fallback = best.where(valid, first)
-    return complete.where(complete.ids >= 0, fallback)
+            accepted = state.better(best, candidate)
+            if preserve_shortens and name == "shorten":
+                shortened = accepted & (candidate.routes.counts < best.routes.counts)
+            best = candidate.where(accepted, best)
+    if shortened is None:
+        return _finish_encoded_offspring(best, first, hint, bounds, state, window, since)
+
+    counts = best.routes.counts
+    retain = shortened & (best.ids >= since) & (best.values.violations == 0).all(1)
+    retain &= (counts >= bounds.lower) & (counts <= bounds.upper)
+    if forced_target_index is not None:
+        state.count("shorten_forced_targets")
+        retain[forced_target_index] = False
+    kept = retain.nonzero().flatten()
+    state.count("shorten_retained_offspring", len(kept))
+    if not len(kept):
+        return _finish_encoded_offspring(best, first, hint, bounds, state, window, since)
+    remaining = (~retain).nonzero().flatten()
+    if not len(remaining):
+        return best
+    encoded = _finish_encoded_offspring(best.take(remaining), first.take(remaining), hint[remaining],
+                                        bounds, state, window, since)
+    order = torch.cat((kept, remaining)).argsort()
+    return type(best).concatenate([best.take(kept), encoded]).take(order)

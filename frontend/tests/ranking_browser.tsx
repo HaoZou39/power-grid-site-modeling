@@ -9,7 +9,9 @@ import type { RoutingMapState } from "../src/routing/routing_layer.js";
 import type { RoutingSolution } from "../src/routing/routing_result.js";
 import { routingRouteNumbers } from "../src/routing/routing_result.js";
 import type { RoutingPortfolio, RoutingDisplayMode } from "../src/routing/routing_portfolio.js";
-import type { SiteFrame } from "../src/map/site_frame.js";
+import type { SceneFrameInfo, SiteFrame } from "../src/map/site_frame.js";
+import { solutionContext } from "../src/map/solution_context.js";
+import { exportSolutionsCsv, exportSolutionsJson } from "../src/map/solution_export.js";
 import "../src/styles.css";
 import "../src/routing/routing.css";
 
@@ -28,6 +30,7 @@ const routes: RoutingSolution[] = Array.from({ length: 60 }, (_, index) => ({
   points: [{ x: 0, y: 0, z: 0, role: "start" }, { x: index + 1, y: 1, z: 0, role: "tower" }, { x: 14, y: 0, z: 0, role: "end" }],
   spans: [], turns_deg: [], tower_slopes_deg: [], tortuosity_k: 1 + index / 10, tortuosity_status: "ok",
 }));
+const siteGrid: SceneFrameInfo = { crs: "EPSG:32651", transform: [1, 0, 253000, 0, -1, 3100000], width: 8000, height: 8000, frame_id: "captured-grid" };
 const noop = () => {};
 const site = new URLSearchParams(location.search).has("site");
 const metric = site ? "地形平整度" : "三维长度 m";
@@ -83,7 +86,7 @@ function Fixture() {
       onSave={async (name) => { await saveFilterCase({ name, snapshot: pending }); setPending(null); }} />}
     {site ? <SiteResults active={active} key={snapshot ? "restored" : "original"} poses={poses} sourceKey="fixture" selectedId="route-60" hasOrigin={false} includeDemand={false}
     freshness={() => "current"} comparedIds={["route-59"]} onToggleCompare={noop} onSelect={noop} onRetainedChange={publish} onFilterSourceChange={setSource}
-    restoredSnapshot={snapshot} caseContext={{ problem_type: "site", scene_name: "fixture", source_experiment_id: "source", scene_version: {}, scope: {}, context: { widthM: 10, heightM: 20 } }} />
+    restoredSnapshot={snapshot} caseContext={{ problem_type: "site", scene_name: "fixture", source_experiment_id: "source", scene_version: {}, scope: {}, context: { widthM: 10, heightM: 20, frame: siteGrid } }} />
     : <RoutingResults active={active} key={snapshot ? "restored" : "original"} state={{ ...state, bundle, portfolio, displayMode, setDisplayMode, filterSnapshot: snapshot, paretoPage: page, setParetoPage: setPage }} onDisplayedRoutesChange={publish} onFilterSourceChange={setSource} />}</>;
 }
 createRoot(root).render(<Fixture />);
@@ -171,6 +174,13 @@ async function run() {
   check(exportFilterResult(saved!, "csv").trim().split("\r\n").length === 56, "CSV lost retained rows");
   const doc = JSON.parse(exportFilterResult(saved!, "json"));
   check((site ? doc.solutions : doc.routes).length === 55 && doc.filter_snapshot.candidates.length === 60, "JSON must keep domain format and complete filter trace");
+  if (site) {
+    const context = solutionContext("fixture", siteGrid);
+    const kept = saved!.retained_ids.map((id) => poses.find((pose) => pose.id === id)!);
+    const full = JSON.parse(exportSolutionsJson(context, 10, 20, kept, saved!.captured_at));
+    check(exportFilterResult(saved!, "csv") === exportSolutionsCsv(context, kept), "Filtered CSV differs from the full export of the same sites");
+    check(JSON.stringify(doc.solutions) === JSON.stringify(full.solutions) && doc.coordinate_context.frame_id === siteGrid.frame_id, "Filtered JSON lost the captured coordinate frame");
+  }
   check(retainedFilterData(saved!).map((item) => item.id).join() === saved!.retained_ids.join(), "PNG geometry selection must use all retained IDs in order");
   mapCheckbox("全部方案").click(); await settle();
   check(displayed.ids.length === 60 && !mapCheckbox("只看前十").checked, "All mode failed or map options are not exclusive");

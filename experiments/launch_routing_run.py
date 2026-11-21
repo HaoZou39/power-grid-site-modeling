@@ -103,11 +103,19 @@ def launch_routing_run(task, reporter, *, output_root: str | Path | None = None)
         outcome = write_routing_outputs(staged, problem, result, form, metadata, time.perf_counter() - started,
             timings={"snapshot_s": snapshot_s, "context_s": context_s, "search_and_validation_s": search_s,
                      "evaluations_per_search_second": result.evaluation_count / search_s}, reporter=reporter)
-        reporter(.98, "publishing", "线路已复核，正在发布完整实验")
+        reporter(.98, "publishing", "正在发布选线实验")
     from experiments.auto_result_retention import retain_published_auto_result
     from experiments.routing_three_mode_output import display_completion_message
     retain_published_auto_result(output_dir, "routing")
-    reporter(1., "completed", display_completion_message(outcome))
+    if result.unreachable_endpoints:
+        labels = {"start": "起点", "end": "终点"}
+        endpoints = "和".join(labels[name] for name in result.unreachable_endpoints)
+        message = f"{endpoints}在最大档距内无可落塔位置，已保存空结果。"
+        if outcome and outcome.get("status") == "failed":
+            message += outcome["message"]
+    else:
+        message = display_completion_message(outcome)
+    reporter(1., "completed", message)
     return output_dir
 
 
