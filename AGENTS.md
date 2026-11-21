@@ -246,6 +246,8 @@ deploy/     # Docker Compose 部署文件
 
 ## Git 联动
 
+软件项目以 `master` 为团队协作主分支，本地 `master` 跟踪 `origin/master`。
+
 有效且必要的改动，在权威文档和实验记录已经同步之后，用 git 提交，使仓库保持最新项目状态。
 
 同时满足以下三条才提交：
