@@ -732,6 +732,8 @@ On this workstation, the validated low-memory CUDA choice is `evolution_backend:
 
 See `markdown/ALGORITHMS_MODULE_SUMMARY.md` for the authoritative composition example and `markdown/TESTING_STRATEGY.md` for source-snapshot and real-matrix equivalence commands. Algorithm parameters still come from `config/default_config.json`; this refactor does not introduce new defaults.
 
+In the advanced routing controls, tensor PILOT jobs can opt into corridor and tower-count lookahead (CD-RL). The job saves `cd_rl` in `algorithm.pilot.enabled_mechanisms` and its profile in `algorithm.pilot.lookahead`. Use the default profile when comparing a run with the research implementation. Select the CPU or a CUDA device through the existing device field.
+
 ## Full PILOT CPU experiment
 
 The project default already uses the full PILOT component set. To prepare an explicit CPU reference task while preserving its engineering inputs, replace only its algorithm block using the sole default configuration:

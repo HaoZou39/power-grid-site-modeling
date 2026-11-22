@@ -35,7 +35,10 @@ def _cpu_scoring(budget, evaluator):
 
 def initialize(evaluator, config, rng, budget, report, *, corridor=True):
     cpu = CompiledRouteEvaluator(evaluator.problem)
-    cpu_config = replace(config, evolution_backend="numpy", evaluation_backend="compiled_cpu", devices=["cpu"])
+    planner_pilot = config.pilot
+    if "cd_rl" in planner_pilot.enabled_mechanisms:
+        planner_pilot = replace(planner_pilot, enabled_mechanisms=[m for m in planner_pilot.enabled_mechanisms if m != "cd_rl"])
+    cpu_config = replace(config, pilot=planner_pilot, evolution_backend="numpy", evaluation_backend="compiled_cpu", devices=["cpu"])
     full_tensor_path = not (set(config.pilot.enabled_mechanisms) <= {"cpu_driver", "rrt", "astar"})
     seed_target = min(config.popsize, TENSOR_INITIAL_SEED_CAP) if full_tensor_path else None
     with _cpu_scoring(budget, cpu):
@@ -44,7 +47,7 @@ def initialize(evaluator, config, rng, budget, report, *, corridor=True):
     initial.run_state.config = config
     initial.diagnostics.update(implementation="pilot_tensor", initialization_device="cpu",
         planner_device="cpu", initialization_evaluation_backend="compiled_cpu",
-        elite_quota_schedule="equal_batched", logical_batch_order="trial_then_route")
+        elite_quota_schedule="corridor_lookahead" if "cd_rl" in config.pilot.enabled_mechanisms else "equal_batched", logical_batch_order="trial_then_route")
     initial.diagnostics.setdefault("initial_seed_population_size", len(initial.population))
     initial.diagnostics.setdefault("initial_seed_unique_population",
                                    len({p.genes.tobytes() for p in initial.population}))
@@ -157,7 +160,15 @@ def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=Non
         from ..components import tensor_driver
         return tensor_driver(evaluator, config, initial, budget, rng, report)
     shape_samples = config.pilot.core.bispace_samples if "corridor_bispace" in mechanisms else 0
+    controller = None
+    if "cd_rl" in mechanisms:
+        from .cd_lookahead import CorridorDimensionLookahead
+        controller = CorridorDimensionLookahead(config.pilot.lookahead)
     generate = partial(offspring, preserve_shortens="preserve_shortens" in mechanisms)
+    refine = refine_population
+    if controller is not None:
+        generate = partial(generate, controller=controller)
+        refine = partial(refine, controller=controller)
     engine = evaluator.engines[0] if hasattr(evaluator, "engines") else evaluator
     geometry = PilotTensorGeometry(TensorRouteGeometry(engine), config)
     state = TensorRunState(initial.run_state, geometry, torch.Generator(device=engine.device).manual_seed(config.seed))
@@ -195,6 +206,8 @@ def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=Non
                     expansions[-1]["probe_upper"] = bounds.probe_upper
             started = time.perf_counter()
             rank, crowd = ranked(population, config, geometry.geometry.workspace_bytes)
+            if controller is not None:
+                controller.observe_population(population, rank, state, bounds)
             pairs, retries = parent_pairs(population, config.popsize, rank, crowd, config, state.generator,
                                           distinct="distinct_parents" in config.pilot.enabled_mechanisms)
             state.count("parent_pairs", len(pairs))
@@ -214,7 +227,7 @@ def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=Non
             if "elite_local_search" in config.pilot.enabled_mechanisms and local_due(generation, state.core):
                 state.diagnostics.setdefault("local_generations", []).append(generation)
                 started = time.perf_counter()
-                population = refine_population(population, bounds, state, select,
+                population = refine(population, bounds, state, select,
                                              preserve_improvements="preserve_vns" in mechanisms,
                                              bispace_samples=shape_samples)
                 elapsed["local_search_s"] += time.perf_counter()-started

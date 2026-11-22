@@ -173,6 +173,35 @@ class PilotCoreConfig:
 
 
 @dataclass(frozen=True)
+class PilotLookaheadConfig:
+    history_decay: float
+    discount: float
+    exploration: float
+    horizon: int
+    micro_samples: int
+    observation_limit: int
+    front_limit: int
+    incubation_limit: int
+    shorten_limit: int
+    core_gap: float
+    qualified_gap: float
+    incubation_gap: float
+    weight_low: float
+    weight_high: float
+
+    def __post_init__(self):
+        for field in fields(self):
+            value = getattr(self, field.name)
+            if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+                raise ValueError(f"pilot.lookahead.{field.name} must be finite and positive")
+            if field.type == "int" and type(value) is not int:
+                raise ValueError(f"pilot.lookahead.{field.name} must be an integer")
+        if not (self.history_decay <= 1 and self.discount < 1 and self.micro_samples >= 2
+                and self.core_gap < self.qualified_gap <= self.incubation_gap and self.weight_low <= self.weight_high):
+            raise ValueError("invalid pilot.lookahead discount, shape samples, quality gates or quota weights")
+
+
+@dataclass(frozen=True)
 class PilotRoutingConfig:
     core: PilotCoreConfig
     enabled_mechanisms: list[str]
@@ -189,15 +218,20 @@ class PilotRoutingConfig:
     rrt_attempt_factor: int
     rrt_min_attempts: int
     rrt_free_sample_attempts: int
+    lookahead: PilotLookaheadConfig | None = None
 
     def __post_init__(self):
+        if isinstance(self.lookahead, dict):
+            object.__setattr__(self, "lookahead", PilotLookaheadConfig(**self.lookahead))
+        if self.lookahead is not None and not isinstance(self.lookahead, PilotLookaheadConfig):
+            raise ValueError("pilot.lookahead requires a policy profile")
         if isinstance(self.core, dict):
             object.__setattr__(self, "core", PilotCoreConfig(**self.core))
         if not isinstance(self.core, PilotCoreConfig):
             raise ValueError("pilot.core requires a PilotCoreConfig")
         if self.initialization_mode not in {"legacy", "pruned", "balanced", "bounded", "hybrid"}:
             raise ValueError("unknown PILOT initialization mode")
-        if (not isinstance(self.enabled_mechanisms, list) or any(item not in {"rrt", "cpu_driver", "astar", "nearby_crossover", "distinct_parents", "path_mutation", "shorten", "preserve_shortens", "smooth", "elite_local_search", "preserve_vns", "corridor_bispace", "global_injection", "population_dedup"} for item in self.enabled_mechanisms)
+        if (not isinstance(self.enabled_mechanisms, list) or any(item not in {"rrt", "cpu_driver", "astar", "nearby_crossover", "distinct_parents", "path_mutation", "shorten", "preserve_shortens", "smooth", "elite_local_search", "preserve_vns", "corridor_bispace", "cd_rl", "global_injection", "population_dedup"} for item in self.enabled_mechanisms)
                 or len(set(self.enabled_mechanisms)) != len(self.enabled_mechanisms)):
             raise ValueError("pilot.enabled_mechanisms contains an unimplemented mechanism")
         for name in ("initialization_budget_factor", "local_budget_factor", "global_budget_factor",
@@ -216,7 +250,7 @@ class PilotRoutingConfig:
 
 def parse_pilot_config(value):
     if isinstance(value, dict):
-        if set(value) != {f.name for f in fields(PilotRoutingConfig)}:
+        if (set(value) | {"lookahead"}) != {f.name for f in fields(PilotRoutingConfig)}:
             raise ValueError("pilot configuration fields mismatch")
         return PilotRoutingConfig(**value)
     return value
@@ -251,6 +285,9 @@ class RoutingConfig:
             raise ValueError("routing.pilot must contain a PilotRoutingConfig")
         if self.search_strategy not in {"standard", "pilot_reference"}:
             raise ValueError("routing.search_strategy must be standard or pilot_reference")
+        if "cd_rl" in self.pilot.enabled_mechanisms:
+            if self.evolution_backend != "tensor" or self.pilot.lookahead is None:
+                raise ValueError("cd_rl requires tensor routing and a lookahead policy profile")
         if self.pilot.enabled_mechanisms and self.search_strategy != "pilot_reference":
             raise ValueError("PILOT mechanisms require the pilot_reference strategy")
         if self.pilot.initialization_mode != "legacy" and self.search_strategy != "pilot_reference":

@@ -147,6 +147,22 @@
                 "bispace_samples": 16,
                 "corridor_separation_factor": 0.25
             },
+            "lookahead": {
+                "history_decay": 0.75,
+                "discount": 0.8,
+                "exploration": 0.3,
+                "horizon": 3,
+                "micro_samples": 8,
+                "observation_limit": 192,
+                "front_limit": 160,
+                "incubation_limit": 32,
+                "shorten_limit": 8,
+                "core_gap": 0.12,
+                "qualified_gap": 0.25,
+                "incubation_gap": 0.35,
+                "weight_low": 0.65,
+                "weight_high": 1.35
+            },
             "enabled_mechanisms": [
                 "astar",
                 "rrt",

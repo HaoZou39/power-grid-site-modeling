@@ -43,23 +43,29 @@ def _submissions(current, candidate, bounds, state, start, preserve_improvements
     return additions, retain[submitted[order]]
 
 
-def refine_population(population, bounds, state, select, *, preserve_improvements=False, bispace_samples=0):
+def refine_population(population, bounds, state, select, *, preserve_improvements=False, bispace_samples=0, controller=None):
     if not state.budget.remaining_for("local_search"):
         return population
     rank, crowd = ranked(population, state.config, state.geometry.geometry.workspace_bytes)
-    priority, exhaustive = (
-        elite_indices(population, rank, crowd, state.config, shape_samples=bispace_samples, problem=state.problem)
-        if bispace_samples else elite_indices(population, rank, crowd, state.config)
-    )
+    limit = min(state.budget.remaining_for("local_search"), state.config.pilot.local_budget_factor * state.config.popsize)
+    if controller is not None:
+        priority, exhaustive, quota, meta = controller.select_elites_and_quotas(
+            population, rank, crowd, state, limit, shape_samples=max(16, bispace_samples))
+    else:
+        priority, exhaustive = (
+            elite_indices(population, rank, crowd, state.config, shape_samples=bispace_samples, problem=state.problem)
+            if bispace_samples else elite_indices(population, rank, crowd, state.config)
+        )
+        if not len(priority):
+            return population
+        # 平分额度，余数按精英优先顺序各加 1；每人含一次编码后评价。
+        quota = torch.full((len(priority),), limit // len(priority), device=state.device, dtype=torch.long)
+        quota[:limit % len(priority)] += 1
     if not len(priority):
         return population
     state.count("local_calls")
     state.count("local_selected_elites", len(priority))
     start = len(state.budget.records)
-    limit = min(state.budget.remaining_for("local_search"), state.config.pilot.local_budget_factor * state.config.popsize)
-    # 平分额度，余数按精英优先顺序各加 1；每人含一次编码后评价。
-    quota = torch.full((len(priority),), limit // len(priority), device=state.device, dtype=torch.long)
-    quota[:limit % len(priority)] += 1
     lanes = (quota > 0).nonzero().flatten()
     if not len(lanes):
         return population
@@ -68,6 +74,12 @@ def refine_population(population, bounds, state, select, *, preserve_improvement
     candidate = vns(current, state, state.budget.window("local_search", int(quota[lanes].sum() - len(lanes))),
                     exhaustive=exhaustive[lanes], quota=quota[lanes] - 1)
     raw = state.better(current, candidate)
+    if controller is not None:
+        if len(lanes) < len(priority):
+            active = lanes.tolist()
+            for key in ("sigs", "ks", "route_keys", "q_gap_before", "q_mean_before"):
+                meta[key] = [meta[key][i] for i in active]
+        controller.record_vns_feedback(current, candidate, raw, meta, state)
     state.count("local_raw_accepts", raw.sum())
     if not bool(raw.any()):
         state.count("local_evaluations", len(state.budget.records)-start)

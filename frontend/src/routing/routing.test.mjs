@@ -62,6 +62,11 @@ assert.equal(RoutingEdit.fromTask(tensorTask).algorithm.evolution_backend, "tens
 const backToCpu = tensorPilot.algorithmParameter("evaluation_backend", "compiled_cpu");
 assert.equal(backToCpu.algorithm.evolution_backend, "numpy");
 assert.deepEqual(backToCpu.algorithm.devices, ["cpu"]);
+const lookahead = tensorPilot.toggleMechanism("cd_rl", true);
+assert.equal(RoutingEdit.fromTask(lookahead.task("test", "lookahead", frame)).lookaheadEnabled, true);
+assert.equal(lookahead.algorithmParameter("evolution_backend", "numpy").lookaheadEnabled, false);
+assert.equal(lookahead.toggleMechanism("cd_rl", false).lookaheadEnabled, false);
+assert.equal(tensorPilot.lookaheadEnabled, false);
 const rrtEdit = referenceEdit.toggleRrt(true);
 assert.equal(rrtEdit.rrtEnabled, true);
 assert.deepEqual(rrtEdit.task("test", "rrt", frame).algorithm.pilot.enabled_mechanisms, defaultMechanisms);

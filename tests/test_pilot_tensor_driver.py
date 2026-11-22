@@ -222,7 +222,8 @@ def test_elite_refinement_keeps_only_feasible_in_range_scored_improvements(tenso
     assert state.diagnostics["local_retained_survivors"] == 1
 
 
-def test_full_pilot_cuda_runs_through_real_jobs_and_publishes_config(tmp_path, monkeypatch):
+@pytest.mark.parametrize("lookahead", [False, True])
+def test_full_pilot_cuda_runs_through_real_jobs_and_publishes_config(tmp_path, monkeypatch, lookahead):
     import json
     from dataclasses import asdict
     from experiments.validate_pilot_components import validate_job
@@ -230,6 +231,9 @@ def test_full_pilot_cuda_runs_through_real_jobs_and_publishes_config(tmp_path, m
     if not torch.cuda.is_available():
         pytest.skip("CUDA unavailable")
     config = full_config(["cuda:0"], budget=128)
+    if lookahead:
+        config = replace(config, max_generations=3, pilot=replace(config.pilot,
+            enabled_mechanisms=[*config.pilot.enabled_mechanisms, "cd_rl", "corridor_bispace", "preserve_vns", "preserve_shortens"]))
     task, _ = routing_task(tmp_path,monkeypatch,max_span_m=10,algorithm=asdict(config))
     task_path = tmp_path/"task.json"
     task_path.write_text(task.model_dump_json())
@@ -241,3 +245,6 @@ def test_full_pilot_cuda_runs_through_real_jobs_and_publishes_config(tmp_path, m
     assert summary["stop_reason"] == "generation_limit"
     assert summary["execution_details"]["pilot_initialization"]["implementation"] == "pilot_tensor"
     assert summary["execution_details"]["evolution_device"] == "cuda:0"
+    stats = summary["execution_details"]["pilot_initialization"]
+    assert (stats.get("cd_rl_bellman_backups", 0) > 0) == lookahead
+    assert (stats.get("cd_bandit_updates", 0) > 0) == lookahead

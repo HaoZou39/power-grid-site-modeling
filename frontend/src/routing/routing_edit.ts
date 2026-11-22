@@ -19,7 +19,7 @@ const MECHANISM_LABELS: Record<string, string> = {
   cpu_driver: "独立搜索驱动", astar: "多尺度 A*", rrt: "RRT", nearby_crossover: "邻近交叉",
   distinct_parents: "父代重选", path_mutation: "多次变异", shorten: "删塔", preserve_shortens: "保留少塔子代",
   smooth: "转角平滑", elite_local_search: "精英 VNS", preserve_vns: "保留精英原塔位",
-  corridor_bispace: "走廊双空间选择", global_injection: "全局注入", population_dedup: "精确去重",
+  corridor_bispace: "走廊双空间选择", cd_rl: "走廊与塔数前瞻调度", global_injection: "全局注入", population_dedup: "精确去重",
 };
 
 function number(value: string, name: string): number {
@@ -69,7 +69,13 @@ export class RoutingEdit {
       if ("initialization_mode" in pilot) pilot.initialization_mode = "legacy";
       algorithm.pilot = pilot;
     }
-    return this.copy({ algorithm });
+    const next = this.copy({ algorithm });
+    return algorithm.evolution_backend !== "tensor" && next.lookaheadEnabled
+      ? next.toggleMechanism("cd_rl", false) : next;
+  }
+
+  get lookaheadEnabled(): boolean {
+    return (this.pilotParameters.enabled_mechanisms as string[] ?? []).includes("cd_rl");
   }
 
   get mechanismSummary(): string {
@@ -96,9 +102,13 @@ export class RoutingEdit {
   }
 
   toggleRrt(enabled: boolean): RoutingEdit {
+    return this.toggleMechanism("rrt", enabled);
+  }
+
+  toggleMechanism(name: "rrt" | "cd_rl", enabled: boolean): RoutingEdit {
     const mechanisms = [...this.pilotParameters.enabled_mechanisms as string[] ?? []];
-    const index = mechanisms.indexOf("rrt");
-    if (enabled && index < 0) mechanisms.push("rrt");
+    const index = mechanisms.indexOf(name);
+    if (enabled && index < 0) mechanisms.push(name);
     if (!enabled && index >= 0) mechanisms.splice(index, 1);
     return this.copy({ algorithm: { ...this.algorithm,
       pilot: { ...this.pilotParameters, enabled_mechanisms: mechanisms } } });

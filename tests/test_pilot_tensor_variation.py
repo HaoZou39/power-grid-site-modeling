@@ -207,3 +207,40 @@ def test_offspring_preserves_scored_shorten_and_encodes_forced_probe(tensor_stat
     assert result.ids.tolist() == [4, 3]
     assert window.used == 3
     assert state.diagnostics["shorten_retained_offspring"] == state.diagnostics["shorten_forced_targets"] == 1
+
+
+def test_corridor_lookahead_backup_matches_scalar_neighbors():
+    import math
+    from types import SimpleNamespace
+    from algorithms.routing.pilot_reference.cd_lookahead import CorridorDimensionLookahead
+    from config.project_config import load_default_config
+
+    profile = load_default_config().routing.pilot.lookahead
+    controller = CorridorDimensionLookahead(profile)
+    keys = [(1, 0, -1), (0, 2, 0)]
+    controller.dim_stats = {(keys[0], 3): [2., 0.8], (keys[1], 4): [1., 0.1]}
+    controller.global_dim_stats = {3: [2., 0.8], 4: [1., 0.1]}
+    controller.dim_transitions = {(keys[0], 4, 3): [5., 4.]}
+    controller.total_dim_obs = 3.
+    for upper in (3, 5):
+        counts = range(3, upper + 1)
+        reward, values = {}, {}
+        for signature in keys:
+            for k in counts:
+                r, bonus = controller._raw_dim_reward(signature, k, math.log(4.))
+                prior = 0.02 * (upper - k) / max(1, upper - 3)
+                reward[signature, k] = r + prior
+                values[signature, k] = r + bonus + prior
+        for _ in range(profile.horizon):
+            updated = {}
+            for sig, k in values:
+                candidates = [values[sig, k], reward[sig, k] + profile.discount * values[sig, k]]
+                for neighbor in (k - 1, k + 1):
+                    if neighbor in counts:
+                        weight = 0.75 if (sig, k, neighbor) == (keys[0], 4, 3) else 0.55
+                        future = weight * values[sig, neighbor] + (1 - weight) * values[sig, k]
+                        candidates.append(reward[sig, neighbor] + profile.discount * future)
+                updated[sig, k] = max(candidates)
+            values = updated
+        controller._run_bellman_value_iteration(SimpleNamespace(lower=3, upper=upper), SimpleNamespace(count=lambda _: None))
+        assert controller.bellman_v_dim == values

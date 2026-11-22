@@ -107,11 +107,31 @@ def mutate(current, state, window, *, active=None, indices=None, proposals=None)
     return best
 
 
-def shorten(current, state, window):
+def shorten(current, state, window, *, controller=None):
     routes, best = current.routes, current
     width = routes.xy.shape[1]
     points = state.points(routes)
     rows = torch.arange(len(routes), device=routes.xy.device)
+    if controller is not None and width > 0:
+        priority, sorted_valid = controller.prioritize_shorten(routes, points, state)
+        columns = torch.arange(width, device=rows.device)[None, :]
+        max_pos = min(width, controller.profile.shorten_limit)
+        for pos in range(max_pos):
+            if not window.remaining:
+                break
+            valid_pos = sorted_valid[:, pos]
+            if not bool(valid_pos.any()):
+                break
+            index = priority[:, pos]
+            allowed = valid_pos & state.geometry.geometry.spans(points[rows, index], points[rows, index + 2])
+            if not bool(allowed.any()):
+                continue
+            source = (columns + (columns >= index[:, None])).clamp_max(max(0, width - 1))
+            xy = routes.xy.gather(1, source[..., None].expand(-1, -1, 2))
+            candidate = TowerBatch(xy, (routes.counts - 1).clamp_min(0))
+            best, _ = _fold(best, candidate, allowed, state, window, "shorten", target=1,
+                            margin=state.core.shorten_margin * state.scale)
+        return best
     for index in range(width):
         if not window.remaining:
             break
@@ -182,10 +202,15 @@ def _finish_encoded_offspring(best, first, hint, bounds, state, window, since):
     return complete.where(complete.ids >= 0, fallback)
 
 
-def offspring(first, second, bounds, state, window, *, target_count=None, preserve_shortens=False, forced_target_index=None):
+def offspring(first, second, bounds, state, window, *, target_count=None, preserve_shortens=False, forced_target_index=None, controller=None):
     since = len(state.budget.records)
     best = second.where(state.better(first, second), first)
     hint = best.routes.counts.clone() if target_count is None else target_count
+    if controller is not None:
+        forced = hint[forced_target_index].clone() if forced_target_index is not None else None
+        hint = controller.select_target_counts(first, second, hint, bounds, state)
+        if forced is not None:
+            hint[forced_target_index] = forced
     mechanisms = state.config.pilot.enabled_mechanisms
     for name, probability, operation in (("nearby_crossover", state.core.crossover_probability, crossover),
                                           ("path_mutation", state.core.mutation_probability, mutate)):
@@ -199,11 +224,17 @@ def offspring(first, second, bounds, state, window, *, target_count=None, preser
     for name, operation in (("shorten", shorten), ("smooth", smooth)):
         if name in mechanisms:
             state.count(name + "_calls", len(best))
-            candidate = operation(best, state, window)
+            if name == "shorten" and controller is not None:
+                candidate = shorten(best, state, window, controller=controller)
+            else:
+                candidate = operation(best, state, window)
             accepted = state.better(best, candidate)
             if preserve_shortens and name == "shorten":
                 shortened = accepted & (candidate.routes.counts < best.routes.counts)
             best = candidate.where(accepted, best)
+    if controller is not None:
+        aligned = best.routes.counts == hint
+        shortened = aligned if shortened is None else shortened | aligned
     if shortened is None:
         return _finish_encoded_offspring(best, first, hint, bounds, state, window, since)
 
