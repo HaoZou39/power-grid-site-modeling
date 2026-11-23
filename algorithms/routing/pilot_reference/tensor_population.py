@@ -260,6 +260,29 @@ def select_population(population, size, config, workspace_bytes, diagnostics, *,
     return population.take(tensor_order(rank, distance, size))
 
 
+def apportion_elite_quotas(weights: torch.Tensor, budget: int) -> torch.Tensor:
+    """Apportion a positive weighted budget with one evaluation reserved per elite."""
+    if budget < len(weights):
+        raise ValueError("weighted elite budget must cover every lane")
+    total = weights.sum()
+    if not bool(torch.isfinite(total)):
+        weights = weights / weights.max()
+        total = weights.sum()
+    raw = (weights / total) * float(budget)
+    quota = raw.floor().long().clamp_min(1)
+    remaining = budget - int(quota.sum().item())
+    if remaining > 0:
+        order = torch.argsort(raw - quota.double(), descending=True, stable=True)
+        quota[order[:remaining]] += 1
+    # A strongly concentrated weight can leave multiple lanes at the minimum.
+    while remaining < 0:
+        order = torch.argsort(quota, descending=True, stable=True)
+        trim = order[quota[order] > 1][:-remaining]
+        quota[trim] -= 1
+        remaining += len(trim)
+    return quota
+
+
 def elite_indices(population, rank, crowding, config, *, shape_samples=0, problem=None):
     front = ((population.values.violation <= 0) & (rank == 0)).nonzero().flatten()
     if not len(front):

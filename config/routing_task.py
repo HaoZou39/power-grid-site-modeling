@@ -1,7 +1,6 @@
 """Routing task schemas shared by plugins, CLI and experiments."""
 
 from dataclasses import asdict, fields
-import math
 from typing import Annotated, get_type_hints
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, create_model, model_validator
@@ -32,11 +31,13 @@ def _migrate_saved_parameters(cls, value):
     if "max_generations" not in value:
         evaluations, population = value.get("max_evaluations"), value.get("popsize")
         if type(evaluations) is int and type(population) is int and population > 0:
-            value = {**value, "max_generations": math.ceil(evaluations / population)}
-    # Tasks with the old budget and execution settings predate PILOT unless they name it.
-    if ("search_strategy" not in value and "pilot" not in value
-            and {"max_evaluations", "evolution_backend", "evaluation_backend"} <= value.keys()):
-        value = {**value, "search_strategy": "standard"}
+            value = {**value, "max_generations": -(-evaluations // population)}
+    saved_backends = {"evolution_backend", "evaluation_backend"} <= value.keys()
+    earliest_format = value.get("algorithm_name") == "routing_nsga2" and "popsize" in value
+    if ("max_evaluations" in value and (saved_backends or earliest_format)
+            and "search_strategy" not in value and "pilot" not in value):
+        value = {"evolution_backend": "numpy", "evaluation_backend": "reference",
+                 "devices": ["cpu"], **value, "search_strategy": "standard"}
     if value.get("search_strategy") == "standard" and "pilot" not in value:
         value = {**value, "pilot": {**asdict(_DEFAULTS.routing.pilot),
                                    "enabled_mechanisms": [], "initialization_mode": "legacy"}}

@@ -289,3 +289,25 @@ def test_q_learning_replay_reads_sweep_snapshot_and_keeps_recent_experiences():
         key = (corridor, k, k - 1)
         assert changed.q_var[key][1] > ql.q_var[key][1]
     assert changed.q_var[(corridor, 5, 4)] == ql.q_var[(corridor, 5, 4)]
+
+
+@pytest.mark.parametrize("low,high,limit", [(0.001, 1000., 8), (8e307, 1.1e308, 12)])
+def test_q_learning_elite_quotas_stay_within_the_phase_budget(tensor_state, low, high, limit):
+    from algorithms.routing.pilot_reference.cd_q_learning import CorridorDimensionQLearner
+
+    state = tensor_state
+    state.core = replace(state.core, corridor_separation_factor=.01)
+    profile = replace(state.config.pilot.q_learning, weight_low=low, weight_high=high)
+    controller = CorridorDimensionQLearner(profile)
+    towers = [[[12., 8. + offset]] for offset in range(4)]
+    population = scored(state, towers)
+    assert (population.values.violation == 0).all()
+    population.values.objectives[:] = population.values.objectives[0]
+    controller.route_refinements = {
+        np.asarray(route, dtype=np.float64).tobytes(): 1 for route in towers[1:]
+    }
+    rank = torch.zeros(4, device=state.device, dtype=torch.long)
+    crowding = torch.zeros(4, device=state.device, dtype=torch.float64)
+    priority, _, quota, _ = controller.select_elites_and_quotas(population, rank, crowding, state, limit)
+    assert len(priority) == 4 and (quota >= 1).all()
+    assert quota.sum().item() == limit

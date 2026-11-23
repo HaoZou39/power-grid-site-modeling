@@ -6,7 +6,7 @@ from collections import deque
 import torch
 
 from .cd_lookahead import CorridorDimensionLookahead, corridor_close_rows
-from .tensor_population import _finite_crowding, _polyline_samples
+from .tensor_population import _finite_crowding, _polyline_samples, apportion_elite_quotas
 
 
 class CorridorDimensionQLearner:
@@ -524,17 +524,7 @@ class CorridorDimensionQLearner:
             norm_u = (ucb_vals - u_min) / (u_max - u_min)
             low, high = self.profile.weight_low, self.profile.weight_high
             weights = (low + (high - low) * norm_u).clamp(low, high)
-            raw_quota = (weights / weights.sum()) * float(limit_evals)
-            quota = torch.floor(raw_quota).long().clamp_min(1)
-            rem = int(limit_evals - int(quota.sum().item()))
-            if rem > 0:
-                frac_order = torch.argsort(raw_quota - quota.double(), descending=True, stable=True)
-                quota[frac_order[:rem]] += 1
-            elif rem < 0:
-                trim_order = torch.argsort(quota, descending=True, stable=True)
-                for idx_t in trim_order[: -rem]:
-                    if quota[idx_t] > 1:
-                        quota[idx_t] -= 1
+            quota = apportion_elite_quotas(weights, limit_evals)
         else:
             quota = torch.full((limit,), limit_evals // max(1, limit), device=device, dtype=torch.long)
             quota[: limit_evals % max(1, limit)] += 1

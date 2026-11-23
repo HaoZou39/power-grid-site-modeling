@@ -7,7 +7,7 @@ import torch
 
 from modeling.routing.device_memory import require_workspace
 from modeling.routing.geometry import DISTANCE_TOL_M
-from .tensor_population import _finite_crowding, _polyline_samples, _shape_distance
+from .tensor_population import _finite_crowding, _polyline_samples, _shape_distance, apportion_elite_quotas
 
 
 def corridor_close_rows(shapes, separation, gpu_memory_budget_mib):
@@ -478,19 +478,7 @@ class CorridorDimensionLookahead:
         if u_max > u_min + 1e-8 and limit_evals >= 2 * limit:
             norm_u = (ucb_vals - u_min) / (u_max - u_min)
             weights = self.profile.weight_low + (self.profile.weight_high - self.profile.weight_low) * norm_u
-            raw_quota = (weights / weights.sum()) * float(limit_evals)
-            quota = torch.floor(raw_quota).long().clamp_min(1)
-            rem = int(limit_evals - int(quota.sum().item()))
-            if rem > 0:
-                frac_order = torch.argsort(raw_quota - quota.double(), descending=True, stable=True)
-                quota[frac_order[:rem]] += 1
-            elif rem < 0:
-                # A very uneven profile can leave many lanes at the one-evaluation minimum.
-                while rem < 0:
-                    trim = torch.argsort(quota, descending=True, stable=True)
-                    trim = trim[quota[trim] > 1][:-rem]
-                    quota[trim] -= 1
-                    rem += len(trim)
+            quota = apportion_elite_quotas(weights, limit_evals)
         else:
             quota = torch.full((limit,), limit_evals // max(1, limit), device=device, dtype=torch.long)
             quota[: limit_evals % max(1, limit)] += 1

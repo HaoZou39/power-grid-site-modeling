@@ -236,6 +236,16 @@ class PilotQLearningConfig:
 PILOT_CORRIDOR_SCHEDULERS = frozenset({"cd_rl", "cd_ql"})
 
 
+def _parse_pilot_profile(value, profile_type, name):
+    if not isinstance(value, dict):
+        return value
+    expected = {field.name for field in fields(profile_type)}
+    actual = value.keys()
+    if actual != expected:
+        raise ValueError(f"pilot.{name} fields mismatch: missing={sorted(expected - actual)}, extra={sorted(actual - expected)}")
+    return profile_type(**value)
+
+
 @dataclass(frozen=True)
 class PilotRoutingConfig:
     core: PilotCoreConfig
@@ -257,16 +267,13 @@ class PilotRoutingConfig:
     q_learning: PilotQLearningConfig | None = None
 
     def __post_init__(self):
-        if isinstance(self.lookahead, dict):
-            object.__setattr__(self, "lookahead", PilotLookaheadConfig(**self.lookahead))
+        object.__setattr__(self, "lookahead", _parse_pilot_profile(self.lookahead, PilotLookaheadConfig, "lookahead"))
         if self.lookahead is not None and not isinstance(self.lookahead, PilotLookaheadConfig):
             raise ValueError("pilot.lookahead requires a policy profile")
-        if isinstance(self.q_learning, dict):
-            object.__setattr__(self, "q_learning", PilotQLearningConfig(**self.q_learning))
+        object.__setattr__(self, "q_learning", _parse_pilot_profile(self.q_learning, PilotQLearningConfig, "q_learning"))
         if self.q_learning is not None and not isinstance(self.q_learning, PilotQLearningConfig):
             raise ValueError("pilot.q_learning requires a policy profile")
-        if isinstance(self.core, dict):
-            object.__setattr__(self, "core", PilotCoreConfig(**self.core))
+        object.__setattr__(self, "core", _parse_pilot_profile(self.core, PilotCoreConfig, "core"))
         if not isinstance(self.core, PilotCoreConfig):
             raise ValueError("pilot.core requires a PilotCoreConfig")
         if self.initialization_mode not in {"legacy", "pruned", "balanced", "bounded", "hybrid"}:
