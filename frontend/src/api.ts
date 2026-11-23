@@ -147,6 +147,12 @@ export type ExperimentRecord = Omit<components["schemas"]["ExperimentResponse"],
 };
 
 export const getExperiments = (casesOnly = false) => request<ExperimentRecord[]>(`/api/v1/experiments${casesOnly ? "?cases_only=true" : ""}`);
+export const getExperiment = (id: string) => request<ExperimentRecord>(`/api/v1/experiments/${encodeURIComponent(id)}`);
+
+export const resolveRoutingParameters = (algorithm: Record<string, unknown>) =>
+  request<Record<string, unknown>>("/api/v1/routing/resolve-parameters", {
+    method: "POST", body: JSON.stringify(algorithm),
+  });
 
 export const saveRoutingExperiment = (body: { name: string; source_experiment_id: string; task: Record<string, unknown> }) =>
   request<{ id: string; name: string; solution_count: number }>("/api/v1/routing-experiments", {

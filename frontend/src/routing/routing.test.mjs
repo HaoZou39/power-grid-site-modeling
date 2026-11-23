@@ -267,9 +267,6 @@ assert.equal(towerFeature.properties.point_index, 1);
 const allFeatures = routingFeatures(frame, { ...state, routes: unsortedRoutes, selectedId: "route-1", compared: ["route-2", "route-3"] }).features;
 const allLines = allFeatures.filter((item) => item.properties.kind === "route");
 assert.equal(allLines.length, unsortedRoutes.length, "every feasible route is drawn without being selected");
-assert.equal(allLines.find((item) => item.properties.route_id === "route-2").properties.color, routingCompareColor(0));
-assert.equal(allLines.find((item) => item.properties.route_id === "route-3").properties.color, routingCompareColor(1));
-assert.equal(allLines.at(-1).properties.route_id, "route-1", "selected line is drawn above others");
 const hoverRoute = { ...solution, spans: [
   { horizontal_m: 12, length_3d_m: 12.5, crossing_3d_m: 1 },
   { horizontal_m: 12, length_3d_m: 13, crossing_3d_m: 2 },
@@ -297,14 +294,39 @@ for (const kind of ["no_tower", "no_cross"]) {
   assert.ok(zone.filter((feature) => feature.properties.kind === "zone").every((feature) => feature.properties.color === color));
 }
 assert.deepEqual(regionFeatures.filter((feature) => feature.properties.kind === "endpoint").map((feature) => feature.properties.endpoint), ["start", "end"]);
-let painted;
-const source = { setData(data) { painted = data; } };
+let painted, uploads = 0, projections = 0;
+const paints = {}, layouts = {};
+const source = { setData(data) { painted = data; uploads++; } };
 const fakeMap = {
   getSource() { return source; },
+  setPaintProperty(layer, key, value) { paints[`${layer}/${key}`] = value; },
+  setLayoutProperty(layer, key, value) { layouts[`${layer}/${key}`] = value; },
 };
-syncRoutingLayer(fakeMap, frame, state);
-assert.equal(painted.features.filter((item) => item.properties.kind === "route").length, 1);
-syncRoutingLayer(fakeMap, frame, null);
+const measuredFrame = { localToLngLat(point) { projections++; return frame.localToLngLat(point); } };
+const visible = { ...state, routes: unsortedRoutes, selectedId: "route-1", towerRouteIds: unsortedRoutes.map(({ id }) => id) };
+syncRoutingLayer(fakeMap, measuredFrame, visible);
+assert.equal(painted.features.filter((item) => item.properties.kind === "route").length, unsortedRoutes.length);
+const firstProjection = projections;
+const firstFootprint = painted.features.find(({ properties }) => properties.kind === "footprint").geometry;
+syncRoutingLayer(fakeMap, measuredFrame, { ...visible, start: { ...visible.start }, routes: [...unsortedRoutes],
+  selectedId: "route-3", compared: ["route-2", "route-3"] });
+assert.equal(uploads, 1, "selection and comparison leave unchanged geometry in the source");
+assert.equal(projections, firstProjection);
+const selectedRule = ["==", ["get", "route_id"], "route-3"];
+const comparisonRule = ["in", ["get", "route_id"], ["literal", ["route-2", "route-3"]]];
+assert.deepEqual(layouts["routing-lines/line-sort-key"], ["case", selectedRule, 2, comparisonRule, 1, 0]);
+assert.deepEqual(paints["routing-lines/line-color"], ["case", selectedRule, "#49e4cf",
+  ["match", ["get", "route_id"], "route-2", routingCompareColor(0), "route-3", routingCompareColor(1), "#ba9cfa"]]);
+syncRoutingLayer(fakeMap, measuredFrame, { ...visible, routes: [unsortedRoutes[0]] });
+assert.equal(projections - firstProjection, 2, "changing the visible list only projects the two editable endpoints");
+assert.equal(painted.features.find(({ properties }) => properties.kind === "footprint").geometry, firstFootprint);
+syncRoutingLayer(fakeMap, measuredFrame, { ...visible, towerRadius: 1 });
+assert.notEqual(painted.features.find(({ properties }) => properties.kind === "footprint").geometry, firstFootprint);
+const otherFrame = { localToLngLat: (point) => ({ lng: point.x, lat: point.y }) };
+syncRoutingLayer(fakeMap, otherFrame, visible);
+assert.deepEqual(painted.features.find(({ properties }) => properties.kind === "route").geometry.coordinates[0],
+  [visible.routes[0].points[0].x, visible.routes[0].points[0].y]);
+syncRoutingLayer(fakeMap, measuredFrame, null);
 assert.equal(painted.features.length, 0, "clearing a routing layer must not leave a line on the shared map");
 assert.equal(solution.objectives.length_3d_m, 30);
 const generation = new SolutionGeneration(); const previous = generation.capture(); generation.advance();

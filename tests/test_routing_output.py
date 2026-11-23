@@ -31,7 +31,19 @@ def routing_task(tmp_path, monkeypatch, **overrides):
 
 
 def test_run_roundtrip_and_independent_input_snapshot(tmp_path, monkeypatch):
-    task, scene = routing_task(tmp_path, monkeypatch)
+    from collections import Counter
+    from modeling.routing.evaluator import RouteEvaluator
+
+    evaluations = Counter()
+    evaluate = RouteEvaluator.evaluate
+
+    def count_reports(self, route, *, report=False):
+        if report:
+            evaluations[route.towers.tobytes()] += 1
+        return evaluate(self, route, report=report)
+
+    monkeypatch.setattr(RouteEvaluator, "evaluate", count_reports)
+    task, scene = routing_task(tmp_path, monkeypatch, experiment_name="  routing-check  ")
     output = launch_routing_run(task, lambda *_: None, output_root=tmp_path / "runs")
     summary = json.loads((output / "run_summary.json").read_text(encoding="utf-8"))
     routes = json.loads((output / "routes.json").read_text(encoding="utf-8"))
@@ -61,7 +73,13 @@ def test_run_roundtrip_and_independent_input_snapshot(tmp_path, monkeypatch):
     manifest = json.loads((output / "routing_portfolio_manifest.json").read_text(encoding="utf-8"))
     recommendations = json.loads((output / "routing_recommendations.json").read_text(encoding="utf-8"))
     assert manifest["status"] == "complete"
+    assert manifest["experiment_id"] == output.name == summary["experiment_name"]
     assert manifest["all_pareto_count"] == summary["n_pareto"] == len(pareto["routes"])
+    assert summary["output_evaluations"] == len(evaluations) == len(pareto["routes"])
+    assert set(evaluations.values()) == {1}
+    assert summary["elapsed_s"] >= sum(summary["timings"][stage] for stage in (
+        "snapshot_s", "context_s", "search_and_validation_s", "output_s", "three_mode_s",
+    ))
     assert manifest["filtered_count"] == len(manifest["filtered_route_ids"])
     assert set(manifest["filtered_route_ids"]) <= {route["id"] for route in pareto["routes"]}
     assert recommendations["method"] == "unused" and recommendations["recommendations"] == []
@@ -74,8 +92,7 @@ def test_run_roundtrip_and_independent_input_snapshot(tmp_path, monkeypatch):
     published = {route["id"]: route for route in routes["routes"]}
     for route in pareto["routes"]:
         if route["id"] in published:
-            assert route["objectives"] == published[route["id"]]["objectives"]
-            assert route["points"] == published[route["id"]]["points"]
+            assert {key: route[key] for key in published[route["id"]]} == published[route["id"]]
     assert all(group["representative_route_id"] in manifest["filtered_route_ids"] for group in groups["groups"])
 
 

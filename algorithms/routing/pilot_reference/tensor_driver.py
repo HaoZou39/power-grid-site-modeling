@@ -235,8 +235,8 @@ def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=Non
                 started = time.perf_counter()
                 population = _inject(population, bounds, state, select, old_routes, old_survival, fresh_builder, generate)
                 elapsed["global_search_s"] += time.perf_counter()-started
-            survival = updated_survival(old_routes, old_survival, population.routes, config.gpu_memory_budget_mib)
             inherited = inherited_survival(old_routes, old_survival, population.routes, config.gpu_memory_budget_mib)
+            survival = inherited + 1
             totals = state.diagnostics.setdefault("new_survivor_sources", {})
             for candidate in _host_candidates(population.take(inherited == 0), state):
                 origin = state.host.origins[candidate.key]

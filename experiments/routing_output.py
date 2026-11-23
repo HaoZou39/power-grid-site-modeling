@@ -40,6 +40,21 @@ def write_routing_json(path: Path, value) -> None:
     path.write_text(json.dumps(json_safe(value), ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
 
 
+def build_route_report(problem: RoutingProblem, result: RoutingResult, index: int, evaluator: RouteEvaluator) -> dict:
+    route, saved = result.routes[index], result.evaluations[index]
+    evaluation = evaluator.evaluate(route, report=saved.is_feasible)
+    if evaluation.is_feasible != saved.is_feasible or not np.allclose(evaluation.objectives, saved.objectives, rtol=1e-10, atol=1e-8):
+        raise RuntimeError("routing output disagrees with search validation")
+    points = route.points(problem.start, problem.end)
+    return json_safe({"id": f"route-{index + 1:06d}", "objectives": dict(zip(OBJECTIVE_NAMES, saved.objectives)),
+        "is_feasible": saved.is_feasible, "is_pareto": True, "violations": saved.violations,
+        "points": [{"x": point[0], "y": point[1], "z": z,
+            "role": "start" if i == 0 else "end" if i == len(points) - 1 else "tower"}
+            for i, (point, z) in enumerate(zip(points, evaluation.elevations))],
+        "spans": evaluation.spans, "turns_deg": np.degrees(turn_angles(points)),
+        "tower_slopes_deg": evaluation.tower_slopes_deg})
+
+
 def write_routing_outputs(directory: Path, problem: RoutingProblem, result: RoutingResult,
                           form: dict, metadata: dict, elapsed_s: float, *, timings: dict | None = None, reporter=None) -> dict:
     write_started = time.perf_counter()
@@ -57,26 +72,16 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
     header = {"schema_version": 1, "problem_type": "routing", "scene_name": form["scene_name"],
               "frame": asdict(problem.frame), "data_version": metadata["data_version"]}
     evaluator = RouteEvaluator(problem).cache_geometry_checks(tower_cache_budget(problem, form["algorithm"]["context_cache_mib"]))
+    reports = {}
     with (directory / "routes.json").open("w", encoding="utf-8") as stream:
         stream.write(json.dumps(json_safe(header), ensure_ascii=False, allow_nan=False)[:-1] + ', "routes": [\n')
         for written, index in enumerate(published):
-            route, saved = result.routes[index], result.evaluations[index]
             if reporter is not None and written % form["algorithm"]["evaluation_batch_size"] == 0:
                 reporter(.9 + .08 * written / len(published), "report", f"正在逐批写出完整线路报告 {written}/{len(published)}")
-            evaluation = evaluator.evaluate(route, report=saved.is_feasible)
-            if evaluation.is_feasible != saved.is_feasible or not np.allclose(evaluation.objectives, saved.objectives, rtol=1e-10, atol=1e-8):
-                raise RuntimeError("routing output disagrees with search validation")
-            points = route.points(problem.start, problem.end)
-            geometry = {"id": f"route-{index + 1:06d}", "objectives": dict(zip(OBJECTIVE_NAMES, saved.objectives)),
-                "is_feasible": saved.is_feasible, "is_pareto": True, "violations": saved.violations,
-                "points": [{"x": point[0], "y": point[1], "z": z,
-                    "role": "start" if i == 0 else "end" if i == len(points) - 1 else "tower"}
-                    for i, (point, z) in enumerate(zip(points, evaluation.elevations))],
-                "spans": evaluation.spans, "turns_deg": np.degrees(turn_angles(points)),
-                "tower_slopes_deg": evaluation.tower_slopes_deg}
+            reports[index] = build_route_report(problem, result, index, evaluator)
             if written:
                 stream.write(',\n')
-            json.dump(json_safe(geometry), stream, ensure_ascii=False, allow_nan=False)
+            json.dump(reports[index], stream, ensure_ascii=False, allow_nan=False)
         stream.write('\n]}\n')
     repository = Path(__file__).resolve().parents[1]
     commit = os.getenv("SOURCE_REVISION")
@@ -85,8 +90,9 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
     sources = [*repository.joinpath("algorithms/routing").rglob("*.py"), *repository.glob("modeling/routing/*.py")]
     sources.append(repository / "algorithms/routing/pilot_reference/provenance.json")
     sources.extend(repository / name for name in ("algorithms/common/nsga2.py", "algorithms/common/tensor_nsga2.py", "algorithms/common/pareto.py",
-        "modeling/context.py", "config/project_config.py", "config/default_config.json",
-        "experiments/launch_routing_run.py", "experiments/routing_output.py", "plugins/routing_plugin.py"))
+        "modeling/context.py", "config/project_config.py", "config/routing_task.py", "config/default_config.json",
+        "experiments/launch_routing_run.py", "experiments/routing_output.py", "experiments/routing_three_mode_output.py",
+        "plugins/routing_plugin.py"))
     source_hashes = {str(path.relative_to(repository)): hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(sources)}
     output_s = time.perf_counter() - write_started
     write_routing_json(directory / "run_summary.json", {"schema_version": 1, "problem_type": "routing",
@@ -107,4 +113,4 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
         "numpy_version": np.__version__, "torch_version": torch.__version__, "source_hashes": source_hashes,
         "timings": {**(timings or {}), "output_s": output_s}})
     from experiments.routing_three_mode_output import write_three_mode_outputs
-    return write_three_mode_outputs(directory, problem, result, form, metadata, reporter)
+    return write_three_mode_outputs(directory, problem, result, form, metadata, reporter, reports=reports, evaluator=evaluator)

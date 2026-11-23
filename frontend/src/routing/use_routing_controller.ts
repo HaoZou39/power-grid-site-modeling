@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { cancelJob, createJob, fetchArtifactText, getExperiments, getPlugins } from "../api";
+import { ApiRequestError, cancelJob, createJob, fetchArtifactText, getExperiment, getExperiments, getPlugins, resolveRoutingParameters } from "../api";
 import type { ExperimentRecord, SceneRecord } from "../api";
 import { shouldPoll } from "../run_status";
 import { useJobPolling } from "../use_job_polling";
@@ -201,12 +201,17 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     if (!scene) throw new Error("当前场景没有有效网格。");
     const token = generation.current.capture();
     const { bundle: parsed, task, edit: loaded, filterSnapshot: snapshot } = await readRoutingExperiment(record, scene, fetchArtifactText);
-    const loadedPortfolio = snapshot ? null : await readRoutingPortfolio(record, scene, fetchArtifactText);
     if (!generation.current.isCurrent(token)) return;
-    const restored = defaults.current ? loaded.defaults(defaults.current) : loaded;
+    const [algorithm, loadedPortfolio] = await Promise.all([
+      resolveRoutingParameters(loaded.algorithm),
+      snapshot ? null : readRoutingPortfolio(record, scene, fetchArtifactText),
+    ]);
+    if (!generation.current.isCurrent(token)) return;
+    const migrated = loaded.copy({ algorithm, algorithmDefaults: algorithm });
+    const restored = defaults.current ? migrated.defaults(defaults.current) : migrated;
     erasedRegion.current = null;
     setBundle(parsed); setPortfolio(loadedPortfolio); setDisplayMode(DEFAULT_ROUTING_MODE); setParetoPage(0); setRouteQuery("");
-    setResultTask(task); setResultSummary(record.summary); setResultStale(false); setInspection(null); setCompared([]);
+    setResultTask({ ...task, algorithm }); setResultSummary(record.summary); setResultStale(false); setInspection(null); setCompared([]);
     setLoadedExperimentId(record.id);
     setFilterSnapshot(snapshot);
     setResultLoad((value) => value + 1);
@@ -223,13 +228,19 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     if (job.status === "succeeded") {
       importedJob.current = job.job_id;
       const token = generation.current.capture();
-      void getExperiments().then(async (records) => {
+      const experimentId = (job.result?.data as { experiment_id?: string } | undefined)?.experiment_id;
+      if (!experimentId) {
+        setError("任务完成，但未返回实验 ID。");
+        return;
+      }
+      void getExperiment(experimentId).then(async (record) => {
         if (!generation.current.isCurrent(token)) return;
-        const data = job.result?.data as { experiment_id?: string } | undefined;
-        const record = records.find((item) => item.id === data?.experiment_id);
-        if (!record) throw new Error("任务完成，但尚未找到实验产物；可刷新页面重试读取。");
         await loadExperiment(record);
-      }).catch((reason) => { if (generation.current.isCurrent(token)) setError(reason.message); });
+      }).catch((reason) => {
+        if (generation.current.isCurrent(token)) setError(reason instanceof ApiRequestError && reason.code === "experiment_not_found"
+          ? "任务完成，但尚未找到实验产物；可刷新页面重试读取。"
+          : String(reason.message ?? reason));
+      });
     } else if (job.status === "failed") {
       setNotice("");
       setError(String(job.error?.message ?? "选线任务失败"));

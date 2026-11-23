@@ -17,6 +17,38 @@ def test_schema_defaults_and_required_engineering_inputs():
         RoutingPlugin().validate_config({"scene_name": "missing"})
 
 
+@pytest.mark.parametrize("population,budget,evolution,evaluation,generations", [
+    (48, 768, "numpy", "reference", 16),          # routing-1793062752732
+    (64, 32768, "tensor", "compiled_cpu", 512),  # routing-1793064789311
+])
+def test_historical_parameters_resolve_for_editing_and_job_submission(
+    tmp_path, monkeypatch, population, budget, evolution, evaluation, generations,
+):
+    from fastapi.testclient import TestClient
+    from backend.app.main import create_app
+    from config.routing_task import RoutingRunConfig
+
+    task, _ = routing_task(tmp_path, monkeypatch)
+    client = TestClient(create_app("sqlite://:memory:", ""))
+    raw = {"algorithm_name": "routing_nsga2", "popsize": population, "max_evaluations": budget,
+           "evolution_backend": evolution, "evaluation_backend": evaluation, "devices": ["cpu"]}
+    config = {**task.model_dump(), "algorithm": raw}
+    direct = RoutingRunConfig.model_validate(config).algorithm.model_dump(mode="json")
+    assert direct["max_generations"] == generations
+    assert direct["search_strategy"] == "standard"
+    assert direct["pilot"]["enabled_mechanisms"] == []
+    assert direct["evolution_backend"] == evolution and direct["evaluation_backend"] == evaluation
+    response = client.post("/api/v1/routing/resolve-parameters", json=raw)
+    assert response.status_code == 200 and response.json() == direct
+    for algorithm in (raw, response.json()):
+        response = client.post("/api/v1/jobs", json={"plugin_id": "routing.nsga2", "config": {**config, "algorithm": algorithm}})
+        assert response.status_code == 202, response.json()
+        job_id = response.json()["job_id"]
+        assert client.post(f"/api/v1/jobs/{job_id}/cancel").status_code == 200
+    response = client.post("/api/v1/routing/resolve-parameters", json={**raw, "max_generations": 5})
+    assert response.json()["max_generations"] == 5
+
+
 def test_registered_job_runs_through_existing_service(tmp_path, monkeypatch):
     task, _ = routing_task(tmp_path, monkeypatch)
     monkeypatch.setenv("EXPERIMENT_OUTPUT_ROOT", str(tmp_path / "runs"))

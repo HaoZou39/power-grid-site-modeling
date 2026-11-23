@@ -91,7 +91,7 @@ def launch_routing_run(task, reporter, *, output_root: str | Path | None = None)
         cache_report = {}
         problem = problem_from_snapshot(staged / "scene_snapshot", task, metadata, cache_report=cache_report)
         context_s = time.perf_counter() - started - snapshot_s
-        form = task.model_dump()
+        form = {**task.model_dump(), "experiment_name": output_dir.name}
         write_routing_json(staged / "resolved_config.json", {**form, "output_dir": str(output_dir),
             "start_local": problem.start, "end_local": problem.end})
         write_routing_json(staged / "data_metadata.json", metadata)

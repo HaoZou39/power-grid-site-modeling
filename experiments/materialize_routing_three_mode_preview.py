@@ -74,7 +74,7 @@ def main() -> None:
     write_three_mode_documents(TARGET, header, geometries, portfolio, {
         "source_revision": "saved-front",
         "retention": "这是手动预览案例，不进入自动结果的最近 2 次清理。",
-    })
+    }, experiment_id=TARGET.name)
     published_routes = [by_id[route_id] for route_id in published_ids]
     (TARGET / "routes.json").write_text(
         json.dumps({**header, "routes": published_routes}, ensure_ascii=False, indent=2), encoding="utf-8",

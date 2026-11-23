@@ -68,7 +68,6 @@ def archive_result(problem, config, budget, bounds, expansions, generation,
     execution["validation_s"] = time.perf_counter() - started
     execution["validated_routes"] = len(seen)
     started = time.perf_counter()
-    pareto = _pareto_indices(objectives, feasible)
     published = merge_similar_front(routes, evaluations, pareto, config.front_merge_distance_m)
     execution["archive_s"] = time.perf_counter() - started
     return RoutingResult(routes, evaluations, pareto, len(records), bounds.lower, bounds.initial_upper,
