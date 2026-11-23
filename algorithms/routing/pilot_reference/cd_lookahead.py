@@ -10,6 +10,19 @@ from modeling.routing.geometry import DISTANCE_TOL_M
 from .tensor_population import _finite_crowding, _polyline_samples, _shape_distance
 
 
+def corridor_close_rows(shapes, separation, gpu_memory_budget_mib):
+    n = len(shapes)
+    pair_bytes = (3 * shapes.shape[1] + 4) * shapes.element_size()
+    workspace = gpu_memory_budget_mib * 1024**2
+    rows = min(n, max(1, workspace // (16 * n * pair_bytes)))
+    require_workspace(shapes.device, rows * n * pair_bytes, gpu_memory_budget_mib)
+    close_rows = []
+    for start in range(0, n, rows):
+        distance = _shape_distance(shapes[start:start + rows, None], shapes[None, :])
+        close_rows.extend((distance < separation).tolist())
+    return close_rows
+
+
 class CorridorDimensionLookahead:
     def __init__(self, profile):
         self.profile = profile
@@ -167,7 +180,8 @@ class CorridorDimensionLookahead:
         if bounds is not None:
             self._run_bellman_value_iteration(bounds, state)
 
-    def select_target_counts(self, first, second, default_hint: torch.Tensor, bounds, state) -> torch.Tensor:
+    def select_target_counts(self, first, second, default_hint: torch.Tensor, bounds, state,
+                             *, forced_target_index: int | None = None) -> torch.Tensor:
         """Choose bounded offspring tower-count hints from quality and lookahead values."""
         n = len(default_hint)
         if not n or bounds.upper <= bounds.lower:
@@ -239,7 +253,8 @@ class CorridorDimensionLookahead:
             state.count("cd_bandit_dim_transitions", changed)
         return hint.clamp(bounds.lower, bounds.upper)
 
-    def prioritize_shorten(self, routes, points: torch.Tensor, state) -> tuple[torch.Tensor, torch.Tensor]:
+    @staticmethod
+    def prioritize_shorten(routes, points: torch.Tensor, state) -> tuple[torch.Tensor, torch.Tensor]:
         """Rank internal towers per route for dimension reduction (K -> K-1) by collinearity and span slack."""
         width = routes.xy.shape[1]
         n_routes = len(routes)
@@ -317,14 +332,7 @@ class CorridorDimensionLookahead:
         shapes = _polyline_samples(pool_routes, state.problem.start, state.problem.end,
                                    max(2, shape_samples), state.config.gpu_memory_budget_mib)
         sigs = self._corridor_signatures(shapes, state.problem.start, state.problem.end, sep)
-        pair_bytes = (3 * shapes.shape[1] + 4) * shapes.element_size()
-        workspace = state.config.gpu_memory_budget_mib * 1024**2
-        rows = min(n_pool, max(1, workspace // (16 * n_pool * pair_bytes)))
-        require_workspace(device, rows * n_pool * pair_bytes, state.config.gpu_memory_budget_mib)
-        close_rows = []
-        for start in range(0, n_pool, rows):
-            distance = _shape_distance(shapes[start:start + rows, None], shapes[None, :])
-            close_rows.extend((distance < sep).tolist())
+        close_rows = corridor_close_rows(shapes, sep, state.config.gpu_memory_budget_mib)
 
         pool_obj = population.values.objectives.index_select(0, pool_idx)
         pool_norm = (pool_obj - f_min[None, :]).clamp_min(0.0) / scale[None, :]

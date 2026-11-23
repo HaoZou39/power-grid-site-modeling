@@ -787,6 +787,8 @@ PILOT 参考策略的高级参数显示当前完整启用机制摘要；历史�
 
 ### PILOT 张量执行配置
 
+PILOT 张量执行的高级参数可选择「走廊与塔数 Q-learning（CD-QL）」或「走廊与塔数前瞻调度（CD-RL）」。勾选一个时取消另一个，也可都关闭。按保存的任务配置回填。切到 NumPy 或标准策略时撤掉调度选项。算法口径见 `markdown/PILOT_ROUTING_MIGRATION.md`。
+
 选线高级参数允许 PILOT 选择 tensor 演化与 tensor 评价，并填写显式 CPU/CUDA 设备列表。切换演化到 tensor 时同步评价后端；改回 reference/compiled_cpu 评价时同步 NumPy 与 CPU，避免保存无效混合配置。默认配置使用 tensor/tensor 与 CPU 设备；用户显式切换到 PILOT 时仍可从 CPU 参考设置开始。界面说明初始化和规划器仍在 CPU；启用机制摘要按实际配置显示，历史恢复保留原后端、设备与开关。cpu_driver 历史键保留，显示为「独立搜索驱动」。助手说明以 `markdown/AGENT_MODULE.md` 为准。
 
 ## 筛选案例快照

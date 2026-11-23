@@ -250,6 +250,14 @@ T4 通过 tensor_runtime 的批次账本和 tensor_variation 接入原算子。�
 
 调度器以走廊条件质量、VNS 回报及目标塔数是否曾被观察到来选择子代目标，按共线程度和合档余量优先试删；边界探查仍执行指定塔数编码。针对前沿和近门槛次优代表分配精修额度，各精英的配额总和受同一阶段预算约束。塔数前瞻在主机按走廊和塔数批量计算，塔位与档距检查沿用张量实现。最终发布的线路沿用 CPU 精确复核。软件验收使用新端点比较发布前沿、合格备选数以及含复核的实耗时，见 `markdown/EXPERIMENT_LOG.md`。
 
+#### 走廊与塔数 Q-learning（CD-QL）
+
+选线高级参数中的「走廊与塔数 Q-learning（CD-QL）」是独立的实验选项。它写入 `pilot.enabled_mechanisms` 的 `cd_ql`，与 `cd_rl` 互斥。两者在新任务中默认关闭，支持 tensor 演化、tensor 评价及 CPU 或 CUDA 运行。历史任务按保存的机制和配置运行。配置在 `routing.pilot.q_learning`，入口复用选线 Jobs 和发布流程。
+
+CD-QL 移植自研究提交 `9fd987e`。它依据实际返回的子代更新塔数请求，精修反馈进入走廊与塔数表后，在有界 FIFO 经验上回放。两阶段使用同一分箱函数，取 16 个内部等弧长采样点的第 5、9、13 点，分箱宽度随 `corridor_separation_factor` 计算。强制边界探查保留原编码路径。回放每轮冻结下一状态价值，同一条目的更新次序沿用 FIFO。最终前沿继续由 CPU 精确复核。
+
+`cd_ql_requests` 计活跃请求，按子代评价身份分成本次子代调用所评价、引用此前评价和未评价三类。编码复用仍由 `evaluated_offspring_reuses` 计入。经验条目 `cd_ql_transitions` 可以包含针对同一返回子代的实得动作重标记和折减请求反馈，分别用 `cd_ql_relabeled_actions` 和 `cd_ql_discounted_requests` 计数。发布覆盖、同评价预算、等时和实际筛选清单的验收汇总在 `markdown/EXPERIMENT_LOG.md`。
+
 #### 走廊代表选择与精英分配
 
 `corridor_bispace` 在当前非支配层须截断且层内超过两条线路时，按相同的水平弧长比例读取折线内部采样点，以对应点间的均方根距离比较线路形状。遍历顺序按目标拥挤度排列，平局沿用候选顺序。距最近代表达到分离间距的线路成为新代表，其余归入最近代表的簇。`routing.pilot.core.bispace_samples` 决定采样点数，`corridor_separation_factor` 与最大水平档距相乘得到分离间距。采样点只用于比较形状，塔位仍使用已评价的坐标。

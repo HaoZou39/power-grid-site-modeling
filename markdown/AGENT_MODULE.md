@@ -440,3 +440,5 @@ AGENT_API_KEY     密钥
 助手快照新增可选 `problem_type`，缺失仍按 site。routing 模式清除站址 poses、regions、origin 和所选站址，不把建筑目标当作线路指标；工具只提供工作区、场景、实验及插件读取，不提供站址评价、排名、偏好推荐或编辑。服务端 `validate_ops` 额外拒绝 routing 模式的站址操作，切换模式中止旧请求和提案。`tests/test_routing_agent.py` 使用脚本模型验证提示与工具可见性，不调用外部模型，不代表真实模型效果评测。
 
 选线高级参数提供走廊与塔数前瞻调度（CD-RL）。张量任务可选，开关随任务保存。解释选线结果时区分前沿覆盖、合格地理备选数和任务耗时。实现与验证分别见 `markdown/PILOT_ROUTING_MIGRATION.md` 与 `markdown/EXPERIMENT_LOG.md`。
+
+选线高级参数还提供走廊与塔数 Q-learning（CD-QL）实验选项，张量任务可选，默认关闭，和 CD-RL 互斥。两者分别随任务保存。可保持场景、端点、约束、种群、代数、设备及种子相同做配对，核对评价数、耗时及实际线路。助手可解释选择和结果，不能替用户启用或启动选线。

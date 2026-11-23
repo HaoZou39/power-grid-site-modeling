@@ -244,3 +244,48 @@ def test_corridor_lookahead_backup_matches_scalar_neighbors():
             values = updated
         controller._run_bellman_value_iteration(SimpleNamespace(lower=3, upper=upper), SimpleNamespace(count=lambda _: None))
         assert controller.bellman_v_dim == values
+
+
+def test_q_learning_uses_configured_corridor_bins():
+    from types import SimpleNamespace
+    from algorithms.routing.pilot_reference.cd_q_learning import CorridorDimensionQLearner
+    from config.project_config import load_default_config
+
+    config = load_default_config().routing.pilot
+    agent = CorridorDimensionQLearner(config.q_learning)
+    shapes = torch.zeros(1, 16, 2, dtype=torch.float64)
+    shapes[:, :, 1] = 20.
+    problem = SimpleNamespace(start=(0., 0.), end=(100., 0.), constraints=SimpleNamespace(max_span_m=200.))
+    original = SimpleNamespace(problem=problem, core=config.core)
+    wider = SimpleNamespace(problem=problem, core=replace(config.core, corridor_separation_factor=.50))
+    assert agent._signatures(shapes, original) == [(1, 1, 1)]
+    assert agent._signatures(shapes, wider) == [(0, 0, 0)]
+
+
+def test_q_learning_replay_reads_sweep_snapshot_and_keeps_recent_experiences():
+    from copy import deepcopy
+    from types import SimpleNamespace
+    from algorithms.routing.pilot_reference.cd_q_learning import CorridorDimensionQLearner
+    from config.project_config import load_default_config
+
+    profile = replace(load_default_config().routing.pilot.q_learning, replay_capacity=4)
+    ql = CorridorDimensionQLearner(profile)
+    corridor = (1, 1, 1)
+    for k in range(1, 6):
+        for action in range(max(1, k - 1), min(5, k + 1) + 1):
+            ql.q_var[(corridor, k, action)] = [4., .32]
+            ql.q_pool[(k, action)] = [4., .32]
+    chain = [(corridor, k, k - 1, .32, corridor, k - 1, True) for k in range(2, 6)]
+    ql.replay_buffer.extend([chain[0], *chain])
+    assert list(ql.replay_buffer) == chain
+    ql.q_vns_corridor[corridor] = [4., .35]
+    ql.q_vns[(corridor, 1)] = [4., .35]
+    changed = deepcopy(ql)
+    changed.q_vns[(corridor, 1)][1] = 1.10
+    state = SimpleNamespace(count=lambda _: None)
+    for agent in (ql, changed):
+        agent._run_experience_replay(1, 5, state)
+    for k in range(2, 5):
+        key = (corridor, k, k - 1)
+        assert changed.q_var[key][1] > ql.q_var[key][1]
+    assert changed.q_var[(corridor, 5, 4)] == ql.q_var[(corridor, 5, 4)]

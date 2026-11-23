@@ -297,7 +297,7 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 
 `algorithms/routing/navigation.py` 在曲线初始化失败时生成合法塔位导航参考线，节点检查塔基、边检查水平档距与人工禁跨区；`tests/test_routing_navigation.py` 检查可跨地物、长障碍绕行、端点、取消和两种演化后端接入。
 
-`algorithms/common/nsga2.py` 是两类问题共享的纯排序；`algorithms/routing/operators.py` 提供独立 CPU 动作与互斥调度，`selection.py` 装配原生选择，`numpy_search.py` 与 `tensor_search.py` 各自维护驱动。`search.py` 编排会话、初始化、驱动与归档，`components.py` 提供 Python 内部装配，`archive.py` 维护首次候选顺序及 CPU 复核；结果契约在 `types.py`。`tests/test_routing_search.py` 保护端点固定、扩展、非支配取舍、复现和预算。
+`algorithms/common/nsga2.py` 是两类问题共享的纯排序；`algorithms/routing/operators.py` 提供独立 CPU 动作与互斥调度，`selection.py` 装配原生选择，`numpy_search.py` 与 `tensor_search.py` 各自维护驱动。`search.py` 编排会话、初始化、驱动与归档，`components.py` 提供 Python 内部装配，`archive.py` 维护首次候选顺序及 CPU 复核；`pilot_reference/cd_lookahead.py` 和 `pilot_reference/cd_q_learning.py` 分别实现可选的 CD-RL 与 CD-QL 调度；结果契约在 `types.py`。`tests/test_routing_search.py` 保护端点固定、扩展、非支配取舍、复现和预算。
 
 `config/routing_task.py` 是历史回填接口、插件、CLI 与实验共用的任务配置；`plugins/routing_plugin.py` 只适配选线 Jobs，`plugins/schema.py` 为两类插件共用 schema 展开；`experiments/launch_routing_run.py` 组装独立快照和 CLI，`routing_output.py` 写线路产物。`experiments/routing_three_mode_output.py` 在 `routes.json` 之后写出完整帕累托前沿和筛选方案；筛选去重在 `algorithms/routing/similarity.py`，正式写出不读取 `diagnostics/`。筛选失败时摘要分开记录优化完成、已发布线路、完整前沿和筛选结果。两类实验共用 `output_writer.prepare_output_dir` 和 `staged_experiment`，选线不导入站址启动器。
 

@@ -163,6 +163,24 @@
                 "weight_low": 0.65,
                 "weight_high": 1.35
             },
+            "q_learning": {
+                "discount": 0.8,
+                "refinement_weight": 0.35,
+                "min_learning_rate": 0.2,
+                "replay_learning_rate": 0.15,
+                "replay_sweeps": 3,
+                "replay_capacity": 3072,
+                "variation_exploration": 0.15,
+                "refinement_exploration": 0.3,
+                "observation_limit": 192,
+                "front_limit": 160,
+                "incubation_limit": 32,
+                "shorten_limit": 8,
+                "incubation_gap": 0.35,
+                "qualified_gap": 0.25,
+                "weight_low": 0.65,
+                "weight_high": 1.35
+            },
             "enabled_mechanisms": [
                 "astar",
                 "rrt",

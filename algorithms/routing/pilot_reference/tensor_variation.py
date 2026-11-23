@@ -208,7 +208,8 @@ def offspring(first, second, bounds, state, window, *, target_count=None, preser
     hint = best.routes.counts.clone() if target_count is None else target_count
     if controller is not None:
         forced = hint[forced_target_index].clone() if forced_target_index is not None else None
-        hint = controller.select_target_counts(first, second, hint, bounds, state)
+        hint = controller.select_target_counts(first, second, hint, bounds, state,
+                                               forced_target_index=forced_target_index)
         if forced is not None:
             hint[forced_target_index] = forced
     mechanisms = state.config.pilot.enabled_mechanisms
@@ -247,11 +248,16 @@ def offspring(first, second, bounds, state, window, *, target_count=None, preser
     kept = retain.nonzero().flatten()
     state.count("shorten_retained_offspring", len(kept))
     if not len(kept):
-        return _finish_encoded_offspring(best, first, hint, bounds, state, window, since)
-    remaining = (~retain).nonzero().flatten()
-    if not len(remaining):
-        return best
-    encoded = _finish_encoded_offspring(best.take(remaining), first.take(remaining), hint[remaining],
-                                        bounds, state, window, since)
-    order = torch.cat((kept, remaining)).argsort()
-    return type(best).concatenate([best.take(kept), encoded]).take(order)
+        children = _finish_encoded_offspring(best, first, hint, bounds, state, window, since)
+    elif len(kept) == len(best):
+        children = best
+    else:
+        remaining = (~retain).nonzero().flatten()
+        encoded = _finish_encoded_offspring(best.take(remaining), first.take(remaining), hint[remaining],
+                                            bounds, state, window, since)
+        order = torch.cat((kept, remaining)).argsort()
+        children = type(best).concatenate([best.take(kept), encoded]).take(order)
+    feedback = getattr(controller, "record_variation_feedback", None)
+    if feedback is not None:
+        feedback(children, bounds, state, since=since)
+    return children

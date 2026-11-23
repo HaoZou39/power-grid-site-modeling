@@ -10,6 +10,7 @@ import time
 import torch
 
 from algorithms.routing.evaluation_budget import UNBOUNDED
+from config.project_config import PILOT_CORRIDOR_SCHEDULERS
 from modeling.routing.compiled_evaluator import CompiledRouteEvaluator
 from modeling.routing.tensor_queries import TensorRouteGeometry
 from .driver import initialize as cpu_initialize
@@ -36,8 +37,9 @@ def _cpu_scoring(budget, evaluator):
 def initialize(evaluator, config, rng, budget, report, *, corridor=True):
     cpu = CompiledRouteEvaluator(evaluator.problem)
     planner_pilot = config.pilot
-    if "cd_rl" in planner_pilot.enabled_mechanisms:
-        planner_pilot = replace(planner_pilot, enabled_mechanisms=[m for m in planner_pilot.enabled_mechanisms if m != "cd_rl"])
+    schedulers = PILOT_CORRIDOR_SCHEDULERS.intersection(planner_pilot.enabled_mechanisms)
+    if schedulers:
+        planner_pilot = replace(planner_pilot, enabled_mechanisms=[m for m in planner_pilot.enabled_mechanisms if m not in schedulers])
     cpu_config = replace(config, pilot=planner_pilot, evolution_backend="numpy", evaluation_backend="compiled_cpu", devices=["cpu"])
     full_tensor_path = not (set(config.pilot.enabled_mechanisms) <= {"cpu_driver", "rrt", "astar"})
     seed_target = min(config.popsize, TENSOR_INITIAL_SEED_CAP) if full_tensor_path else None
@@ -45,9 +47,11 @@ def initialize(evaluator, config, rng, budget, report, *, corridor=True):
         initial = cpu_initialize(cpu, cpu_config, rng, budget, report, corridor=corridor,
                                  seed_target=seed_target)
     initial.run_state.config = config
+    quota_schedule = {"cd_rl": "corridor_lookahead", "cd_ql": "corridor_q_learning"}
     initial.diagnostics.update(implementation="pilot_tensor", initialization_device="cpu",
         planner_device="cpu", initialization_evaluation_backend="compiled_cpu",
-        elite_quota_schedule="corridor_lookahead" if "cd_rl" in config.pilot.enabled_mechanisms else "equal_batched", logical_batch_order="trial_then_route")
+        elite_quota_schedule=quota_schedule.get(next(iter(schedulers), None), "equal_batched"),
+        logical_batch_order="trial_then_route")
     initial.diagnostics.setdefault("initial_seed_population_size", len(initial.population))
     initial.diagnostics.setdefault("initial_seed_unique_population",
                                    len({p.genes.tobytes() for p in initial.population}))
@@ -164,6 +168,9 @@ def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=Non
     if "cd_rl" in mechanisms:
         from .cd_lookahead import CorridorDimensionLookahead
         controller = CorridorDimensionLookahead(config.pilot.lookahead)
+    elif "cd_ql" in mechanisms:
+        from .cd_q_learning import CorridorDimensionQLearner
+        controller = CorridorDimensionQLearner(config.pilot.q_learning)
     generate = partial(offspring, preserve_shortens="preserve_shortens" in mechanisms)
     refine = refine_population
     if controller is not None:

@@ -19,8 +19,11 @@ const MECHANISM_LABELS: Record<string, string> = {
   cpu_driver: "独立搜索驱动", astar: "多尺度 A*", rrt: "RRT", nearby_crossover: "邻近交叉",
   distinct_parents: "父代重选", path_mutation: "多次变异", shorten: "删塔", preserve_shortens: "保留少塔子代",
   smooth: "转角平滑", elite_local_search: "精英 VNS", preserve_vns: "保留精英原塔位",
-  corridor_bispace: "走廊双空间选择", cd_rl: "走廊与塔数前瞻调度", global_injection: "全局注入", population_dedup: "精确去重",
+  corridor_bispace: "走廊双空间选择", cd_rl: "走廊与塔数前瞻调度", cd_ql: "走廊与塔数 Q-learning",
+  global_injection: "全局注入", population_dedup: "精确去重",
 };
+
+const CORRIDOR_SCHEDULERS = ["cd_rl", "cd_ql"];
 
 function number(value: string, name: string): number {
   if (!value.trim() || !Number.isFinite(Number(value))) throw new Error(`${name}必须填写有限数值。`);
@@ -70,12 +73,16 @@ export class RoutingEdit {
       algorithm.pilot = pilot;
     }
     const next = this.copy({ algorithm });
-    return algorithm.evolution_backend !== "tensor" && next.lookaheadEnabled
-      ? next.toggleMechanism("cd_rl", false) : next;
+    return algorithm.evolution_backend !== "tensor" && (next.lookaheadEnabled || next.qLearningEnabled)
+      ? next.toggleMechanism("cd_rl", false).toggleMechanism("cd_ql", false) : next;
   }
 
   get lookaheadEnabled(): boolean {
     return (this.pilotParameters.enabled_mechanisms as string[] ?? []).includes("cd_rl");
+  }
+
+  get qLearningEnabled(): boolean {
+    return (this.pilotParameters.enabled_mechanisms as string[] ?? []).includes("cd_ql");
   }
 
   get mechanismSummary(): string {
@@ -105,8 +112,10 @@ export class RoutingEdit {
     return this.toggleMechanism("rrt", enabled);
   }
 
-  toggleMechanism(name: "rrt" | "cd_rl", enabled: boolean): RoutingEdit {
-    const mechanisms = [...this.pilotParameters.enabled_mechanisms as string[] ?? []];
+  toggleMechanism(name: "rrt" | "cd_rl" | "cd_ql", enabled: boolean): RoutingEdit {
+    const current = this.pilotParameters.enabled_mechanisms as string[] ?? [];
+    const mechanisms = enabled && CORRIDOR_SCHEDULERS.includes(name)
+      ? current.filter((item) => item === name || !CORRIDOR_SCHEDULERS.includes(item)) : [...current];
     const index = mechanisms.indexOf(name);
     if (enabled && index < 0) mechanisms.push(name);
     if (!enabled && index >= 0) mechanisms.splice(index, 1);

@@ -67,6 +67,12 @@ assert.equal(RoutingEdit.fromTask(lookahead.task("test", "lookahead", frame)).lo
 assert.equal(lookahead.algorithmParameter("evolution_backend", "numpy").lookaheadEnabled, false);
 assert.equal(lookahead.toggleMechanism("cd_rl", false).lookaheadEnabled, false);
 assert.equal(tensorPilot.lookaheadEnabled, false);
+const qLearning = lookahead.toggleMechanism("cd_ql", true);
+assert.equal(qLearning.lookaheadEnabled, false);
+assert.equal(RoutingEdit.fromTask(qLearning.task("test", "ql", frame)).qLearningEnabled, true);
+assert.equal(qLearning.toggleMechanism("cd_rl", true).qLearningEnabled, false);
+assert.equal(qLearning.algorithmParameter("evolution_backend", "numpy").qLearningEnabled, false);
+assert.equal(qLearning.resetAlgorithm().qLearningEnabled, false);
 const rrtEdit = referenceEdit.toggleRrt(true);
 assert.equal(rrtEdit.rrtEnabled, true);
 assert.deepEqual(rrtEdit.task("test", "rrt", frame).algorithm.pilot.enabled_mechanisms, defaultMechanisms);
