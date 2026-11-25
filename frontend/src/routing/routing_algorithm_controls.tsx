@@ -22,6 +22,10 @@ export function RoutingAlgorithmControls({ edit, update, budget }: {
       {edit.algorithm.search_strategy === "pilot_reference" && edit.algorithm.evolution_backend === "tensor" && Boolean(edit.pilotParameters.q_learning) &&
         <label className="hud-check"><input type="checkbox" checked={edit.qLearningEnabled}
           onChange={(event) => update(edit.toggleMechanism("cd_ql", event.target.checked))} />走廊与塔数 Q-learning（CD-QL）</label>}
+      {edit.algorithm.search_strategy === "pilot_reference" && edit.algorithm.evolution_backend === "tensor"
+        && edit.algorithm.evaluation_backend === "tensor" && Boolean(edit.pilotParameters.contextual_q_learning) &&
+        <label className="hud-check"><input type="checkbox" checked={edit.contextualQLearningEnabled}
+          onChange={(event) => update(edit.toggleMechanism("ctx_ql", event.target.checked))} />上下文塔数 Q-learning（CTX-QL）</label>}
       {edit.algorithm.search_strategy === "pilot_reference" && "initialization_mode" in edit.pilotParameters && <>
         <label>初始化模式<select className="routing-algorithm-control" value={String(edit.pilotParameters.initialization_mode)}
           onChange={(event) => update(edit.pilotParameter("initialization_mode", event.target.value))}>

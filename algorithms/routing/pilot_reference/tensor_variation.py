@@ -2,8 +2,10 @@
 
 import torch
 
+from modeling.routing.geometry import DISTANCE_TOL_M
 from modeling.routing.tensor_types import TowerBatch
 from modeling.routing.device_memory import require_workspace
+from .cd_contextual_q_learning import ContextualDimensionQLearner
 from .tensor_repair import sample_routes
 
 
@@ -107,7 +109,75 @@ def mutate(current, state, window, *, active=None, indices=None, proposals=None)
     return best
 
 
-def shorten(current, state, window, *, controller=None):
+def _merge_adjacent_towers(routes, points, best, state, window, *, active, max_pairs):
+    geometry = state.geometry.geometry
+    maximum = state.problem.constraints.max_span_m + DISTANCE_TOL_M
+    n_routes, width = routes.xy.shape[:2]
+    if width < 2 or not window.remaining:
+        return best
+    if not bool(active.any()):
+        return best
+    device = routes.xy.device
+    left, first, second, right = points[:, :-3], points[:, 1:-2], points[:, 2:-1], points[:, 3:]
+    pair_cols = torch.arange(width - 1, device=device)[None, :]
+    d_sl = torch.linalg.vector_norm(second - left, dim=-1)
+    d_rf = torch.linalg.vector_norm(right - first, dim=-1)
+    d_rl = torch.linalg.vector_norm(right - left, dim=-1)
+    eligible = (routes.counts[:, None] > pair_cols + 1) & (d_sl > maximum) & (d_rf > maximum) & (d_rl <= 2 * maximum)
+    eligible &= active[:, None]
+    if not bool(eligible.any()):
+        return best
+
+    l1 = torch.linalg.vector_norm(first - left, dim=-1)
+    l2 = torch.linalg.vector_norm(second - first, dim=-1)
+    l3 = torch.linalg.vector_norm(right - second, dim=-1)
+    detour = ((l1 + l2 + l3 - d_rl) / d_rl.clamp_min(1.0)).clamp(0.0, 2.0)
+    span_slack = (1.0 - d_rl / max(2.0 * maximum, 1.0)).clamp(0.0, 1.0)
+    score = (span_slack - 0.5 * detour).masked_fill(~eligible, -torch.inf)
+    priority = score.argsort(dim=1, descending=True, stable=True)
+    sorted_eligible = eligible.gather(1, priority)
+    cols_w = torch.arange(width, device=device)[None, :]
+    counts = (routes.counts - 1).clamp_min(0)
+    pair_limit = min(width - 1, max_pairs)
+    for pos in range(pair_limit):
+        if not window.remaining:
+            break
+        lanes = sorted_eligible[:, pos].nonzero().flatten()
+        if not len(lanes):
+            break
+        state.count("merge_pairs_eligible", len(lanes))
+        idx_pos = priority[:, pos]
+        idx_l = idx_pos[lanes]
+        left_l = points[lanes, idx_l]
+        first_l = points[lanes, idx_l + 1]
+        second_l = points[lanes, idx_l + 2]
+        right_l = points[lanes, idx_l + 3]
+        kept = (cols_w + (cols_w > idx_pos[:, None])).clamp_max(width - 1)
+        prior = None
+        for a_l, b_l in ((first_l, second_l), (left_l, right_l)):
+            if not window.remaining:
+                break
+            center = (a_l + b_l) * 0.5
+            merged = state.geometry.project(center, state.core.resample_radius * state.scale)
+            live = torch.ones(len(lanes), dtype=torch.bool, device=device)
+            if prior is not None:
+                live &= (merged != prior).any(1)
+            prior = merged
+            live &= geometry.spans(left_l, merged) & geometry.spans(merged, right_l)
+            act_rows = lanes[live]
+            if not len(act_rows):
+                continue
+            xy = routes.xy.gather(1, kept[..., None].expand(-1, -1, 2))
+            xy[act_rows, idx_pos[act_rows]] = merged[live]
+            candidate = TowerBatch(xy, counts)
+            allowed = torch.zeros(n_routes, dtype=torch.bool, device=device)
+            allowed[act_rows] = geometry.paths(candidate.take(act_rows))
+            best, _ = _fold(best, candidate, allowed, state, window, "merge_pairs", target=1,
+                            margin=state.core.shorten_margin * state.scale)
+    return best
+
+
+def shorten(current, state, window, *, controller=None, merge_active=None, merged_out=None):
     routes, best = current.routes, current
     width = routes.xy.shape[1]
     points = state.points(routes)
@@ -131,6 +201,11 @@ def shorten(current, state, window, *, controller=None):
             candidate = TowerBatch(xy, (routes.counts - 1).clamp_min(0))
             best, _ = _fold(best, candidate, allowed, state, window, "shorten", target=1,
                             margin=state.core.shorten_margin * state.scale)
+        if merge_active is not None:
+            result = _merge_adjacent_towers(routes, points, best, state, window, active=merge_active,
+                                            max_pairs=controller.profile.merge_pair_limit)
+            merged_out.copy_((result.ids != best.ids) & (result.routes.counts < routes.counts))
+            return result
         return best
     for index in range(width):
         if not window.remaining:
@@ -221,17 +296,27 @@ def offspring(first, second, bounds, state, window, *, target_count=None, preser
         state.count("crossover_calls" if name == "nearby_crossover" else "mutation_calls", active.sum())
         candidate = operation(first, second, state, window, active=active) if name == "nearby_crossover" else operation(best, state, window, active=active)
         best = candidate.where(state.better(best, candidate), best)
+    contextual = isinstance(controller, ContextualDimensionQLearner)
+    merge_mask = controller.merge_mask() if contextual else None
+    merged = torch.zeros_like(best.ids, dtype=torch.bool) if contextual else None
     shortened = None
     for name, operation in (("shorten", shorten), ("smooth", smooth)):
         if name in mechanisms:
             state.count(name + "_calls", len(best))
             if name == "shorten" and controller is not None:
-                candidate = shorten(best, state, window, controller=controller)
+                merge_active = merge_mask & (best.routes.counts > hint) if merge_mask is not None else None
+                candidate = shorten(best, state, window, controller=controller,
+                                    merge_active=merge_active, merged_out=merged)
             else:
                 candidate = operation(best, state, window)
             accepted = state.better(best, candidate)
             if preserve_shortens and name == "shorten":
                 shortened = accepted & (candidate.routes.counts < best.routes.counts)
+            if merged is not None:
+                if name == "shorten":
+                    merged &= accepted
+                else:
+                    merged &= (~accepted) | (candidate.routes.counts == best.routes.counts)
             best = candidate.where(accepted, best)
     if controller is not None:
         aligned = best.routes.counts == hint
@@ -257,7 +342,10 @@ def offspring(first, second, bounds, state, window, *, target_count=None, preser
                                             bounds, state, window, since)
         order = torch.cat((kept, remaining)).argsort()
         children = type(best).concatenate([best.take(kept), encoded]).take(order)
-    feedback = getattr(controller, "record_variation_feedback", None)
-    if feedback is not None:
-        feedback(children, bounds, state, since=since)
+    if contextual:
+        controller.record_variation_feedback(children, bounds, state, merged_mask=merged & retain)
+    else:
+        feedback = getattr(controller, "record_variation_feedback", None)
+        if feedback is not None:
+            feedback(children, bounds, state, since=since)
     return children

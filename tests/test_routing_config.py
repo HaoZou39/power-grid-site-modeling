@@ -101,3 +101,27 @@ def test_cd_ql_is_opt_in_and_exclusive():
         replace(base, pilot=replace(ql, q_learning=None))
     with pytest.raises(ValueError, match="tensor"):
         replace(base, pilot=ql, evolution_backend="numpy", evaluation_backend="compiled_cpu")
+
+
+def test_ctx_ql_is_opt_in_and_preserves_historical_parameters():
+    from config.routing_task import RoutingParameters
+
+    base = load_default_config().routing
+    assert "ctx_ql" not in base.pilot.enabled_mechanisms
+    saved = asdict(base)
+    saved["pilot"].pop("contextual_q_learning")
+    saved["pilot"]["enabled_mechanisms"].append("cd_ql")
+    assert RoutingParameters.model_validate(saved).pilot.enabled_mechanisms[-1] == "cd_ql"
+
+    pilot = replace(base.pilot, enabled_mechanisms=[*base.pilot.enabled_mechanisms, "ctx_ql"])
+    selected = replace(base, pilot=pilot)
+    assert RoutingParameters.model_validate_json(RoutingParameters.model_validate(asdict(selected)).model_dump_json()).pilot == pilot
+    for scheduler in ("cd_rl", "cd_ql"):
+        with pytest.raises(ValueError, match="mutually exclusive"):
+            replace(base, pilot=replace(pilot, enabled_mechanisms=[*pilot.enabled_mechanisms, scheduler]))
+    with pytest.raises(ValueError, match="contextual_q_learning"):
+        replace(base, pilot=replace(pilot, contextual_q_learning=None))
+    with pytest.raises(ValueError, match="tensor"):
+        replace(base, pilot=pilot, evolution_backend="numpy", evaluation_backend="compiled_cpu")
+    with pytest.raises(ValueError, match="merge_pair_limit"):
+        replace(pilot.contextual_q_learning, merge_pair_limit=0)

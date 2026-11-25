@@ -164,6 +164,7 @@ def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=Non
         from ..components import tensor_driver
         return tensor_driver(evaluator, config, initial, budget, rng, report)
     shape_samples = config.pilot.core.bispace_samples if "corridor_bispace" in mechanisms else 0
+    contextual = "ctx_ql" in mechanisms
     controller = None
     if "cd_rl" in mechanisms:
         from .cd_lookahead import CorridorDimensionLookahead
@@ -171,10 +172,14 @@ def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=Non
     elif "cd_ql" in mechanisms:
         from .cd_q_learning import CorridorDimensionQLearner
         controller = CorridorDimensionQLearner(config.pilot.q_learning)
+    elif contextual:
+        from .cd_contextual_q_learning import ContextualDimensionQLearner
+        controller = ContextualDimensionQLearner(config.pilot.contextual_q_learning)
     generate = partial(offspring, preserve_shortens="preserve_shortens" in mechanisms)
     refine = refine_population
     if controller is not None:
         generate = partial(generate, controller=controller)
+    if controller is not None and not contextual:
         refine = partial(refine, controller=controller)
     engine = evaluator.engines[0] if hasattr(evaluator, "engines") else evaluator
     geometry = PilotTensorGeometry(TensorRouteGeometry(engine), config)
@@ -231,6 +236,8 @@ def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=Non
             elapsed["variation_and_repair_s"] += time.perf_counter()-started-(budget.evaluation_s-before_evaluation)
             state.count("offspring_submitted", len(children))
             population = select(TensorPopulation.concatenate([population, children]))
+            if contextual:
+                controller.record_selection_feedback(population, bounds, state)
             if "elite_local_search" in config.pilot.enabled_mechanisms and local_due(generation, state.core):
                 state.diagnostics.setdefault("local_generations", []).append(generation)
                 started = time.perf_counter()
@@ -241,6 +248,8 @@ def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=Non
             if global_enabled:
                 started = time.perf_counter()
                 population = _inject(population, bounds, state, select, old_routes, old_survival, fresh_builder, generate)
+                if contextual:
+                    controller.clear_pending()
                 elapsed["global_search_s"] += time.perf_counter()-started
             inherited = inherited_survival(old_routes, old_survival, population.routes, config.gpu_memory_budget_mib)
             survival = inherited + 1

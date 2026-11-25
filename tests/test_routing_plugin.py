@@ -55,6 +55,7 @@ def test_historical_parameters_resolve_for_editing_and_job_submission(
 
 @pytest.mark.parametrize("profile,overrides", [
     ("q_learning", {"discount": .8}),
+    ("contextual_q_learning", {"discount": .5}),
     ("lookahead", {"discount": .8}),
     ("core", {"unknown_parameter": 1}),
 ])
@@ -80,6 +81,56 @@ def test_registered_job_runs_through_existing_service(tmp_path, monkeypatch):
     final = service.execute_job(created.id)
     assert final.status.value == "succeeded"
     assert final.result["data"]["problem_type"] == "routing"
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_contextual_scheduler_jobs_replay_and_publish_cpu_checked_front(tmp_path, monkeypatch, device):
+    from dataclasses import asdict, replace
+    import json
+
+    import torch
+
+    from config.routing_task import RoutingRunConfig
+
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    base = load_default_config().routing
+    pilot = replace(base.pilot, enabled_mechanisms=[*base.pilot.enabled_mechanisms, "ctx_ql"])
+    config = replace(base, pilot=pilot, devices=[device], popsize=16, max_generations=4)
+    task, _ = routing_task(tmp_path, monkeypatch, max_span_m=10, algorithm=asdict(config))
+    out = tmp_path / "runs"
+    monkeypatch.setenv("EXPERIMENT_OUTPUT_ROOT", str(out))
+    service = JobService(SQLiteJobRepository(":memory:"), InMemoryTaskQueue(), build_registry())
+
+    def run(job_task):
+        created = service.create_job("routing.nsga2", job_task.model_dump())
+        final = service.execute_job(created.id)
+        assert final.status.value == "succeeded", final.error
+        directory = out / job_task.experiment_name
+        summary = json.loads((directory / "run_summary.json").read_text())
+        front = json.loads((directory / "routes_all_pareto.json").read_text())
+        saved = json.loads((directory / "resolved_config.json").read_text())
+        return summary, front, saved
+
+    summary, front, saved = run(task)
+    assert summary["generation_count"] == config.max_generations
+    assert summary["execution_details"]["evolution_device"] == device
+    stats = summary["execution_details"]["pilot_initialization"]
+    assert stats["cd_bandit_updates"] > 1
+    assert stats["cd_ql_transitions"] > 0
+    assert stats["cd_ctx_td_bootstraps"] > 0
+    assert "cd_ql_replay_sweeps" not in stats
+    assert front["routes"] and all(route["is_feasible"] and route["is_pareto"] for route in front["routes"])
+    assert summary["output_evaluations"] == len(front["routes"])
+    assert summary["validation_evaluations"] >= len(front["routes"])
+
+    replay = RoutingRunConfig.model_validate({
+        **task.model_dump(), "algorithm": saved["algorithm"], "experiment_name": "routing-replay",
+    })
+    assert replay.algorithm.pilot == pilot
+    replay_summary, replay_front, _ = run(replay)
+    assert replay_summary["evaluation_count"] == summary["evaluation_count"]
+    assert replay_front["routes"] == front["routes"]
 
 
 def test_invalid_regions_and_unknown_cost_fields_rejected(tmp_path, monkeypatch):

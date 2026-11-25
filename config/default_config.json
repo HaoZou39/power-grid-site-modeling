@@ -181,6 +181,15 @@
                 "weight_low": 0.65,
                 "weight_high": 1.35
             },
+            "contextual_q_learning": {
+                "exploration": 0.25,
+                "ridge": 1.0,
+                "prior_value": 0.35,
+                "history_decay": 0.9,
+                "discount": 0.5,
+                "shorten_limit": 8,
+                "merge_pair_limit": 2
+            },
             "enabled_mechanisms": [
                 "astar",
                 "rrt",

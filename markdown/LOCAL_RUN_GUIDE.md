@@ -734,6 +734,8 @@ See `markdown/ALGORITHMS_MODULE_SUMMARY.md` for the authoritative composition ex
 
 In the advanced routing controls, tensor PILOT jobs can opt into corridor and tower-count lookahead (CD-RL). The job saves `cd_rl` in `algorithm.pilot.enabled_mechanisms` and its profile in `algorithm.pilot.lookahead`. Use the default profile when comparing a run with the research implementation. Select the CPU or a CUDA device through the existing device field.
 
+To use contextual tower-count Q-learning, select **上下文塔数 Q-learning（CTX-QL）** in the same controls. For a task JSON, add `ctx_ql` to `algorithm.pilot.enabled_mechanisms` and keep `algorithm.pilot.contextual_q_learning` from the default algorithm settings. Select at most one of CTX-QL, CD-QL and CD-RL. The software stops after the configured generation count and separately reports evaluation counts.
+
 ## Full PILOT CPU experiment
 
 The project default already uses the full PILOT component set. To prepare an explicit CPU reference task while preserving its engineering inputs, replace only its algorithm block using the sole default configuration:

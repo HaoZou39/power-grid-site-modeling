@@ -233,7 +233,30 @@ class PilotQLearningConfig:
             raise ValueError("invalid pilot.q_learning discount, weights, learning rates or quality gates")
 
 
-PILOT_CORRIDOR_SCHEDULERS = frozenset({"cd_rl", "cd_ql"})
+@dataclass(frozen=True)
+class PilotContextualQLearningConfig:
+    exploration: float
+    ridge: float
+    prior_value: float
+    history_decay: float
+    discount: float
+    shorten_limit: int
+    merge_pair_limit: int
+
+    def __post_init__(self):
+        for name in ("exploration", "ridge", "prior_value", "history_decay", "discount"):
+            value = getattr(self, name)
+            if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+                raise ValueError(f"pilot.contextual_q_learning.{name} must be finite and nonnegative")
+        if not (self.ridge > 0 and self.prior_value <= 1 and 0 < self.history_decay <= 1 and self.discount < 1):
+            raise ValueError("invalid pilot.contextual_q_learning prior, ridge or discount")
+        for name in ("shorten_limit", "merge_pair_limit"):
+            value = getattr(self, name)
+            if type(value) is not int or value < 1:
+                raise ValueError(f"pilot.contextual_q_learning.{name} must be a positive integer")
+
+
+PILOT_CORRIDOR_SCHEDULERS = frozenset({"cd_rl", "cd_ql", "ctx_ql"})
 
 
 def _parse_pilot_profile(value, profile_type, name):
@@ -265,6 +288,7 @@ class PilotRoutingConfig:
     rrt_free_sample_attempts: int
     lookahead: PilotLookaheadConfig | None = None
     q_learning: PilotQLearningConfig | None = None
+    contextual_q_learning: PilotContextualQLearningConfig | None = None
 
     def __post_init__(self):
         object.__setattr__(self, "lookahead", _parse_pilot_profile(self.lookahead, PilotLookaheadConfig, "lookahead"))
@@ -273,12 +297,21 @@ class PilotRoutingConfig:
         object.__setattr__(self, "q_learning", _parse_pilot_profile(self.q_learning, PilotQLearningConfig, "q_learning"))
         if self.q_learning is not None and not isinstance(self.q_learning, PilotQLearningConfig):
             raise ValueError("pilot.q_learning requires a policy profile")
+        contextual = _parse_pilot_profile(self.contextual_q_learning, PilotContextualQLearningConfig, "contextual_q_learning")
+        if contextual is not None and not isinstance(contextual, PilotContextualQLearningConfig):
+            raise ValueError("pilot.contextual_q_learning requires a policy profile")
+        object.__setattr__(self, "contextual_q_learning", contextual)
         object.__setattr__(self, "core", _parse_pilot_profile(self.core, PilotCoreConfig, "core"))
         if not isinstance(self.core, PilotCoreConfig):
             raise ValueError("pilot.core requires a PilotCoreConfig")
         if self.initialization_mode not in {"legacy", "pruned", "balanced", "bounded", "hybrid"}:
             raise ValueError("unknown PILOT initialization mode")
-        if (not isinstance(self.enabled_mechanisms, list) or any(item not in {"rrt", "cpu_driver", "astar", "nearby_crossover", "distinct_parents", "path_mutation", "shorten", "preserve_shortens", "smooth", "elite_local_search", "preserve_vns", "corridor_bispace", "cd_rl", "cd_ql", "global_injection", "population_dedup"} for item in self.enabled_mechanisms)
+        known_mechanisms = PILOT_CORRIDOR_SCHEDULERS | {
+            "rrt", "cpu_driver", "astar", "nearby_crossover", "distinct_parents", "path_mutation", "shorten",
+            "preserve_shortens", "smooth", "elite_local_search", "preserve_vns", "corridor_bispace",
+            "global_injection", "population_dedup",
+        }
+        if (not isinstance(self.enabled_mechanisms, list) or any(type(item) is not str or item not in known_mechanisms for item in self.enabled_mechanisms)
                 or len(set(self.enabled_mechanisms)) != len(self.enabled_mechanisms)):
             raise ValueError("pilot.enabled_mechanisms contains an unimplemented mechanism")
         for name in ("initialization_budget_factor", "local_budget_factor", "global_budget_factor",
@@ -297,7 +330,7 @@ class PilotRoutingConfig:
 
 def parse_pilot_config(value):
     if isinstance(value, dict):
-        if (set(value) | {"lookahead", "q_learning"}) != {f.name for f in fields(PilotRoutingConfig)}:
+        if (set(value) | {"lookahead", "q_learning", "contextual_q_learning"}) != {f.name for f in fields(PilotRoutingConfig)}:
             raise ValueError("pilot configuration fields mismatch")
         return PilotRoutingConfig(**value)
     return value
@@ -332,14 +365,18 @@ class RoutingConfig:
             raise ValueError("routing.pilot must contain a PilotRoutingConfig")
         if self.search_strategy not in {"standard", "pilot_reference"}:
             raise ValueError("routing.search_strategy must be standard or pilot_reference")
+        schedulers = PILOT_CORRIDOR_SCHEDULERS.intersection(self.pilot.enabled_mechanisms)
+        if len(schedulers) > 1:
+            raise ValueError(f"PILOT schedulers are mutually exclusive: {', '.join(sorted(schedulers))}")
         if "cd_rl" in self.pilot.enabled_mechanisms:
             if self.evolution_backend != "tensor" or self.pilot.lookahead is None:
                 raise ValueError("cd_rl requires tensor routing and a lookahead policy profile")
         if "cd_ql" in self.pilot.enabled_mechanisms:
             if self.evolution_backend != "tensor" or self.evaluation_backend != "tensor" or self.pilot.q_learning is None:
                 raise ValueError("cd_ql requires tensor evolution and evaluation and a q_learning policy profile")
-            if "cd_rl" in self.pilot.enabled_mechanisms:
-                raise ValueError("cd_ql and cd_rl are mutually exclusive")
+        if "ctx_ql" in schedulers:
+            if self.evolution_backend != "tensor" or self.evaluation_backend != "tensor" or self.pilot.contextual_q_learning is None:
+                raise ValueError("ctx_ql requires tensor evolution and evaluation and a contextual_q_learning policy profile")
         if self.pilot.enabled_mechanisms and self.search_strategy != "pilot_reference":
             raise ValueError("PILOT mechanisms require the pilot_reference strategy")
         if self.pilot.initialization_mode != "legacy" and self.search_strategy != "pilot_reference":

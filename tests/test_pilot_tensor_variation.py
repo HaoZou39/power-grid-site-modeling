@@ -262,6 +262,52 @@ def test_q_learning_uses_configured_corridor_bins():
     assert agent._signatures(shapes, wider) == [(0, 0, 0)]
 
 
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_contextual_q_learning_credits_actual_merge_and_single_delete(device):
+    from contextlib import closing
+
+    from algorithms.routing.pilot_reference.cd_contextual_q_learning import ContextualDimensionQLearner
+    from algorithms.routing.pilot_reference.tensor_population import ranked
+    from config.project_config import load_default_config
+    from modeling.routing.types import RoutingConstraints
+
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    problem = make_problem(landuse=np.zeros((40, 50), dtype=np.int32), start=(10, 20), end=(40, 20),
+                           constraints=RoutingConstraints(15, 0.4, 90, 0, 0))
+    base = load_default_config().routing
+    config = replace(native_config(device), pilot=replace(base.pilot, enabled_mechanisms=["shorten"]))
+    host = state_for(problem, config)
+    with closing(TensorRouteEvaluator(problem, config)) as engine:
+        host.budget.evaluator = engine
+        geometry = PilotTensorGeometry(TensorRouteGeometry(engine), config)
+        try:
+            state = TensorRunState(host, geometry, torch.Generator(device=device).manual_seed(123))
+            parents = scored(state, [[[19., 20.], [31., 20.]], [[18., 22.], [20., 22.], [30., 22.]]])
+            bounds = TowerRange(1, 1, 4)
+            learner = ContextualDimensionQLearner(config.pilot.contextual_q_learning)
+            ranks, _ = ranked(parents, config, geometry.geometry.workspace_bytes)
+            learner.observe_population(parents, ranks, state, bounds)
+            learner.total_updates = 1
+            learner.b.zero_()
+            learner.b[4, 0], learner.b[0, 0] = 5.0, 2.0
+
+            window = state.budget.window("offspring", 16)
+            children = tensor.offspring(parents, parents, bounds, state, window,
+                                        preserve_shortens=True, controller=learner)
+            assert learner.merge_mask().tolist() == [True, False]
+            assert children.routes.counts.tolist() == [1, 2]
+            assert bool((children.values.violation <= 0).all())
+            learner.record_selection_feedback(children, bounds, state)
+            assert state.diagnostics["cd_ctx_merge_accepts"] == 1
+            assert state.diagnostics["cd_ql_offpolicy_shortens"] == 1
+            assert state.diagnostics["cd_ctx_td_bootstraps"] == 2
+            assert learner.b[1, 0] > 0 and learner.total_updates == 3
+            assert learner.merge_mask() is None
+        finally:
+            geometry.close()
+
+
 def test_q_learning_replay_reads_sweep_snapshot_and_keeps_recent_experiences():
     from copy import deepcopy
     from types import SimpleNamespace
