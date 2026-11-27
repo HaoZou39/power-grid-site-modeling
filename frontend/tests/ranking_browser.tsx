@@ -138,6 +138,8 @@ async function run() {
     const groupButtons = [...document.querySelectorAll<HTMLButtonElement>(".corridor-group-button")];
     check(groupButtons.length >= 2 && corridorView?.bands.length === groupButtons.length,
       "A saved routing result with geometry did not show corridor groups");
+    check(document.querySelector(".corridor-groups-head")?.textContent?.includes("蓝色越深"),
+      "The corridor legend must describe the blue density bands");
     const initialFocus = corridorView?.focusedGroupId;
     groupButtons[1].click(); await settle();
     check(corridorView?.focusedGroupId !== initialFocus && groupButtons[1].getAttribute("aria-pressed") === "true",

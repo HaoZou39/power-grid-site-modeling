@@ -209,7 +209,7 @@ export function RoutingResults({ active = true, state, onDisplayedRoutesChange, 
         })}
       </div>}
       {!minimized && groups.length > 0 && <section className="corridor-groups" aria-label="线路走廊分组">
-        <div className="corridor-groups-head"><strong>走廊概览 · {groups.length} 组</strong><span>紫色越深，经过线路越多 · 保留/总数</span>
+        <div className="corridor-groups-head"><strong>走廊概览 · {groups.length} 组</strong><span>蓝色越深，经过线路越多 · 保留/总数</span>
           <div className="corridor-group-actions"><button type="button" aria-pressed={showTowerDensity}
             title="显示当前保留线路的塔位密度热力图" onClick={() => updateView((current) => ({ ...current, showTowerDensity: !current.showTowerDensity }))}>塔位密度</button>
             <button type="button" disabled={!focusHistory.length} onClick={backCorridor}>上一视角</button>

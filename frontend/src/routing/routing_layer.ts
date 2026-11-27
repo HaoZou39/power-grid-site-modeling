@@ -9,6 +9,7 @@ import { routingRegionKind } from "./routing_interaction.js";
 import { routingCompareColor } from "./routing_compare.js";
 
 const FORBIDDEN_REGION_COLOR = { no_tower: "#a96432", no_cross: "#ff5a6a" } as const;
+export const ROUTING_CORRIDOR_COLOR = "#7dfff1";
 const POINT_FILTER: FilterSpecification = ["all", ["==", ["geometry-type"], "Point"], ["!=", ["get", "kind"], "corridor-tower-density"]];
 const BOUNDARY_FILTER: FilterSpecification = ["all", ["!=", ["get", "kind"], "route"], ["!=", ["get", "kind"], "corridor-density"]];
 
@@ -116,7 +117,7 @@ export function routingFeatures(frame: SiteFrame, state: RoutingMapState | null)
     for (const route of band.routes) if (route.points.length > 1) {
       const { line } = projectRoute(frame, route.points);
       add(line, {
-        kind: "corridor-density", corridor_id: band.id, color: "#6930b8", opacity: .24,
+        kind: "corridor-density", corridor_id: band.id, color: ROUTING_CORRIDOR_COLOR, opacity: .24,
       });
       if (state.corridorView?.showTowerDensity) for (const [index, point] of route.points.entries()) if (point.role === "tower") {
         add({ type: "Point", coordinates: line.coordinates[index] }, { kind: "corridor-tower-density" });

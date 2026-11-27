@@ -4,13 +4,13 @@ import { validateStyleMin } from "@maplibre/maplibre-gl-style-spec";
 import { readFileSync } from "node:fs";
 import { RoutingEdit, commitExistingLine, nextExistingLineId } from "../../.tmp-routing/routing/routing_edit.js";
 import { finiteEntries, formatFinite, horizontalTortuosity, nextRoutingSort, parseRoutingResult, retainedRoutingChoices, routingEndpointNotice, routingRouteNumbers, routeTortuosity, sortRoutingSolutions, visibleSpanColumns } from "../../.tmp-routing/routing/routing_result.js";
-import { routingFeatures, syncRoutingLayer } from "../../.tmp-routing/routing/routing_layer.js";
+import { ROUTING_CORRIDOR_COLOR, routingFeatures, syncRoutingLayer } from "../../.tmp-routing/routing/routing_layer.js";
 import { siteFrameFromInfo } from "../../.tmp-routing/map/site_frame.js";
 import { SolutionGeneration } from "../../.tmp-routing/map/solution_generation.js";
 import { readRoutingExperiment } from "../../.tmp-routing/routing/routing_experiment.js";
 import { routingCsv, routingJson } from "../../.tmp-routing/routing/routing_export.js";
 import { routingToolbarCommands } from "../../.tmp-routing/routing/routing_toolbar.js";
-import { routingRectangle, routingRegionKind, routingStroke } from "../../.tmp-routing/routing/routing_interaction.js";
+import { routingEscapeAction, routingRectangle, routingRegionKind, routingStroke } from "../../.tmp-routing/routing/routing_interaction.js";
 import { validateRoutingPolygon } from "../../.tmp-routing/routing/routing_polygon.js";
 import { routingCompareColor, routingComparison } from "../../.tmp-routing/routing/routing_compare.js";
 import { nearestRoutingSpan, routingHoverText } from "../../.tmp-routing/routing/routing_hover.js";
@@ -318,7 +318,7 @@ const clearButton = controlsSource.indexOf('<button type="button" onClick={clear
 assert.ok(startButton >= 0 && clearButton > startButton, "清空方案紧挨开始选线，并复用 clearRoutes");
 assert.equal(controlsSource.includes('className="primary" onClick={clearRoutes}'), false);
 assert.doesNotMatch(controlsSource, /读取选线历史/, "案例从文件菜单导入");
-const controllerSource = readFileSync(new URL("./use_routing_controller.ts", import.meta.url), "utf8");
+const controllerSource = readFileSync(new URL("./use_routing_controller.ts", import.meta.url), "utf8").replaceAll("\r\n", "\n");
 const clearBody = controllerSource.slice(controllerSource.indexOf("function clearRoutes()"), controllerSource.indexOf("function toggleCompared"));
 assert.equal(controllerSource.includes("const clearRoutesDisabled = routingBusy || !endpointsLocked"), true);
 assert.equal(clearBody.includes("setBundle(null)"), true);
@@ -340,8 +340,9 @@ assert.equal(resultsSource.includes("if (selectedId && !members.has(selectedId))
 assert.doesNotMatch(resultsSource, /if \(selectedId && !members\.has\(selectedId\)\) state\.closeInspection\(\)/);
 const worldMapSource = readFileSync(new URL("../map/world_map.tsx", import.meta.url), "utf8");
 assert.equal(worldMapSource.includes("currentRouting.onDeselect?.()"), true);
-const workspaceSource = readFileSync(new URL("../map/map_workspace.tsx", import.meta.url), "utf8");
-assert.match(workspaceSource, /if \(routing\.pick \|\| tool !== "pan"\) \{ routing\.beginPick\(null\); selectTool\("pan"\); \}\s*else routing\.deselectRoute\(\);/);
+assert.equal(routingEscapeAction(true, true), "cancel-tool");
+assert.equal(routingEscapeAction(false, false), "cancel-tool");
+assert.equal(routingEscapeAction(false, true), "deselect-route");
 const unavailable = toolbarCommands({ tool: "pan", notify() {}, focusSite() {}, setTool() {}, saveExperimentDisabled: true,
   saveExperimentDisabledReason: "结果尚未读取成功" }).find((item) => item.id === "save-experiment");
 assert.equal(unavailable.title, "结果尚未读取成功");
@@ -392,6 +393,8 @@ const corridorFeatures = routingFeatures(frame, { ...state, routes: unsortedRout
   corridorView: { bands: [{ id: "a", routes: [{ id: solution.id, points: solution.points }] }],
     paddingM: 12, focusedGroupId: "a", showTowerDensity: true } }).features;
 assert.equal(corridorFeatures.filter((feature) => feature.properties.kind === "corridor-density").length, 1);
+assert.equal(ROUTING_CORRIDOR_COLOR, "#7dfff1");
+assert.equal(corridorFeatures.find((feature) => feature.properties.kind === "corridor-density").properties.color, ROUTING_CORRIDOR_COLOR);
 assert.equal(corridorFeatures.filter((feature) => feature.properties.kind === "corridor-tower-density").length, 1);
 const focusedTowers = routingFeatures(frame, { ...state, routes: unsortedRoutes.slice(0, 2), selectedId: null,
   towerRouteIds: ["route-1", "route-2"], corridorView: {
