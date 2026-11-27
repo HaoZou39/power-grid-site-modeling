@@ -88,7 +88,10 @@ def test_documents_do_not_replace_published_routes(tmp_path):
 
 
 def test_tortuosity_filter_runs_before_similarity_dedup():
-    assert load_default_config().routing_result.max_tortuosity == 1.5
+    result_config = load_default_config().routing_result
+    assert result_config.max_tortuosity == 1.5
+    assert result_config.corridor_similarity_percentile == 0.9
+    assert result_config.corridor_similarity_m == 80.0
     straight = np.array([[0.0, 0.0], [100.0, 0.0]])
     assert horizontal_tortuosity(straight) == 1.0
     height = 25.0 * np.sqrt(5.0)

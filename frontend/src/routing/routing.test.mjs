@@ -23,7 +23,7 @@ import { corridorMapRouteIds, groupRoutingCorridors, readCorridorSnapshot } from
 const defaults = JSON.parse(readFileSync(new URL("../../../config/default_config.json", import.meta.url), "utf8"));
 const corridorRoute = (id, y, towerX) => ({ id, points: [{ x: 0, y: 0 }, { x: towerX, y }, { x: 100, y: 0 }] });
 const corridorRoutes = [corridorRoute("a", 4, 45), corridorRoute("b", 5, 60), corridorRoute("c", 120, 50)];
-const corridors = groupRoutingCorridors(corridorRoutes, { ...defaults.routing_result, corridor_max_diameter_m: 20 });
+const corridors = groupRoutingCorridors(corridorRoutes, { ...defaults.routing_result, corridor_similarity_m: 20 });
 assert.deepEqual(corridors.groups.map((group) => group.member_route_ids), [["a", "b"], ["c"]]);
 assert.equal(corridors.groups.length, 2);
 assert.deepEqual(corridorMapRouteIds(corridors.groups, ["a", "b", "c"], "b", []), ["b", "c"]);
@@ -32,11 +32,22 @@ assert.deepEqual(corridorMapRouteIds(corridors.groups, ["a", "b", "c"], "b", ["c
 assert.deepEqual(corridorMapRouteIds(corridors.groups, ["c"], "b", ["a"]), ["c"]);
 assert.deepEqual(readCorridorSnapshot(corridors, corridorRoutes)?.groups, corridors.groups);
 assert.equal(readCorridorSnapshot(corridors, corridorRoutes.slice(1)), null);
-const cappedCorridors = groupRoutingCorridors(corridorRoutes, { ...defaults.routing_result, corridor_max_groups: 1, corridor_max_diameter_m: 1 });
+assert.equal(readCorridorSnapshot({ ...corridors, version: 1 }, corridorRoutes), null);
+const cappedCorridors = groupRoutingCorridors(corridorRoutes, { ...defaults.routing_result, corridor_max_groups: 1, corridor_similarity_m: 1 });
 assert.equal(cappedCorridors.groups.length, 1);
-assert.ok(cappedCorridors.groups[0].max_pair_distance_m > 1);
+assert.ok(cappedCorridors.groups[0].max_member_distance_m > 1);
 const manyCorridors = Array.from({ length: 12 }, (_, index) => corridorRoute(`route-${index}`, index * 40, 50));
-assert.equal(groupRoutingCorridors(manyCorridors, { ...defaults.routing_result, corridor_max_diameter_m: 1 }).groups.length, 6);
+assert.equal(groupRoutingCorridors(manyCorridors, { ...defaults.routing_result, corridor_similarity_m: 1 }).groups.length, 6);
+const robustRoutes = [
+  { id: "base", points: [{ x: 0, y: 0 }, { x: 6000, y: 0 }, { x: 12000, y: 0 }] },
+  { id: "local-detour", points: [{ x: 0, y: 0 }, { x: 5600, y: 0 }, { x: 6000, y: 140 }, { x: 6400, y: 0 }, { x: 12000, y: 0 }] },
+  { id: "different", points: [{ x: 0, y: 0 }, { x: 6000, y: 500 }, { x: 12000, y: 0 }] },
+];
+assert.deepEqual(groupRoutingCorridors(robustRoutes, defaults.routing_result).groups.map((group) => group.member_route_ids),
+  [["base", "local-detour"], ["different"]], "a short local detour does not split the same overall corridor");
+const largeCorridorSet = Array.from({ length: 1200 }, (_, index) => corridorRoute(`large-${index}`, index % 3, 50));
+assert.equal(groupRoutingCorridors(largeCorridorSet, defaults.routing_result).groups.length, 1,
+  "large equivalent inputs do not build a quadratic member-pair array");
 const defaultMechanisms = defaults.routing.pilot.enabled_mechanisms;
 const info = { crs: "EPSG:32651", transform: [1, 0, 221000, 0, -1, 3046000], width: 32, height: 32 };
 const frame = siteFrameFromInfo(info);
@@ -366,16 +377,20 @@ assert.equal(routingFeatures(frame, { ...state, routes: [selectedWithCrossing], 
   towerRouteIds: [solution.id] }).features.filter((item) => item.properties.kind === "tower").length, 1);
 const corridorFeatures = routingFeatures(frame, { ...state, routes: unsortedRoutes, selectedId: null, compared: [],
   corridorView: { bands: [{ id: "a", routes: [{ id: solution.id, points: solution.points }] }],
-    paddingM: 12, focusedGroupId: "a", showTowerDensity: true } }).features;
+    paddingM: 12, focusedGroupId: null, showTowerDensity: true } }).features;
 assert.equal(corridorFeatures.filter((feature) => feature.properties.kind === "corridor-density").length, 1);
 assert.equal(ROUTING_CORRIDOR_COLOR, "#7dfff1");
 assert.equal(corridorFeatures.find((feature) => feature.properties.kind === "corridor-density").properties.color, ROUTING_CORRIDOR_COLOR);
 assert.equal(corridorFeatures.filter((feature) => feature.properties.kind === "corridor-tower-density").length, 1);
 assert.equal(corridorFeatures.find((feature) => feature.properties.route_id === "route-2" && feature.properties.kind === "route").properties.opacity, .8);
-const focusedTowers = routingFeatures(frame, { ...state, routes: unsortedRoutes.slice(0, 2), selectedId: null,
+const focusedFeatures = routingFeatures(frame, { ...state, routes: unsortedRoutes.slice(0, 2), selectedId: null,
   towerRouteIds: ["route-1", "route-2"], corridorView: {
-    bands: [], paddingM: 12, focusedGroupId: "a", showTowerDensity: false,
-  } }).features.filter((feature) => feature.properties.kind === "tower");
+    bands: [{ id: "a", routes: unsortedRoutes.slice(0, 2).map((route) => ({ id: route.id, points: route.points })) }],
+    paddingM: 12, focusedGroupId: "a", showTowerDensity: false,
+  } }).features;
+assert.equal(focusedFeatures.filter((feature) => feature.properties.kind === "corridor-density").length, 0,
+  "focused corridor shows routes without the overview density band");
+const focusedTowers = focusedFeatures.filter((feature) => feature.properties.kind === "tower");
 assert.deepEqual(focusedTowers.map((feature) => feature.properties.route_id), ["route-1", "route-2"]);
 const hoverRoute = { ...solution, spans: [
   { horizontal_m: 12, length_3d_m: 12.5, crossing_3d_m: 1 },

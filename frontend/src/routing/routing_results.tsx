@@ -209,7 +209,7 @@ export function RoutingResults({ active = true, state, onDisplayedRoutesChange, 
         })}
       </div>}
       {!minimized && groups.length > 0 && <section className="corridor-groups" aria-label="线路走廊分组">
-        <div className="corridor-groups-head"><strong>走廊概览 · {groups.length} 组</strong><span>紫色越深，经过线路越多 · 保留/总数</span>
+        <div className="corridor-groups-head"><strong>走廊概览 · {groups.length} 组</strong><span>蓝色越深，经过线路越多 · 保留/总数</span>
           <div className="corridor-group-actions"><button type="button" aria-pressed={showTowerDensity}
             title="显示当前保留线路的塔位密度热力图" onClick={() => updateView((current) => ({ ...current, showTowerDensity: !current.showTowerDensity }))}>塔位密度</button>
             <button type="button" disabled={!focusHistory.length} onClick={backCorridor}>上一视角</button>
@@ -217,11 +217,11 @@ export function RoutingResults({ active = true, state, onDisplayedRoutesChange, 
         <div className="corridor-group-list" style={{ gridTemplateColumns: `repeat(${groups.length}, minmax(0, 1fr))` }}>{groups.map((group, index) => {
           const retained = group.member_route_ids.filter((id) => activeIds.includes(id)).length;
           return <button key={group.id} type="button" className="corridor-group-button"
-            title={`组内最大走向差 ${group.max_pair_distance_m.toFixed(1)} m`}
+            title={`成员到代表最大走向差 ${group.max_member_distance_m.toFixed(1)} m`}
             aria-pressed={selectedGroup?.id === group.id} onClick={() => focusCorridor(group.id)}>
             <span>走廊 {index + 1}</span><span>线路 {state.routeNumbers[group.representative_route_id]}</span>
             <span title={`保留 ${retained} / ${group.member_route_ids.length}`}>{retained}/{group.member_route_ids.length}</span>
-            {group.max_pair_distance_m > corridorResult.snapshot!.config.corridor_max_diameter_m && <span title="组数上限导致此组包含较宽的线路走向">跨度较大</span>}
+            {group.max_member_distance_m > corridorResult.snapshot!.config.corridor_similarity_m && <span title="组数上限导致此组包含较宽的线路走向">跨度较大</span>}
           </button>;
         })}</div>
       </section>}
