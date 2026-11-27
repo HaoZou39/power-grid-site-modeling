@@ -235,10 +235,15 @@
         "expansion_step": 1,
         "repair_attempts": 32,
         "navigation_step_m": 20,
-        "front_merge_distance_m": 10.0
+        "front_merge_distance_m": 10.0,
+        "existing_line_crossing_buffer_m": 10.0
     },
     "routing_result": {
-        "max_tortuosity": 1.5
+        "max_tortuosity": 1.5,
+        "corridor_max_groups": 6,
+        "corridor_sample_points": 32,
+        "corridor_max_diameter_m": 80.0,
+        "corridor_visual_padding_m": 12.0
     },
     "cma_es":  {
                    "algorithm_name":  "cma_es",

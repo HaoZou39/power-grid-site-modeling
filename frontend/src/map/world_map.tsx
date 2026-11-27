@@ -4,7 +4,7 @@ import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { basemapStyle, initialView } from "./basemap";
 import type { LocalPoint, SiteFrame } from "./site_frame";
-import { containShift, continuousLngLatRing, paddedView, screenBounds, siteLngLatBounds, viewportPadding } from "./site_viewport";
+import { containShift, continuousLngLatRing, measureMapPadding, paddedView, screenBounds, siteLngLatBounds } from "./site_viewport";
 import type { ViewportPadding } from "./site_viewport";
 import { RECOMMEND_COLORS, addSiteLayers, adminBoundaryLabels, emptyAgentPreview, syncConstructionFeasibilityOverlay } from "./site_overlay";
 import type { AgentPreview, ConstructionFeasibilityLayer, ElevationLayer, FavoriteOverlayPoint, LanduseCorrection, LanduseDraftKind, LanduseLayer, LandusePreviewShape, RegionVisibility, RoadSegment } from "./site_overlay";
@@ -19,7 +19,7 @@ import { pointInLanduseRing } from "./landuse_sketch";
 import { captureMapScene, paintWorkspace } from "./scene_export_map";
 import type { SceneCaptureRequest, WorkspacePaint } from "./scene_export_map";
 import { syncRoutingLayer } from "../routing/routing_layer";
-import type { RoutingInspection, RoutingMapState } from "../routing/routing_layer";
+import type { RoutingCorridorView, RoutingInspection, RoutingMapState } from "../routing/routing_layer";
 import { routingBox, routingLoop } from "../routing/routing_interaction";
 import { nearestRoutingSpan, routingHoverText } from "../routing/routing_hover";
 
@@ -166,6 +166,8 @@ export function WorldMap({
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const corridorCameraHistory = useRef<{ center: [number, number]; zoom: number; bearing: number; pitch: number }[]>([]);
+  const lastCorridorCommand = useRef<RoutingCorridorView["cameraCommand"]>(undefined);
   const [ready, setReady] = useState(false);
   const routingRef = useRef(routing);
   const routingCursor = useRef<maplibregl.Popup | null>(null);
@@ -450,7 +452,7 @@ export function WorldMap({
       const currentRouting = routingRef.current;
       if (currentRouting?.active && currentRouting.picking) {
         const point = frame.lngLatToLocal({ lng: event.lngLat.lng, lat: event.lngLat.lat });
-        if (currentRouting.mode === "start" || currentRouting.mode === "end") currentRouting.onPick(point);
+        if (currentRouting.mode === "start" || currentRouting.mode === "end" || currentRouting.mode === "existing_line") currentRouting.onPick(point);
         else if (routingBox(currentRouting.mode)) currentRouting.onBoxClick(point);
         return;
       }
@@ -461,15 +463,21 @@ export function WorldMap({
         const anchor = { x: point.x, y: point.y };
         if (hit?.kind === "tower" && typeof hit.route_id === "string" && typeof hit.point_index === "number") {
           currentRouting.onSelect(hit.route_id, { kind: "tower", pointIndex: hit.point_index, anchor });
-        } else if (hit?.kind === "endpoint" && (hit.endpoint === "start" || hit.endpoint === "end") && currentRouting.selectedId) {
-          currentRouting.onSelect(currentRouting.selectedId, { kind: "endpoint", endpoint: hit.endpoint, anchor });
+        } else if (hit?.kind === "endpoint" && (hit.endpoint === "start" || hit.endpoint === "end")) {
+          if (currentRouting.selectedId) {
+            currentRouting.onSelect(currentRouting.selectedId, { kind: "endpoint", endpoint: hit.endpoint, anchor });
+          }
         } else if (map.getLayer("routing-lines")) {
           const id = map.queryRenderedFeatures(box, { layers: ["routing-lines"] })[0]?.properties?.route_id;
           const route = currentRouting.routes.find((item) => item.id === id);
           if (route) {
             const span = nearestRoutingSpan(route, point, (local) => map.project(frame.localToLngLat(local)));
             currentRouting.onSelect(route.id, { kind: "route", ...(span === null ? {} : { spanIndex: span }), anchor });
+          } else {
+            currentRouting.onDeselect?.();
           }
+        } else {
+          currentRouting.onDeselect?.();
         }
         return;
       }
@@ -592,6 +600,8 @@ export function WorldMap({
           if (isNew) popup.addTo(map);
         } else if (current.routingEndpoint) {
           if (frame.inside(point)) { currentRouting.onMoveEndpoint(current.routingEndpoint, point); current.moved = true; }
+        } else if (currentRouting.mode === "existing_line") {
+          if (frame.inside(point)) currentRouting.onCursor?.(point);
         } else if (routingBox(currentRouting.mode)) currentRouting.onBoxMove(point);
         else if (routingLoop(currentRouting.mode) && current.drawing && frame.inside(point)) {
           const previous = current.stroke[current.stroke.length - 1];
@@ -696,6 +706,11 @@ export function WorldMap({
       else action.onPreviewStroke([]);
     };
     const onDoubleClick = (event: maplibregl.MapMouseEvent) => {
+      if (routingRef.current?.active && routingRef.current.mode === "existing_line") {
+        event.preventDefault();
+        routingRef.current.onFinishStroke([]);
+        return;
+      }
       if (!isLoopTool(tool)) return;
       event.preventDefault();
       handlers.current.onCloseDraft();
@@ -848,7 +863,8 @@ export function WorldMap({
     let fitFrame = 0;
 
     const clamp = () => {
-      if (disposed || framing.current || clamping.current || buildPreviewActive.current) return;
+      if (disposed || framing.current || clamping.current || buildPreviewActive.current
+        || routingRef.current?.corridorView?.focusedGroupId != null) return;
       clamping.current = true;
       try {
         for (let step = 0; step < 4; step += 1) {
@@ -864,6 +880,8 @@ export function WorldMap({
 
     const fit = (animate: boolean) => {
       if (disposed || buildPreviewActive.current || container.clientWidth < 2 || container.clientHeight < 2) return;
+      // An automatic layout resize must not replace the corridor the operator is inspecting.
+      if (!animate && routingRef.current?.corridorView?.focusedGroupId != null) return;
       const padding = measureMapPadding(container);
       const key = viewportKey(container, padding);
       if (!animate && key === lastKey) return;
@@ -917,6 +935,33 @@ export function WorldMap({
       observer?.disconnect();
     };
   }, [focusToken, ready, frame]);
+
+  const corridorCommand = routing?.corridorView?.cameraCommand;
+  useEffect(() => {
+    const map = mapRef.current;
+    const container = containerRef.current;
+    if (!map || !container || !ready || !corridorCommand || lastCorridorCommand.current === corridorCommand) return;
+    lastCorridorCommand.current = corridorCommand;
+    map.stop();
+    if (corridorCommand.kind === "back") {
+      const previous = corridorCameraHistory.current.pop();
+      if (previous) map.easeTo({ ...previous, duration: 650 });
+      return;
+    }
+    if (corridorCommand.kind === "overview") {
+      corridorCameraHistory.current = [];
+      map.fitBounds(siteLngLatBounds(frame.ring()), { padding: measureMapPadding(container, true), duration: 650 });
+      return;
+    }
+    const points = corridorCommand.points.map((point) => {
+      const at = frame.localToLngLat(point);
+      return [at.lng, at.lat] as [number, number];
+    });
+    if (points.length < 2) return;
+    const center = map.getCenter();
+    corridorCameraHistory.current.push({ center: [center.lng, center.lat], zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() });
+    map.fitBounds(siteLngLatBounds(points), { padding: measureMapPadding(container, true), maxZoom: 17, duration: 650 });
+  }, [corridorCommand, ready, frame]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1136,35 +1181,6 @@ export function WorldMap({
   );
 }
 
-const OVERLAY_SELECTORS = [
-  ".hud-top",
-  ".map-toolbar",
-  ".hud-panel",
-  ".map-quick",
-  ".maplibregl-ctrl-bottom-left",
-  ".maplibregl-ctrl-bottom-right",
-];
-
-function measureMapPadding(container: HTMLElement): ViewportPadding {
-  const rect = container.getBoundingClientRect();
-  const mapBox = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
-  const root = container.closest(".map-app") ?? container;
-  const obstructions = OVERLAY_SELECTORS.flatMap((selector) => [...root.querySelectorAll<HTMLElement>(selector)].map((element) => {
-    const style = getComputedStyle(element);
-    const box = element.getBoundingClientRect();
-    const overlays = (style.position === "absolute" || style.position === "fixed" || style.position === "sticky")
-      && style.display !== "none"
-      && style.visibility !== "hidden"
-      && box.width > 0
-      && box.height > 0;
-    return {
-      box: { left: box.left, top: box.top, right: box.right, bottom: box.bottom },
-      overlays,
-    };
-  }));
-  return viewportPadding(mapBox, obstructions);
-}
-
 function shiftCamera(map: maplibregl.Map, shift: { x: number; y: number }): void {
   const center = map.project(map.getCenter());
   const next = map.unproject([center.x - shift.x, center.y - shift.y]);
@@ -1215,6 +1231,12 @@ function syncMapInteraction(map: maplibregl.Map, tool: string): void {
 
 function syncWorkspaceInteraction(map: maplibregl.Map, tool: string, routing: RoutingMapState | null): void {
   const current = routing?.active ? routing.mode : null;
+  if (current === "existing_line") {
+    map.dragPan.enable();
+    map.doubleClickZoom.disable();
+    map.getCanvas().style.cursor = "crosshair";
+    return;
+  }
   syncMapInteraction(map, current ? (current === "adjust-endpoints" ? "adjust" : "routing") : tool);
 }
 

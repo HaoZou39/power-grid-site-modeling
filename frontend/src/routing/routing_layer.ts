@@ -1,13 +1,16 @@
 import type { Feature, FeatureCollection, Geometry, LineString, Polygon } from "geojson";
-import type { Map, GeoJSONSource, ExpressionSpecification } from "maplibre-gl";
+import maplibregl, { type Map, type GeoJSONSource, type ExpressionSpecification, type LineLayerSpecification, type FilterSpecification } from "maplibre-gl";
 import type { LocalPoint, SiteFrame } from "../map/site_frame.js";
-import type { RoutingRegion } from "./routing_edit.js";
+import type { ExistingPowerLine, RoutingRegion } from "./routing_edit.js";
+import { EXISTING_LINE_COLOR } from "./routing_edit.js";
 import type { RoutingSolution } from "./routing_result.js";
 import type { RoutingTool } from "./routing_interaction.js";
 import { routingRegionKind } from "./routing_interaction.js";
 import { routingCompareColor } from "./routing_compare.js";
 
 const FORBIDDEN_REGION_COLOR = { no_tower: "#a96432", no_cross: "#ff5a6a" } as const;
+const POINT_FILTER: FilterSpecification = ["all", ["==", ["geometry-type"], "Point"], ["!=", ["get", "kind"], "corridor-tower-density"]];
+const BOUNDARY_FILTER: FilterSpecification = ["all", ["!=", ["get", "kind"], "route"], ["!=", ["get", "kind"], "corridor-density"]];
 
 export type RoutingInspection = {
   kind: "route" | "tower" | "endpoint";
@@ -17,6 +20,14 @@ export type RoutingInspection = {
   anchor?: { x: number; y: number };
 };
 
+export type RoutingCorridorView = {
+  bands: { id: string; routes: { id: string; points: RoutingSolution["points"] }[] }[];
+  paddingM: number;
+  focusedGroupId: string | null;
+  showTowerDensity: boolean;
+  cameraCommand?: { kind: "focus"; points: readonly LocalPoint[] } | { kind: "back" } | { kind: "overview" };
+};
+
 export type RoutingMapState = {
   active: boolean;
   picking: boolean;
@@ -24,15 +35,19 @@ export type RoutingMapState = {
   start: LocalPoint | null;
   end: LocalPoint | null;
   regions: (RoutingRegion & { index: number })[];
+  existingLines?: readonly ExistingPowerLine[];
+  cursor?: LocalPoint | null;
   draft: LocalPoint[];
   routes: RoutingSolution[];
   selectedId: string | null;
   compared?: readonly string[];
   routeNumbers?: Readonly<Record<string, number>>;
   towerRouteIds?: readonly string[];
+  corridorView?: RoutingCorridorView | null;
   resultStale?: boolean;
   towerRadius: number;
   onPick: (point: LocalPoint) => void;
+  onCursor?: (point: LocalPoint) => void;
   onPreviewStroke: (points: LocalPoint[]) => void;
   onFinishStroke: (points: LocalPoint[]) => void;
   onBoxClick: (point: LocalPoint) => void;
@@ -40,6 +55,7 @@ export type RoutingMapState = {
   onMoveEndpoint: (which: "start" | "end", point: LocalPoint) => void;
   onEraseRegion: (index: number) => void;
   onSelect: (id: string, inspection?: RoutingInspection) => void;
+  onDeselect?: () => void;
 };
 
 const ringOffsets = Array.from({ length: 49 }, (_, i) => ({
@@ -96,13 +112,31 @@ export function routingFeatures(frame: SiteFrame, state: RoutingMapState | null)
   for (const [point, color, label, endpoint] of [[state.start, "#39d8b0", "起点", "start"], [state.end, "#ff8391", "终点", "end"]] as const) {
     if (point) add({ type: "Point", coordinates: xy(point) }, { kind: "endpoint", color, label, endpoint });
   }
+  for (const band of state.corridorView?.bands ?? []) {
+    for (const route of band.routes) if (route.points.length > 1) {
+      const { line } = projectRoute(frame, route.points);
+      add(line, {
+        kind: "corridor-density", corridor_id: band.id, color: "#6930b8", opacity: .24,
+      });
+      if (state.corridorView?.showTowerDensity) for (const [index, point] of route.points.entries()) if (point.role === "tower") {
+        add({ type: "Point", coordinates: line.coordinates[index] }, { kind: "corridor-tower-density" });
+      }
+    }
+  }
   for (const region of state.regions) {
     if (region.points.length < 3) continue;
     add({ type: "Polygon", coordinates: [[...region.points, region.points[0]].map(xy)] },
       { kind: "zone", region_index: region.index, color: FORBIDDEN_REGION_COLOR[region.kind] });
   }
-  if (state.draft.length > 1) add({ type: "LineString", coordinates: state.draft.map(xy) },
-    { kind: "zone", color: FORBIDDEN_REGION_COLOR[routingRegionKind(state.mode) ?? "no_cross"] });
+  for (const line of state.existingLines ?? []) {
+    if (line.points.length < 2) continue;
+    add({ type: "LineString", coordinates: line.points.map(xy) }, { kind: "existing-line", line_id: line.id, color: EXISTING_LINE_COLOR, width: 3 });
+  }
+  const drawingLine = state.mode === "existing_line";
+  const preview = drawingLine && state.cursor && state.draft.length ? [...state.draft, state.cursor] : state.draft;
+  if (preview.length > 1) add({ type: "LineString", coordinates: preview.map(xy) },
+    { kind: drawingLine ? "existing-line" : "zone", color: drawingLine ? EXISTING_LINE_COLOR : FORBIDDEN_REGION_COLOR[routingRegionKind(state.mode) ?? "no_cross"] });
+  if (drawingLine) for (const point of state.draft) add({ type: "Point", coordinates: xy(point) }, { kind: "existing-vertex", color: EXISTING_LINE_COLOR });
   const towerIds = visibleTowerRoutes(state);
   for (const route of state.routes) {
     const projected = projectRoute(frame, route.points);
@@ -119,6 +153,9 @@ export function routingFeatures(frame: SiteFrame, state: RoutingMapState | null)
       }
     }
   }
+  for (const point of selectedCrossings(state)) {
+    add({ type: "Point", coordinates: xy(point) }, { kind: "existing-crossing", color: "#ff5a6a" });
+  }
   return { type: "FeatureCollection", features };
 }
 
@@ -126,21 +163,32 @@ function sameItems<T>(a: readonly T[], b: readonly T[], equal: (left: T, right: 
   return a === b || (a.length === b.length && a.every((item, i) => equal(item, b[i])));
 }
 
-function samePoint(a: LocalPoint | null, b: LocalPoint | null): boolean {
-  return a === b || (a !== null && b !== null && a.x === b.x && a.y === b.y);
+function samePoint(a: LocalPoint | null | undefined, b: LocalPoint | null | undefined): boolean {
+  return a === b || (!!a && !!b && a.x === b.x && a.y === b.y);
+}
+
+function selectedCrossings(state: RoutingMapState): readonly LocalPoint[] {
+  return state.routes.find((route) => route.id === state.selectedId)?.existing_line_crossings ?? [];
 }
 
 function sameGeometry(a: RoutingMapState | null, b: RoutingMapState | null): boolean {
   if (a === b) return true;
   if (!a || !b || !samePoint(a.start, b.start) || !samePoint(a.end, b.end) || a.towerRadius !== b.towerRadius) return false;
   if (!sameItems(a.regions, b.regions, (left, right) => left.index === right.index && left.kind === right.kind && left.points === right.points)) return false;
+  if (!sameItems(a.existingLines ?? [], b.existingLines ?? [], (left, right) => left.id === right.id && left.points === right.points)) return false;
+  const drawLine = a.mode === "existing_line";
+  if (drawLine !== (b.mode === "existing_line") || (drawLine && a.draft.length > 0 && !samePoint(a.cursor, b.cursor))) return false;
   if (!sameItems(a.draft, b.draft, samePoint) || (a.draft.length > 1 && routingRegionKind(a.mode) !== routingRegionKind(b.mode))) return false;
+  if ((a.corridorView?.showTowerDensity ?? false) !== (b.corridorView?.showTowerDensity ?? false)
+      || !sameItems(a.corridorView?.bands ?? [], b.corridorView?.bands ?? [], (left, right) => left.id === right.id
+        && sameItems(left.routes, right.routes, (one, other) => one.points === other.points))
+      || !sameItems(selectedCrossings(a), selectedCrossings(b), samePoint)) return false;
   const priorTowers = visibleTowerRoutes(a), nextTowers = visibleTowerRoutes(b);
   return sameItems(a.routes, b.routes, (left, right) => left.id === right.id && left.points === right.points)
     && b.routes.every(({ id }) => priorTowers.has(id) === nextTowers.has(id));
 }
 
-function syncRouteStyles(map: Map, selectedId: string | null, compared: readonly string[]): void {
+function syncRouteStyles(map: Map, selectedId: string | null, compared: readonly string[], corridor: boolean): void {
   const routeId: ExpressionSpecification = ["get", "route_id"];
   const selected: ExpressionSpecification = ["==", routeId, selectedId ?? ""];
   const inComparison: ExpressionSpecification = ["in", routeId, ["literal", compared]];
@@ -152,7 +200,7 @@ function syncRouteStyles(map: Map, selectedId: string | null, compared: readonly
   map.setLayoutProperty("routing-lines", "line-sort-key", priority);
   map.setPaintProperty("routing-lines", "line-color", ["case", selected, "#49e4cf", color]);
   map.setPaintProperty("routing-lines", "line-width", ["case", selected, 4, inComparison, 3, 2]);
-  map.setPaintProperty("routing-lines", "line-opacity", ["case", ["any", selected, inComparison], 1, .65]);
+  map.setPaintProperty("routing-lines", "line-opacity", ["case", ["any", selected, inComparison], 1, corridor ? .8 : .65]);
   const isTower: ExpressionSpecification = ["==", ["get", "kind"], "tower"];
   map.setLayoutProperty("routing-points", "circle-sort-key", ["case", isTower, priority, -1]);
   map.setPaintProperty("routing-points", "circle-color", ["case", ["all", isTower, selected], "#ffe1a2", ["get", "color"]]);
@@ -160,34 +208,63 @@ function syncRouteStyles(map: Map, selectedId: string | null, compared: readonly
 
 const renderedRouting = new WeakMap<GeoJSONSource, { frame: SiteFrame; state: RoutingMapState | null }>();
 
+const mercatorScale = new WeakMap<SiteFrame, number>();
+
 export function syncRoutingLayer(map: Map, frame: SiteFrame, state: RoutingMapState | null): void {
+  state = state?.active ? state : null;
+  // MapLibre's world is 512 px at zoom 0, independently of the raster tile size.
+  const paddingM = state?.corridorView?.paddingM ?? 0;
+  let metersToWorld = mercatorScale.get(frame);
+  if (paddingM && metersToWorld === undefined) {
+    metersToWorld = maplibregl.MercatorCoordinate.fromLngLat(frame.ring()[0]).meterInMercatorCoordinateUnits();
+    mercatorScale.set(frame, metersToWorld);
+  }
+  const widthAtZoom0 = paddingM * 2 * (metersToWorld ?? 0) * 512;
+  const densityWidth: NonNullable<LineLayerSpecification["paint"]>["line-width"] =
+    ["interpolate", ["exponential", 2], ["zoom"], 8, widthAtZoom0 * 2 ** 8, 22, widthAtZoom0 * 2 ** 22];
   if (!map.getSource("routing")) {
     map.addSource("routing", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
     map.addLayer({ id: "routing-fill", source: "routing", type: "fill", filter: ["==", ["geometry-type"], "Polygon"],
-      paint: { "fill-color": ["get", "color"], "fill-opacity": .18 } });
-    map.addLayer({ id: "routing-boundaries", source: "routing", type: "line", filter: ["!=", ["get", "kind"], "route"],
-      paint: { "line-color": ["get", "color"], "line-width": 1.5,
-        "line-opacity": 1 } });
+      paint: { "fill-color": ["get", "color"], "fill-opacity": ["coalesce", ["get", "fill_opacity"], .18] } });
+    map.addLayer({ id: "routing-boundaries", source: "routing", type: "line", filter: BOUNDARY_FILTER,
+      paint: { "line-color": ["get", "color"], "line-width": ["case", ["==", ["get", "kind"], "existing-line"], 3, 1.5],
+        "line-opacity": ["coalesce", ["get", "boundary_opacity"], 1] } });
     map.addLayer({ id: "routing-zone-highlight", source: "routing", type: "line", filter: ["==", ["get", "region_index"], -1],
       paint: { "line-color": "#ffe08a", "line-width": 4 } });
     map.addLayer({ id: "routing-lines", source: "routing", type: "line", filter: ["==", ["get", "kind"], "route"],
       paint: { "line-color": "#ba9cfa", "line-width": 2, "line-opacity": .65 } });
-    map.addLayer({ id: "routing-points", source: "routing", type: "circle", filter: ["==", ["geometry-type"], "Point"],
+    map.addLayer({ id: "routing-points", source: "routing", type: "circle", filter: POINT_FILTER,
       paint: { "circle-color": ["get", "color"], "circle-opacity": 1,
         "circle-radius": ["case", ["==", ["get", "kind"], "endpoint"], 7, 4],
         "circle-stroke-color": "#102e37", "circle-stroke-width": 1.5,
         "circle-stroke-opacity": 1 } });
   }
+  const before = map.getLayer("routing-boundaries") ? "routing-boundaries" : undefined;
+  if (!map.getLayer("routing-tower-density")) map.addLayer({ id: "routing-tower-density", source: "routing", type: "heatmap",
+    filter: ["==", ["get", "kind"], "corridor-tower-density"],
+    paint: { "heatmap-radius": 22, "heatmap-intensity": 1, "heatmap-opacity": .85,
+      "heatmap-color": ["interpolate", ["linear"], ["heatmap-density"], 0, "rgba(255,185,53,0)",
+        .3, "rgba(255,185,53,.15)", .6, "rgba(255,140,30,.52)", 1, "rgba(191,53,13,.88)"] } }, before);
+  if (!map.getLayer("routing-corridor-density")) map.addLayer({ id: "routing-corridor-density", source: "routing", type: "line",
+    filter: ["==", ["get", "kind"], "corridor-density"],
+    paint: { "line-color": ["get", "color"], "line-opacity": ["get", "opacity"], "line-width": densityWidth } }, before);
+  // Existing sources survive hot reload; refresh both filters when adding density features.
+  for (const [id, filter] of [["routing-points", POINT_FILTER], ["routing-boundaries", BOUNDARY_FILTER]] as const) {
+    if (JSON.stringify(map.getFilter(id)) !== JSON.stringify(filter)) map.setFilter(id, filter);
+  }
+  if (JSON.stringify(map.getPaintProperty("routing-corridor-density", "line-width")) !== JSON.stringify(densityWidth)) {
+    map.setPaintProperty("routing-corridor-density", "line-width", densityWidth);
+  }
   const source = map.getSource("routing") as GeoJSONSource;
   const previous = renderedRouting.get(source);
-  state = state?.active ? state : null;
   if (!previous || previous.frame !== frame || !sameGeometry(previous.state, state)) {
     source.setData(routingFeatures(frame, state));
   }
   const selected = state?.selectedId ?? null, compared = state?.compared ?? [];
-  if (!previous || selected !== (previous.state?.selectedId ?? null)
+  const corridor = Boolean(state?.corridorView);
+  if (!previous || selected !== (previous.state?.selectedId ?? null) || corridor !== Boolean(previous.state?.corridorView)
       || !sameItems(compared, previous.state?.compared ?? [], (a, b) => a === b)) {
-    syncRouteStyles(map, selected, compared);
+    syncRouteStyles(map, selected, compared, corridor);
   }
   renderedRouting.set(source, { frame, state });
 }

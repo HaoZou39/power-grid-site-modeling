@@ -43,7 +43,9 @@ def test_run_roundtrip_and_independent_input_snapshot(tmp_path, monkeypatch):
         return evaluate(self, route, report=report)
 
     monkeypatch.setattr(RouteEvaluator, "evaluate", count_reports)
-    task, scene = routing_task(tmp_path, monkeypatch, experiment_name="  routing-check  ")
+    task, scene = routing_task(tmp_path, monkeypatch, experiment_name="  routing-check  ",
+        existing_power_lines=[{"id": "existing-line-001", "points": [[15, 0], [15, 32]]}],
+        existing_line_crossing_buffer_m=2)
     output = launch_routing_run(task, lambda *_: None, output_root=tmp_path / "runs")
     summary = json.loads((output / "run_summary.json").read_text(encoding="utf-8"))
     routes = json.loads((output / "routes.json").read_text(encoding="utf-8"))
@@ -52,6 +54,10 @@ def test_run_roundtrip_and_independent_input_snapshot(tmp_path, monkeypatch):
     assert summary["stop_reason"] == "generation_limit"
     assert 0 < summary["initialization_evaluations"] < summary["evaluation_count"]
     assert routes["routes"][0]["points"][0]["role"] == "start"
+    straight = next(route for route in routes["routes"] if route["objectives"]["tower_count"] == 0)
+    assert straight["existing_line_crossing_count"] == 1
+    assert straight["existing_line_crossings"][0] == pytest.approx({"x": 15, "y": 8})
+    assert straight["existing_line_crossing_length_m"] == pytest.approx(4)
     assert len(routes["routes"]) == summary["n_solutions"]
     assert 0 < summary["n_solutions"] <= summary["n_pareto"] <= summary["n_feasible"] <= summary["n_candidates"]
     assert all(route["is_pareto"] and route["is_feasible"] for route in routes["routes"])

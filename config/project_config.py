@@ -358,6 +358,7 @@ class RoutingConfig:
     repair_attempts: int
     navigation_step_m: int
     front_merge_distance_m: float
+    existing_line_crossing_buffer_m: float
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "pilot", parse_pilot_config(self.pilot))
@@ -409,6 +410,9 @@ class RoutingConfig:
             raise ValueError("routing.mutation_scale must be in (0, 1]")
         if isinstance(self.front_merge_distance_m, bool) or not math.isfinite(self.front_merge_distance_m) or self.front_merge_distance_m < 0:
             raise ValueError("routing.front_merge_distance_m must be a finite number >= 0")
+        if (isinstance(self.existing_line_crossing_buffer_m, bool) or not isinstance(self.existing_line_crossing_buffer_m, (int, float))
+                or not math.isfinite(self.existing_line_crossing_buffer_m) or self.existing_line_crossing_buffer_m < 0):
+            raise ValueError("routing.existing_line_crossing_buffer_m must be a finite number >= 0")
 
 
 @dataclass(frozen=True)
@@ -416,10 +420,22 @@ class RoutingResultConfig:
     """结果展示筛选。不参与选线搜索、硬约束或帕累托支配。"""
 
     max_tortuosity: float
+    corridor_max_groups: int
+    corridor_sample_points: int
+    corridor_max_diameter_m: float
+    corridor_visual_padding_m: float
 
     def __post_init__(self) -> None:
         if isinstance(self.max_tortuosity, bool) or not isinstance(self.max_tortuosity, (int, float)) or not math.isfinite(self.max_tortuosity) or self.max_tortuosity <= 0:
             raise ValueError("routing_result.max_tortuosity must be a finite number > 0")
+        if isinstance(self.corridor_max_groups, bool) or not isinstance(self.corridor_max_groups, int) or self.corridor_max_groups < 1:
+            raise ValueError("routing_result.corridor_max_groups must be an integer >= 1")
+        if isinstance(self.corridor_sample_points, bool) or not isinstance(self.corridor_sample_points, int) or self.corridor_sample_points < 2:
+            raise ValueError("routing_result.corridor_sample_points must be an integer >= 2")
+        if isinstance(self.corridor_max_diameter_m, bool) or not isinstance(self.corridor_max_diameter_m, (int, float)) or not math.isfinite(self.corridor_max_diameter_m) or self.corridor_max_diameter_m <= 0:
+            raise ValueError("routing_result.corridor_max_diameter_m must be a finite number > 0")
+        if isinstance(self.corridor_visual_padding_m, bool) or not isinstance(self.corridor_visual_padding_m, (int, float)) or not math.isfinite(self.corridor_visual_padding_m) or self.corridor_visual_padding_m <= 0:
+            raise ValueError("routing_result.corridor_visual_padding_m must be a finite number > 0")
 
 
 @dataclass(frozen=True)

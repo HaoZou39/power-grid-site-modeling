@@ -56,6 +56,24 @@ and comparison but includes output allocation and device-to-host copies.
 
 ## Core checks
 
+Saved-case search checks cover case-insensitive name fragments, local date/month
+prefixes, exact feasible counts (including zero and missing metadata), field changes,
+clear/no-match states and importing the matched case. The ranking browser fixture
+mounts the real history panel to exercise these interactions.
+Site comparison checks match footprint colors to the shared chart palette, including
+selected/manual/recommended schemes, clearing comparison, retained-map membership
+and color priority in the actual map layer definitions. Filtered site export also
+checks that the captured coordinate context reaches the shared exporter.
+
+With Vite running on port 5178, run
+`node tests/site_compare_browser.mjs "<Chromium executable>" http://127.0.0.1:5178`.
+It uses real MapLibre/WebGL with a local blank basemap and reads canvas pixels for
+cyan, pink and yellow compared schemes. It checks fresh maps, maps retaining old
+paint/layout rules, no style setters when rules are unchanged, comparison removal
+and filtering, including overlap with an ordinary selected footprint. The runner
+uses an isolated temporary browser profile and real-time DevTools polling because
+WebGL worker rendering cannot rely on virtual-time budgets.
+
 The result-ranking browser fixture mounts the real site and routing results components with
 sixty synthetic candidates. It checks all retained map members across pages,
 three/two/zero retained results, and exclusion of selected/compared filtered items.
@@ -463,7 +481,7 @@ Browser acceptance uses a temporary pinned Playwright installation outside the r
 
 `test_routing_plugin.py` and `test_routing_output.py` exercise the existing job service, strict schemas, scene-busy rejection, independent input snapshots, history roundtrips, cancellation and publication. Shared site schema and publication regressions run alongside them. Real routing runs and memory measurements belong to the later explicit validation entry, not pytest.
 
-Routing frontend contracts run with `npm --prefix frontend run test:routing`. They check coordinate entry, distinct region serialization, resolved task roundtrips, budget-to-generation bounds, explicit algorithm-default restoration, scene/grid identity and map geometry without calling an optimizer. Existing gesture tests additionally verify routing clicks cannot erase site objects. Browser acceptance uses an isolated real API/Worker with a synthetic 400 m UTM scene and actual MapLibre rendering, then submits, verifies actual generation counts, reloads, reopens history and cancels another run.
+Routing frontend contracts run with `npm --prefix frontend run test:routing`. They check coordinate entry, distinct region serialization, open existing-line polylines, resolved task roundtrips, budget-to-generation bounds, explicit algorithm-default restoration, scene/grid identity and map geometry without calling an optimizer. `test_existing_power_lines.py` checks that absent lines leave the four objectives unchanged, tower rejection follows the centerline and tower radius, the crossing buffer changes only `crossing_3d_m`, and the reference, compiled and tensor evaluators agree. Existing gesture tests additionally verify routing clicks cannot erase site objects. Browser acceptance uses an isolated real API/Worker with a synthetic 400 m UTM scene and actual MapLibre rendering, then submits, verifies actual generation counts, reloads, reopens history and cancels another run.
 
 `test_routing_context_cache.py` also keeps contexts and the raster cache alive
 while renaming and deleting their snapshot directories. Cached and uncached
@@ -499,6 +517,10 @@ Benchmark tasks may be existing configuration-path strings or objects with `id` 
 
 The first measured repeat has `reproduced: null` because no comparison exists yet; later measured repeats must match the first coordinate/objective hash. Five different seeds are independent quality trials, not five same-seed reproduction checks. Earlier benchmark artifacts used a true first-pass placeholder; interpret them using the saved repeat index and manifest.
 
+
+## Routing corridor grouping
+
+The frontend `npm run test:routing` checks deterministic corridor grouping, the six-group cap, saved-group validation, padded corridor coverage of source towers, and distinct focused and muted map styles after global filtering. `tests/ranking_browser.mjs` checks that the corridor switcher remains visible and changes map focus for current and saved routing results at both widths. `tsc -b` checks the routing UI wiring; grouping does not change A5 output or the saved route set.
 
 ## Behavior-preserving routing refactors
 

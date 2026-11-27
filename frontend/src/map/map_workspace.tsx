@@ -3,7 +3,7 @@ import { clampWorkPanelWidth, WorkPanelResize } from "./work_panel_resize";
 import type { CSSProperties, ReactNode, RefObject } from "react";
 import { useRoutingController } from "../routing/use_routing_controller";
 import { routingCsv, routingJson } from "../routing/routing_export";
-import type { RoutingMapState } from "../routing/routing_layer";
+import type { RoutingCorridorView, RoutingMapState } from "../routing/routing_layer";
 import { SetbackInput } from "./setback_input";
 import { StationSizeInputs } from "./station_size_inputs";
 import { CoordinateDialog } from "./coordinate_dialog";
@@ -22,6 +22,7 @@ import type { RoutingSolution } from "../routing/routing_result";
 import { WorldMap } from "./world_map";
 import type { WorldMapCapture } from "./world_map";
 import { BuildingFootprint } from "./building_footprint";
+import { siteCompareColor } from "./site_compare";
 import {
   angleDegreesToRadians,
   BuildingSize,
@@ -45,11 +46,11 @@ import {
   SiteResultLoadError,
   schemeCard,
   STALE,
+  restoreFilterChoice,
   unmeasured,
   widthAzimuthDeg,
 } from "./decision_run";
-import type { StatusRow } from "./decision_run";
-import type { ParetoChoice, SiteResultSummary, SiteRunKind } from "./decision_run";
+import type { ParetoChoice, SiteResultSummary, SiteRunKind, StatusRow } from "./decision_run";
 import { HISTORY_EVALUATION, acceptImportedPoses, autoPendingPoses, batches, evaluationKey, isAwaitingReview, poseFreshness, stalePoses } from "./pose_evaluation";
 import { SiteEdit, defaultMaxElevationDraft, elevationLimitNote, elevationSliderEnds, rectangleCorners } from "./site_edit";
 import type { ImportedSiteForm, RegionKind, SiteRegion } from "./site_edit";
@@ -224,6 +225,7 @@ export function MapWorkspace({ health }: { health: string }) {
   const [problemType, setProblemType] = useState<"site" | "routing">("site");
   const [routingLayer, setRoutingLayer] = useState<RoutingMapState | null>(null);
   const [displayedRoutes, setDisplayedRoutes] = useState<string[] | null>(null);
+  const [routingCorridorView, setRoutingCorridorView] = useState<RoutingCorridorView | null>(null);
   const [retainedSiteIds, setRetainedSiteIds] = useState<string[] | null>(null);
   const [siteFilterSource, setSiteFilterSource] = useState<FilterCaseSource | null>(null);
   const [routingFilterSource, setRoutingFilterSource] = useState<FilterCaseSource | null>(null);
@@ -366,6 +368,8 @@ export function MapWorkspace({ health }: { health: string }) {
   const [theme, setTheme] = useState<MapTheme>(() => readMapTheme(window.localStorage));
   const [history, setHistory] = useState<ExperimentRecord[] | null>(null);
   const [historyError, setHistoryError] = useState("");
+  const [importingHistory, setImportingHistory] = useState(false);
+  const importingHistoryRef = useRef(false);
   const historyGeneration = useRef(new SolutionGeneration());
   const historySceneId = useRef(scene?.id);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
@@ -832,8 +836,8 @@ export function MapWorkspace({ health }: { health: string }) {
   const recommendedKey = JSON.stringify(recommended.map((item) => item.id));
   const mapFootprints = useMemo(() => problemType === "site" && !coordinateProblem
     ? BuildingFootprint.layer(edit.poses, { widthM: edit.widthM, heightM: edit.heightM }, edit.selectedIndex,
-      recommended.map((item) => item.id), retainedSiteIds ? new Set(retainedSiteIds) : null)
-    : [], [problemType, coordinateProblem, edit.poses, edit.widthM, edit.heightM, edit.selectedPoseId, recommendedKey, retainedSiteIds]);
+      recommended.map((item) => item.id), retainedSiteIds ? new Set(retainedSiteIds) : null, compared.map((item) => item.id))
+    : [], [problemType, coordinateProblem, edit.poses, edit.widthM, edit.heightM, edit.selectedPoseId, recommendedKey, retainedSiteIds, comparedIds]);
   const running = jobStarting || (job !== null && JobFollowUp.isActive(job.status));
   const preparing = running && (job?.plugin_id === PREPARE_PLUGIN || job?.plugin_id === BUILD_SCENE_PLUGIN);
   const shownJobLine = mapJobStatusLine(job && job.plugin_id !== BUILD_SCENE_PLUGIN ? job : null, submittingShownJob);
@@ -1754,20 +1758,25 @@ export function MapWorkspace({ health }: { health: string }) {
       );
       if (sceneError || !historyScene) throw new Error(sceneError ?? "这次历史结果没有记录 scene_name，不能安全导入当前地图。");
       const metadataUrl = experiment?.artifacts.find((item) => item.name === "data_metadata.json")?.url;
+      const metadata = metadataUrl ? JSON.parse(await fetchArtifactText(metadataUrl)) as {
+        data_version?: { frame_id?: string }; frame_id?: string;
+        dem?: { reference_crs?: string; target_transform?: number[]; shape?: number[] };
+        coordinate_context?: SolutionContext;
+        frame?: SceneFrameInfo;
+      } : null;
+      const sourceFrame = (filterSnapshot?.scene_version as { frame_id?: string } | undefined)?.frame_id
+        ?? (filterSnapshot?.context.frame as SceneFrameInfo | undefined)?.frame_id
+        ?? metadata?.data_version?.frame_id ?? metadata?.frame_id;
+      if (sourceFrame && dataVersion.frame_id && sourceFrame !== dataVersion.frame_id) {
+        throw new Error("历史结果使用了不同坐标网格，请在对应历史场景查看。");
+      }
+      // Filter cases store the authoritative grid on the snapshot; prefer it over
+      // data_metadata.json which older writers only filled with a bare `frame`.
       let context: SolutionContext;
-      if (metadataUrl) {
-        const metadata = JSON.parse(await fetchArtifactText(metadataUrl)) as {
-          data_version?: { frame_id?: string }; frame_id?: string;
-          dem?: { reference_crs?: string; target_transform?: number[]; shape?: number[] };
-          coordinate_context?: SolutionContext;
-        };
-        const sourceFrame = metadata.data_version?.frame_id ?? metadata.frame_id;
-        if (sourceFrame && dataVersion.frame_id && sourceFrame !== dataVersion.frame_id) {
-          throw new Error("历史结果使用了不同坐标网格，请在对应历史场景查看。");
-        }
-        context = contextFromMetadata(historyScene, metadata);
-      } else if (filterSnapshot?.context.frame) {
+      if (filterSnapshot?.context.frame) {
         context = solutionContext(historyScene, filterSnapshot.context.frame as SceneFrameInfo);
+      } else if (metadata) {
+        context = contextFromMetadata(historyScene, metadata);
       } else {
         throw new Error("历史结果缺少原始坐标元数据，不能安全导入。");
       }
@@ -1776,7 +1785,8 @@ export function MapWorkspace({ health }: { health: string }) {
       }
       if (workspace !== workspaceGeneration.current || !solutionGeneration.current.isCurrent(generation)) return;
       requireSolutionContext(context, sceneRef.current?.id ?? "", sceneRef.current?.frame ?? undefined);
-      const loaded = filterSnapshot ? filterSnapshot.candidates.map((item) => item.data as ParetoChoice)
+      const loaded = filterSnapshot
+        ? filterSnapshot.candidates.map((item) => restoreFilterChoice(item.data as Record<string, unknown>))
         : await run.current.loadPareto(experimentId, true);
       const size = filterSnapshot ? { widthM: Number(filterSnapshot.context.widthM), heightM: Number(filterSnapshot.context.heightM) }
         : await importedBuildingSize(experiment);
@@ -1821,10 +1831,43 @@ export function MapWorkspace({ health }: { health: string }) {
       if (form?.field_policy === "costly") {
         notice += "旧实验使用了已停用的农田成本策略，当前编辑已切换为允许选址；历史实验结果保持不变。";
       }
+      setHistoryError("");
       setNotice(filterSnapshot ? `已恢复筛选案例：${filterSnapshot.candidates.length} 个候选，保留 ${filterSnapshot.retained_ids.length} 个。${filterSnapshot.scene_version.scene_revision !== dataVersion.scene_revision ? "场景版本已变化，当前显示保存时的快照指标。" : ""}` : notice);
     } catch (reason) {
       if (!solutionGeneration.current.isCurrent(generation)) return;
-      setNotice(reason instanceof Error ? reason.message : "无法导入这次结果");
+      const message = reason instanceof Error ? reason.message : "无法导入这次结果";
+      setHistoryError(message);
+      setNotice(message);
+    }
+  }
+
+  async function importSavedHistory(experimentId: string) {
+    if (importingHistoryRef.current) return;
+    const token = historyGeneration.current.capture();
+    importingHistoryRef.current = true;
+    setImportingHistory(true);
+    setHistoryError("");
+    try {
+      if (problemType === "site") {
+        await importHistory(experimentId);
+        return;
+      }
+      const record = history?.find((item) => item.id === experimentId);
+      if (!record) throw new Error("案例已不在当前列表，请重新打开导入案例。");
+      const loaded = await routing.loadHistory(record);
+      if (!historyGeneration.current.isCurrent(token)) return;
+      if (!loaded) {
+        setHistoryError("导入请求已失效，请重试。");
+        return;
+      }
+      setHistoryOpen(false);
+      setPendingDeleteId(null);
+    } catch (reason) {
+      if (historyGeneration.current.isCurrent(token))
+        setHistoryError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      importingHistoryRef.current = false;
+      setImportingHistory(false);
     }
   }
 
@@ -3151,11 +3194,15 @@ export function MapWorkspace({ health }: { health: string }) {
   const reportDisplayedRoutes = useCallback((ids: string[]) => {
     setDisplayedRoutes(ids);
   }, []);
+  const reportCorridorView = useCallback((view: RoutingCorridorView | null) => {
+    setRoutingCorridorView(view);
+  }, []);
   const routingProps = {
     active: problemType === "routing", scene, scenes, frame: sceneFrame,
     onSceneChange: (id: string) => { const next = scenes.find((item) => item.id === id); if (next) switchScene(next); },
     onFocus: focusCurrentSite, onLayer: setRoutingLayer, onBusy: setRoutingBusy,
     onDisplayedRoutesChange: reportDisplayedRoutes,
+    onCorridorViewChange: reportCorridorView,
     onFilterSourceChange: setRoutingFilterSource,
     onBeginPick: () => selectTool("pan"), onRegionErased: onRoutingRegionErased,
     landuseBlocked: landuseState.dirty || landuseState.saving || landuseState.conflict,
@@ -3174,9 +3221,9 @@ export function MapWorkspace({ health }: { health: string }) {
       const route = catalogById.get(id);
       return route ? [route] : [];
     });
-    return { ...routingLayer, routes,
-      towerRouteIds: visibleIds };
-  }, [routingLayer, displayedRoutes, routing.catalog]);
+    return { ...routingLayer, routes, corridorView: routingCorridorView,
+      towerRouteIds: routingCorridorView && routingCorridorView.focusedGroupId === null ? [] : visibleIds };
+  }, [routingLayer, displayedRoutes, routing.catalog, routingCorridorView]);
   const schemePlacementRequest = problemType === "site"
     ? `site:${selected?.id ?? ""}:${schemeClickToken}`
     : `routing:${routing.selected?.id ?? ""}:${routing.inspectionToken}`;
@@ -3202,7 +3249,10 @@ export function MapWorkspace({ health }: { health: string }) {
         const undone = (landuseUndoPreferred.current && undoLanduseDraftChange())
           || routing.undoRegionErase() || undoLanduseDraftChange();
         if (undone) event.preventDefault();
-      } else if (key === "escape") { routing.beginPick(null); selectTool("pan"); }
+      } else if (key === "escape") {
+        if (routing.pick || tool !== "pan") { routing.beginPick(null); selectTool("pan"); }
+        else routing.deselectRoute();
+      }
       else if (key === "v") { routing.beginPick(null); selectTool("pan"); }
       else if (key === "f") routingProps.onFocus();
       else if (key === "p") void routing.start();
@@ -3380,9 +3430,9 @@ export function MapWorkspace({ health }: { health: string }) {
           <strong>{scene ? `${scene.title}${problemType === "routing" ? "选线规划" : "选址规划"}` : "选址规划"}</strong>
         </div>
         <div className="workspace-mode" aria-label="问题模式">
-          <button type="button" aria-pressed={problemType === "site"} disabled={running || routingBusy || savingExperiment}
+          <button type="button" aria-pressed={problemType === "site"} disabled={running || routingBusy || savingExperiment || importingHistory}
             onClick={() => { routing.beginPick(null); selectTool("pan"); setHistoryOpen(false); setProblemType("site"); }}>选址</button>
-          <button type="button" aria-pressed={problemType === "routing"} disabled={running || routingBusy || savingExperiment}
+          <button type="button" aria-pressed={problemType === "routing"} disabled={running || routingBusy || savingExperiment || importingHistory}
             onClick={() => { selectTool("pan"); setHistoryOpen(false); setProblemType("routing"); }}>选线</button>
         </div>
         <div className="hud-brand">
@@ -3459,7 +3509,7 @@ export function MapWorkspace({ health }: { health: string }) {
         optimizeLabel={problemType === "routing" ? (routingBusy ? "正在选线…" : "开始选线") : running && !preparing ? "正在优化…" : "开始优化"}
         optimizeDisabled={running || routingBusy || !sceneReady || scene?.read_only === true || landuseBusy || (problemType === "routing" && routingProps.landuseBlocked)}
         onOptimize={() => void (problemType === "routing" ? routing.start() : startOptimization())}
-        clearSolutionsDisabled={problemType === "routing" ? routingBusy || !routing.bundle : running || retainedCount === 0}
+        clearSolutionsDisabled={problemType === "routing" ? routing.clearRoutesDisabled : running || retainedCount === 0}
         onClearSolutions={problemType === "routing" ? routing.clearRoutes : clearDisplayedSolutionsFromUi}
         historyOpen={historyOpen}
         onImportCase={() => void toggleHistory()}
@@ -3754,7 +3804,7 @@ export function MapWorkspace({ health }: { health: string }) {
       {historyOpen && (
         <HistoryPanel
           routing={problemType === "routing"}
-          busy={running || routing.busy}
+          busy={running || routing.busy || importingHistory}
           experiments={visibleSavedCases(history ?? [], problemType === "routing" ? "routing" : "site", scene?.id)}
           loading={history === null && !historyError}
           error={historyError}
@@ -3763,13 +3813,7 @@ export function MapWorkspace({ health }: { health: string }) {
             setHistoryOpen(false);
             setPendingDeleteId(null);
           }}
-          onImport={(experimentId) => {
-            if (problemType === "site") void importHistory(experimentId);
-            else {
-              const record = history?.find((item) => item.id === experimentId);
-              if (record) { routing.loadHistory(record); setHistoryOpen(false); }
-            }
-          }}
+          onImport={(experimentId) => void importSavedHistory(experimentId)}
           onAskDelete={setPendingDeleteId}
           onConfirmDelete={(experimentId) => void confirmDeleteHistory(experimentId)}
           onCancelDelete={() => setPendingDeleteId(null)}
@@ -4273,8 +4317,6 @@ function Metric({ row }: { row: StatusRow }) {
   return <div><dt>{row.label}</dt><dd>{row.value}</dd></div>;
 }
 
-const COMPARE_COLORS = ["#39f3ff", "#ff8b96", "#ffd166", "#3dd68c", "#d78bff"];
-
 function ComparePanel({
   items,
   scale,
@@ -4353,14 +4395,14 @@ function ComparePanel({
               const points = series.values.flatMap((value, index) => (
                 value === null ? [] : [xAt(index) + "," + yAt(value)]
               ));
-              const color = COMPARE_COLORS[seriesIndex % COMPARE_COLORS.length];
+              const color = siteCompareColor(seriesIndex);
               return <polyline key={series.id} points={points.join(" ")} fill="none" stroke={color} strokeWidth="2.5" />;
             })}
           </svg>
         )}
         <div className="compare-legend">
           {items.map((item, index) => (
-            <span key={item.id}><i style={{ background: COMPARE_COLORS[index % COMPARE_COLORS.length] }} />{item.name}</span>
+            <span key={item.id}><i style={{ background: siteCompareColor(index) }} />{item.name}</span>
           ))}
         </div>
       </div>

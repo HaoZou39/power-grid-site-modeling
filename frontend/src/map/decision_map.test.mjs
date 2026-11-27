@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { BuildingFootprint } from "../../.tmp-problem-snapshot/map/building_footprint.js";
-import { BuildingSize, GuidedDecisionRun, JobFollowUp, ParetoSelection, angleDegreesToRadians, buildingSizeFromResolvedConfig, choiceStatus, classifySiteRun, compareChart, formatHaulMetric, formatObjective, isChoiceEdited, measuredChoice, moveChoice, presentSiteOutcome, radiansToDegrees, readSiteResultSummary, restoreChoice, rotateChoice, schemeCard, siteSummaryFromFields, widthAzimuthDeg } from "../../.tmp-problem-snapshot/map/decision_run.js";
+import { siteCompareColor } from "../../.tmp-problem-snapshot/map/site_compare.js";
+import { BuildingSize, GuidedDecisionRun, JobFollowUp, ParetoSelection, angleDegreesToRadians, buildingSizeFromResolvedConfig, choiceStatus, classifySiteRun, compareChart, formatHaulMetric, formatObjective, isChoiceEdited, measuredChoice, moveChoice, presentSiteOutcome, radiansToDegrees, readSiteResultSummary, restoreChoice, restoreFilterChoice, rotateChoice, schemeCard, siteSummaryFromFields, widthAzimuthDeg } from "../../.tmp-problem-snapshot/map/decision_run.js";
 import { ExclusionSketch, simplifyStroke } from "../../.tmp-problem-snapshot/map/exclusion_sketch.js";
 import { SiteEdit, defaultMaxElevationDraft, elevationLimitNote, elevationSliderEnds } from "../../.tmp-problem-snapshot/map/site_edit.js";
 import { CLEAR_CLASS_TARGETS, hiddenLanduseClasses, isLanduseSketchTool, landuseEditClass, landuseModeNotice, landuseOperationOf, nextLanduseSelection, toolbarCommands } from "../../.tmp-problem-snapshot/map/toolbar_commands.js";
@@ -13,6 +14,35 @@ import ts from "typescript";
 
 const layerPanelSource = readFileSync(new URL("./layer_panel.tsx", import.meta.url), "utf8");
 const mapWorkspaceSource = readFileSync(new URL("./map_workspace.tsx", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+{
+  const choices = Array.from({ length: 5 }, (_, index) => ({ id: `compare-${index}`, x: 10, y: 10, theta: 0, paretoLayer: 2, manual: true }));
+  const order = choices.map((item) => item.id).reverse();
+  const features = BuildingFootprint.layer(choices, { widthM: 10, heightM: 10 }, 2, [choices[0].id], null, order)
+    .map((item) => item.toFeature((point) => [point.x, point.y]));
+  for (const feature of features) assert.equal(feature.properties.compare_color, siteCompareColor(order.indexOf(feature.properties.id)));
+  assert.equal(new Set(features.map((feature) => feature.properties.compare_color)).size, 5);
+  const cleared = BuildingFootprint.layer(choices, { widthM: 10, heightM: 10 }, 2).map((item) => item.toFeature((point) => [point.x, point.y]));
+  assert.equal(cleared.every((feature) => !("compare_color" in feature.properties)), true);
+  const retained = BuildingFootprint.layer(choices, { widthM: 10, heightM: 10 }, 2, [], new Set([choices[0].id]), order);
+  assert.equal(retained.length, 1, "Comparison colors must not add filtered schemes back to the map");
+  const overlaySource = readFileSync(new URL("./site_overlay.tsx", import.meta.url), "utf8");
+  const compiled = ts.transpileModule(overlaySource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const exported = {};
+  vm.runInNewContext(compiled, { exports: exported, require: (name) => {
+    if (name.includes("building_footprint")) return { BuildingFootprint };
+    if (name.includes("solution_diversity")) return { PARETO_LAYER_COLORS: ["cyan", "orange", "purple"], MANUAL_POSE_COLOR: "pink" };
+    throw new Error(name);
+  } });
+  const layers = new Map();
+  exported.addSiteLayers({ addSource() {}, addLayer(layer) { layers.set(layer.id, layer); } }, {
+    widthM: 100, heightM: 100, localToLngLat: (point) => ({ lng: point.x, lat: point.y }), ring: () => [[0, 0], [100, 0], [100, 100], [0, 100], [0, 0]],
+  });
+  for (const [id, property] of [["footprint-fill", "fill-color"], ["footprint-line", "line-color"]]) {
+    const color = layers.get(id).paint[property];
+    assert.equal(color[0], "coalesce");
+    assert.equal(color[1][1], "compare_color", "Comparison color must override ordinary selection, rank and layer colors");
+  }
+}
 {
   const ast = ts.createSourceFile("workspace.tsx", mapWorkspaceSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   let callback;
@@ -163,7 +193,7 @@ assert.equal(mapWorkspaceSource.includes('onClearSolutions={problemType === "rou
 assert.equal(mapWorkspaceSource.includes("onClick={clearDisplayedSolutionsFromUi}"), true);
 assert.equal(mapWorkspaceSource.includes("solutionGeneration.current.isCurrent"), true);
 assert.match(mapWorkspaceSource, /if \(applied\.clearPoses\) \{\s+clearDisplayedSolutions\(\);/);
-assert.equal(mapWorkspaceSource.includes('clearSolutionsDisabled={problemType === "routing" ? routingBusy || !routing.bundle : running || retainedCount === 0}'), true);
+assert.equal(mapWorkspaceSource.includes('clearSolutionsDisabled={problemType === "routing" ? routing.clearRoutesDisabled : running || retainedCount === 0}'), true);
 assert.equal(mapWorkspaceSource.includes("disabled={running || retainedCount === 0}>清空方案"), true);
 const clearBody = mapWorkspaceSource.slice(
   mapWorkspaceSource.indexOf("function clearDisplayedSolutions("),
@@ -676,6 +706,37 @@ assert.equal(adjusted.x, 105);
 assert.equal(adjusted.y, 116);
 assert.equal(adjusted.theta, sample.theta);
 assert.equal(isChoiceEdited(adjusted), true);
+const legacyFilter = { id: "legacy", x: 10, y: 20, theta: 0.1, demSoft: "1.5", roadDistance: "", demandDistance: "",
+  roadHaul: "", offroadHaul: "3", haulRise: "0.2", obstacleHardCount: "0", feasible: "可行",
+  rawMetrics: { demSoft: 1.5, offroadHaul: 3, haulRise: 0.2, obstacleHardCount: 0 } };
+assert.equal(isChoiceEdited(legacyFilter), false);
+assert.doesNotThrow(() => schemeCard(legacyFilter, null, false));
+const restoredFilter = restoreFilterChoice(legacyFilter);
+assert.deepEqual(restoredFilter.original, { x: 10, y: 20, theta: 0.1 });
+assert.equal(restoredFilter.baseline.demSoft, "1.5");
+assert.equal(isChoiceEdited(restoredFilter), false);
+assert.doesNotThrow(() => schemeCard(restoredFilter, null, true));
+assert.equal(choiceStatus(restoredFilter, null).find((row) => row.label === "位置（m）").value, "10, 20");
+// An edited, re-evaluated site must reopen with its current metrics, not its original evaluation.
+const editedFilter = { ...restoredFilter, x: 15, theta: 0.2, demSoft: "0.8", offroadHaul: "2", feasible: "不可行",
+  rawMetrics: { demSoft: 0.8, offroadHaul: 2, roadHaul: null }, rawRecord: { dem_soft: 0.8 },
+  baseline: { ...restoredFilter.baseline, rawRecord: { dem_soft: 1.5 } } };
+const reopenedEdited = restoreFilterChoice(JSON.parse(JSON.stringify(editedFilter)));
+assert.equal(reopenedEdited.x, 15);
+assert.equal(reopenedEdited.theta, 0.2);
+assert.equal(isChoiceEdited(reopenedEdited), true);
+assert.equal(reopenedEdited.demSoft, "0.8");
+assert.equal(reopenedEdited.feasible, "不可行");
+assert.deepEqual(reopenedEdited.rawMetrics, editedFilter.rawMetrics);
+assert.deepEqual(reopenedEdited.rawRecord, editedFilter.rawRecord);
+assert.deepEqual(reopenedEdited.baseline, editedFilter.baseline);
+assert.deepEqual(reopenedEdited.original, editedFilter.original);
+assert.equal(restoreChoice(reopenedEdited).demSoft, "1.5");
+assert.equal(restoreChoice(reopenedEdited).x, 10);
+// Replaying the saved threshold must keep the edited site's actual metric.
+const beforeFilter = [editedFilter, { ...restoredFilter, id: "other" }];
+const keepByMetric = (choices) => choices.filter((choice) => choice.rawMetrics.demSoft <= 1).map((choice) => choice.id);
+assert.deepEqual(keepByMetric(beforeFilter.map(restoreFilterChoice)), keepByMetric(beforeFilter));
 const clamped = moveChoice({ ...sample, x: 1790, y: 10 }, 50, -40, size);
 assert.equal(clamped.x, 1760);
 assert.equal(clamped.y, 25);

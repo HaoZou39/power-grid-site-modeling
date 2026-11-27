@@ -5,7 +5,7 @@ import { shouldPoll } from "../run_status";
 import { useJobPolling } from "../use_job_polling";
 import { SolutionGeneration } from "../map/solution_generation";
 import type { LocalPoint, SiteFrame } from "../map/site_frame";
-import { RoutingEdit } from "./routing_edit";
+import { RoutingEdit, commitExistingLine, nextExistingLineId } from "./routing_edit";
 import type { RoutingRegion } from "./routing_edit";
 import { rectangleCorners } from "../map/site_edit";
 import { routingBox, routingLoop, routingRectangle, routingRegionKind, routingStroke } from "./routing_interaction";
@@ -15,10 +15,11 @@ import type { FilterSnapshot } from "../results/filter_snapshot";
 import type { FilterCaseSource } from "../results/use_filter_case_source";
 import type { RoutingBundle } from "./routing_result";
 import { retainedRoutingChoices, routingEndpointNotice, routingRouteNumbers } from "./routing_result";
-import { DEFAULT_ROUTING_MODE, readRoutingPortfolio, routingModeContent, routingFileRoutes } from "./routing_portfolio";
+import { DEFAULT_ROUTING_MODE, ROUTING_MODES, readRoutingPortfolio, routingModeContent, routingFileRoutes } from "./routing_portfolio";
 import type { RoutingDisplayMode, RoutingPortfolio } from "./routing_portfolio";
-import type { RoutingInspection, RoutingMapState } from "./routing_layer";
+import type { RoutingCorridorView, RoutingInspection, RoutingMapState } from "./routing_layer";
 import { routingExperimentName } from "../experiment_name";
+import defaultConfig from "../../../config/default_config.json";
 
 type PickingMode = RoutingTool | null;
 
@@ -27,6 +28,7 @@ export interface RoutingWorkspaceProps {
   onSceneChange: (id: string) => void; onFocus: () => void;
   onLayer: (state: RoutingMapState | null) => void; onBusy: (busy: boolean) => void;
   onDisplayedRoutesChange: (ids: string[]) => void;
+  onCorridorViewChange: (view: RoutingCorridorView | null) => void;
   onFilterSourceChange?: (source: FilterCaseSource | null) => void;
   onBeginPick: () => void;
   onRegionErased: () => void;
@@ -38,6 +40,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
   const [edit, setEdit] = useState(new RoutingEdit());
   const [pick, setPick] = useState<PickingMode>(null);
   const [draft, setDraft] = useState<LocalPoint[]>([]);
+  const [cursor, setCursor] = useState<LocalPoint | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
@@ -69,6 +72,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
   const routingBusy = starting || (!!jobId && (!job || shouldPoll(job.status)));
   const busy = externalBusy || routingBusy;
   const endpointsLocked = (bundle?.routes.length ?? 0) > 0;
+  const clearRoutesDisabled = routingBusy || !endpointsLocked;
   useEffect(() => { onBusy(routingBusy); }, [routingBusy, onBusy]);
   useEffect(() => {
     if (!missing || !scene) return;
@@ -83,14 +87,18 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     void getPlugins().then((catalog) => {
       const schema = catalog.items.find((item) => item.id === "routing.nsga2")?.config_schema;
       if (!schema) throw new Error("后端尚未提供选线插件，请更新后端。");
-      if (!stopped) { defaults.current = schema; setEdit((current) => current.defaults(schema)); }
+      const properties = { ...(schema.properties ?? {}), existing_line_crossing_buffer_m: {
+        ...(schema.properties?.existing_line_crossing_buffer_m ?? {}),
+        default: defaultConfig.routing.existing_line_crossing_buffer_m } };
+      const resolved = { ...schema, properties };
+      if (!stopped) { defaults.current = resolved; setEdit((current) => current.defaults(resolved)); }
     }).catch((reason) => { if (!stopped) setError(String(reason.message ?? reason)); });
     return () => { stopped = true; };
   }, []);
 
   useEffect(() => {
     generation.current.advance(); historyGeneration.current.advance(); importedJob.current = null;
-    setBundle(null); setFilterSnapshot(null); setResultTask(null); setResultSummary(null); setResultStale(false); setLoadedExperimentId(null); setRegionVisibility({ no_tower: true, no_cross: true }); setSelectedId(null); setInspection(null); setCompared([]); setPortfolio(null); setDisplayMode(DEFAULT_ROUTING_MODE); setParetoPage(0); setRouteQuery(""); setDraft([]); setPick(null); setError("");
+    setBundle(null); setFilterSnapshot(null); setResultTask(null); setResultSummary(null); setResultStale(false); setLoadedExperimentId(null); setRegionVisibility({ no_tower: true, no_cross: true }); setSelectedId(null); setInspection(null); setCompared([]); setPortfolio(null); setDisplayMode(DEFAULT_ROUTING_MODE); setParetoPage(0); setRouteQuery(""); setDraft([]); setCursor(null); setPick(null); setError("");
     boxAnchor.current = null;
     erasedRegion.current = null;
     setHistory([]); setNotice(""); setStarting(false);
@@ -112,10 +120,26 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     if (bundle) setResultStale(true);
   }, [bundle, edit, endpointsLocked, resultSummary]);
   const onPick = useCallback((point: LocalPoint) => {
-    if (!frame || busy || endpointsLocked || (pick !== "start" && pick !== "end")) return;
+    if (!frame || busy) return;
+    if (pick === "existing_line") {
+      if (!frame.inside(point)) { setError("请在当前场景范围内绘制既有线路。"); return; }
+      setDraft((current) => {
+        const last = current.at(-1);
+        if (last && last.x === point.x && last.y === point.y) return current;
+        return [...current, point];
+      });
+      setCursor(null);
+      setError("");
+      return;
+    }
+    if (endpointsLocked || (pick !== "start" && pick !== "end")) return;
     if (!frame.inside(point)) { setError("请在当前场景范围内点选。"); return; }
     update(edit.picked(pick, point, frame)); setPick(null);
   }, [frame, busy, endpointsLocked, pick, edit, update]);
+  const onCursor = useCallback((point: LocalPoint) => {
+    if (pick !== "existing_line") return;
+    setCursor((current) => current && Math.hypot(current.x - point.x, current.y - point.y) < 1 ? current : point);
+  }, [pick]);
 
   const onMoveEndpoint = useCallback((which: "start" | "end", point: LocalPoint) => {
     if (!frame || busy || endpointsLocked || pick !== "adjust-endpoints" || !frame.inside(point)) return;
@@ -124,6 +148,15 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
 
   const onPreviewStroke = useCallback((points: LocalPoint[]) => { setDraft(points); }, []);
   const onFinishStroke = useCallback((points: LocalPoint[]) => {
+    if (pick === "existing_line") {
+      if (!frame || busy) return;
+      try {
+        const line = commitExistingLine(draft, frame);
+        update(edit.copy({ existingLines: [...edit.existingLines, { id: nextExistingLineId(edit.existingLines), points: line }] }));
+        setDraft([]); setCursor(null); setNotice("既有线路已创建。");
+      } catch (reason) { setNotice(""); setError(reason instanceof Error ? reason.message : String(reason)); }
+      return;
+    }
     const kind = routingRegionKind(pick);
     if (!kind || !routingLoop(pick) || busy) return;
     try {
@@ -132,7 +165,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
       setNotice("区域已创建。");
     } catch (reason) { setNotice(""); setError(reason instanceof Error ? reason.message : String(reason)); }
     setDraft([]);
-  }, [pick, busy, edit, update]);
+  }, [pick, busy, edit, update, draft, frame]);
   const onBoxClick = useCallback((point: LocalPoint) => {
     const kind = routingRegionKind(pick);
     if (!kind || !routingBox(pick) || !frame || busy) return;
@@ -186,41 +219,51 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     setInspection(target);
     setInspectionToken((token) => token + 1);
   }, []);
+  const deselectRoute = useCallback(() => {
+    setSelectedId(null);
+    setInspection(null);
+  }, []);
   const layer = useMemo<RoutingMapState | null>(() => frame ? ({ active, picking: pick !== null, mode: pick,
-    start: edit.localPoint("start", frame), end: edit.localPoint("end", frame), regions: edit.regions.map((region, index) => ({ ...region, index })).filter((region) => regionVisibility[region.kind]), draft,
+    start: edit.localPoint("start", frame), end: edit.localPoint("end", frame), regions: edit.regions.map((region, index) => ({ ...region, index })).filter((region) => regionVisibility[region.kind]),
+    existingLines: edit.existingLines, cursor, draft,
     routes: front, selectedId, compared,
     routeNumbers,
     towerRouteIds: undefined,
     resultStale,
     towerRadius: Number(resultTask?.tower_radius_m ?? edit.values.tower_radius_m) || 0,
-    onPick, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onEraseRegion: removeRegion, onSelect: selectRoute }) : null,
-  [frame, active, pick, edit, regionVisibility, draft, front, routeNumbers, selectedId, compared, activePortfolio, resultTask, resultStale, onPick, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, removeRegion, selectRoute]);
+    onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onEraseRegion: removeRegion, onSelect: selectRoute, onDeselect: deselectRoute }) : null,
+  [frame, active, pick, edit, regionVisibility, cursor, draft, front, routeNumbers, selectedId, compared, activePortfolio, resultTask, resultStale, onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, removeRegion, selectRoute, deselectRoute]);
   useEffect(() => { onLayer(layer); }, [layer, onLayer]);
 
   const loadExperiment = useCallback(async (record: ExperimentRecord) => {
     if (!scene) throw new Error("当前场景没有有效网格。");
     const token = generation.current.capture();
     const { bundle: parsed, task, edit: loaded, filterSnapshot: snapshot } = await readRoutingExperiment(record, scene, fetchArtifactText);
-    if (!generation.current.isCurrent(token)) return;
+    if (!generation.current.isCurrent(token)) return false;
     const [algorithm, loadedPortfolio] = await Promise.all([
       resolveRoutingParameters(loaded.algorithm),
       snapshot ? null : readRoutingPortfolio(record, scene, fetchArtifactText),
     ]);
-    if (!generation.current.isCurrent(token)) return;
+    if (!generation.current.isCurrent(token)) return false;
     const migrated = loaded.copy({ algorithm, algorithmDefaults: algorithm });
     const restored = defaults.current ? migrated.defaults(defaults.current) : migrated;
     erasedRegion.current = null;
-    setBundle(parsed); setPortfolio(loadedPortfolio); setDisplayMode(DEFAULT_ROUTING_MODE); setParetoPage(0); setRouteQuery("");
+    const scope = snapshot?.scope as { display_mode?: RoutingDisplayMode; query?: string } | undefined;
+    const mode = scope?.display_mode && ROUTING_MODES.some((item) => item.id === scope.display_mode)
+      ? scope.display_mode : DEFAULT_ROUTING_MODE;
+    setBundle(parsed); setPortfolio(loadedPortfolio); setDisplayMode(mode); setParetoPage(0);
+    setRouteQuery(typeof scope?.query === "string" ? scope.query : "");
     setResultTask({ ...task, algorithm }); setResultSummary(record.summary); setResultStale(false); setInspection(null); setCompared([]);
     setLoadedExperimentId(record.id);
     setFilterSnapshot(snapshot);
     setResultLoad((value) => value + 1);
-    const opening = loadedPortfolio?.status === "complete"
-      ? (loadedPortfolio.filteredRouteIds ? loadedPortfolio.filteredRouteIds[0] : loadedPortfolio.routes[0]?.id)
-      : (parsed.routes.find((item) => item.is_pareto && item.is_feasible) ?? parsed.routes[0])?.id;
-    setSelectedId(opening ?? null);
+    setSelectedId(null);
     setEdit(restored);
-    setNotice(routingEndpointNotice(record.summary));
+    setError("");
+    setNotice(snapshot
+      ? `已恢复筛选案例：${snapshot.candidates.length} 个候选，保留 ${snapshot.retained_ids.length} 个。`
+      : routingEndpointNotice(record.summary));
+    return true;
   }, [scene?.id, scene?.frame]);
 
   useEffect(() => {
@@ -253,7 +296,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     const token = generation.current.advance();
     onBeginPick();
     setError(""); setNotice(""); setJobId(null); sessionStorage.removeItem(`routing-job:${scene.id}`);
-    setStarting(true); setPick(null); setDraft([]); boxAnchor.current = null;
+    setStarting(true); setPick(null); setDraft([]); setCursor(null); boxAnchor.current = null;
     try {
       const task = edit.task(scene.id, `${routingExperimentName(scene.title, {
         lng: Number(edit.start.lng), lat: Number(edit.start.lat),
@@ -289,8 +332,24 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     const kind = routingRegionKind(next);
     if (kind) setRegionVisibility((current) => ({ ...current, [kind]: true }));
     boxAnchor.current = null;
-    setDraft([]); setPick(next);
+    setDraft([]); setCursor(null); setPick(next);
   }
+  function removeExistingLine(id: string) {
+    if (busy) return;
+    update(edit.copy({ existingLines: edit.existingLines.filter((line) => line.id !== id) }));
+    setNotice("已删除既有线路。");
+  }
+  useEffect(() => {
+    if (pick !== "existing_line") return;
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
+      if (event.key === "Escape") { event.preventDefault(); setDraft([]); setCursor(null); setPick(null); setError(""); }
+      if (event.key === "Enter") { event.preventDefault(); onFinishStroke([]); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pick, onFinishStroke]);
   function clearRoutes() {
     if (busy) return;
     generation.current.advance();
@@ -299,10 +358,14 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
   }
   function toggleCompared(id: string) { if (!catalog.find((route) => route.id === id)?.is_feasible) return; setCompared((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]); }
   function changeDisplayMode(mode: RoutingDisplayMode) { setDisplayMode(mode); setParetoPage(0); }
-  function loadHistory(record: ExperimentRecord) {
+  function loadHistory(record: ExperimentRecord): Promise<boolean> {
     const token = generation.current.advance();
-    void loadExperiment(record).catch((reason) => {
-      if (generation.current.isCurrent(token)) setError(reason instanceof Error ? reason.message : String(reason));
+    setError("");
+    return loadExperiment(record).catch((reason) => {
+      if (!generation.current.isCurrent(token)) return false;
+      const message = reason instanceof Error ? reason.message : String(reason);
+      setError(message);
+      throw reason instanceof Error ? reason : new Error(message);
     });
   }
   function cancel() {
@@ -313,9 +376,9 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
   }
 
   return { edit, pick, draft, busy, endpointsLocked, jobId, job, error: error || pollError, notice, history,
-    bundle, resultTask, resultSummary, resultStale, loadedExperimentId, filterSnapshot, saveCount, fileRoutes, regionVisibility, setRegionVisibility, front, catalog, routeNumbers, selected, selectedId, compared, portfolio, displayMode, setDisplayMode: changeDisplayMode, paretoPage, setParetoPage, routeQuery, setRouteQuery: (value: string) => { setRouteQuery(value); setParetoPage(0); }, update, beginPick, removeRegion, undoRegionErase,
-    toggleCompared, clearCompared: () => setCompared([]), selectRoute, inspection, inspectionToken,
-    closeInspection: () => setInspection(null), resultLoad, layer, start, cancel, refreshHistory, loadHistory, clearRoutes };
+    bundle, resultTask, resultSummary, resultStale, loadedExperimentId, filterSnapshot, saveCount, fileRoutes, regionVisibility, setRegionVisibility, front, catalog, routeNumbers, selected, selectedId, compared, portfolio, displayMode, setDisplayMode: changeDisplayMode, paretoPage, setParetoPage, routeQuery, setRouteQuery: (value: string) => { setRouteQuery(value); setParetoPage(0); }, update, beginPick, removeRegion, removeExistingLine, undoRegionErase,
+    toggleCompared, clearCompared: () => setCompared([]), selectRoute, deselectRoute, inspection, inspectionToken,
+    closeInspection: () => setInspection(null), resultLoad, layer, start, cancel, refreshHistory, loadHistory, clearRoutes, clearRoutesDisabled };
 }
 
 export type RoutingController = ReturnType<typeof useRoutingController>;

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import maplibre from "maplibre-gl";
+import { validateStyleMin } from "@maplibre/maplibre-gl-style-spec";
 import { readFileSync } from "node:fs";
-import { RoutingEdit } from "../../.tmp-routing/routing/routing_edit.js";
+import { RoutingEdit, commitExistingLine, nextExistingLineId } from "../../.tmp-routing/routing/routing_edit.js";
 import { finiteEntries, formatFinite, horizontalTortuosity, nextRoutingSort, parseRoutingResult, retainedRoutingChoices, routingEndpointNotice, routingRouteNumbers, routeTortuosity, sortRoutingSolutions, visibleSpanColumns } from "../../.tmp-routing/routing/routing_result.js";
 import { routingFeatures, syncRoutingLayer } from "../../.tmp-routing/routing/routing_layer.js";
 import { siteFrameFromInfo } from "../../.tmp-routing/map/site_frame.js";
@@ -16,8 +18,25 @@ import { routingAttachment, routingContext, routingMessages } from "../../.tmp-r
 import { defaultRoutingPreference, readRoutingPreference, writeRoutingPreference } from "../../.tmp-routing/agent/routing_preference.js";
 import { toolbarCommands } from "../../.tmp-routing/map/toolbar_commands.js";
 import { DEFAULT_ROUTING_MODE, FILTERED_EMPTY_MESSAGE, HISTORICAL_FILTER_MESSAGE, LEGACY_PORTFOLIO_MESSAGE, ROUTING_MODES, parseRoutingPortfolio, readRoutingPortfolio, routingModeContent, routingFileRoutes } from "../../.tmp-routing/routing/routing_portfolio.js";
+import { corridorMapRouteIds, groupRoutingCorridors, readCorridorSnapshot } from "../../.tmp-routing/routing/corridor_groups.js";
 
 const defaults = JSON.parse(readFileSync(new URL("../../../config/default_config.json", import.meta.url), "utf8"));
+const corridorRoute = (id, y, towerX) => ({ id, points: [{ x: 0, y: 0 }, { x: towerX, y }, { x: 100, y: 0 }] });
+const corridorRoutes = [corridorRoute("a", 4, 45), corridorRoute("b", 5, 60), corridorRoute("c", 120, 50)];
+const corridors = groupRoutingCorridors(corridorRoutes, { ...defaults.routing_result, corridor_max_diameter_m: 20 });
+assert.deepEqual(corridors.groups.map((group) => group.member_route_ids), [["a", "b"], ["c"]]);
+assert.equal(corridors.groups.length, 2);
+assert.deepEqual(corridorMapRouteIds(corridors.groups, ["a", "b", "c"], "b", []), ["b", "c"]);
+assert.deepEqual(corridorMapRouteIds(corridors.groups, ["a", "c"], "b", ["a"]), ["a", "c"]);
+assert.deepEqual(corridorMapRouteIds(corridors.groups, ["a", "b", "c"], "b", ["c"], corridors.groups[0].id), ["a", "b"]);
+assert.deepEqual(corridorMapRouteIds(corridors.groups, ["c"], "b", ["a"]), ["c"]);
+assert.deepEqual(readCorridorSnapshot(corridors, corridorRoutes)?.groups, corridors.groups);
+assert.equal(readCorridorSnapshot(corridors, corridorRoutes.slice(1)), null);
+const cappedCorridors = groupRoutingCorridors(corridorRoutes, { ...defaults.routing_result, corridor_max_groups: 1, corridor_max_diameter_m: 1 });
+assert.equal(cappedCorridors.groups.length, 1);
+assert.ok(cappedCorridors.groups[0].max_pair_distance_m > 1);
+const manyCorridors = Array.from({ length: 12 }, (_, index) => corridorRoute(`route-${index}`, index * 40, 50));
+assert.equal(groupRoutingCorridors(manyCorridors, { ...defaults.routing_result, corridor_max_diameter_m: 1 }).groups.length, 6);
 const defaultMechanisms = defaults.routing.pilot.enabled_mechanisms;
 assert.equal(routingEndpointNotice({ stop_reason: "generation_limit" }), "");
 assert.match(routingEndpointNotice({ stop_reason: "endpoint_unreachable", unreachable_endpoints: ["end"] }), /^终点/);
@@ -102,6 +121,26 @@ assert.equal(RoutingEdit.fromTask(legacy).defaults(schema).task("test", "again",
 assert.equal(RoutingEdit.fromTask(legacy).defaults(schema).algorithm.evolution_backend, defaults.routing.evolution_backend);
 assert.throws(() => edit.copy({ algorithm: { ...edit.algorithm, seed: "" } }).task("test", "run", frame), /随机种子/);
 assert.deepEqual(RoutingEdit.fromTask(task).task("test", "run", frame), task);
+assert.equal(task.existing_line_crossing_buffer_m, defaults.routing.existing_line_crossing_buffer_m);
+assert.deepEqual(task.existing_power_lines, []);
+const openLine = commitExistingLine([{ x: 1, y: 1 }, { x: 1, y: 1 }, { x: 8, y: 4 }], frame);
+assert.deepEqual(openLine, [{ x: 1, y: 1 }, { x: 8, y: 4 }]);
+assert.throws(() => commitExistingLine([{ x: 1, y: 1 }], frame), /两个不同/);
+assert.throws(() => commitExistingLine([{ x: 1, y: 1 }, { x: -1, y: 1 }], frame), /场景范围/);
+const drawn = edit.copy({ existingLineBuffer: "0", existingLines: [
+  { id: nextExistingLineId([]), points: openLine },
+  { id: "existing-line-002", points: [{ x: 10, y: 2 }, { x: 12, y: 6 }, { x: 18, y: 6 }] },
+] });
+const savedLines = drawn.task("test", "lines", frame);
+assert.equal(savedLines.existing_power_lines.length, 2);
+assert.equal(savedLines.existing_line_crossing_buffer_m, 0);
+assert.deepEqual(RoutingEdit.fromTask(savedLines).existingLines.map((line) => line.id), ["existing-line-001", "existing-line-002"]);
+const previousTask = { ...task };
+delete previousTask.existing_power_lines;
+delete previousTask.existing_line_crossing_buffer_m;
+assert.deepEqual(RoutingEdit.fromTask(previousTask).existingLines, []);
+assert.equal(RoutingEdit.fromTask(previousTask).defaults(schema).existingLineBuffer, String(defaults.routing.existing_line_crossing_buffer_m));
+assert.throws(() => edit.copy({ existingLineBuffer: "-1" }).task("test", "run", frame), /不能小于零/);
 const smallBudget = edit.copy({ algorithm: { ...edit.algorithm, popsize: "48", max_generations: "16" } });
 assert.equal(smallBudget.generationLimit, 16);
 assert.equal(smallBudget.copy({ algorithm: { ...smallBudget.algorithm, max_generations: "17" } }).generationLimit, 17);
@@ -219,6 +258,23 @@ assert.deepEqual(restoredFilter.filterSnapshot, filterSnapshot);
 assert.deepEqual(restoredFilter.edit.defaults(schema).task("test", "run", frame), task);
 await assert.rejects(readRoutingExperiment({ artifacts: [{ name: "filter_snapshot.json", url: "/filter" }] },
   { ...scene, frame: { ...info, width: 40 } }, async () => JSON.stringify(filterSnapshot)), /网格/);
+const multiFilter = {
+  ...filterSnapshot,
+  candidates: [
+    { id: "route-keep", original_number: 1, data: { ...solution, id: "route-keep", objectives: { ...solution.objectives, tower_count: 10 } },
+      geometry: { points: solution.points }, metrics: { ...solution.objectives, tower_count: 10 } },
+    { id: "route-drop", original_number: 2, data: { ...solution, id: "route-drop", objectives: { ...solution.objectives, tower_count: 40 } },
+      geometry: { points: solution.points }, metrics: { ...solution.objectives, tower_count: 40 } },
+  ],
+  retained_ids: ["route-keep"],
+  stages: [{ key: "tower_count", direction: "ascending", lower: 10, upper: 20, retained_count: 1 }],
+  scope: { display_mode: "filtered", query: "" },
+};
+const multiRestored = await readRoutingExperiment({ artifacts: [{ name: "filter_snapshot.json", url: "/filter-multi" }] }, scene,
+  async () => JSON.stringify(multiFilter));
+assert.equal(multiRestored.bundle.routes.length, 2);
+assert.deepEqual(multiRestored.filterSnapshot.retained_ids, ["route-keep"]);
+assert.equal(multiRestored.filterSnapshot.scope.display_mode, "filtered");
 assert.deepEqual(JSON.parse(routingJson(bundle, task)).task, task);
 assert.match(routingCsv(bundle), /^\ufeff"线路编号"/);
 assert.doesNotMatch(routingCsv(bundle), /route-1/);
@@ -252,7 +308,35 @@ assert.equal(fixedEndpoints.find((item) => item.id === "routing-no_cross").disab
 const controlsSource = readFileSync(new URL("./routing_controls.tsx", import.meta.url), "utf8");
 assert.match(controlsSource, /className="routing-pair"/, "保留新版双列布局");
 assert.equal((controlsSource.match(/disabled=\{endpointsLocked\}/g) ?? []).length, 4, "起终点输入、点选和调整均受锁定控制");
+const startButton = controlsSource.indexOf('className="primary" onClick={() => void start()}');
+const clearButton = controlsSource.indexOf('<button type="button" onClick={clearRoutes} disabled={clearRoutesDisabled}>清空方案</button>');
+assert.ok(startButton >= 0 && clearButton > startButton, "清空方案紧挨开始选线，并复用 clearRoutes");
+assert.equal(controlsSource.includes('className="primary" onClick={clearRoutes}'), false);
 assert.doesNotMatch(controlsSource, /读取选线历史/, "案例从文件菜单导入");
+const controllerSource = readFileSync(new URL("./use_routing_controller.ts", import.meta.url), "utf8");
+const clearBody = controllerSource.slice(controllerSource.indexOf("function clearRoutes()"), controllerSource.indexOf("function toggleCompared"));
+assert.equal(controllerSource.includes("const clearRoutesDisabled = routingBusy || !endpointsLocked"), true);
+assert.equal(clearBody.includes("setBundle(null)"), true);
+assert.equal(clearBody.includes("setSelectedId(null)"), true);
+assert.equal(clearBody.includes("setCompared([])"), true);
+assert.equal(clearBody.includes("setEdit"), false);
+assert.equal(clearBody.includes("deleteExperiment"), false);
+const deselectBody = controllerSource.slice(controllerSource.indexOf("const deselectRoute = useCallback"), controllerSource.indexOf("const layer = useMemo"));
+assert.equal(deselectBody.includes("setSelectedId(null)"), true);
+assert.equal(deselectBody.includes("setInspection(null)"), true);
+assert.equal(deselectBody.includes("setCompared"), false);
+assert.equal(deselectBody.includes("setBundle"), false);
+assert.match(controllerSource, /setSelectedId\(null\);\s+setEdit\(restored\)/);
+assert.equal(controllerSource.includes("setSelectedId(opening"), false);
+assert.equal(controllerSource.includes("closeInspection: () => setInspection(null)"), true);
+const resultsSource = readFileSync(new URL("./routing_results.tsx", import.meta.url), "utf8");
+assert.equal(resultsSource.includes("state.deselectRoute()"), true);
+assert.equal(resultsSource.includes("if (selectedId && !members.has(selectedId)) state.deselectRoute()"), true);
+assert.doesNotMatch(resultsSource, /if \(selectedId && !members\.has\(selectedId\)\) state\.closeInspection\(\)/);
+const worldMapSource = readFileSync(new URL("../map/world_map.tsx", import.meta.url), "utf8");
+assert.equal(worldMapSource.includes("currentRouting.onDeselect?.()"), true);
+const workspaceSource = readFileSync(new URL("../map/map_workspace.tsx", import.meta.url), "utf8");
+assert.match(workspaceSource, /if \(routing\.pick \|\| tool !== "pan"\) \{ routing\.beginPick\(null\); selectTool\("pan"\); \}\s*else routing\.deselectRoute\(\);/);
 const unavailable = toolbarCommands({ tool: "pan", notify() {}, focusSite() {}, setTool() {}, saveExperimentDisabled: true,
   saveExperimentDisabledReason: "结果尚未读取成功" }).find((item) => item.id === "save-experiment");
 assert.equal(unavailable.title, "结果尚未读取成功");
@@ -276,6 +360,10 @@ await assert.rejects(readRoutingExperiment({ ...record, artifacts: record.artifa
 const state = { active: true, picking: false, start: { x: 4, y: 8 }, end: { x: 28, y: 8 }, regions: [], draft: [],
   routes: [solution], selectedId: solution.id, towerRadius: .4, onPick() {}, onSelect() {} };
 const features = routingFeatures(frame, state).features;
+const existingFeatures = routingFeatures(frame, { ...state, mode: "existing_line", existingLines: [{ id: "existing-line-001", points: openLine }],
+  draft: [{ x: 2, y: 2 }], cursor: { x: 6, y: 3 } }).features;
+assert.equal(existingFeatures.filter((item) => item.properties.kind === "existing-line").length, 2);
+assert.equal(existingFeatures.find((item) => item.properties.line_id === "existing-line-001").properties.color, "#e6a817");
 assert.equal(features.filter((item) => item.geometry.type === "LineString").length, 1);
 assert.equal(features.filter((item) => item.properties.kind === "footprint").length, 1);
 const towerFeature = features.find((item) => item.properties.kind === "tower");
@@ -284,6 +372,27 @@ assert.equal(towerFeature.properties.point_index, 1);
 const allFeatures = routingFeatures(frame, { ...state, routes: unsortedRoutes, selectedId: "route-1", compared: ["route-2", "route-3"] }).features;
 const allLines = allFeatures.filter((item) => item.properties.kind === "route");
 assert.equal(allLines.length, unsortedRoutes.length, "every feasible route is drawn without being selected");
+const selectedWithCrossing = { ...solution, existing_line_crossings: [{ x: 12, y: 8 }] };
+const selectedPaint = routingFeatures(frame, { ...state, routes: [selectedWithCrossing], selectedId: solution.id,
+  towerRouteIds: [] }).features;
+assert.equal(selectedPaint.filter((item) => item.properties.kind === "tower").length, 1);
+assert.equal(selectedPaint.filter((item) => item.properties.kind === "existing-crossing").length, 1);
+const clearedPaint = routingFeatures(frame, { ...state, routes: [selectedWithCrossing], selectedId: null,
+  towerRouteIds: [] }).features;
+assert.equal(clearedPaint.filter((item) => item.properties.kind === "tower").length, 0);
+assert.equal(clearedPaint.filter((item) => item.properties.kind === "existing-crossing").length, 0);
+assert.equal(routingFeatures(frame, { ...state, routes: [selectedWithCrossing], selectedId: null,
+  towerRouteIds: [solution.id] }).features.filter((item) => item.properties.kind === "tower").length, 1);
+const corridorFeatures = routingFeatures(frame, { ...state, routes: unsortedRoutes, selectedId: null, compared: [],
+  corridorView: { bands: [{ id: "a", routes: [{ id: solution.id, points: solution.points }] }],
+    paddingM: 12, focusedGroupId: "a", showTowerDensity: true } }).features;
+assert.equal(corridorFeatures.filter((feature) => feature.properties.kind === "corridor-density").length, 1);
+assert.equal(corridorFeatures.filter((feature) => feature.properties.kind === "corridor-tower-density").length, 1);
+const focusedTowers = routingFeatures(frame, { ...state, routes: unsortedRoutes.slice(0, 2), selectedId: null,
+  towerRouteIds: ["route-1", "route-2"], corridorView: {
+    bands: [], paddingM: 12, focusedGroupId: "a", showTowerDensity: false,
+  } }).features.filter((feature) => feature.properties.kind === "tower");
+assert.deepEqual(focusedTowers.map((feature) => feature.properties.route_id), ["route-1", "route-2"]);
 const hoverRoute = { ...solution, spans: [
   { horizontal_m: 12, length_3d_m: 12.5, crossing_3d_m: 1 },
   { horizontal_m: 12, length_3d_m: 13, crossing_3d_m: 2 },
@@ -312,27 +421,37 @@ for (const kind of ["no_tower", "no_cross"]) {
 }
 assert.deepEqual(regionFeatures.filter((feature) => feature.properties.kind === "endpoint").map((feature) => feature.properties.endpoint), ["start", "end"]);
 let painted, uploads = 0, projections = 0;
-const paints = {}, layouts = {};
 const source = { setData(data) { painted = data; uploads++; } };
+const mapLayers = new Map([
+  ["routing-lines", {}],
+  ["routing-boundaries", { filter: ["!=", ["get", "kind"], "route"] }],
+  ["routing-points", { filter: ["==", ["geometry-type"], "Point"] }],
+]);
 const fakeMap = {
   getSource() { return source; },
-  setPaintProperty(layer, key, value) { paints[`${layer}/${key}`] = value; },
-  setLayoutProperty(layer, key, value) { layouts[`${layer}/${key}`] = value; },
+  getLayer(id) { return mapLayers.get(id); },
+  addLayer(layer, before) { assert.equal(before, "routing-boundaries"); mapLayers.set(layer.id, layer); },
+  getFilter(id) { return mapLayers.get(id).filter; },
+  setFilter(id, filter) { mapLayers.get(id).filter = filter; },
+  getPaintProperty(id, key) { return mapLayers.get(id).paint?.[key]; },
+  setLayoutProperty(id, key, value) { (mapLayers.get(id).layout ??= {})[key] = value; },
+  setPaintProperty(id, key, value) { (mapLayers.get(id).paint ??= {})[key] = value; },
 };
 const measuredFrame = { localToLngLat(point) { projections++; return frame.localToLngLat(point); } };
 const visible = { ...state, routes: unsortedRoutes, selectedId: "route-1", towerRouteIds: unsortedRoutes.map(({ id }) => id) };
 syncRoutingLayer(fakeMap, measuredFrame, visible);
 assert.equal(painted.features.filter((item) => item.properties.kind === "route").length, unsortedRoutes.length);
 const firstProjection = projections;
+const firstUpload = uploads;
 const firstFootprint = painted.features.find(({ properties }) => properties.kind === "footprint").geometry;
 syncRoutingLayer(fakeMap, measuredFrame, { ...visible, start: { ...visible.start }, routes: [...unsortedRoutes],
   selectedId: "route-3", compared: ["route-2", "route-3"] });
-assert.equal(uploads, 1, "selection and comparison leave unchanged geometry in the source");
+assert.equal(uploads, firstUpload, "selection and comparison leave unchanged geometry in the source");
 assert.equal(projections, firstProjection);
 const selectedRule = ["==", ["get", "route_id"], "route-3"];
 const comparisonRule = ["in", ["get", "route_id"], ["literal", ["route-2", "route-3"]]];
-assert.deepEqual(layouts["routing-lines/line-sort-key"], ["case", selectedRule, 2, comparisonRule, 1, 0]);
-assert.deepEqual(paints["routing-lines/line-color"], ["case", selectedRule, "#49e4cf",
+assert.deepEqual(mapLayers.get("routing-lines").layout["line-sort-key"], ["case", selectedRule, 2, comparisonRule, 1, 0]);
+assert.deepEqual(fakeMap.getPaintProperty("routing-lines", "line-color"), ["case", selectedRule, "#49e4cf",
   ["match", ["get", "route_id"], "route-2", routingCompareColor(0), "route-3", routingCompareColor(1), "#ba9cfa"]]);
 syncRoutingLayer(fakeMap, measuredFrame, { ...visible, routes: [unsortedRoutes[0]] });
 assert.equal(projections - firstProjection, 2, "changing the visible list only projects the two editable endpoints");
@@ -343,6 +462,38 @@ const otherFrame = { localToLngLat: (point) => ({ lng: point.x, lat: point.y }) 
 syncRoutingLayer(fakeMap, otherFrame, visible);
 assert.deepEqual(painted.features.find(({ properties }) => properties.kind === "route").geometry.coordinates[0],
   [visible.routes[0].points[0].x, visible.routes[0].points[0].y]);
+syncRoutingLayer(fakeMap, frame, { ...state, corridorView: { bands: [], paddingM: 12, focusedGroupId: null, showTowerDensity: false } });
+const densityWidth = fakeMap.getPaintProperty("routing-corridor-density", "line-width");
+const leftWorld = maplibre.MercatorCoordinate.fromLngLat(frame.localToLngLat({ x: 0, y: 0 }));
+const rightWorld = maplibre.MercatorCoordinate.fromLngLat(frame.localToLngLat({ x: 24, y: 0 }));
+const projectedDiameter = Math.hypot(rightWorld.x - leftWorld.x, rightWorld.y - leftWorld.y) * 512 * 2 ** 8;
+assert.ok(Math.abs(densityWidth[4] / projectedDiameter - 1) < .005, "corridor diameter agrees with 24 local metres in MapLibre pixels");
+assert.ok(JSON.stringify(fakeMap.getFilter("routing-boundaries")).includes("corridor-density"), "hot reload excludes density bands from outlines");
+assert.ok(JSON.stringify(fakeMap.getFilter("routing-points")).includes("corridor-tower-density"), "hot reload keeps heatmap samples out of tower markers");
+assert.deepEqual(validateStyleMin({ version: 8,
+  sources: { routing: { type: "geojson", data: { type: "FeatureCollection", features: [] } } },
+  layers: [mapLayers.get("routing-tower-density"), mapLayers.get("routing-corridor-density")],
+}), [], "corridor density layers pass MapLibre style validation");
+assert.equal(painted.features.filter((item) => item.properties.kind === "route").length, 1);
+
+assert.equal(fakeMap.getPaintProperty("routing-lines", "line-opacity").at(-1), .8);
+const corridorState = { ...visible, corridorView: { bands: [{ id: "a", routes: [selectedWithCrossing] }],
+  paddingM: 12, focusedGroupId: null, showTowerDensity: false } };
+measuredFrame.ring = () => frame.ring();
+syncRoutingLayer(fakeMap, measuredFrame, corridorState);
+const corridorGeometry = painted.features.find(({ properties }) => properties.kind === "corridor-density").geometry;
+const corridorUploads = uploads;
+const corridorProjections = projections;
+syncRoutingLayer(fakeMap, measuredFrame, { ...corridorState, compared: ["route-2"] });
+assert.equal(uploads, corridorUploads, "comparison does not reupload the corridor geometry");
+assert.equal(projections, corridorProjections, "comparison does not reproject corridor routes");
+syncRoutingLayer(fakeMap, measuredFrame, { ...corridorState, corridorView: { ...corridorState.corridorView, showTowerDensity: true } });
+assert.equal(painted.features.find(({ properties }) => properties.kind === "corridor-density").geometry, corridorGeometry);
+assert.equal(painted.features.filter(({ properties }) => properties.kind === "corridor-tower-density").length, 1);
+syncRoutingLayer(fakeMap, frame, { ...state, routes: [selectedWithCrossing], towerRouteIds: [solution.id], selectedId: solution.id });
+assert.equal(painted.features.filter(({ properties }) => properties.kind === "existing-crossing").length, 1);
+syncRoutingLayer(fakeMap, frame, { ...state, routes: [selectedWithCrossing], towerRouteIds: [solution.id], selectedId: null });
+assert.equal(painted.features.filter(({ properties }) => properties.kind === "existing-crossing").length, 0);
 syncRoutingLayer(fakeMap, measuredFrame, null);
 assert.equal(painted.features.length, 0, "clearing a routing layer must not leave a line on the shared map");
 assert.equal(solution.objectives.length_3d_m, 30);
