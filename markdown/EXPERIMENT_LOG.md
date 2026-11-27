@@ -2063,3 +2063,8 @@ IGD+ 五 seed 中位数如下，越小越好；每列使用自己的共同经验
 - **入口与验证** 当时的页面入口为 `outputs/validation/cangnan-assist-prototype/route-choice-guided.html`。Chromium 从临时内网地址在 1280 和 390 像素宽度均验证一键可见差值、手动选择两条线路、筛选预览 18 条和撤销恢复到 182 条。记录曾保存在同目录的 `guided-browser-results.json`。基于 `4c70970`。试用者反馈仍难上手，经用户要求撤下。作废。
 
 - **清理对象与原因** 根据试用反馈撤下辅助决策试用。清理 `outputs/validation/cangnan-assist-prototype/` 和 `outputs/validation/cangnan-decision-preview/` 内的试用页、冻结输入、脚本和试验截图，关闭本试点的临时预览端口 5189 和 5190。
+
+## 2026-11-27 苍南选线结果首屏代表线路试用
+
+- **目的、入口和输入** 试用现有选线结果面板的首屏。使用 `outputs/saved-4c3fffac974d4b918085b55f03f7de2e/routes.json` 的 182 条实际线路。在基于 `0231e58` 的隔离前端修改 `RoutingResults`，复用原筛选、走廊分组和地图图层。临时构建位于 `/tmp/routing-result-trial.3IpFET/frontend`，预览与浏览器入口为同级的 `serve.py` 和 `browser.mjs`。
+- **结果与验证** 首屏 3 条。881 同时是新增塔最少的方案之一和三维长度最短的方案，427 跨越最短，865 来自另一个走廊。Chromium 在 1340 和 430 像素下检查首屏显示、点击高亮、对比差值、完整列表分页、原塔数滑条以及缩小范围后代表线路更新。将新增塔上限改为 6 基后，首屏所有线路均满足上限。生产构建和实景线路临时内网预览通过。浏览器证据在 `/tmp/routing-result-trial.3IpFET/browser-results.json`。独立试用，有效。
