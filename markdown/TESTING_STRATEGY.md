@@ -59,8 +59,10 @@ and comparison but includes output allocation and device-to-host copies.
 Filtered-site roundtrip checks retain an edited pose's current display metrics,
 full-precision values and feasibility independently of its original baseline.
 Explicit reset must still restore the original pose and metrics; legacy snapshots
-without a baseline remain readable. An incomplete legacy baseline may reuse current
-metrics only while its pose is unchanged. Routing Escape behavior is checked through
+without a baseline remain readable. A missing or incomplete legacy baseline may
+reuse current metrics only while its pose is unchanged. Empty or invalid current
+coordinates reject the import, while missing original coordinates use the current
+pose components. Routing Escape behavior is checked through
 the interaction function instead of parsing the workspace component source.
 
 Saved-case search checks cover case-insensitive name fragments, local date/month

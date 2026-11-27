@@ -22,6 +22,7 @@ import { defaultExportFilename } from "../src/map/scene_export.js";
 import type { FilterCaseSource } from "../src/results/use_filter_case_source.js";
 import { SaveExperimentDialog } from "../src/map/save_experiment_dialog.js";
 import { HistoryPanel } from "../src/map/history_panel.js";
+import { floatingPanelZIndex } from "../src/map/floating_panel_order.js";
 import type { ExperimentRecord } from "../src/api.js";
 import { MapToolbar } from "../src/map/map_toolbar.js";
 import { filteredExperimentName, siteExperimentName, routingExperimentName } from "../src/experiment_name.js";
@@ -342,6 +343,9 @@ async function run() {
   historyRoot.render(<HistoryPanel experiments={cases} loading={false} error="" pendingDeleteId={null} onClose={noop}
     onImport={(id) => { imported = id; }} onAskDelete={noop} onConfirmDelete={noop} onCancelDelete={noop} />);
   await settle();
+  const drawer = historyHost.querySelector(".history-drawer")!;
+  check(Number(getComputedStyle(drawer).zIndex) > floatingPanelZIndex(["agent", "gis", "compare", "favorites", "scheme"], "scheme"),
+    "The case drawer must stay above floating scheme details");
   const search = () => historyHost.querySelector<HTMLInputElement>('input[aria-label="搜索案例"]')!;
   const names = () => [...historyHost.querySelectorAll(".history-row strong")].map((item) => item.textContent);
   async function searchFor(value: string) {

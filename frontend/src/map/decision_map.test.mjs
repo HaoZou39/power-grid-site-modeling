@@ -713,6 +713,11 @@ assert.equal(isChoiceEdited(legacyFilter), false);
 assert.doesNotThrow(() => schemeCard(legacyFilter, null, false));
 const restoredFilter = restoreFilterChoice(legacyFilter);
 assert.deepEqual(restoredFilter.original, { x: 10, y: 20, theta: 0.1 });
+assert.deepEqual(restoreFilterChoice({ ...legacyFilter, x: "10", original: { y: null } }).original,
+  { x: 10, y: 20, theta: 0.1 });
+for (const invalid of [null, "", "  ", false, [], "NaN"]) {
+  assert.throws(() => restoreFilterChoice({ ...legacyFilter, x: invalid }), /有效坐标/);
+}
 assert.equal(restoredFilter.baseline.demSoft, "1.5");
 assert.equal(isChoiceEdited(restoredFilter), false);
 assert.doesNotThrow(() => schemeCard(restoredFilter, null, true));
@@ -760,6 +765,14 @@ assert.deepEqual(keepByMetric(beforeFilter.map(restoreFilterChoice)), keepByMetr
   assert.equal(partialBaseline.baseline.demSoft, original.demSoft);
   assert.equal(partialBaseline.baseline.offroadHaul, "未提供", "An edited pose must not fill an incomplete baseline");
   assert.equal(partialBaseline.baseline.rawMetrics, undefined);
+  const noBaseline = restoreFilterChoice({ ...saved, baseline: undefined });
+  assert.deepEqual(noBaseline.rawMetrics, saved.rawMetrics);
+  assert.equal(noBaseline.feasible, saved.feasible);
+  const resetWithoutBaseline = restoreChoice(noBaseline);
+  assert.equal(resetWithoutBaseline.x, original.x);
+  assert.equal(resetWithoutBaseline.offroadHaul, "未提供");
+  assert.equal(resetWithoutBaseline.feasible, "未提供");
+  assert.equal(resetWithoutBaseline.rawMetrics, undefined);
   const unchangedLegacy = restoreFilterChoice({ ...saved, x: original.x, y: original.y, theta: original.theta, baseline: {} });
   assert.equal(unchangedLegacy.baseline.offroadHaul, saved.offroadHaul, "An unchanged legacy pose may fill its baseline");
   assert.deepEqual(unchangedLegacy.baseline.rawMetrics, saved.rawMetrics);

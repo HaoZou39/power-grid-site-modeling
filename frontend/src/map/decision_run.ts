@@ -634,8 +634,12 @@ export function isChoiceEdited(choice: ParetoChoice): boolean {
 
 /** Rebuild identity fields older filter snapshots may omit. */
 export function restoreFilterChoice(data: Record<string, unknown>): ParetoChoice {
-  const x = Number(data.x), y = Number(data.y), theta = Number(data.theta);
-  if (![x, y, theta].every(Number.isFinite) || typeof data.id !== "string" || !data.id) {
+  const coordinate = (value: unknown): number | null => {
+    const number = typeof value === "string" && value.trim() ? Number(value) : value;
+    return typeof number === "number" && Number.isFinite(number) ? number : null;
+  };
+  const x = coordinate(data.x), y = coordinate(data.y), theta = coordinate(data.theta);
+  if (x === null || y === null || theta === null || typeof data.id !== "string" || !data.id) {
     throw new Error("筛选案例候选缺少有效坐标或编号。");
   }
   const text = (key: keyof ChoiceBaseline) => {
@@ -643,18 +647,18 @@ export function restoreFilterChoice(data: Record<string, unknown>): ParetoChoice
     return typeof value === "string" ? value : NOT_PROVIDED;
   };
   const originalRaw = data.original && typeof data.original === "object" && !Array.isArray(data.original)
-    ? data.original as Partial<SitePose> : null;
+    ? data.original as Record<string, unknown> : null;
   const original: SitePose = {
-    x: Number.isFinite(Number(originalRaw?.x)) ? Number(originalRaw?.x) : x,
-    y: Number.isFinite(Number(originalRaw?.y)) ? Number(originalRaw?.y) : y,
-    theta: Number.isFinite(Number(originalRaw?.theta)) ? Number(originalRaw?.theta) : theta,
+    x: coordinate(originalRaw?.x) ?? x,
+    y: coordinate(originalRaw?.y) ?? y,
+    theta: coordinate(originalRaw?.theta) ?? theta,
   };
   const fromBaseline = data.baseline && typeof data.baseline === "object" && !Array.isArray(data.baseline)
     ? data.baseline as Partial<ChoiceBaseline> : null;
   const unchanged = x === original.x && y === original.y && theta === original.theta;
   const baselineText = (key: keyof ChoiceBaseline) => {
     const value = fromBaseline?.[key];
-    return typeof value === "string" ? value : (!fromBaseline || unchanged ? text(key) : NOT_PROVIDED);
+    return typeof value === "string" ? value : (unchanged ? text(key) : NOT_PROVIDED);
   };
   const baseline: ChoiceBaseline = {
     // Only an unchanged pose can safely reuse current precision for an incomplete legacy baseline.

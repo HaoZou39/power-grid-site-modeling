@@ -695,7 +695,7 @@ pre { overflow: auto; padding: 14px; background: #f4f8f9; border-radius: 10px; f
 .hud-candidate dd { margin: 2px 0 0; font-weight: 700; }
 .hud-dock { left: 50%; bottom: 24px; display: flex; gap: 8px; transform: translateX(-50%); }
 .hud-drawer { top: 92px; right: 18px; bottom: 78px; left: 380px; overflow: auto; padding: 16px; border-radius: 16px; background: rgb(238 244 247 / 96%); color: #18324b; }
-.history-drawer { position: absolute; z-index: 4; top: calc(var(--map-chrome-bottom) + 12px); left: calc(var(--work-panel-width, 340px) + 40px); bottom: 18px; width: min(560px, calc(100vw - var(--work-panel-width, 340px) - 58px)); max-width: calc(100% - 36px); overflow-y: auto; overscroll-behavior: contain; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); box-shadow: var(--shadow); }
+.history-drawer { position: absolute; z-index: 26; top: calc(var(--map-chrome-bottom) + 12px); left: calc(var(--work-panel-width, 340px) + 40px); bottom: 18px; width: min(560px, calc(100vw - var(--work-panel-width, 340px) - 58px)); max-width: calc(100% - 36px); overflow-y: auto; overscroll-behavior: contain; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); box-shadow: var(--shadow); }
 .history-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .history-head .hud-kicker { margin: 0; }
 .history-head .legend-toggle { position: relative; top: -4px; }
