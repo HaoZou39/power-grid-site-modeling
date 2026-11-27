@@ -77,6 +77,23 @@ export function shouldPoll(status: JobStatusName | null): boolean {
   return status === "queued" || status === "running" || status === "cancelling";
 }
 
+export function jobElapsedSeconds(job: {
+  status: JobStatusName; created_at: string; updated_at: string;
+}, nowMs = Date.now()): number | null {
+  const started = Date.parse(job.created_at);
+  const finished = shouldPoll(job.status) ? nowMs : Date.parse(job.updated_at);
+  if (!Number.isFinite(started) || !Number.isFinite(finished) || finished < started) return null;
+  return Math.floor((finished - started) / 1000);
+}
+
+export function formatElapsedTime(seconds: number): string {
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds % 3600 / 60);
+  const remainder = seconds % 60;
+  return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`
+    : `${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`;
+}
+
 export function progressRatio(progress: number): number {
   if (!Number.isFinite(progress)) return 0;
   return Math.min(1, Math.max(0, progress));

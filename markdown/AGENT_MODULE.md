@@ -429,7 +429,7 @@ AGENT_API_KEY     密钥
 
 选线高级参数支持独立选择演化/评价后端、CPU/CUDA 设备列表、评价批次、每卡显存与上下文缓存预算。助手只解释这些参数，不承诺 GPU 或双卡一定更快，不修改四目标或工程约束；实测推荐与运行方法见 `markdown/LOCAL_RUN_GUIDE.md`，加速验收和最佳已知质量记录只在 `markdown/EXPERIMENT_LOG.md` 维护。
 
-助手已同步选线按迭代次数停止：初始化不计入代数，评价次数只记录。默认种群和默认迭代次数由 `agent/prompts.py` 从 `config/default_config.json` 的 `routing.popsize` 与 `routing.max_generations` 写入说明，不在提示里另写数字。历史算法配置的显式默认恢复入口仍在；交互口径见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`。
+助手已同步选线按迭代次数停止：初始化不计入代数，评价次数只记录；运行状态随现有任务轮询显示从提交起计算的已用时。默认种群和默认迭代次数由 `agent/prompts.py` 从 `config/default_config.json` 的 `routing.popsize` 与 `routing.max_generations` 写入说明，不在提示里另写数字。历史算法配置的显式默认恢复入口仍在；交互口径见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`。
 
 助手能力说明同步默认 PILOT 的 CPU 规划与完整张量后端：后者要求演化/评价同时为 tensor，显式指定 CPU、单 CUDA 或双 CUDA；初始化及全局新种子规划仍在 CPU，最终结果仍经 CPU 复核。默认配置启用 hybrid A*/RRT 初始化、精英局部搜索和条件式全局注入；保存的显式配置可以关闭或做消融。初始化模式和阶段评价上限可在高级参数显式选择并保留在历史中。助手不能替用户切换后端、启动选线或修改接入点。是否获得时间/质量收益以实验记录为准，不能仅凭 GPU 或组件存在宣称提高。迁移阶段与验收只在迁移权威文档和实验记录维护。
 

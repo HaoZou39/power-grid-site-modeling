@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import {
   configSummary,
   failurePresentation,
+  formatElapsedTime,
   isConfigOnlyResult,
+  jobElapsedSeconds,
   mapJobStatusLine,
   progressRatio,
   runExperimentName,
@@ -17,6 +19,13 @@ assert.equal(shouldPoll("succeeded"), false);
 assert.equal(shouldPoll("failed"), false);
 assert.equal(progressRatio(1.4), 1);
 assert.equal(progressRatio(Number.NaN), 0);
+assert.equal(jobElapsedSeconds({ status: "running", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:05Z" },
+  Date.parse("2026-01-01T00:01:05Z")), 65);
+assert.equal(jobElapsedSeconds({ status: "succeeded", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:02:03Z" },
+  Date.parse("2026-01-01T01:00:00Z")), 123);
+assert.equal(jobElapsedSeconds({ status: "failed", created_at: "invalid", updated_at: "2026-01-01T00:00:00Z" }), null);
+assert.equal(formatElapsedTime(65), "01:05");
+assert.equal(formatElapsedTime(3661), "1:01:01");
 assert.equal(runExperimentName({}), "未提供");
 assert.equal(runExperimentName({ experiment_name: " cmaes " }), "cmaes");
 assert.equal(stageLabel("validated"), "已校验配置");

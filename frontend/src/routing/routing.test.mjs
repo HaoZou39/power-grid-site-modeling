@@ -75,9 +75,19 @@ const execution = edit.copy({ algorithm: { ...edit.algorithm, evolution_backend:
 assert.equal(execution.algorithm.evolution_backend, "tensor");
 assert.deepEqual(execution.algorithm.devices, ["cuda:0", "cuda:1"]);
 const referenceEdit = edit.algorithmParameter("search_strategy", "pilot_reference");
-assert.equal(referenceEdit.algorithm.evolution_backend, "numpy");
-assert.equal(referenceEdit.algorithm.evaluation_backend, "compiled_cpu");
+assert.equal(referenceEdit.algorithm.evolution_backend, "tensor");
+assert.equal(referenceEdit.algorithm.evaluation_backend, "tensor");
 assert.deepEqual(referenceEdit.algorithm.devices, ["cpu"]);
+const cudaPilot = edit.algorithmParameter("search_strategy", "standard")
+  .algorithmParameter("devices", "cuda:0").algorithmParameter("search_strategy", "pilot_reference");
+assert.equal(cudaPilot.algorithm.evolution_backend, "tensor");
+assert.equal(cudaPilot.algorithm.evaluation_backend, "tensor");
+assert.equal(cudaPilot.algorithm.devices, "cuda:0");
+const incompatiblePilot = edit.algorithmParameter("search_strategy", "standard")
+  .algorithmParameter("evaluation_backend", "compiled_cpu").algorithmParameter("search_strategy", "pilot_reference");
+assert.equal(incompatiblePilot.algorithm.evolution_backend, "numpy");
+assert.equal(incompatiblePilot.algorithm.evaluation_backend, "compiled_cpu");
+assert.deepEqual(incompatiblePilot.algorithm.devices, ["cpu"]);
 assert.deepEqual(referenceEdit.values, edit.values);
 assert.deepEqual(referenceEdit.regions, edit.regions);
 assert.equal(referenceEdit.task("test", "cpu", frame).algorithm.search_strategy, "pilot_reference");
