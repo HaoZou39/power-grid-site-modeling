@@ -38,6 +38,8 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         budget = config.gpu_memory_budget_mib * 1024**2
         self.workspace_bytes = min(64 * 1024**2, budget // 16)
         estimated = problem.dem.nbytes + problem.tower_blocked.nbytes + problem.crossing_mask.nbytes
+        if problem.existing_line_distance is not None:
+            estimated += problem.existing_line_distance.nbytes
         if self.device.type == "cuda":
             if not torch.cuda.is_available():
                 raise ValueError("routing explicitly requested CUDA but CUDA is unavailable")
@@ -80,7 +82,7 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         self._span_cache = None
         self.dem = self.blocked = self.crossing = None
         self.blocked_distance = self.missing_distance = self.tower_zone_distance = self.nocross_mask = None
-        self.no_tower_bounds = self.no_cross_bounds = None
+        self.no_tower_bounds = self.no_cross_bounds = self.existing_line_distance = None
         self._index_cache.clear()
         if self.device.type == "cuda":
             with torch.cuda.device(self.device):

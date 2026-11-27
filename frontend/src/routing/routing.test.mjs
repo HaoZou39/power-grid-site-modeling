@@ -37,6 +37,11 @@ assert.equal(cappedCorridors.groups.length, 1);
 assert.ok(cappedCorridors.groups[0].max_pair_distance_m > 1);
 const manyCorridors = Array.from({ length: 12 }, (_, index) => corridorRoute(`route-${index}`, index * 40, 50));
 assert.equal(groupRoutingCorridors(manyCorridors, { ...defaults.routing_result, corridor_max_diameter_m: 1 }).groups.length, 6);
+const largeCorridor = Array.from({ length: 400 }, (_, index) => ({ ...corridorRoutes[0], id: `long-${index}` }));
+const largeGroup = groupRoutingCorridors(largeCorridor, defaults.routing_result).groups;
+assert.equal(largeGroup.length, 1);
+assert.equal(largeGroup[0].member_route_ids.length, largeCorridor.length);
+assert.equal(largeGroup[0].max_pair_distance_m, 0);
 const defaultMechanisms = defaults.routing.pilot.enabled_mechanisms;
 assert.equal(routingEndpointNotice({ stop_reason: "generation_limit" }), "");
 assert.match(routingEndpointNotice({ stop_reason: "endpoint_unreachable", unreachable_endpoints: ["end"] }), /^终点/);
@@ -405,6 +410,11 @@ assert.equal(nearestRoutingSpan(solution, { x: 7, y: 9 }, project), null);
 const hoverText = routingHoverText({ kind: "route", route_id: solution.id }, hoverState, frame, 1);
 assert.match(hoverText, /线路 4[\s\S]*第 2 档[\s\S]*修改前/);
 assert.equal(hoverText.includes("净空未校核"), false);
+assert.doesNotMatch(hoverText, /既有线路/);
+const crossingHover = routingHoverText({ kind: "route", route_id: solution.id }, {
+  ...hoverState, routes: [{ ...hoverRoute, existing_line_crossing_length_m: 4.5, existing_line_crossing_count: 1 }],
+}, frame, 1);
+assert.match(crossingHover, /既有线路影响带 4\.5 m · 既有线路平面交叉 1 次/);
 assert.match(routingHoverText(towerFeature.properties, hoverState, frame), /塔位 1[\s\S]*地面高程 1.0 m[\s\S]*水平转角 8.0°[\s\S]*塔基最大坡度 3.0°/);
 assert.match(routingHoverText({ kind: "endpoint", endpoint: "start" }, hoverState, frame), /起点（当前接入点）[\s\S]*经度[\s\S]*纬度/);
 assert.equal(routingHoverText({ kind: "tower", route_id: "missing", point_index: 1 }, hoverState, frame), null);

@@ -103,6 +103,8 @@ def test_invalid_filtered_list_never_falls_back_to_published(routing_workspace, 
 
 def test_standard_save_can_read_reopened_filter_case(routing_workspace):
     client, root, scene, source, task = routing_workspace
+    task["existing_power_lines"] = [{"id": "existing", "points": [[15, 0], [15, 32]]}]
+    task["existing_line_crossing_buffer_m"] = 2
     original = json.loads((source / "routes.json").read_text(encoding="utf-8"))
     route = original["routes"][0]
     route.update(objectives={"tower_count": 1, "length_3d_m": 26, "bend_sum_rad": 0, "crossing_3d_m": 0},
@@ -136,6 +138,10 @@ def test_standard_save_can_read_reopened_filter_case(routing_workspace):
     assert [item["id"] for item in saved["routes"]] == [route["id"], excluded["id"]]
     assert [item["number"] for item in saved["routes"]] == [4, 9]
     assert [item["objectives"]["tower_count"] for item in saved["routes"]] == [1, 2]
+    for route in saved["routes"]:
+        assert route["existing_line_crossing_length_m"] == pytest.approx(4)
+        assert route["existing_line_crossing_count"] == 1
+        assert route["existing_line_crossings"][0] == pytest.approx({"x": 15, "y": 8})
     assert (root / filter_id / "filter_snapshot.json").read_bytes() == snapshot_before
 
 

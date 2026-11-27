@@ -55,14 +55,21 @@ export function groupRoutingCorridors(routes: readonly RoutingSolution[], config
   clusters.sort((a, b) => a.members[0] - b.members[0]);
   return { version: 1, config: { corridor_max_groups: limit, corridor_sample_points: samples, corridor_max_diameter_m: threshold },
     groups: clusters.map(({ members }) => {
-    const representative = members.reduce((best, candidate) => {
-      const score = members.reduce((sum, member) => sum + distances[candidate][member], 0);
-      const bestScore = members.reduce((sum, member) => sum + distances[best][member], 0);
-      return score < bestScore ? candidate : best;
-    }, members[0]);
-    return { id: routes[members[0]].id, member_route_ids: members.map((index) => routes[index].id),
-      representative_route_id: routes[representative].id,
-      max_pair_distance_m: Math.max(...members.flatMap((i) => members.map((j) => distances[i][j]))) };
+      let representative = members[0], bestScore = Infinity, diameter = 0;
+      for (const candidate of members) {
+        let score = 0;
+        for (const member of members) {
+          const distance = distances[candidate][member];
+          score += distance;
+          diameter = Math.max(diameter, distance);
+        }
+        if (score < bestScore) {
+          bestScore = score;
+          representative = candidate;
+        }
+      }
+      return { id: routes[members[0]].id, member_route_ids: members.map((index) => routes[index].id),
+        representative_route_id: routes[representative].id, max_pair_distance_m: diameter };
     }) };
 }
 
