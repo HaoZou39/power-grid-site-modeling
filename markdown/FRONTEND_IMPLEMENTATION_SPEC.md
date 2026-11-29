@@ -797,6 +797,8 @@ PILOT 参考策略的高级参数显示当前完整启用机制摘要；历史�
 
 PILOT 张量执行的高级参数可选择「上下文塔数 Q-learning（CTX-QL）」「走廊与塔数 Q-learning（CD-QL）」或「走廊与塔数前瞻调度（CD-RL）」。勾选一项时取消其他调度项，也可全部关闭。按保存的任务配置回填。切到 NumPy 或标准策略时撤掉调度选项。算法口径见 `markdown/PILOT_ROUTING_MIGRATION.md`。
 
+PILOT 的演化和评价均为 tensor 时，高级参数提供「局部流匹配（FM-Steer）」，可选「关闭」「按长度自动」和「始终启用」。按长度自动模式显示以米为单位的端点距离阈值，达到阈值且配置 CUDA 才选择 FM。短线或 CPU 配置沿用本次既有的选线策略。始终启用模式允许选择 tensor 的 CPU 或 CUDA 设备。界面从插件 schema 读取模式和阈值默认值。切到标准策略或关闭张量执行时将 FM 设为关闭，保留阈值和其余 FM 参数。历史配置通过同一任务解析入口补齐此字段，已有值随案例回填。结果栏从摘要显示本次是否采用 FM 以及确认的原因，只有请求启用或自动模式的任务包含此说明。
+
 选线高级参数允许 PILOT 选择 tensor 演化与 tensor 评价，并填写显式 CPU/CUDA 设备列表。切换演化到 tensor 时同步评价后端；改回 reference/compiled_cpu 评价时同步 NumPy 与 CPU，避免保存无效混合配置。默认配置使用 tensor/tensor 与 CPU 设备；用户显式切换到 PILOT 时仍可从 CPU 参考设置开始。界面说明初始化和规划器仍在 CPU；启用机制摘要按实际配置显示，历史恢复保留原后端、设备与开关。cpu_driver 历史键保留，显示为「独立搜索驱动」。助手说明以 `markdown/AGENT_MODULE.md` 为准。
 
 ## 筛选案例快照

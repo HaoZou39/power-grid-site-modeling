@@ -3,7 +3,7 @@ import { captureFilterSnapshot } from "../results/filter_snapshot.js";
 import type { RankingStage } from "../results/ranking_pipeline.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useDraggablePanel } from "../map/use_draggable_panel";
-import { finiteEntries, formatFinite, routeTortuosity, visibleSpanColumns } from "./routing_result";
+import { finiteEntries, formatFinite, routeTortuosity, routingFlowMatchingNotice, visibleSpanColumns } from "./routing_result";
 import type { RoutingSolution, RoutingSortKey } from "./routing_result";
 import { FILTERED_EMPTY_MESSAGE, HISTORICAL_FILTER_MESSAGE, LEGACY_PORTFOLIO_MESSAGE, ROUTING_MODES, ROUTING_PAGE_SIZE, routingModeContent } from "./routing_portfolio";
 import type { RoutingDisplayMode, RoutingPortfolio } from "./routing_portfolio";
@@ -36,6 +36,7 @@ export function RoutingResults({ active = true, state, onDisplayedRoutesChange, 
   onCorridorViewChange: (view: RoutingCorridorView | null) => void;
 }) {
   const { front, resultSummary, resultStale, selected, selectedId, compared, toggleCompared, selectRoute } = state;
+  const flowNotice = routingFlowMatchingNotice(resultSummary);
   const portfolio = state.portfolio?.status === "complete" ? state.portfolio : null;
   const content = useMemo(() => portfolio ? routingModeContent(portfolio, state.displayMode, {
     query: state.routeQuery, page: 0, sort: null, pinnedIds: [],
@@ -242,6 +243,7 @@ export function RoutingResults({ active = true, state, onDisplayedRoutesChange, 
       {typeof resultSummary?.generation_count === "number" && <p aria-label="选线实际预算">
         实际完成 {resultSummary.generation_count} 代，搜索评价 {String(resultSummary.evaluation_count)} 次（其中初始化 {String(resultSummary.initialization_evaluations)} 次）。
       </p>}
+      {flowNotice && <p aria-label="选线算法选择">{flowNotice}</p>}
       <table className="ranking-results-table">
       <colgroup><col style={{ width: 32 }} /><col style={{ width: 90 }} />{RANKING_FIELDS.map(({ key }) => <col key={key} />)}</colgroup>
       <thead>

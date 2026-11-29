@@ -37,6 +37,20 @@ export function routingEndpointNotice(summary: Record<string, unknown> | null): 
   return label ? `${label}在最大档距内无可落塔位置。本次选线已完成，线路结果为空。` : "";
 }
 
+export function routingFlowMatchingNotice(summary: Record<string, unknown> | null): string {
+  const execution = summary?.execution_details as Record<string, unknown> | undefined;
+  const flow = execution?.flow_matching as Record<string, unknown> | undefined;
+  if (flow?.mode !== "auto" && flow?.mode !== "on") return "";
+  switch (flow.reason) {
+    case "manual": return "本次选线策略启用 FM · 手动开启";
+    case "length_threshold_met": return "本次选线策略启用 FM · 达到长度阈值";
+    case "below_length_threshold": return "本次沿用原选线策略 · 端点距离低于 FM 阈值";
+    case "cuda_required_for_auto": return "本次沿用原选线策略 · 自动模式需要 CUDA";
+    case "imagery_unavailable": return "本次沿用原选线策略 · 场景影像不可用";
+    default: return "";
+  }
+}
+
 export function retainedRoutingChoices(bundle: RoutingBundle | null, summary: Record<string, unknown> | null): RoutingSolution[] {
   if (summary?.is_case === true || summary?.algorithm === "routing_workspace") return bundle?.routes ?? [];
   return bundle?.routes.filter((route) => route.is_pareto && route.is_feasible) ?? [];

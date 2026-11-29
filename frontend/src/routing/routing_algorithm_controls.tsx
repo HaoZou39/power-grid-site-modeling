@@ -1,10 +1,14 @@
 import { ROUTING_ALGORITHM_LABELS } from "./routing_edit";
 import type { RoutingEdit } from "./routing_edit";
 
+const FLOW_MODE_LABELS: Record<string, string> = { off: "关闭", auto: "按长度自动", on: "始终启用" };
+
 /** The advanced form edits the same task state as the main routing controls. */
 export function RoutingAlgorithmControls({ edit, update, budget }: {
   edit: RoutingEdit; update: (edit: RoutingEdit) => void; budget?: string;
 }) {
+  const flow = edit.flowMatchingParameters;
+  const flowModes = edit.algorithmSchema.properties?.flow_matching?.properties?.mode?.enum ?? Object.keys(FLOW_MODE_LABELS);
   return <details className="routing-algorithm">
     <summary>
       <span className="routing-algorithm-title">算法参数</span>
@@ -26,6 +30,21 @@ export function RoutingAlgorithmControls({ edit, update, budget }: {
         && edit.algorithm.evaluation_backend === "tensor" && Boolean(edit.pilotParameters.contextual_q_learning) &&
         <label className="hud-check"><input type="checkbox" checked={edit.contextualQLearningEnabled}
           onChange={(event) => update(edit.toggleMechanism("ctx_ql", event.target.checked))} />上下文塔数 Q-learning（CTX-QL）</label>}
+      {edit.tensorPilot && typeof flow.mode === "string" && <>
+        <label>局部流匹配（FM-Steer）<select className="routing-algorithm-control" value={String(flow.mode)}
+          onChange={(event) => update(edit.flowMatchingParameter("mode", event.target.value))}>
+          {flowModes.map((mode) => <option key={String(mode)} value={String(mode)}>
+            {FLOW_MODE_LABELS[String(mode)] ?? String(mode)}
+          </option>)}
+        </select></label>
+        {flow.mode === "auto" && <>
+          <label>FM 自动启用阈值（m）<input className="routing-algorithm-control" type="number" min="0" step="any"
+            value={String(flow.min_length_m ?? "")}
+            onChange={(event) => update(edit.flowMatchingParameter("min_length_m", event.target.value))} /></label>
+          <p className="hud-note">端点直线距离达到阈值且已配置 CUDA 时启用 FM。短线或 CPU 配置沿用本次选线策略。</p>
+        </>}
+        {flow.mode === "on" && <p className="hud-note">所有长度均使用 FM，支持张量 CPU 或 CUDA。</p>}
+      </>}
       {edit.algorithm.search_strategy === "pilot_reference" && "initialization_mode" in edit.pilotParameters && <>
         <label>初始化模式<select className="routing-algorithm-control" value={String(edit.pilotParameters.initialization_mode)}
           onChange={(event) => update(edit.pilotParameter("initialization_mode", event.target.value))}>

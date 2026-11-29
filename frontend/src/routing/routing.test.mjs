@@ -3,7 +3,7 @@ import maplibre from "maplibre-gl";
 import { validateStyleMin } from "@maplibre/maplibre-gl-style-spec";
 import { readFileSync } from "node:fs";
 import { RoutingEdit, commitExistingLine, nextExistingLineId } from "../../.tmp-routing/routing/routing_edit.js";
-import { finiteEntries, formatFinite, horizontalTortuosity, nextRoutingSort, parseRoutingResult, retainedRoutingChoices, routingEndpointNotice, routingRouteNumbers, routeTortuosity, sortRoutingSolutions, visibleSpanColumns } from "../../.tmp-routing/routing/routing_result.js";
+import { finiteEntries, formatFinite, horizontalTortuosity, nextRoutingSort, parseRoutingResult, retainedRoutingChoices, routingEndpointNotice, routingFlowMatchingNotice, routingRouteNumbers, routeTortuosity, sortRoutingSolutions, visibleSpanColumns } from "../../.tmp-routing/routing/routing_result.js";
 import { ROUTING_CORRIDOR_COLOR, routingFeatures, syncRoutingLayer } from "../../.tmp-routing/routing/routing_layer.js";
 import { siteFrameFromInfo } from "../../.tmp-routing/map/site_frame.js";
 import { SolutionGeneration } from "../../.tmp-routing/map/solution_generation.js";
@@ -46,6 +46,14 @@ const defaultMechanisms = defaults.routing.pilot.enabled_mechanisms;
 assert.equal(routingEndpointNotice({ stop_reason: "generation_limit" }), "");
 assert.match(routingEndpointNotice({ stop_reason: "endpoint_unreachable", unreachable_endpoints: ["end"] }), /^终点/);
 assert.match(routingEndpointNotice({ stop_reason: "endpoint_unreachable", unreachable_endpoints: ["end", "start"] }), /^起点和终点/);
+assert.equal(routingFlowMatchingNotice({}), "");
+for (const [reason, text] of [
+  ["manual", "手动开启"], ["length_threshold_met", "达到长度阈值"], ["below_length_threshold", "端点距离低于 FM 阈值"],
+  ["cuda_required_for_auto", "自动模式需要 CUDA"], ["imagery_unavailable", "场景影像不可用"],
+]) {
+  assert.ok(routingFlowMatchingNotice({ execution_details: { flow_matching: { mode: "auto", reason } } }).includes(text));
+}
+assert.equal(routingFlowMatchingNotice({ execution_details: { flow_matching: { mode: "auto", reason: "endpoint_unreachable" } } }), "");
 const info = { crs: "EPSG:32651", transform: [1, 0, 221000, 0, -1, 3046000], width: 32, height: 32 };
 const frame = siteFrameFromInfo(info);
 const schema = { properties: { road_setback_m: { default: defaults.modeling.road_setback_m },
@@ -80,6 +88,28 @@ assert.deepEqual(referenceEdit.regions, edit.regions);
 assert.equal(referenceEdit.task("test", "cpu", frame).algorithm.search_strategy, "pilot_reference");
 const tensorPilot = referenceEdit.algorithmParameter("evolution_backend", "tensor").algorithmParameter("devices", "cuda:0, cuda:1");
 assert.equal(tensorPilot.algorithm.evaluation_backend, "tensor");
+const flowDefaults = defaults.routing.flow_matching;
+assert.equal(tensorPilot.flowMatchingParameters.mode, "off");
+assert.equal(tensorPilot.tensorPilot, true);
+const threshold = flowDefaults.min_length_m + 1;
+const automaticFlow = tensorPilot.flowMatchingParameter("mode", "auto").flowMatchingParameter("min_length_m", String(threshold));
+const automaticTask = automaticFlow.task("test", "auto-fm", frame);
+assert.deepEqual(automaticTask.algorithm.flow_matching, { ...flowDefaults, mode: "auto", min_length_m: threshold });
+assert.deepEqual(RoutingEdit.fromTask(automaticTask).defaults(schema).task("test", "auto-fm", frame), automaticTask);
+assert.equal(automaticFlow.algorithmParameter("devices", "cpu").flowMatchingParameters.mode, "auto");
+for (const [key, value] of [["search_strategy", "standard"], ["evolution_backend", "numpy"], ["evaluation_backend", "compiled_cpu"]]) {
+  const incompatible = automaticFlow.algorithmParameter(key, value);
+  assert.equal(incompatible.tensorPilot, false);
+  assert.deepEqual(incompatible.task("test", "fm-off", frame).algorithm.flow_matching, {
+    ...flowDefaults, mode: "off", min_length_m: threshold,
+  });
+}
+assert.deepEqual(automaticFlow.resetAlgorithm().flowMatchingParameters, flowDefaults);
+const incompleteFlow = automaticFlow.flowMatchingParameter("min_length_m", "");
+assert.throws(() => incompleteFlow.task("test", "fm-invalid", frame), /阈值.*正数/);
+assert.deepEqual(incompleteFlow.flowMatchingParameter("mode", "on").task("test", "fm-on", frame).algorithm.flow_matching, {
+  ...flowDefaults, mode: "on",
+});
 const tensorTask = tensorPilot.task("test", "gpu", frame);
 assert.deepEqual(tensorTask.algorithm.devices, ["cuda:0", "cuda:1"]);
 assert.equal(RoutingEdit.fromTask(tensorTask).algorithm.evolution_backend, "tensor");
@@ -124,6 +154,7 @@ assert.equal(boundedEdit.pilotParameter("rrt_goal_bias", .95).task("test", "cali
 const legacy = { ...task, algorithm: { algorithm_name: "routing_nsga2", seed: 42 } };
 assert.equal(RoutingEdit.fromTask(legacy).defaults(schema).task("test", "again", frame).algorithm.seed, 42);
 assert.equal(RoutingEdit.fromTask(legacy).defaults(schema).algorithm.evolution_backend, defaults.routing.evolution_backend);
+assert.equal(RoutingEdit.fromTask(legacy).defaults(schema).task("test", "again", frame).algorithm.flow_matching.mode, "off");
 assert.throws(() => edit.copy({ algorithm: { ...edit.algorithm, seed: "" } }).task("test", "run", frame), /随机种子/);
 assert.deepEqual(RoutingEdit.fromTask(task).task("test", "run", frame), task);
 assert.equal(task.existing_line_crossing_buffer_m, defaults.routing.existing_line_crossing_buffer_m);

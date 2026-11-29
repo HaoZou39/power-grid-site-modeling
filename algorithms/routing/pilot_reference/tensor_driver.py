@@ -40,7 +40,8 @@ def initialize(evaluator, config, rng, budget, report, *, corridor=True):
     schedulers = PILOT_CORRIDOR_SCHEDULERS.intersection(planner_pilot.enabled_mechanisms)
     if schedulers:
         planner_pilot = replace(planner_pilot, enabled_mechanisms=[m for m in planner_pilot.enabled_mechanisms if m not in schedulers])
-    cpu_config = replace(config, pilot=planner_pilot, evolution_backend="numpy", evaluation_backend="compiled_cpu", devices=["cpu"])
+    cpu_config = replace(config, pilot=planner_pilot, evolution_backend="numpy", evaluation_backend="compiled_cpu",
+                         devices=["cpu"], flow_matching=None)
     full_tensor_path = not (set(config.pilot.enabled_mechanisms) <= {"cpu_driver", "rrt", "astar"})
     seed_target = min(config.popsize, TENSOR_INITIAL_SEED_CAP) if full_tensor_path else None
     with _cpu_scoring(budget, cpu):
@@ -152,7 +153,8 @@ def _inject(population, bounds, state, select, old_routes, old_survival, fresh_b
 
 
 @torch.no_grad()
-def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=None, max_generations=None):
+def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=None, max_generations=None,
+           local_rewrite=None):
     if max_generations is not None and (type(max_generations) is not int or max_generations < 1):
         raise ValueError("max_generations must be a positive integer")
     if config.evolution_backend != "tensor" or config.evaluation_backend != "tensor":
@@ -160,21 +162,22 @@ def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=Non
     if max_generations is not None:
         config = replace(config, max_generations=max_generations)
     mechanisms = set(config.pilot.enabled_mechanisms)
-    if mechanisms <= {"cpu_driver", "rrt", "astar"}:
+    if local_rewrite is None and mechanisms <= {"cpu_driver", "rrt", "astar"}:
         from ..components import tensor_driver
         return tensor_driver(evaluator, config, initial, budget, rng, report)
     shape_samples = config.pilot.core.bispace_samples if "corridor_bispace" in mechanisms else 0
-    contextual = "ctx_ql" in mechanisms
+    contextual = local_rewrite is not None or "ctx_ql" in mechanisms
     controller = None
-    if "cd_rl" in mechanisms:
+    if contextual:
+        from .cd_contextual_q_learning import ContextualDimensionQLearner
+        controller = ContextualDimensionQLearner(config.pilot.contextual_q_learning,
+                                                 credit_requested_action=local_rewrite is not None)
+    elif "cd_rl" in mechanisms:
         from .cd_lookahead import CorridorDimensionLookahead
         controller = CorridorDimensionLookahead(config.pilot.lookahead)
     elif "cd_ql" in mechanisms:
         from .cd_q_learning import CorridorDimensionQLearner
         controller = CorridorDimensionQLearner(config.pilot.q_learning)
-    elif contextual:
-        from .cd_contextual_q_learning import ContextualDimensionQLearner
-        controller = ContextualDimensionQLearner(config.pilot.contextual_q_learning)
     generate = partial(offspring, preserve_shortens="preserve_shortens" in mechanisms)
     refine = refine_population
     if controller is not None:
@@ -238,6 +241,8 @@ def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=Non
             population = select(TensorPopulation.concatenate([population, children]))
             if contextual:
                 controller.record_selection_feedback(population, bounds, state)
+            if local_rewrite is not None:
+                population = local_rewrite(population, bounds, state, select)
             if "elite_local_search" in config.pilot.enabled_mechanisms and local_due(generation, state.core):
                 state.diagnostics.setdefault("local_generations", []).append(generation)
                 started = time.perf_counter()

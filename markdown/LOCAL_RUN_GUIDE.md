@@ -741,6 +741,16 @@ In the advanced routing controls, tensor PILOT jobs can opt into corridor and to
 
 To use contextual tower-count Q-learning, select **上下文塔数 Q-learning（CTX-QL）** in the same controls. For a task JSON, add `ctx_ql` to `algorithm.pilot.enabled_mechanisms` and keep `algorithm.pilot.contextual_q_learning` from the default algorithm settings. Select at most one of CTX-QL, CD-QL and CD-RL. The software stops after the configured generation count and separately reports evaluation counts.
 
+In the advanced routing controls, select **Local Flow Matching (FM-Steer)** and choose **Off**, **Automatic by length**, or **Always on**. A routing task JSON can set `algorithm.flow_matching` to `{"mode": "auto", "min_length_m": 7000}`. Other profile values use the current default JSON when absent. The threshold measures the straight-line distance between the two fixed endpoints in the scene's metric frame. Automatic mode uses FM-Steer when the threshold is met, the first configured device is CUDA, and the scene has an alignable three-band reference GeoTIFF. Always on accepts both CPU and CUDA tensor PILOT and requires the imagery. The run summary reports the selected path, reason, and model identity. The software bundles the frozen TETCI v3 checkpoint with the routing module.
+
+Use a `torch311` worker with CUDA or add `deploy/compose.routing-cuda.yaml` after `deploy/compose.yaml` when deploying a CUDA worker with Docker. The overlay builds the worker with the same CUDA PyTorch version as the Conda environment and gives it access to NVIDIA GPUs. The host needs the NVIDIA Container Toolkit. Select `cuda:0` in the task to use automatic FM-Steer.
+
+```bash
+docker compose -f deploy/compose.yaml -f deploy/compose.routing-cuda.yaml up -d --build worker
+```
+
+[Docker Compose GPU access](https://docs.docker.com/compose/how-tos/gpu-support/)
+
 ## Full PILOT CPU experiment
 
 The project default already uses the full PILOT component set. To prepare an explicit CPU reference task while preserving its engineering inputs, replace only its algorithm block using the sole default configuration:

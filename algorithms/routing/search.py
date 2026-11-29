@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict, replace
+from functools import partial
 from typing import Callable
 import time
 
@@ -18,9 +20,35 @@ from .archive import archive_result
 
 
 def routing_search(problem: RoutingProblem, config: RoutingConfig,
-                   reporter: Callable[[float, str, str], None] | None = None) -> RoutingResult:
+                   reporter: Callable[[float, str, str], None] | None = None, *,
+                   flow_rgb: np.ndarray | None = None) -> RoutingResult:
     from .components import builtin_components
-    return run_with_components(problem, config, builtin_components(config), reporter)
+    from .flow_matching.policy import select_flow
+
+    components = builtin_components(config)
+    selection = select_flow(config, problem.start, problem.end)
+    if selection is None:
+        return run_with_components(problem, config, components, reporter)
+
+    rewriter = None
+    if selection.enabled and flow_rgb is None:
+        if selection.mode == "on":
+            raise ValueError("始终启用 FM-Steer 需要可对齐的三通道参考卫星影像")
+        selection = selection.skipped("imagery_unavailable")
+    if selection.enabled:
+        from .flow_matching.rewrite import FlowRewriter
+        rewriter = FlowRewriter(config.flow_matching, config.seed, flow_rgb)
+        components = replace(components, driver=partial(components.driver, local_rewrite=rewriter))
+    result = run_with_components(problem, config, components, reporter)
+    if result.stop_reason == ENDPOINT_UNREACHABLE:
+        selection = selection.skipped("endpoint_unreachable")
+    details = asdict(selection)
+    if selection.enabled:
+        from .flow_matching.model import MODEL_SHA256, MODEL_VERSION
+        details.update(model_version=MODEL_VERSION, model_sha256=MODEL_SHA256,
+                       tower_scheduler="ctx_onpolicy", model_loaded=rewriter.model is not None, stats=rewriter.stats)
+    result.execution["flow_matching"] = details
+    return result
 
 
 def run_with_components(problem, config, components, reporter=None):

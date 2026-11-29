@@ -337,6 +337,33 @@ def parse_pilot_config(value):
 
 
 @dataclass(frozen=True)
+class RoutingFlowMatchingConfig:
+    mode: Literal["off", "auto", "on"]
+    min_length_m: float
+    n_targets: int
+    num_samples: int
+    ode_steps: int
+    steer_start_step: int
+    polish_steps: int
+    projection_radius_m: float
+
+    def __post_init__(self):
+        if self.mode not in ("off", "auto", "on"):
+            raise ValueError("routing.flow_matching.mode must be off, auto or on")
+        for name in ("min_length_m", "projection_radius_m"):
+            value = getattr(self, name)
+            if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+                raise ValueError(f"routing.flow_matching.{name} must be finite and positive")
+        for name in ("n_targets", "num_samples", "ode_steps", "steer_start_step", "polish_steps"):
+            value = getattr(self, name)
+            minimum = 0 if name in ("steer_start_step", "polish_steps") else 1
+            if type(value) is not int or value < minimum:
+                raise ValueError(f"invalid routing.flow_matching.{name}")
+        if self.steer_start_step >= self.ode_steps:
+            raise ValueError("FM steering must start before the last ODE step")
+
+
+@dataclass(frozen=True)
 class RoutingConfig:
     algorithm_name: str
     search_strategy: Literal["standard", "pilot_reference"]
@@ -359,13 +386,29 @@ class RoutingConfig:
     navigation_step_m: int
     front_merge_distance_m: float
     existing_line_crossing_buffer_m: float
+    flow_matching: RoutingFlowMatchingConfig | None = None
 
     def __post_init__(self) -> None:
+        flow = self.flow_matching
+        if isinstance(flow, dict):
+            if flow.keys() != {field.name for field in fields(RoutingFlowMatchingConfig)}:
+                raise ValueError("routing.flow_matching configuration fields mismatch")
+            flow = RoutingFlowMatchingConfig(**flow)
+            object.__setattr__(self, "flow_matching", flow)
+        if flow is not None and not isinstance(flow, RoutingFlowMatchingConfig):
+            raise ValueError("routing.flow_matching requires a policy profile")
+        if flow is not None and flow.mode != "off" and (
+            self.search_strategy != "pilot_reference"
+            or self.evolution_backend != "tensor" or self.evaluation_backend != "tensor"
+        ):
+            raise ValueError("FM-Steer requires PILOT tensor evolution and evaluation")
         object.__setattr__(self, "pilot", parse_pilot_config(self.pilot))
         if not isinstance(self.pilot, PilotRoutingConfig):
             raise ValueError("routing.pilot must contain a PilotRoutingConfig")
         if self.search_strategy not in {"standard", "pilot_reference"}:
             raise ValueError("routing.search_strategy must be standard or pilot_reference")
+        if flow is not None and flow.mode != "off" and self.pilot.contextual_q_learning is None:
+            raise ValueError("FM-Steer requires a contextual Q-learning profile")
         schedulers = PILOT_CORRIDOR_SCHEDULERS.intersection(self.pilot.enabled_mechanisms)
         if len(schedulers) > 1:
             raise ValueError(f"PILOT schedulers are mutually exclusive: {', '.join(sorted(schedulers))}")
@@ -549,6 +592,8 @@ def load_project_config(path: str | Path) -> ProjectConfig:
     modeling = ModelingConfig(**raw["modeling"])
     if not re.fullmatch(CUDA_DEVICE_PATTERN, modeling.device):
         raise ValueError(f"modeling.device must be cuda or cuda:<index>, got {modeling.device!r}")
+    if raw["routing"].get("flow_matching") is None:
+        raise ValueError("project routing.flow_matching requires a policy profile")
     return ProjectConfig(
         default_scene=raw["default_scene"],
         data=DataConfig(**data_raw),

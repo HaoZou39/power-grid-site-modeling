@@ -5,7 +5,8 @@ from typing import Annotated, get_type_hints
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, create_model, model_validator
 
-from config.project_config import PilotRoutingConfig, RoutingConfig, load_default_config, parse_pilot_config
+from config.project_config import (PilotRoutingConfig, RoutingConfig, RoutingFlowMatchingConfig,
+                                   load_default_config, parse_pilot_config)
 
 _DEFAULTS = load_default_config()
 _TYPES = get_type_hints(RoutingConfig)
@@ -49,6 +50,13 @@ def _validate_parameters(self):
     return self
 
 
+def _flow_parameters(value):
+    if isinstance(value, dict):
+        return RoutingFlowMatchingConfig(**{**asdict(_DEFAULTS.routing.flow_matching), **value})
+    return value
+
+
+_TYPES["flow_matching"] = Annotated[RoutingFlowMatchingConfig, BeforeValidator(_flow_parameters)]
 _TYPES["pilot"] = Annotated[PilotRoutingConfig, BeforeValidator(_pilot_parameters)]
 RoutingParameters = create_model("RoutingParameters", __config__=ConfigDict(extra="forbid", strict=True), __validators__={
     "_migrate_saved_parameters": model_validator(mode="before")(_migrate_saved_parameters),

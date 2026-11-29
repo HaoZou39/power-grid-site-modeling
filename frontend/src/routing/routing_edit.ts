@@ -38,6 +38,12 @@ function number(value: string, name: string): number {
   return Number(value);
 }
 
+function positiveLength(value: unknown): number | null {
+  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return null;
+  const length = Number(value);
+  return Number.isFinite(length) && length > 0 ? length : null;
+}
+
 export class RoutingEdit {
   start: ConnectionInput = { lng: "", lat: "" };
   end: ConnectionInput = { lng: "", lat: "" };
@@ -82,13 +88,36 @@ export class RoutingEdit {
       if ("initialization_mode" in pilot) pilot.initialization_mode = "legacy";
       algorithm.pilot = pilot;
     }
-    const next = this.copy({ algorithm });
+    let next = this.copy({ algorithm });
     const mechanisms = next.pilotParameters.enabled_mechanisms as string[] ?? [];
     if ((algorithm.evolution_backend !== "tensor" || algorithm.evaluation_backend !== "tensor")
         && mechanisms.some(isCorridorScheduler)) {
-      return next.pilotParameter("enabled_mechanisms", mechanisms.filter((name) => !isCorridorScheduler(name)));
+      next = next.pilotParameter("enabled_mechanisms", mechanisms.filter((name) => !isCorridorScheduler(name)));
+    }
+    const mode = next.flowMatchingParameters.mode;
+    if (!next.tensorPilot && mode && mode !== "off") {
+      next = next.flowMatchingParameter("mode", "off");
     }
     return next;
+  }
+
+  get tensorPilot(): boolean {
+    return this.algorithm.search_strategy === "pilot_reference"
+      && this.algorithm.evolution_backend === "tensor" && this.algorithm.evaluation_backend === "tensor";
+  }
+
+  get flowMatchingParameters(): Record<string, unknown> {
+    return { ...this.algorithmDefaults.flow_matching as Record<string, unknown>,
+      ...this.algorithm.flow_matching as Record<string, unknown> };
+  }
+
+  flowMatchingParameter(name: "mode" | "min_length_m", value: string): RoutingEdit {
+    const profile = { ...this.flowMatchingParameters, [name]: value };
+    if (name === "mode" && value !== "auto" && positiveLength(profile.min_length_m) === null) {
+      const defaults = this.algorithmDefaults.flow_matching as Record<string, unknown> | undefined;
+      profile.min_length_m = defaults?.min_length_m;
+    }
+    return this.copy({ algorithm: { ...this.algorithm, flow_matching: profile } });
   }
 
   get lookaheadEnabled(): boolean {
@@ -205,6 +234,12 @@ export class RoutingEdit {
       if (Array.isArray(original)) return [name, value.split(",").map((item) => item.trim())];
       return [name, number(value, ROUTING_ALGORITHM_LABELS[name] ?? name)];
     }));
+    if (algorithm.flow_matching) {
+      const profile = this.flowMatchingParameters;
+      const minLength = positiveLength(profile.min_length_m);
+      if (minLength === null) throw new Error("FM 自动启用阈值必须为有限的正数。");
+      algorithm.flow_matching = { ...profile, min_length_m: minLength };
+    }
     return { scene_name: sceneName, experiment_name: experimentName, start, end, ...values,
       algorithm, no_tower_zones: rings("no_tower"), no_cross_zones: rings("no_cross"),
       existing_power_lines: lines, existing_line_crossing_buffer_m: buffer };

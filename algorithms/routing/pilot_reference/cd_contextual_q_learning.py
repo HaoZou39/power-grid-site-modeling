@@ -16,8 +16,9 @@ class ContextualDimensionQLearner:
     FEAT_DIM = 12
     NUM_ACTIONS = 5  # 0: keep k0, 1: shorten (k0-1), 2: step_up (k0+1), 3: adopt_alt (k1), 4: merge_down (k0-1)
 
-    def __init__(self, profile: PilotContextualQLearningConfig):
+    def __init__(self, profile: PilotContextualQLearningConfig, *, credit_requested_action=False):
         self.profile = profile
+        self.credit_requested_action = credit_requested_action
 
         self.A: torch.Tensor | None = None
         self.b: torch.Tensor | None = None
@@ -397,20 +398,22 @@ class ContextualDimensionQLearner:
         k_alt = ctx["k_alt"]
         a_req = ctx["a_req"]
         k_req = ctx["k_req"].long()
-        a_real = a_req.clone()
-        # Credit action 4 only when _merge_adjacent_towers actually produced k0-1;
-        # single-tower/crossover reductions relabel off-policy to action 1, and failed merges pay 0.0 on action 4.
-        realized_step_down = c_feas & (c_counts < k0)
-        kept_merge = realized_step_down & (a_req == 4) & child_from_merge & (c_counts == k0 - 1)
-        a_real = torch.where(realized_step_down & (~kept_merge), torch.ones_like(a_real), a_real)
-        a_real = torch.where(kept_merge, torch.full_like(a_real, 4), a_real)
-        a_real = torch.where(c_feas & (c_counts > k0), torch.full_like(a_real, 2), a_real)
-        a_real = torch.where(c_feas & (c_counts == k0), torch.zeros_like(a_real), a_real)
-        is_alt = c_feas & (c_counts == k_alt) & (k_alt != k0) & (c_counts != k0 - 1) & (c_counts != k0 + 1)
-        a_real = torch.where(is_alt, torch.full_like(a_real, 3), a_real)
-        merge_failed = (a_req == 4) & c_feas & (~child_from_merge) & (c_counts >= k0)
-        a_real = torch.where(merge_failed, torch.full_like(a_real, 4), a_real)
-        target = torch.where(merge_failed, torch.zeros_like(target), target)
+        a_real = a_req
+        if not self.credit_requested_action:
+            a_real = a_req.clone()
+            # Credit action 4 only when _merge_adjacent_towers actually produced k0-1;
+            # single-tower/crossover reductions relabel off-policy to action 1, and failed merges pay 0.0 on action 4.
+            realized_step_down = c_feas & (c_counts < k0)
+            kept_merge = realized_step_down & (a_req == 4) & child_from_merge & (c_counts == k0 - 1)
+            a_real = torch.where(realized_step_down & (~kept_merge), torch.ones_like(a_real), a_real)
+            a_real = torch.where(kept_merge, torch.full_like(a_real, 4), a_real)
+            a_real = torch.where(c_feas & (c_counts > k0), torch.full_like(a_real, 2), a_real)
+            a_real = torch.where(c_feas & (c_counts == k0), torch.zeros_like(a_real), a_real)
+            is_alt = c_feas & (c_counts == k_alt) & (k_alt != k0) & (c_counts != k0 - 1) & (c_counts != k0 + 1)
+            a_real = torch.where(is_alt, torch.full_like(a_real, 3), a_real)
+            merge_failed = (a_req == 4) & c_feas & (~child_from_merge) & (c_counts >= k0)
+            a_real = torch.where(merge_failed, torch.full_like(a_real, 4), a_real)
+            target = torch.where(merge_failed, torch.zeros_like(target), target)
 
         phi = ctx["phi"]
         for act in range(self.NUM_ACTIONS):

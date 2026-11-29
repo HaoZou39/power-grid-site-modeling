@@ -11,9 +11,11 @@ RUN apt-get update \
 WORKDIR /app
 COPY backend/requirements.txt /app/backend/requirements.txt
 COPY worker/requirements.txt /app/worker/requirements.txt
-# CPU torch keeps the image runnable without a GPU. Install a CUDA wheel and set
-# MASKING_DEVICE=cuda when this worker should use a GPU; auto uses CUDA only if the installed torch can see one.
-RUN pip install --no-cache-dir -r /app/worker/requirements.txt
+# The base deployment supports CPU. The routing CUDA overlay selects the matching CUDA wheel.
+ARG TORCH_CUDA_INDEX_URL=
+RUN if [ -n "$TORCH_CUDA_INDEX_URL" ]; then \
+        pip install --no-cache-dir --index-url "$TORCH_CUDA_INDEX_URL" torch==2.11.0; \
+    fi && pip install --no-cache-dir -r /app/worker/requirements.txt
 COPY . /app
 COPY --from=cad-converter /usr/local/bin/dwg2dxf /usr/local/bin/dwg2dxf
 
