@@ -232,7 +232,7 @@ compute_dem_hard_loss(...)
 
 二者职责不同：
 
-- `compute_dem_soft_loss` 使用 PyTorch，根据 soft footprint 的 `grid` 和 `weights` 计算可微的 soft 方差。
+- `compute_dem_soft_loss` 使用 PyTorch，根据 soft footprint 的 `grid` 和 `weights` 计算可微的 soft 方差。对浮点 DEM 归约最小值与最大值，检查两者均有限；NaN 会传播到极值。每次调用仍检查当前输入，包括与 NumPy 共享存储的 DEM。
 - `compute_dem_hard_loss` 使用 hard footprint 的整数像素坐标列表，从原始 DEM 矩阵中取值，计算 hard 方差和 hard 极差。
 
 输入 pose 是一批候选站址：
@@ -842,6 +842,8 @@ d_i = \sqrt{(x_{i+1}-x_i)^2 + (y_{i+1}-y_i)^2} \leq D_{\max}
 米制距离的舍入容差在 `modeling/routing/geometry.py` 的 `DISTANCE_TOL_M` 集中定义，供档距、重叠、初始化分档与下界使用；不新增用户工程超参数。
 
 ### 选线加速评价契约
+
+仅需退距掩膜时，按块计算道路与高速的 1 m 欧氏距离变换，块的每侧额外读入向上取整的退距，并保留中心区域。需要完整距离场的入口仍返回完整距离。CPU 张量穿格时，仅当该批没有档段沿相应整数格边时，才跳过对应的相邻格查询。
 
 参考、编译 CPU 与张量后端共用本节的目标、逐项违规与全塔基规则。新增内核先与参考逐项比较再接入搜索，计算使用 float64；CPU/设备间目标比较的绝对误差为 1e-8、相对误差为 1e-10，可行性必须完全一致。临界几何候选按参考复核后再进入选择；发布前所有标记可行线路再次以 CPU 完整复核并用复核指标确定最终前沿。
 

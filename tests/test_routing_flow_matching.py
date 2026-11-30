@@ -102,6 +102,56 @@ def test_only_selected_flow_snapshots_aligned_rgb(tmp_path, monkeypatch):
     assert "rgb_1m.npy" not in skipped["input_hashes"] and "rgb_1m.npy" not in plain["input_hashes"]
 
 
+def test_rgb_cache_checks_contents_and_keeps_snapshots_independent(tmp_path, monkeypatch):
+    from experiments import routing_flow_input as flow
+
+    base = load_default_config().routing
+    task, scene = routing_task(tmp_path, monkeypatch, algorithm=asdict(
+        replace(base, flow_matching=replace(base.flow_matching, mode="on"))))
+    frame = RoutingFrame.from_metadata(json.loads((scene / "data_metadata.json").read_text()))
+    original = _write_scene_rgb(scene, frame)
+    aligned = flow._write_aligned_rgb
+    builds = []
+
+    def count(image, frame, target):
+        builds.append(target)
+        aligned(image, frame, target)
+
+    def snapshot(name):
+        directory = tmp_path / name
+        snapshot_routing_scene(task.scene_name, directory, flow_task=task)
+        return directory / flow.FLOW_RGB
+
+    monkeypatch.setattr(flow, "_write_aligned_rgb", count)
+    first, second = snapshot("first"), snapshot("second")
+    assert builds == [first] and not first.samefile(second)
+    cache = scene / ".routing_rgb_cache"
+    cached, = cache.glob("*.npy")
+    assert not cached.samefile(first)
+    cached.write_bytes(b"interrupted copy")
+    recovered = snapshot("recovered")
+    assert builds == [first, recovered]
+    assert recovered.read_bytes() == second.read_bytes() == first.read_bytes()
+    with rasterio.open(scene / "satellite.tif", "r+") as dataset:
+        dataset.write(255 - dataset.read(1), 1)
+    changed = snapshot("changed")
+    assert builds == [first, recovered, changed] and len(list(cache.glob("*.npy"))) == 1
+    np.testing.assert_array_equal(np.load(changed)[:, :, 0], 255 - original[:, :, 0])
+    np.testing.assert_array_equal(np.load(first), original)
+
+    source = scene / "satellite.tif"
+    with rasterio.Env(GDAL_TIFF_INTERNAL_MASK=False), rasterio.open(source, "r+") as image:
+        image.write_mask(np.full((frame.height, frame.width), 255, dtype=np.uint8))
+    with_mask = snapshot("with-mask")
+    tif_bytes = source.read_bytes()
+    with rasterio.open(scene / "satellite.tif.msk", "r+") as mask:
+        mask.write(np.zeros((frame.height, frame.width), dtype=np.uint8), 1)
+    updated = snapshot("updated-mask")
+    assert source.read_bytes() == tif_bytes and builds[-2:] == [with_mask, updated]
+    metadata = json.loads((updated.parent / "data_metadata.json").read_text())
+    _verify_snapshot_inputs(scene, updated.parent, metadata["input_hashes"], task)
+
+
 def test_frozen_fm_runs_via_registered_cpu_job_and_publishes(tmp_path, monkeypatch):
     import torch
 

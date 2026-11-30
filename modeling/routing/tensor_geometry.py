@@ -145,12 +145,14 @@ def crossing_lengths(starts, ends, mask, workspace_bytes):
         cols, rows = points.floor().long().unbind(-1)
         hit = torch.zeros_like(valid)
         for dc, dr in ((0, 0), (1, 0), (0, 1), (1, 1)):
-            rr, cc = rows - dr, cols - dc
             on_edge = torch.ones(len(a), device=a.device, dtype=torch.bool)
             if dc:
                 on_edge &= (d[:, 0] == 0) & (a[:, 0] == a[:, 0].floor())
             if dr:
                 on_edge &= (d[:, 1] == 0) & (a[:, 1] == a[:, 1].floor())
+            if (dc or dr) and a.device.type == "cpu" and not bool(on_edge.any()):
+                continue
+            rr, cc = rows - dr, cols - dc
             inside = (rr >= 0) & (rr < height) & (cc >= 0) & (cc < width)
             hit |= inside & on_edge[:, None] & mask[rr.clamp(0, height - 1), cc.clamp(0, width - 1)]
         amounts = torch.where(valid & hit, right - left, 0).sum(1)

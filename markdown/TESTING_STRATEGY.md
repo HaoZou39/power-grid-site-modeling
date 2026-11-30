@@ -510,6 +510,8 @@ Run real-scene acceptance explicitly with `python -m experiments.validate_routin
 
 ### Routing acceleration
 
+The FM snapshot tests check independent cold and warm copies, recovery from a damaged cache entry, and changes to both the TIFF and its external mask. The road setback tests compare cell values across tile corners at and just below the exact Euclidean threshold.
+
 Validate each acceleration independently against the NumPy/CPU reference before combining changes. Frozen objectives test dominance, ranks, crowding and stable selection; controlled operator inputs test variable tower counts and fixed endpoints. Compare every constraint and objective on exact grid boundaries, thin features, DEM nodata, polygons and masked padding. Feasibility must match; objective tolerance is atol=1e-8, rtol=1e-10. Recheck all published feasible routes on CPU.
 
 Explicit benchmarks separate cold context preparation, warm execution, evolution, exact evaluation, archive, final validation and output. Synchronize CUDA timings and record per-device peak allocated/reserved memory. Performance thresholds belong to benchmark reports, not pytest. Large-budget quality uses fixed seeds, evaluation budgets and a frozen common reference; it never labels the best-known real-scene front globally optimal. Run single-device correctness before synchronous two-device evaluation.

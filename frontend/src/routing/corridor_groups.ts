@@ -19,18 +19,21 @@ export type CorridorGroup = {
 
 export type CorridorSnapshot = { version: 2; config: CorridorConfig; groups: CorridorGroup[] };
 
-function pointToSegment(point: XY, start: XY, end: XY): number {
+function nearerSegmentDistance(point: XY, start: XY, end: XY, nearest: number): number {
   const dx = end.x - start.x, dy = end.y - start.y;
   const length2 = dx * dx + dy * dy;
   const ratio = length2 === 0 ? 0 : Math.max(0, Math.min(1,
     ((point.x - start.x) * dx + (point.y - start.y) * dy) / length2));
-  return Math.hypot(point.x - (start.x + ratio * dx), point.y - (start.y + ratio * dy));
+  const x = point.x - (start.x + ratio * dx), y = point.y - (start.y + ratio * dy);
+  if (Math.abs(x) >= nearest || Math.abs(y) >= nearest) return nearest;
+  return Math.min(nearest, Math.hypot(x, y));
 }
 
-function pointToPath(point: XY, path: readonly XY[]): number {
-  let nearest = Infinity;
-  for (let index = 1; index < path.length; index += 1) {
-    nearest = Math.min(nearest, pointToSegment(point, path[index - 1], path[index]));
+function pointToPath(point: XY, path: readonly XY[], sampleIndex: number): number {
+  const first = Math.min(sampleIndex, path.length - 2);
+  let nearest = nearerSegmentDistance(point, path[first], path[first + 1], Infinity);
+  for (let index = 0; index < path.length - 1; index += 1) {
+    if (index !== first) nearest = nearerSegmentDistance(point, path[index], path[index + 1], nearest);
   }
   return nearest;
 }
@@ -46,8 +49,8 @@ function percentile(values: number[], fraction: number): number {
 /** Symmetric robust distance ignores a small local detour without depending on tower positions. */
 function shapeDistance(a: readonly XY[], b: readonly XY[], fraction: number): number {
   return percentile([
-    ...a.map((point) => pointToPath(point, b)),
-    ...b.map((point) => pointToPath(point, a)),
+    ...a.map((point, index) => pointToPath(point, b, index)),
+    ...b.map((point, index) => pointToPath(point, a, index)),
   ], fraction);
 }
 

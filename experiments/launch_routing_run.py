@@ -44,7 +44,7 @@ def snapshot_routing_scene(scene_name: str, destination: Path, *, flow_task=None
                 hashes[name] = hashlib.file_digest(stream, "sha256").hexdigest()
         if flow_task is not None:
             from experiments.routing_flow_input import FLOW_RGB, snapshot_flow_imagery
-            if snapshot_flow_imagery(scene, destination, metadata, flow_task):
+            if snapshot_flow_imagery(scene, destination, metadata, flow_task, cache=scene / ".routing_rgb_cache"):
                 with (destination / FLOW_RGB).open("rb") as image:
                     hashes[FLOW_RGB] = hashlib.file_digest(image, "sha256").hexdigest()
         metadata = {**metadata, "scene_id": scene_name, "data_version": scene_data_version(scene, metadata), "input_hashes": hashes}

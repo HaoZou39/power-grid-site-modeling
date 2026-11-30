@@ -113,6 +113,23 @@ def mask_within_distance(
     return distance <= setback_m
 
 
+def _setback_mask(source: np.ndarray, setback: float) -> np.ndarray:
+    height, width = source.shape
+    halo = math.ceil(setback)
+    # Only sources within the halo can change the threshold in this tile.
+    tile = max(512, 2 * halo)
+    result = np.zeros(source.shape, dtype=bool)
+    for row in range(0, height, tile):
+        for col in range(0, width, tile):
+            bottom, right = min(row + tile, height), min(col + tile, width)
+            top, left = max(0, row - halo), max(0, col - halo)
+            region = source[top:bottom + halo, left:right + halo]
+            if region.any():
+                distance = distance_transform_edt(~region, sampling=(1.0, 1.0))
+                result[row:bottom, col:right] = distance[row - top:bottom - top, col - left:right - left] <= setback
+    return result
+
+
 def road_building_buffer(
     landuse: np.ndarray,
     osm_road_mask: np.ndarray,
@@ -126,8 +143,8 @@ def road_building_buffer(
     """
 
     setback = require_road_setback_m(road_setback_m)
-    distance = road_setback_distance(landuse, osm_road_mask)
-    return mask_within_distance(distance, setback, np.asarray(landuse).shape)
+    source = road_setback_source(landuse, osm_road_mask)
+    return np.zeros(np.shape(landuse), dtype=bool) if source is None else _setback_mask(source, setback)
 
 
 def highway_building_buffer(segments: np.ndarray, kinds: np.ndarray, shape: tuple[int, int], setback_m: float) -> np.ndarray:
@@ -140,7 +157,5 @@ def highway_building_buffer(segments: np.ndarray, kinds: np.ndarray, shape: tupl
     shifted = highway + np.asarray([padding, padding, padding, padding])
     expanded = (shape[0] + 2 * padding, shape[1] + 2 * padding)
     source = rasterize_osm_centerlines(shifted, expanded)
-    if not source.any():
-        return np.zeros(shape, dtype=bool)
-    buffer = distance_transform_edt(~source, sampling=(1.0, 1.0)) <= setback
+    buffer = _setback_mask(source, setback)
     return buffer[padding:padding + shape[0], padding:padding + shape[1]].copy()

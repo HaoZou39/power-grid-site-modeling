@@ -16,7 +16,12 @@ def compute_dem_soft_loss(dem: torch.Tensor, grid: torch.Tensor, soft_mask: torc
         raise ValueError(f"dem must have shape [1, 1, H, W], got {tuple(dem.shape)}")
     if not (dem.device == grid.device == soft_mask.device):
         raise ValueError("dem, grid, and soft_mask must be on the same device")
-    if not torch.isfinite(dem).all() or not torch.isfinite(grid).all() or not torch.isfinite(soft_mask).all():
+    # Both extrema propagate NaN. This avoids materializing a scene-sized finite mask.
+    if dem.is_floating_point() and dem.numel():
+        finite_dem = torch.isfinite(torch.stack(torch.aminmax(dem.detach()))).all()
+    else:
+        finite_dem = torch.isfinite(dem).all()
+    if not finite_dem or not torch.isfinite(grid).all() or not torch.isfinite(soft_mask).all():
         raise ValueError("DEM soft loss inputs contain NaN or Inf")
     b = grid.shape[0]
     patch = F.grid_sample(dem.expand(b, -1, -1, -1), grid, mode="bilinear", padding_mode="border", align_corners=False)

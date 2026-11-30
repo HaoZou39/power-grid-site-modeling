@@ -324,6 +324,16 @@ def test_mismatched_shapes_are_rejected() -> None:
         road_building_buffer(np.zeros((4, 4), dtype=np.int32), np.zeros((4, 5), dtype=bool), 5.0)
 
 
+def test_setbacks_cross_tile_corners_at_exact_euclidean_threshold():
+    landuse = np.zeros((1027, 1031), dtype=np.uint8)
+    landuse[511, 511] = 3
+    osm = np.zeros_like(landuse, dtype=bool)
+    osm[1024, 1024] = True
+    distance = distance_transform_edt(~((landuse == 3) | osm))
+    for radius in (0., np.nextafter(math.sqrt(2.), 0.), math.sqrt(2.), 22.5):
+        np.testing.assert_array_equal(road_building_buffer(landuse, osm, radius), distance <= radius)
+
+
 def _centerline_mask() -> np.ndarray:
     from modeling.context import rasterize_osm_centerlines
 
