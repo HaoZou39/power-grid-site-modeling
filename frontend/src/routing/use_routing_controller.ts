@@ -20,6 +20,7 @@ import type { RoutingDisplayMode, RoutingPortfolio } from "./routing_portfolio";
 import type { RoutingCorridorView, RoutingInspection, RoutingMapState } from "./routing_layer";
 import { routingExperimentName } from "../experiment_name";
 import defaultConfig from "../../../config/default_config.json";
+import { addTower, moveTower } from "./routing_manual_edit";
 
 type PickingMode = RoutingTool | null;
 
@@ -55,6 +56,8 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
   const [resultLoad, setResultLoad] = useState(0);
   const [regionVisibility, setRegionVisibility] = useState({ no_tower: true, no_cross: true });
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [towerEditRouteId, setTowerEditRouteId] = useState<string | null>(null);
+  const [addingTowerRouteId, setAddingTowerRouteId] = useState<string | null>(null);
   const [inspection, setInspection] = useState<RoutingInspection | null>(null);
   const [inspectionToken, setInspectionToken] = useState(0);
   const [compared, setCompared] = useState<string[]>([]);
@@ -98,7 +101,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
 
   useEffect(() => {
     generation.current.advance(); historyGeneration.current.advance(); importedJob.current = null;
-    setBundle(null); setFilterSnapshot(null); setResultTask(null); setResultSummary(null); setResultStale(false); setLoadedExperimentId(null); setRegionVisibility({ no_tower: true, no_cross: true }); setSelectedId(null); setInspection(null); setCompared([]); setPortfolio(null); setDisplayMode(DEFAULT_ROUTING_MODE); setParetoPage(0); setRouteQuery(""); setDraft([]); setCursor(null); setPick(null); setError("");
+    setBundle(null); setFilterSnapshot(null); setResultTask(null); setResultSummary(null); setResultStale(false); setLoadedExperimentId(null); setRegionVisibility({ no_tower: true, no_cross: true }); setSelectedId(null); setTowerEditRouteId(null); setAddingTowerRouteId(null); setInspection(null); setCompared([]); setPortfolio(null); setDisplayMode(DEFAULT_ROUTING_MODE); setParetoPage(0); setRouteQuery(""); setDraft([]); setCursor(null); setPick(null); setError("");
     boxAnchor.current = null;
     erasedRegion.current = null;
     setHistory([]); setNotice(""); setStarting(false);
@@ -214,13 +217,54 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
   const front = modeView?.mapRoutes ?? published;
   const selected = catalog.find((route) => route.id === selectedId) ?? null;
   const selectRoute = useCallback((id: string, target: RoutingInspection = { kind: "route" }) => {
+    setTowerEditRouteId((current) => current === id ? current : null);
+    setAddingTowerRouteId(null);
     setSelectedId(id);
     setInspection(target);
     setInspectionToken((token) => token + 1);
   }, []);
+  const replaceRoute = useCallback((route: RoutingBundle["routes"][number]) => {
+    setBundle((current) => current ? { ...current, routes: current.routes.map((item) => item.id === route.id ? route : item) } : current);
+    setPortfolio((current) => current ? { ...current, routes: current.routes.map((item) => item.id === route.id ? route : item) } : current);
+    setFilterSnapshot((current) => {
+      if (!current?.context.corridor_grouping) return current;
+      const context = { ...current.context };
+      delete context.corridor_grouping;
+      return { ...current, context };
+    });
+    setNotice("塔位几何已修改；高程、跨越及工程指标待重新评价。");
+  }, []);
+  const onMoveTower = useCallback((routeId: string, pointIndex: number, point: LocalPoint) => {
+    const route = catalog.find((item) => item.id === routeId);
+    if (!busy && route && frame?.inside(point)) replaceRoute(moveTower(route, pointIndex, point));
+  }, [busy, catalog, frame, replaceRoute]);
+  const onAddTower = useCallback((routeId: string, point: LocalPoint) => {
+    const route = catalog.find((item) => item.id === routeId);
+    if (!busy && route && frame?.inside(point)) replaceRoute(addTower(route, point));
+  }, [busy, catalog, frame, replaceRoute]);
+  const eraseRoute = useCallback((routeId: string) => {
+    if (busy) return;
+    setBundle((current) => current ? { ...current, routes: current.routes.filter((item) => item.id !== routeId) } : current);
+    setPortfolio((current) => current ? { ...current, routes: current.routes.filter((item) => item.id !== routeId),
+      filteredRouteIds: current.filteredRouteIds?.filter((id) => id !== routeId) ?? null,
+      counts: { all: Math.max(0, (current.counts.all ?? current.routes.length) - 1),
+        filtered: current.filteredRouteIds ? Math.max(0, current.filteredRouteIds.length - 1) : null } } : current);
+    setCompared((current) => current.filter((id) => id !== routeId));
+    setFilterSnapshot((current) => {
+      if (!current) return current;
+      const context = { ...current.context };
+      delete context.corridor_grouping;
+      return { ...current, candidates: current.candidates.filter((item) => item.id !== routeId),
+        retained_ids: current.retained_ids.filter((id) => id !== routeId), context };
+    });
+    if (selectedId === routeId) { setSelectedId(null); setInspection(null); }
+    setTowerEditRouteId(null); setAddingTowerRouteId(null); setNotice("线路已从当前结果中删除。");
+  }, [busy, selectedId]);
   const deselectRoute = useCallback(() => {
     setSelectedId(null);
     setInspection(null);
+    setTowerEditRouteId(null);
+    setAddingTowerRouteId(null);
   }, []);
   const layer = useMemo<RoutingMapState | null>(() => frame ? ({ active, picking: pick !== null, mode: pick,
     start: edit.localPoint("start", frame), end: edit.localPoint("end", frame), regions: edit.regions.map((region, index) => ({ ...region, index })).filter((region) => regionVisibility[region.kind]),
@@ -228,10 +272,12 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     routes: front, selectedId, compared,
     routeNumbers,
     towerRouteIds: undefined,
+    towerEditRouteId, addingTowerRouteId,
     resultStale,
     towerRadius: Number(resultTask?.tower_radius_m ?? edit.values.tower_radius_m) || 0,
-    onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onEraseRegion: removeRegion, onSelect: selectRoute, onDeselect: deselectRoute }) : null,
-  [frame, active, pick, edit, regionVisibility, cursor, draft, front, routeNumbers, selectedId, compared, activePortfolio, resultTask, resultStale, onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, removeRegion, selectRoute, deselectRoute]);
+    onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onMoveTower, onAddTower, onEraseRoute: eraseRoute,
+    onEraseRegion: removeRegion, onSelect: selectRoute, onDeselect: deselectRoute }) : null,
+  [frame, active, pick, edit, regionVisibility, cursor, draft, front, routeNumbers, selectedId, compared, activePortfolio, resultTask, resultStale, towerEditRouteId, addingTowerRouteId, onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onMoveTower, onAddTower, eraseRoute, removeRegion, selectRoute, deselectRoute]);
   useEffect(() => { onLayer(layer); }, [layer, onLayer]);
 
   const loadExperiment = useCallback(async (record: ExperimentRecord) => {
@@ -247,7 +293,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
       ? scope.display_mode : DEFAULT_ROUTING_MODE;
     setBundle(parsed); setPortfolio(loadedPortfolio); setDisplayMode(mode); setParetoPage(0);
     setRouteQuery(typeof scope?.query === "string" ? scope.query : "");
-    setResultTask(task); setResultSummary(record.summary); setResultStale(false); setInspection(null); setCompared([]);
+    setResultTask(task); setResultSummary(record.summary); setResultStale(false); setInspection(null); setTowerEditRouteId(null); setAddingTowerRouteId(null); setCompared([]);
     setLoadedExperimentId(record.id);
     setFilterSnapshot(snapshot);
     setResultLoad((value) => value + 1);
@@ -284,7 +330,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     const token = generation.current.advance();
     onBeginPick();
     setError(""); setNotice(""); setJobId(null); sessionStorage.removeItem(`routing-job:${scene.id}`);
-    setStarting(true); setPick(null); setDraft([]); setCursor(null); boxAnchor.current = null;
+    setStarting(true); setPick(null); setDraft([]); setCursor(null); setTowerEditRouteId(null); setAddingTowerRouteId(null); boxAnchor.current = null;
     try {
       const task = edit.task(scene.id, `${routingExperimentName(scene.title, {
         lng: Number(edit.start.lng), lat: Number(edit.start.lat),
@@ -341,7 +387,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
   function clearRoutes() {
     if (busy) return;
     generation.current.advance();
-    setBundle(null); setFilterSnapshot(null); setPortfolio(null); setResultTask(null); setResultSummary(null); setResultStale(false); setLoadedExperimentId(null); setSelectedId(null); setInspection(null); setCompared([]);
+    setBundle(null); setFilterSnapshot(null); setPortfolio(null); setResultTask(null); setResultSummary(null); setResultStale(false); setLoadedExperimentId(null); setSelectedId(null); setTowerEditRouteId(null); setAddingTowerRouteId(null); setInspection(null); setCompared([]);
     setNotice("已清空当前线路，历史选线结果已保留。");
   }
   function toggleCompared(id: string) { if (!catalog.find((route) => route.id === id)?.is_feasible) return; setCompared((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]); }
@@ -366,7 +412,8 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
   return { edit, pick, draft, busy, endpointsLocked, jobId, job, error: error || pollError, notice, history,
     bundle, resultTask, resultSummary, resultStale, loadedExperimentId, filterSnapshot, saveCount, fileRoutes, regionVisibility, setRegionVisibility, front, catalog, routeNumbers, selected, selectedId, compared, portfolio, displayMode, setDisplayMode: changeDisplayMode, paretoPage, setParetoPage, routeQuery, setRouteQuery: (value: string) => { setRouteQuery(value); setParetoPage(0); }, update, beginPick, removeRegion, removeExistingLine, undoRegionErase,
     toggleCompared, clearCompared: () => setCompared([]), selectRoute, deselectRoute, inspection, inspectionToken,
-    closeInspection: () => setInspection(null), resultLoad, layer, start, cancel, refreshHistory, loadHistory, clearRoutes, clearRoutesDisabled };
+    closeInspection: () => { setInspection(null); setTowerEditRouteId(null); setAddingTowerRouteId(null); }, resultLoad, layer, start, cancel, refreshHistory, loadHistory, clearRoutes, clearRoutesDisabled,
+    towerEditRouteId, addingTowerRouteId, setTowerEditRouteId, setAddingTowerRouteId };
 }
 
 export type RoutingController = ReturnType<typeof useRoutingController>;

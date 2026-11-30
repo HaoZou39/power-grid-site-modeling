@@ -22,7 +22,7 @@ export type RoutingInspection = {
 };
 
 export type RoutingCorridorView = {
-  bands: { id: string; routes: { id: string; points: RoutingSolution["points"] }[] }[];
+  bands: { id: string; color: string; routes: { id: string; points: RoutingSolution["points"] }[] }[];
   paddingM: number;
   focusedGroupId: string | null;
   showTowerDensity: boolean;
@@ -44,6 +44,8 @@ export type RoutingMapState = {
   compared?: readonly string[];
   routeNumbers?: Readonly<Record<string, number>>;
   towerRouteIds?: readonly string[];
+  towerEditRouteId?: string | null;
+  addingTowerRouteId?: string | null;
   corridorView?: RoutingCorridorView | null;
   resultStale?: boolean;
   towerRadius: number;
@@ -54,6 +56,9 @@ export type RoutingMapState = {
   onBoxClick: (point: LocalPoint) => void;
   onBoxMove: (point: LocalPoint) => void;
   onMoveEndpoint: (which: "start" | "end", point: LocalPoint) => void;
+  onMoveTower?: (routeId: string, pointIndex: number, point: LocalPoint) => void;
+  onAddTower?: (routeId: string, point: LocalPoint) => void;
+  onEraseRoute?: (routeId: string) => void;
   onEraseRegion: (index: number) => void;
   onSelect: (id: string, inspection?: RoutingInspection) => void;
   onDeselect?: () => void;
@@ -71,7 +76,7 @@ export function routingFeatures(frame: SiteFrame, state: RoutingMapState | null)
     for (const route of band.routes) if (route.points.length > 1) {
       if (state.corridorView?.focusedGroupId == null) {
         add({ type: "LineString", coordinates: route.points.map(xy) }, {
-          kind: "corridor-density", corridor_id: band.id, color: ROUTING_CORRIDOR_COLOR, opacity: .24,
+          kind: "corridor-density", corridor_id: band.id, color: band.color, opacity: .24,
         });
       }
       if (state.corridorView?.showTowerDensity) for (const point of route.points) if (point.role === "tower") {
@@ -95,10 +100,11 @@ export function routingFeatures(frame: SiteFrame, state: RoutingMapState | null)
   if (drawingLine) for (const point of state.draft) add({ type: "Point", coordinates: xy(point) }, { kind: "existing-vertex", color: EXISTING_LINE_COLOR });
   const priority = (id: string) => id === state.selectedId ? 2 : state.compared?.includes(id) ? 1 : 0;
   const towerIds = new Set(state.towerRouteIds);
+  const corridorColors = new Map((state.corridorView?.bands ?? []).flatMap((band) => band.routes.map((route) => [route.id, band.color] as const));
   for (const route of [...state.routes].sort((a, b) => priority(a.id) - priority(b.id))) {
     const comparedIndex = state.compared?.indexOf(route.id) ?? -1;
     const routeColor = route.id === state.selectedId ? "#49e4cf"
-      : comparedIndex >= 0 ? routingCompareColor(comparedIndex) : "#ba9cfa";
+      : comparedIndex >= 0 ? routingCompareColor(comparedIndex) : corridorColors.get(route.id) ?? "#ba9cfa";
     add({ type: "LineString", coordinates: route.points.map(xy) }, { kind: "route", route_id: route.id,
       color: routeColor,
       width: route.id === state.selectedId ? 4 : comparedIndex >= 0 ? 3 : 2,
@@ -107,7 +113,8 @@ export function routingFeatures(frame: SiteFrame, state: RoutingMapState | null)
     if (!showTowers) continue;
     for (const [pointIndex, point] of route.points.entries()) {
       if (point.role !== "tower") continue;
-      add({ type: "Point", coordinates: xy(point) }, { kind: "tower", color: route.id === state.selectedId ? "#ffe1a2" : "#ff8f7a", route_id: route.id, point_index: pointIndex });
+      add({ type: "Point", coordinates: xy(point) }, { kind: "tower", color: route.id === state.selectedId ? "#ffe1a2" : "#ff8f7a",
+        route_id: route.id, point_index: pointIndex, editable: route.id === state.towerEditRouteId });
       if (state.towerRadius > 0) {
         const ring = Array.from({ length: 49 }, (_, index) => xy({
           x: point.x + state.towerRadius * Math.cos(index * 2 * Math.PI / 48),
