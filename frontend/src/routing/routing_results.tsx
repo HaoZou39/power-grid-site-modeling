@@ -218,7 +218,7 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
             title={`均值按当前保留方案计算：曲折系数、三维长度、塔数，以及每条线路最大跨越档距的组内平均值。待评价线路不计入长度和跨越平均。成员到代表最大走向差 ${group.max_member_distance_m.toFixed(1)} m`}
             style={{ "--corridor-color": color } as CSSProperties}
             aria-pressed={selectedGroup?.id === group.id} onClick={() => focusCorridor(group.id)}>
-            <span>走廊 {index + 1} · {retained}/{group.member_route_ids.length}</span>
+            <span className="corridor-group-label">走廊 {index + 1} · {retained}/{group.member_route_ids.length}</span>
             <span>K {formatFinite(metrics.tortuosity, 3) || "—"} · 塔 {formatFinite(metrics.towers, 1) || "—"}</span>
             <span>缆 {formatFinite(metrics.length)} m · 跨 {formatFinite(metrics.maxCrossing)} m</span>
             {group.max_member_distance_m > corridorResult.snapshot!.config.corridor_similarity_m && <span title="组数上限导致此组包含较宽的线路走向">跨度较大</span>}
@@ -240,18 +240,16 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
       {typeof resultSummary?.generation_count === "number" && <p aria-label="选线实际预算">
         实际完成 {resultSummary.generation_count} 代，搜索评价 {String(resultSummary.evaluation_count)} 次（其中初始化 {String(resultSummary.initialization_evaluations)} 次）。
       </p>}
-      <div className="routing-table-toolbar">
-        {ranking.stages.length > 0 && <>
-          <button type="button" onClick={undoRankingStage}>撤销上一轮</button>
-          <button type="button" onClick={clearRanking}>清空筛选</button>
-        </>}
-        <label title="地图只显示当前排序结果的前十条，少于十条时按实际条数显示"><input type="checkbox" checked={mapMode === "top-ten"}
-          onChange={(event) => setMapMode(event.target.checked ? "top-ten" : groups.length ? "grouped" : "retained")} />只看前十</label>
-      </div>
+      {ranking.stages.length > 0 && <div className="routing-table-toolbar">
+        <button type="button" onClick={undoRankingStage}>撤销上一轮</button>
+        <button type="button" onClick={clearRanking}>清空筛选</button>
+      </div>}
       <table className="ranking-results-table">
       <colgroup><col style={{ width: 32 }} /><col style={{ width: 90 }} />{RANKING_FIELDS.map(({ key }) => <col key={key} />)}</colgroup>
       <thead>
-      <tr><th scope="col">对比</th><th scope="col">编号</th>
+      <tr><th scope="col">对比</th><th scope="col"><div className="routing-number-header"><span>编号</span>
+        <label title="地图只显示当前排序结果的前十条，少于十条时按实际条数显示"><input type="checkbox" checked={mapMode === "top-ten"}
+          onChange={(event) => setMapMode(event.target.checked ? "top-ten" : groups.length ? "grouped" : "retained")} />只看前十</label></div></th>
         {RANKING_FIELDS.map(({ key, label }) => <th key={key} scope="col"><div className="ranking-header-stack">
           <RankingColumnHeader label={label} field={key} sort={displaySort} workflow={ranking}
             onSort={changeColumnSort} />

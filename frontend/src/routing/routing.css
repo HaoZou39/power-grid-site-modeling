@@ -76,8 +76,13 @@
 .corridor-group-list { display:grid; gap:4px; min-width:0; }
 .routing-results .corridor-group-button { min-width:0; display:flex; flex-direction:column; gap:2px; overflow:hidden; padding:5px 4px; text-align:left; font-size:clamp(9px, .85vw, 11px); }
 .corridor-group-button span { display:block; width:100%; overflow:hidden; text-overflow:ellipsis; white-space:normal; line-height:1.25; }
-.routing-results .corridor-group-button { border-color:var(--corridor-color); border-left:3px solid var(--corridor-color); }
+.routing-results .corridor-group-button { border-color:var(--corridor-color); border-left:4px solid var(--corridor-color); background:color-mix(in srgb, var(--corridor-color) 9%, #102630); }
+.corridor-group-button .corridor-group-label { display:flex; align-items:center; gap:5px; }
+.corridor-group-label::before { content:""; flex:none; width:7px; height:7px; border-radius:50%; background:var(--corridor-color); box-shadow:0 0 5px var(--corridor-color); }
 .routing-results .corridor-group-button[aria-pressed="true"] { border-color:var(--corridor-color); background:color-mix(in srgb, var(--corridor-color) 28%, #102630); }
+.routing-number-header { display:flex; flex-direction:column; align-items:center; gap:3px; font-size:11px; }
+.routing-number-header label { display:flex; align-items:center; gap:3px; font-size:9px; font-weight:400; white-space:nowrap; cursor:pointer; }
+.routing-number-header input { width:12px; height:12px; margin:0; accent-color:#49e4cf; }
 .routing-table-toolbar { display:flex; justify-content:flex-end; margin:4px 0; font-size:11px; }
 .routing-table-toolbar label { display:flex; align-items:center; gap:4px; }
 .routing-results .routing-table-toolbar button { padding:3px 6px; font-size:11px; }
