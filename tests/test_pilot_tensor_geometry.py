@@ -60,11 +60,13 @@ def test_native_evaluator_rejects_nonfinite_active_tower():
 def test_geometry_precheck_tiles_paths_and_never_calls_objective_evaluation(monkeypatch):
     engine = TensorRouteEvaluator(make_problem(), native_config())
     geometry = TensorRouteGeometry(engine, 8192)
-    batch = TowerBatch.from_routes([Route(np.array([[14., 8.]])) for _ in range(128)], "cpu", 12)
+    routes = [Route(np.array([[8. + (index % 16) * .5, 8. + (index // 16) * .5]]))
+              for index in range(128)]
+    batch = TowerBatch.from_routes(routes, "cpu", 12)
     seen = []
     original = geometry._paths
     def checked(piece):
-        seen.append(len(piece.xy))
+        seen.append((len(piece.xy), piece.xy.shape[1]))
         return original(piece)
     def forbidden(*args, **kwargs):
         raise AssertionError("geometry precheck invoked a full objective evaluation")
@@ -73,10 +75,26 @@ def test_geometry_precheck_tiles_paths_and_never_calls_objective_evaluation(monk
     monkeypatch.setattr(geometry.reference, "evaluate", forbidden)
     try:
         assert bool(geometry.paths(batch).all())
-        assert len(seen) > 1 and max(seen) < len(batch.xy)
+        assert len(seen) > 1 and max(size for size, _ in seen) < len(batch.xy)
+        assert all(width == 1 for _, width in seen)
         assert geometry.path_queries == len(batch.xy)
     finally:
         engine.close()
+
+
+def test_geometry_path_selection_skips_unrequested_routes():
+    engine = TensorRouteEvaluator(make_problem(), native_config())
+    geometry = TensorRouteGeometry(engine)
+    routes = [Route(np.array([[8., 8.]])), Route(np.array([[10., 8.]]))]
+    batch = TowerBatch.from_routes(routes, "cpu", 2)
+    try:
+        actual = geometry.paths(batch, selected=torch.tensor([False, True]))
+        assert actual.tolist() == [False, geometry._reference_path(routes[1])]
+        assert geometry.path_queries == 1
+    finally:
+        engine.close()
+
+
 
 
 def test_geometry_rejects_lower_precision_and_mismatched_endpoint_shapes():

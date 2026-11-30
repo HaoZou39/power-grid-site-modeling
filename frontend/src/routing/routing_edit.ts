@@ -55,10 +55,8 @@ export class RoutingEdit {
       if (this.algorithm.search_strategy === "standard") {
         algorithm.pilot = { ...this.algorithmDefaults.pilot as Record<string, unknown> };
       }
-      if (algorithm.evolution_backend !== "tensor" || algorithm.evaluation_backend !== "tensor") {
-        Object.assign(algorithm, { evolution_backend: "numpy", devices: ["cpu"],
-          evaluation_backend: algorithm.evaluation_backend === "reference" ? "reference" : "compiled_cpu" });
-      }
+      Object.assign(algorithm, { evolution_backend: "numpy", devices: ["cpu"],
+        evaluation_backend: this.algorithm.evaluation_backend === "reference" ? "reference" : "compiled_cpu" });
     }
     if (algorithm.search_strategy === "pilot_reference") {
       if (name === "evolution_backend") {
