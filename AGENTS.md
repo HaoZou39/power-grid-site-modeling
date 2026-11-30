@@ -29,6 +29,7 @@
 | `markdown/FRONTEND_IMPLEMENTATION_SPEC.md` | 前端页面、交互、可视化和分阶段实施验收 |
 | `markdown/WATER_MISCLASSIFICATION_CORRECTION.md` | 去除指定土地类别：条件性纠正语义、草稿与批量发布 |
 | `markdown/DECISION_REQUIREMENTS.md` | 分割、点选标注、施工成本需求及尚未实施的选线迁移讨论 |
+| `markdown/GITHUB_SOFTWARE_REVISION_HISTORY.md` | GitHub 远端中 Yinglin Xie 署名软件修订的功能、实现机制与日期 |
 | `README.md` | 环境、入口命令和公开函数 |
 
 后续 agent 的工作顺序：
