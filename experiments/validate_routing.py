@@ -6,11 +6,12 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-import resource
+from tempfile import TemporaryDirectory
 
 import numpy as np
 
 from experiments.launch_routing_run import launch_routing_run, problem_from_snapshot
+from experiments.routing_flow_input import FLOW_RGB, snapshot_flow_imagery
 from experiments.routing_output import write_routing_json
 from experiments.scene_store import scene_directory, scenes_root
 from modeling.routing.evaluator import RouteEvaluator
@@ -18,7 +19,27 @@ from modeling.routing.types import OBJECTIVE_NAMES, Route
 from config.routing_task import RoutingRunConfig
 
 
+def _verify_snapshot_inputs(source, snapshot, hashes, task):
+    with TemporaryDirectory(dir=snapshot.parent) as temporary:
+        regenerated = Path(temporary)
+        if FLOW_RGB in hashes:
+            metadata = json.loads((source / "data_metadata.json").read_text(encoding="utf-8"))
+            if not snapshot_flow_imagery(source, regenerated, metadata, task):
+                raise AssertionError("source imagery no longer available for FM-Steer")
+        for name, expected in hashes.items():
+            original = (regenerated if name == FLOW_RGB else source) / name
+            saved = snapshot / name
+            if saved.samefile(original):
+                raise AssertionError(f"mutable scene hardlink: {name}")
+            for file in (original, saved):
+                with file.open("rb") as stream:
+                    if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+                        raise AssertionError(f"routing input hash mismatch: {file}")
+
+
 def validate_routing(task: RoutingRunConfig, output_root: Path, *, repeat: bool) -> dict:
+    import resource
+
     output_root.mkdir(parents=True, exist_ok=True)
     report = lambda progress, stage, message: print(f"{progress:.0%} {stage}: {message}", flush=True)
     directory = launch_routing_run(task, report, output_root=output_root / "runs")
@@ -38,14 +59,7 @@ def validate_routing(task: RoutingRunConfig, output_root: Path, *, repeat: bool)
         np.testing.assert_allclose(result.objectives, [record["objectives"][name] for name in OBJECTIVE_NAMES], rtol=0, atol=1e-9)
         checked += 1
     source = scene_directory(scenes_root(), task.scene_name)
-    for name, expected in metadata["input_hashes"].items():
-        with (source / name).open("rb") as stream:
-            actual = hashlib.file_digest(stream, "sha256").hexdigest()
-        if actual != expected:
-            raise AssertionError(f"source scene changed: {name}")
-        original, snapshot = (source / name).stat(), (directory / "scene_snapshot" / name).stat()
-        if (original.st_dev, original.st_ino) == (snapshot.st_dev, snapshot.st_ino):
-            raise AssertionError(f"mutable scene hardlink: {name}")
+    _verify_snapshot_inputs(source, directory / "scene_snapshot", metadata["input_hashes"], task)
     reproduced = None
     if repeat:
         replay = launch_routing_run(task.model_copy(update={"experiment_name": task.experiment_name + "-repeat"}), report,

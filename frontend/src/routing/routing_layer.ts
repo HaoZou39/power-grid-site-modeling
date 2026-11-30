@@ -116,9 +116,11 @@ export function routingFeatures(frame: SiteFrame, state: RoutingMapState | null)
   for (const band of state.corridorView?.bands ?? []) {
     for (const route of band.routes) if (route.points.length > 1) {
       const { line } = projectRoute(frame, route.points);
-      add(line, {
-        kind: "corridor-density", corridor_id: band.id, color: ROUTING_CORRIDOR_COLOR, opacity: .24,
-      });
+      if (state.corridorView?.focusedGroupId == null) {
+        add(line, {
+          kind: "corridor-density", corridor_id: band.id, color: ROUTING_CORRIDOR_COLOR, opacity: .24,
+        });
+      }
       if (state.corridorView?.showTowerDensity) for (const [index, point] of route.points.entries()) if (point.role === "tower") {
         add({ type: "Point", coordinates: line.coordinates[index] }, { kind: "corridor-tower-density" });
       }
@@ -181,6 +183,7 @@ function sameGeometry(a: RoutingMapState | null, b: RoutingMapState | null): boo
   if (drawLine !== (b.mode === "existing_line") || (drawLine && a.draft.length > 0 && !samePoint(a.cursor, b.cursor))) return false;
   if (!sameItems(a.draft, b.draft, samePoint) || (a.draft.length > 1 && routingRegionKind(a.mode) !== routingRegionKind(b.mode))) return false;
   if ((a.corridorView?.showTowerDensity ?? false) !== (b.corridorView?.showTowerDensity ?? false)
+      || (a.corridorView?.focusedGroupId == null) !== (b.corridorView?.focusedGroupId == null)
       || !sameItems(a.corridorView?.bands ?? [], b.corridorView?.bands ?? [], (left, right) => left.id === right.id
         && sameItems(left.routes, right.routes, (one, other) => one.points === other.points))
       || !sameItems(selectedCrossings(a), selectedCrossings(b), samePoint)) return false;

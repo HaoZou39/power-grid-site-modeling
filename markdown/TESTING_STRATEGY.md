@@ -506,7 +506,7 @@ Browser recovery acceptance also restores an expired saved job ID: a temporary 5
 
 `test_routing_agent.py` checks routing-mode isolation with a scripted model: no site evaluation, ranking or proposal tools are available, and server validation rejects site edits. `test_routing_output.py` also rejects a registered farmland layer whose mask is missing.
 
-Run real-scene acceptance explicitly with `python -m experiments.validate_routing --config /path/to/task.json --output-root outputs/validation/routing --repeat`. It rechecks all feasible saved routes, verifies source hashes and independent snapshots, optionally compares repeated route artifacts byte for byte, and reports peak RSS and timings. It requires explicit connection points and engineering inputs; it never invents production endpoints.
+Run real-scene acceptance explicitly with `python -m experiments.validate_routing --config /path/to/task.json --output-root outputs/validation/routing --repeat`. It rechecks all feasible saved routes, verifies source hashes and independent snapshots, regenerates a selected FM-Steer RGB raster from the source GeoTIFF to verify its snapshot hash, optionally compares repeated route artifacts byte for byte, and reports peak RSS and timings. It requires explicit connection points and engineering inputs; it never invents production endpoints.
 
 ### Routing acceleration
 
@@ -529,7 +529,7 @@ The first measured repeat has `reproduced: null` because no comparison exists ye
 
 ## Routing corridor grouping
 
-The frontend `npm run test:routing` checks deterministic corridor grouping, the six-group cap, saved-group validation, padded corridor coverage of source towers, and distinct focused and muted map styles after global filtering. `tests/ranking_browser.mjs` checks that the corridor switcher remains visible and changes map focus for current and saved routing results at both widths. `tsc -b` checks the routing UI wiring; grouping does not change A5 output or the saved route set.
+The frontend `npm run test:routing` checks deterministic robust point-to-path corridor grouping, local-detour tolerance, the six-group cap, large-input safety, versioned saved-group validation, overview-only density bands, padded corridor coverage of source towers, and distinct focused and muted map styles after global filtering. `tests/ranking_browser.mjs` checks that the corridor switcher remains visible and changes map focus for current and saved routing results at both widths. `tsc -b` checks the routing UI wiring; grouping runs only after result loading and does not change optimization, A5 output, or the saved route set.
 
 ## Behavior-preserving routing refactors
 

@@ -52,7 +52,11 @@ def _validate_parameters(self):
 
 def _flow_parameters(value):
     if isinstance(value, dict):
-        return RoutingFlowMatchingConfig(**{**asdict(_DEFAULTS.routing.flow_matching), **value})
+        defaults = asdict(_DEFAULTS.routing.flow_matching)
+        unknown = value.keys() - defaults.keys()
+        if unknown:
+            raise ValueError(f"unknown routing.flow_matching fields: {sorted(unknown)}")
+        return RoutingFlowMatchingConfig(**{**defaults, **value})
     return value
 
 

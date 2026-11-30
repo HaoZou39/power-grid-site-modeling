@@ -4,12 +4,15 @@ import json
 
 import numpy as np
 import pytest
+import rasterio
+from pydantic import ValidationError
 
 from algorithms.routing.flow_matching.policy import select_flow
 from algorithms.routing.search import routing_search
 from config.project_config import load_default_config
 from config.routing_task import RoutingParameters
 from experiments.launch_routing_run import snapshot_routing_scene
+from experiments.validate_routing import _verify_snapshot_inputs
 from modeling.routing.types import RoutingFrame
 from test_pilot_tensor_driver import full_config, routed_problem
 from test_routing_output import routing_task
@@ -35,6 +38,8 @@ def test_historical_tasks_default_off_and_reject_incompatible_fm():
     saved = asdict(base)
     saved.pop("flow_matching")
     restored = RoutingParameters.model_validate(saved)
+    with pytest.raises(ValidationError, match="unknown routing.flow_matching fields.*min_lenght_m"):
+        RoutingParameters.model_validate({"flow_matching": {"min_lenght_m": 10}})
     assert restored.flow_matching == base.flow_matching
     assert restored.flow_matching.mode == "off"
     assert select_flow(base, [0.0, 0.0], [base.flow_matching.min_length_m, 0.0]) is None
@@ -59,7 +64,6 @@ def test_automatic_cpu_fallback_keeps_existing_search_and_archive():
 
 
 def _write_scene_rgb(scene, frame):
-    import rasterio
     from rasterio.transform import Affine
 
     rows, columns = np.indices((frame.height, frame.width), dtype=np.uint8)
@@ -83,6 +87,12 @@ def test_only_selected_flow_snapshots_aligned_rgb(tmp_path, monkeypatch):
     snapshot = destination / "rgb_1m.npy"
     np.testing.assert_array_equal(np.load(snapshot), rgb)
     assert meta["input_hashes"][snapshot.name] == hashlib.sha256(snapshot.read_bytes()).hexdigest()
+
+    _verify_snapshot_inputs(scene, destination, meta["input_hashes"], task)
+    with rasterio.open(scene / "satellite.tif", "r+") as image:
+        image.write(255 - image.read(1), 1)
+    with pytest.raises(AssertionError, match="routing input hash mismatch"):
+        _verify_snapshot_inputs(scene, destination, meta["input_hashes"], task)
 
     (scene / "satellite.tif").unlink()
     auto = replace(base, flow_matching=replace(base.flow_matching, mode="auto"), devices=["cuda:0"])

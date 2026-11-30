@@ -97,24 +97,32 @@ class TensorRouteGeometry:
                    for i in range(1, len(points)))
 
     @torch.no_grad()
-    def paths(self, batch):
-        return self._batch_paths(batch, stable_only=False)
+    def paths(self, batch, selected=None):
+        return self._batch_paths(batch, selected, stable_only=False)
 
     @torch.no_grad()
     def stable_paths(self, batch, active):
         """Certify active base paths whose unchanged predicates can be reused."""
-        result = torch.zeros_like(active)
-        result[active] = self._batch_paths(batch.take(active), stable_only=True)
-        return result
+        return self._batch_paths(batch, active, stable_only=True)
 
-    def _batch_paths(self, batch, *, stable_only):
-        self.path_queries += len(batch.xy)
-        require_workspace(batch.xy.device, len(batch.xy) * 4, self.evaluator.config.gpu_memory_budget_mib)
+    def _batch_paths(self, batch, selected, *, stable_only):
+        if selected is None:
+            selected = torch.ones(len(batch.xy), device=batch.xy.device, dtype=torch.bool)
+        elif selected.shape != (len(batch.xy),) or selected.device != batch.xy.device:
+            raise ValueError("path selection must match the route batch")
+        indices = selected.nonzero().flatten()
+        self.path_queries += len(indices)
         result = torch.zeros(len(batch.xy), device=batch.xy.device, dtype=torch.bool)
-        tile = max(1, self.workspace_bytes // max(1, batch.xy.shape[1]) // 128)
-        for begin in range(0, len(batch.xy), tile):
-            piece = TowerBatch(batch.xy[begin:begin + tile], batch.counts[begin:begin + tile])
-            result[begin:begin + tile] = self._paths(piece, stable_only=True) if stable_only else self._paths(piece)
+        if not len(indices):
+            return result
+        active = batch.take(indices).active_view()
+        require_workspace(active.xy.device, len(active.xy) * 4, self.evaluator.config.gpu_memory_budget_mib)
+        tile = max(1, self.workspace_bytes // max(1, active.xy.shape[1]) // 128)
+        checked = torch.zeros(len(active.xy), device=active.xy.device, dtype=torch.bool)
+        for begin in range(0, len(active.xy), tile):
+            piece = TowerBatch(active.xy[begin:begin + tile], active.counts[begin:begin + tile])
+            checked[begin:begin + tile] = self._paths(piece, stable_only=True) if stable_only else self._paths(piece)
+        result[indices] = checked
         return result
 
     def _turn_excess(self, points):

@@ -18,7 +18,7 @@
     "test:scheme-panels-browser": "node tests/scheme_panel_browser.mjs"
   },
   "dependencies": {
-    "maplibre-gl": "5.6.2",
+    "maplibre-gl": "5.24.1",
     "proj4": "2.21.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",

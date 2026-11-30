@@ -465,7 +465,8 @@ class RoutingResultConfig:
     max_tortuosity: float
     corridor_max_groups: int
     corridor_sample_points: int
-    corridor_max_diameter_m: float
+    corridor_similarity_percentile: float
+    corridor_similarity_m: float
     corridor_visual_padding_m: float
 
     def __post_init__(self) -> None:
@@ -475,8 +476,14 @@ class RoutingResultConfig:
             raise ValueError("routing_result.corridor_max_groups must be an integer >= 1")
         if isinstance(self.corridor_sample_points, bool) or not isinstance(self.corridor_sample_points, int) or self.corridor_sample_points < 2:
             raise ValueError("routing_result.corridor_sample_points must be an integer >= 2")
-        if isinstance(self.corridor_max_diameter_m, bool) or not isinstance(self.corridor_max_diameter_m, (int, float)) or not math.isfinite(self.corridor_max_diameter_m) or self.corridor_max_diameter_m <= 0:
-            raise ValueError("routing_result.corridor_max_diameter_m must be a finite number > 0")
+        if (isinstance(self.corridor_similarity_percentile, bool)
+                or not isinstance(self.corridor_similarity_percentile, (int, float))
+                or not math.isfinite(self.corridor_similarity_percentile)
+                or not 0 < self.corridor_similarity_percentile <= 1):
+            raise ValueError("routing_result.corridor_similarity_percentile must be in (0, 1]")
+        if (isinstance(self.corridor_similarity_m, bool) or not isinstance(self.corridor_similarity_m, (int, float))
+                or not math.isfinite(self.corridor_similarity_m) or self.corridor_similarity_m <= 0):
+            raise ValueError("routing_result.corridor_similarity_m must be a finite number > 0")
         if isinstance(self.corridor_visual_padding_m, bool) or not isinstance(self.corridor_visual_padding_m, (int, float)) or not math.isfinite(self.corridor_visual_padding_m) or self.corridor_visual_padding_m <= 0:
             raise ValueError("routing_result.corridor_visual_padding_m must be a finite number > 0")
 
