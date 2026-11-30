@@ -1,5 +1,5 @@
 import type { SceneRecord } from "../api";
-import { JOB_STATUS_LABEL } from "../run_status";
+import { formatElapsedTime, jobElapsedSeconds, JOB_STATUS_LABEL } from "../run_status";
 import { ROUTING_FIELD_LABELS } from "./routing_edit";
 import { RoutingAlgorithmControls } from "./routing_algorithm_controls";
 import type { RoutingEdit, RoutingFields } from "./routing_edit";
@@ -17,6 +17,7 @@ export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, ch
   const { edit, pick, draft, busy, endpointsLocked, loadedExperimentId, jobId, job, error, notice, update,
     beginPick, removeRegion, removeExistingLine, start, cancel, clearRoutes, clearRoutesDisabled } = state;
   const [minimized, setMinimized] = useState(false);
+  const elapsed = job ? jobElapsedSeconds(job) : null;
   return <aside className={`hud-panel routing-controls${minimized ? " minimized" : ""}`} aria-label="选线配置">
       {!minimized && resizeHandle}
       <div className="hud-panel-head"><p className="hud-kicker">选线优化</p>
@@ -80,7 +81,8 @@ export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, ch
       {(landuseBlocked || job || error || notice) && <section className="routing-status">
         {landuseBlocked && <p className="hud-note">保存或放弃土地类型修改后，才能开始选线。</p>}
         {job && <>
-          <p role="status">{JOB_STATUS_LABEL[job.status]} · {Math.round(job.progress * 100)}%</p>
+          <p role="status">{JOB_STATUS_LABEL[job.status]} · {Math.round(job.progress * 100)}%
+            {elapsed === null ? "" : ` · 已用时 ${formatElapsedTime(elapsed)}`}</p>
           <div className="build-progress" aria-hidden="true"><span style={{ width: `${Math.round(job.progress * 100)}%` }} /></div>
           {routingJobDetail(job, error) && <p className="hud-note">{routingJobDetail(job, error)}</p>}
         </>}

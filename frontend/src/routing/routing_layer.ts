@@ -69,9 +69,11 @@ export function routingFeatures(frame: SiteFrame, state: RoutingMapState | null)
   }
   for (const band of state.corridorView?.bands ?? []) {
     for (const route of band.routes) if (route.points.length > 1) {
-      add({ type: "LineString", coordinates: route.points.map(xy) }, {
-        kind: "corridor-density", corridor_id: band.id, color: ROUTING_CORRIDOR_COLOR, opacity: .24,
-      });
+      if (state.corridorView?.focusedGroupId == null) {
+        add({ type: "LineString", coordinates: route.points.map(xy) }, {
+          kind: "corridor-density", corridor_id: band.id, color: ROUTING_CORRIDOR_COLOR, opacity: .24,
+        });
+      }
       if (state.corridorView?.showTowerDensity) for (const point of route.points) if (point.role === "tower") {
         add({ type: "Point", coordinates: xy(point) }, { kind: "corridor-tower-density" });
       }

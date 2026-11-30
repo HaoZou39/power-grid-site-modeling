@@ -23,6 +23,13 @@ class TowerBatch:
     def clone(self):
         return TowerBatch(self.xy.clone(), self.counts.clone())
 
+    def active_view(self):
+        """Drop storage-only padding without changing any active tower."""
+        if not len(self) or not self.xy.shape[1]:
+            return self
+        width = max(0, min(self.xy.shape[1], int(self.counts.max().item())))
+        return self if width == self.xy.shape[1] else TowerBatch(self.xy[:, :width], self.counts)
+
     def padded(self, width):
         if width < self.xy.shape[1]:
             raise ValueError("cannot shrink chromosome capacity")

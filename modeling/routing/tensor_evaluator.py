@@ -96,20 +96,28 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         xy, counts = batch.xy, batch.counts
         require_workspace(xy.device, 4 * self.workspace_bytes + xy.numel() * 64, self.config.gpu_memory_budget_mib)
         k = xy.shape[1]
+        active_width = int(counts.max().item()) if len(counts) else 0
         rows, tower_columns, point_columns, span_columns = self._indices(len(xy), k)
         tower_valid = tower_columns[None, :] < counts[:, None]
         xy = torch.where(tower_valid[..., None], xy, 0)
         points = connected_points(xy, counts, self.start, self.end)
         point_valid = point_columns[None, :] < counts[:, None] + 2
-        elevations = sample_dem(self.dem, points)
+        active_points = points[:, :active_width + 2]
+        elevations = sample_dem(self.dem, active_points)
+        if active_width < k:
+            zero_elevation = sample_dem(self.dem, points.new_zeros((1, 1, 2)))
+            elevations = torch.cat((elevations, zero_elevation.expand(len(xy), k - active_width)), 1)
         spans_valid = span_columns[None, :] < counts[:, None] + 1
-        delta = points[:, 1:] - points[:, :-1]
+        delta = active_points[:, 1:] - active_points[:, :-1]
         horizontal = torch.linalg.vector_norm(delta, dim=2)
-        spatial = torch.hypot(horizontal, elevations[:, 1:] - elevations[:, :-1])
+        spatial = torch.hypot(horizontal, elevations[:, 1:active_width + 2] - elevations[:, :active_width + 1])
         unit = delta / horizontal.clamp_min(torch.finfo(torch.float64).tiny)[..., None]
         cross = unit[:, :-1, 0] * unit[:, 1:, 1] - unit[:, :-1, 1] * unit[:, 1:, 0]
         dot = (unit[:, :-1] * unit[:, 1:]).sum(-1)
         turns = torch.atan2(cross.abs(), dot)
+        horizontal = torch.nn.functional.pad(horizontal, (0, k - active_width))
+        spatial = torch.nn.functional.pad(spatial, (0, k - active_width))
+        turns = torch.nn.functional.pad(turns, (0, k - active_width))
         values = xy.new_zeros((len(xy), 8))
         values[:, 0] = ((horizontal == 0) & spans_valid).sum(1)
         values[:, 3] = (~torch.isfinite(elevations[rows, 0])).long() + (~torch.isfinite(elevations[rows, counts + 1])).long()
@@ -130,13 +138,19 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
             work[tower_valid] = unsure
             near |= work.any(1)
         pair_step = max(1, self.workspace_bytes // max(1, len(xy) * max(1, k)) // 64)
-        for begin in range(0, k, pair_step):
-            dist = torch.linalg.vector_norm(xy[:, :, None] - xy[:, None, begin:begin + pair_step], dim=-1)
-            cols = torch.arange(begin, min(begin + pair_step, k), device=xy.device)
+        for begin in range(0, active_width, pair_step):
+            stop = min(begin + pair_step, k)
+            active_stop = min(stop, active_width)
+            dist = torch.linalg.vector_norm(xy[:, :, None] - xy[:, None, begin:active_stop], dim=-1)
+            cols = torch.arange(begin, active_stop, device=xy.device)
             valid = tower_valid[:, :, None] & (cols[None, None, :] < counts[:, None, None])
             valid &= tower_columns[None, :, None] < cols[None, None, :]
             overlap = 2 * c.tower_radius_m - dist
-            values[:, 4] += torch.where(valid & (overlap > DISTANCE_TOL_M), overlap, 0).sum((1, 2))
+            contribution = torch.where(valid & (overlap > DISTANCE_TOL_M), overlap, 0)
+            # Keep the original reduction width so removing storage-only
+            # columns cannot perturb float64 summation order.
+            contribution = torch.nn.functional.pad(contribution, (0, stop - active_stop))
+            values[:, 4] += contribution.sum((1, 2))
             near |= (valid & ((overlap - DISTANCE_TOL_M).abs() <= 128 * torch.finfo(xy.dtype).eps * dist.clamp_min(1))).any((1, 2))
         excess = horizontal - c.max_span_m
         values[:, 5] = torch.where(spans_valid & (excess > DISTANCE_TOL_M), excess, 0).sum(1)
