@@ -8,6 +8,7 @@ export function RoutingAlgorithmControls({ edit, update, budget }: {
   edit: RoutingEdit; update: (edit: RoutingEdit) => void; budget?: string;
 }) {
   const flow = edit.flowMatchingParameters;
+  const presets = edit.generationPresets;
   const flowModes = edit.algorithmSchema.properties?.flow_matching?.properties?.mode?.enum ?? Object.keys(FLOW_MODE_LABELS);
   return <details className="routing-algorithm">
     <summary>
@@ -16,6 +17,13 @@ export function RoutingAlgorithmControls({ edit, update, budget }: {
     </summary>
     <div className="routing-algorithm-body">
       <button type="button" onClick={() => update(edit.resetAlgorithm())}>恢复当前算法默认参数</button>
+      {presets && <div className="routing-budget-presets" role="group" aria-label="搜索预算">
+        {(["quick", "refinement"] as const).map((preset) => <button key={preset} type="button"
+          aria-pressed={edit.generationLimit === presets[preset]} onClick={() => update(edit.useGenerationPreset(preset))}>
+          {preset === "quick" ? "快跑" : "精修"}（{presets[preset]} 代）
+        </button>)}
+        <p className="hud-note">快跑用于初筛，搜索代数较少，可能得到较少的可行线路。</p>
+      </div>}
       {edit.algorithm.search_strategy === "pilot_reference" && <p className="hud-note">支持 CPU 参考执行或张量演化与评价；CUDA 设备需显式填写。初始化与规划器仍在 CPU，启用机制以本次配置为准。</p>}
       {edit.algorithm.search_strategy === "pilot_reference" && <p className="hud-note" aria-label="已启用选线机制">{edit.mechanismSummary}</p>}
       {edit.algorithm.search_strategy === "pilot_reference" && "rrt_goal_bias" in (edit.algorithmDefaults.pilot as Record<string, unknown> ?? {}) && <label className="hud-check"><input type="checkbox" checked={edit.rrtEnabled}

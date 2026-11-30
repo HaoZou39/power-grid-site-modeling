@@ -548,6 +548,7 @@ class ProjectConfig:
     multistart_adam: MultiStartAdamConfig
     vae_like_multihead: VAELikeMultiheadConfig
     experiment_name: str
+    routing_quick_generations: int
 
 
 def _to_path(value: str | Path) -> Path:
@@ -594,7 +595,11 @@ def load_project_config(path: str | Path) -> ProjectConfig:
         raise ValueError(f"modeling.device must be cuda or cuda:<index>, got {modeling.device!r}")
     if raw["routing"].get("flow_matching") is None:
         raise ValueError("project routing.flow_matching requires a policy profile")
+    quick = raw["routing_quick_generations"]
+    if type(quick) is not int or not 1 <= quick < raw["routing"]["max_generations"]:
+        raise ValueError("routing_quick_generations must be positive and below the default generation count")
     return ProjectConfig(
+        routing_quick_generations=quick,
         default_scene=raw["default_scene"],
         data=DataConfig(**data_raw),
         modeling=modeling,

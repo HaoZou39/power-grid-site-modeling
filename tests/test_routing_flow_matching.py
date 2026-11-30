@@ -92,6 +92,81 @@ def test_only_selected_flow_snapshots_aligned_rgb(tmp_path, monkeypatch):
     assert "rgb_1m.npy" not in skipped["input_hashes"] and "rgb_1m.npy" not in plain["input_hashes"]
 
 
+def test_rgb_alignment_cache_reuses_and_invalidates_independent_snapshots(tmp_path, monkeypatch):
+    import rasterio
+    from experiments import routing_flow_input
+
+    base = load_default_config().routing
+    cfg = replace(base, flow_matching=replace(base.flow_matching, mode="on"))
+    task, scene = routing_task(tmp_path, monkeypatch, algorithm=asdict(cfg))
+    frame = RoutingFrame.from_metadata(json.loads((scene / "data_metadata.json").read_text()))
+    rgb = _write_scene_rgb(scene, frame)
+    align = routing_flow_input._aligned_rgb
+    calls = []
+
+    def record(*args):
+        calls.append(args[2])
+        return align(*args)
+
+    monkeypatch.setattr(routing_flow_input, "_aligned_rgb", record)
+    first, second, third = (tmp_path / name for name in ("first", "second", "third"))
+    reports = [{}, {}, {}]
+    start = snapshot_routing_scene(task.scene_name, first, flow_task=task, rgb_cache_report=reports[0])
+    cached = snapshot_routing_scene(task.scene_name, second, flow_task=task, rgb_cache_report=reports[1])
+    assert start["input_hashes"] == cached["input_hashes"]
+    name = routing_flow_input.FLOW_RGB
+    assert (first / name).stat().st_ino != (second / name).stat().st_ino
+
+    changed = 255 - rgb[..., 0]
+    with rasterio.open(scene / "satellite.tif", "r+") as image:
+        image.write(changed, 1)
+    updated = snapshot_routing_scene(task.scene_name, third, flow_task=task, rgb_cache_report=reports[2])
+    assert reports == [{"hit": False}, {"hit": True}, {"hit": False}]
+    assert len(calls) == 2
+    assert updated["input_hashes"][name] != start["input_hashes"][name]
+    np.testing.assert_array_equal(np.load(first / name), rgb)
+    np.testing.assert_array_equal(np.load(third / name)[..., 0], changed)
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_tiled_fm_matches_dense_sampler_interior_boundaries_and_gradients(device):
+    import torch
+    from types import SimpleNamespace
+    from algorithms.routing.flow_matching.scene import FlowScene
+    from algorithms.routing.flow_matching.tiles import TiledFlowScene
+
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA is unavailable")
+    rng = np.random.default_rng(17)
+    shape = (1130, 1278)
+    rgb = rng.integers(0, 256, (*shape, 3), dtype=np.uint8)
+    problem = SimpleNamespace(dem=rng.uniform(120, 410, shape).astype(np.float32),
+                              blocked_distance=rng.uniform(0, 30, shape).astype(np.float32),
+                              crossing_mask=rng.random(shape) < .23, tower_blocked=rng.random(shape) < .3,
+                              road_control=rng.random(shape) < .2)
+    dense = FlowScene(problem, rgb, torch.device(device), 2048)
+    tiled = TiledFlowScene(problem, rgb, torch.device(device), 2048)
+    xy = [[1019.9, 1080.345], [1020.567, 1020.125], [1041.736, 843.11],
+          [220.119, 400.832], [27.7539, 0.642], [-1., 1131.], [1278., -3.]]
+    points = [torch.tensor([xy], dtype=torch.float32, device=device, requires_grad=True) for _ in range(2)]
+    fields = [scene.sample_world_points(pts) for scene, pts in zip((dense, tiled), points)]
+    exact = device == "cuda"
+    for expected, current in zip(*fields):
+        torch.testing.assert_close(current, expected, atol=0 if exact else 5e-4, rtol=0)
+    for values in fields:
+        sum(component.sum() for component in values).backward()
+    torch.testing.assert_close(points[1].grad, points[0].grad, atol=0 if exact else 8e-4, rtol=0)
+    torch.testing.assert_close(tiled.sample_crossing_prob(points[0][0]), dense.sample_crossing_prob(points[0][0]),
+                               atol=0 if exact else 2e-5, rtol=0)
+
+    a = torch.tensor([[950., 942.], [3., 140.], [1150., 1060.]], device=device)
+    b = torch.tensor([[1100., 1024.], [127., 20.], [1240., 1125.]], device=device)
+    expected = dense.extract_patches(a, b, 200.)
+    actual = tiled.extract_patches(a, b, 200.)
+    torch.testing.assert_close(actual[:, [4, 6, 7]], expected[:, [4, 6, 7]], atol=0, rtol=0)
+    torch.testing.assert_close(actual, expected, atol=0 if exact else 8e-5, rtol=0)
+
+
 def test_frozen_fm_runs_via_registered_cpu_job_and_publishes(tmp_path, monkeypatch):
     import torch
 

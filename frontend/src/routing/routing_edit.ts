@@ -62,6 +62,19 @@ export class RoutingEdit {
     return Number.isSafeInteger(generations) && generations >= 1 ? generations : null;
   }
 
+  get generationPresets(): { quick: number; refinement: number } | null {
+    const quick = this.algorithmSchema["x-quick-generations"];
+    const refinement = this.algorithmDefaults.max_generations;
+    return typeof quick === "number" && typeof refinement === "number" ? { quick, refinement } : null;
+  }
+
+  useGenerationPreset(preset: "quick" | "refinement"): RoutingEdit {
+    const generations = this.generationPresets?.[preset];
+    return generations === undefined ? this : this.copy({
+      algorithm: { ...this.algorithm, max_generations: generations },
+    });
+  }
+
   resetAlgorithm(): RoutingEdit { return this.copy({ algorithm: { ...this.algorithmDefaults } }); }
 
   algorithmParameter(name: string, value: unknown): RoutingEdit {

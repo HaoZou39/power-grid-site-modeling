@@ -24,7 +24,7 @@ from modeling.routing.types import RoutingConstraints, RoutingFrame
 INPUT_FILES = ("dem_1m.npy", "landuse_1m.npy", "road_segments_local.npy", "road_segment_kind.npy")
 
 
-def snapshot_routing_scene(scene_name: str, destination: Path, *, flow_task=None) -> dict:
+def snapshot_routing_scene(scene_name: str, destination: Path, *, flow_task=None, rgb_cache_report=None) -> dict:
     scene = scene_directory(scenes_root(), scene_name)
     destination.mkdir()
     with scene_write_lock(scene_name, scene.parent, blocking=True):
@@ -44,9 +44,9 @@ def snapshot_routing_scene(scene_name: str, destination: Path, *, flow_task=None
                 hashes[name] = hashlib.file_digest(stream, "sha256").hexdigest()
         if flow_task is not None:
             from experiments.routing_flow_input import FLOW_RGB, snapshot_flow_imagery
-            if snapshot_flow_imagery(scene, destination, metadata, flow_task):
-                with (destination / FLOW_RGB).open("rb") as image:
-                    hashes[FLOW_RGB] = hashlib.file_digest(image, "sha256").hexdigest()
+            rgb_digest = snapshot_flow_imagery(scene, destination, metadata, flow_task, cache_report=rgb_cache_report)
+            if rgb_digest is not None:
+                hashes[FLOW_RGB] = rgb_digest
         metadata = {**metadata, "scene_id": scene_name, "data_version": scene_data_version(scene, metadata), "input_hashes": hashes}
         write_routing_json(destination / "data_metadata.json", metadata)
         ensure_scene_readable(scene)
@@ -93,7 +93,8 @@ def launch_routing_run(task, reporter, *, output_root: str | Path | None = None)
     with staged_experiment(output_dir, overwrite=task.overwrite_existing) as staged:
         reporter(.02, "snapshot", "正在独立保存选线输入快照")
         snapshot = staged / "scene_snapshot"
-        flow_options = {"flow_task": task} if task.algorithm.flow_matching.mode != "off" else {}
+        rgb_cache_report = {}
+        flow_options = {"flow_task": task, "rgb_cache_report": rgb_cache_report} if task.algorithm.flow_matching.mode != "off" else {}
         metadata = snapshot_routing_scene(task.scene_name, snapshot, **flow_options)
         snapshot_s = time.perf_counter() - started
         reporter(.1, "context", "正在构建道路控制范围与选线上下文（CPU）")
@@ -111,6 +112,8 @@ def launch_routing_run(task, reporter, *, output_root: str | Path | None = None)
         result = routing_search(problem, RoutingConfig(**task.algorithm.model_dump()),
             lambda progress, stage, message: reporter(.2 + .7 * progress, stage, message), **flow_inputs)
         search_s = time.perf_counter() - search_started
+        if rgb_cache_report:
+            result.execution["flow_rgb_cache"] = rgb_cache_report
         result.execution["context_cache"] = cache_report
         outcome = write_routing_outputs(staged, problem, result, form, metadata, time.perf_counter() - started,
             timings={"snapshot_s": snapshot_s, "context_s": context_s, "search_and_validation_s": search_s,
