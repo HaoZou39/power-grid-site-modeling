@@ -805,7 +805,7 @@ PILOT 的演化和评价均为 tensor 时，高级参数提供「局部流匹配
 
 高级参数的「搜索预算」提供「快跑」与「精修」按钮，并显示各档代数。两档从插件 schema 读取，只更新「迭代次数」。快跑用于初筛，可能得到较少的可行线路和前沿解。精修恢复项目默认代数。历史任务继续显示各自实际保存的迭代次数。
 
-选线高级参数允许 PILOT 选择 tensor 演化与 tensor 评价，并填写显式 CPU/CUDA 设备列表。切换演化到 tensor 时同步评价后端；改回 reference/compiled_cpu 评价时同步 NumPy 与 CPU，避免保存无效混合配置。默认配置使用 tensor/tensor 与 CPU 设备；用户显式切换到 PILOT 时仍可从 CPU 参考设置开始。界面说明初始化和规划器仍在 CPU；启用机制摘要按实际配置显示，历史恢复保留原后端、设备与开关。cpu_driver 历史键保留，显示为「独立搜索驱动」。助手说明以 `markdown/AGENT_MODULE.md` 为准。
+选线高级参数允许 PILOT 选择 tensor 演化与 tensor 评价，并填写显式 CPU/CUDA 设备列表。切换演化到 tensor 时同步评价后端；改回 reference/compiled_cpu 评价时同步 NumPy 与 CPU，避免保存无效混合配置。新建任务及恢复默认参数时，从插件读取 tensor/tensor 和首张 CUDA 设备；用户显式切换到 PILOT 时仍可从 CPU 参考设置开始。界面说明初始化和规划器仍在 CPU；启用机制摘要按实际配置显示，历史恢复保留原后端、设备与开关。cpu_driver 历史键保留，显示为「独立搜索驱动」。助手说明以 `markdown/AGENT_MODULE.md` 为准。
 
 ## 筛选案例快照
 

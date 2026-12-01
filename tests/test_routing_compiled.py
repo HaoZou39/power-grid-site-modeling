@@ -74,7 +74,7 @@ def test_compiled_search_matches_numpy_reference_trajectory():
     from config.project_config import load_default_config
     base = load_default_config().routing
     config = replace(base, search_strategy="standard", pilot=replace(base.pilot, enabled_mechanisms=[], initialization_mode="legacy"),
-                     popsize=8, max_generations=2, max_evaluations=64, reference_count=2)
+                     devices=["cpu"], popsize=8, max_generations=2, max_evaluations=64, reference_count=2)
     problem = make_problem()
     reference = routing_search(problem, config)
     actual = routing_search(problem, replace(config, evaluation_backend="compiled_cpu"))

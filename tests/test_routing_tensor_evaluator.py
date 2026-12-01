@@ -112,7 +112,7 @@ def test_tensor_closed_edges_tangency_nodata_and_ignored_padding(device):
 def test_tensor_exact_polygon_boundary_is_reference_checked():
     polygon = [[[14, 5], [17, 5], [17, 11], [14, 11]]]
     problem = make_problem(no_tower_zones=polygon, no_cross_zones=polygon)
-    evaluator = TensorRouteEvaluator(problem, load_default_config().routing)
+    evaluator = TensorRouteEvaluator(problem, replace(load_default_config().routing, devices=["cpu"]))
     routes = [Route(np.empty((0, 2))), Route(np.array([[15, 8]]))]
     for route, result in zip(routes, evaluator.evaluate_many(routes)):
         expected = RouteEvaluator(problem).evaluate(route)
@@ -134,7 +134,7 @@ def test_cuda_scene_budget_rejected_before_allocation():
 def test_tensor_search_uses_exact_batched_evaluation():
     from algorithms.routing.search import routing_search
     problem = make_problem()
-    config = replace(load_default_config().routing, evolution_backend="tensor", evaluation_backend="tensor",
+    config = replace(load_default_config().routing, evolution_backend="tensor", evaluation_backend="tensor", devices=["cpu"],
                      popsize=8, max_generations=2, max_evaluations=57, reference_count=2, expansion_interval=1)
     first, second = routing_search(problem, config), routing_search(problem, config)
     assert first.generation_count == second.generation_count == config.max_generations

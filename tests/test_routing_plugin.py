@@ -11,10 +11,24 @@ from test_routing_output import routing_task
 
 def test_schema_defaults_and_required_engineering_inputs():
     schema = RoutingPlugin().describe().config_schema
-    assert schema["properties"]["algorithm"]["default"]["seed"] == load_default_config().routing.seed
+    defaults = load_default_config().routing
+    algorithm = schema["properties"]["algorithm"]["default"]
+    assert algorithm["seed"] == defaults.seed
+    assert algorithm["devices"] == defaults.devices
+    assert len(defaults.devices) == 1 and defaults.devices[0].startswith("cuda:")
     assert {"max_span_m", "tower_radius_m", "max_turn_deg", "start", "end"} <= set(schema["required"])
     with pytest.raises(ValueError):
         RoutingPlugin().validate_config({"scene_name": "missing"})
+
+
+@pytest.mark.parametrize("evaluation", ["reference", "compiled_cpu"])
+def test_implicit_cpu_device_for_numpy_tasks(evaluation):
+    from config.routing_task import RoutingParameters
+
+    config = {"evolution_backend": "numpy", "evaluation_backend": evaluation}
+    assert RoutingParameters.model_validate(config).devices == ["cpu"]
+    with pytest.raises(ValueError, match="requires NumPy/reference or compiled_cpu on CPU"):
+        RoutingParameters.model_validate({**config, "devices": load_default_config().routing.devices})
 
 
 @pytest.mark.parametrize("population,budget,saved_backends,expected_backends,generations", [

@@ -13,7 +13,7 @@ from test_routing_context import make_problem
 def small_config():
     base = load_default_config().routing
     return replace(base, search_strategy="standard", pilot=replace(base.pilot, enabled_mechanisms=[], initialization_mode="legacy"),
-                   evaluation_backend="compiled_cpu", popsize=8, max_generations=4, max_evaluations=64, reference_count=2,
+                   evaluation_backend="compiled_cpu", devices=["cpu"], popsize=8, max_generations=4, max_evaluations=64, reference_count=2,
                    expansion_interval=1, navigation_step_m=2)
 
 

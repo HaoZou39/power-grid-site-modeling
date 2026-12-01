@@ -39,6 +39,9 @@ def _migrate_saved_parameters(cls, value):
             and "search_strategy" not in value and "pilot" not in value):
         value = {"evolution_backend": "numpy", "evaluation_backend": "reference",
                  "devices": ["cpu"], **value, "search_strategy": "standard"}
+    if ("devices" not in value and value.get("evolution_backend") == "numpy"
+            and value.get("evaluation_backend") in ("reference", "compiled_cpu")):
+        value = {**value, "devices": ["cpu"]}
     if value.get("search_strategy") == "standard" and "pilot" not in value:
         value = {**value, "pilot": {**asdict(_DEFAULTS.routing.pilot),
                                    "enabled_mechanisms": [], "initialization_mode": "legacy"}}
