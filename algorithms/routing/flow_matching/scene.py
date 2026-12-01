@@ -8,14 +8,23 @@ from modeling.routing.device_memory import require_workspace
 from .model import FOV_HALF, PATCH_SIZE, SUB_FACTOR
 
 
+def _patch_mean(values):
+    return F.avg_pool2d(values, kernel_size=SUB_FACTOR, stride=SUB_FACTOR)
+
+
+def _patch_min(values):
+    return -F.max_pool2d(-values, kernel_size=SUB_FACTOR, stride=SUB_FACTOR)
+
+
 class FlowScene:
+    texture_storage = "full"
+
     def __init__(self, problem, rgb, device, gpu_memory_budget_mib):
         self.device = device
         self.height, self.width = problem.dem.shape
         h, w = self.height, self.width
 
-        if rgb.shape != (h, w, 3) or rgb.dtype != np.uint8:
-            raise ValueError("FM-Steer requires a matching 1 m uint8 RGB raster")
+        self._validate_rgb(problem, rgb)
         require_workspace(device, h * w * 56, gpu_memory_budget_mib)
         crs_t = torch.from_numpy(np.array(problem.crossing_mask, dtype=np.float32, copy=True)).to(device)
         if problem.blocked_distance is None:
@@ -43,6 +52,15 @@ class FlowScene:
         rod_t = torch.from_numpy(np.array(problem.road_control, dtype=np.float32, copy=True)).to(device)
         self.masks_t = torch.stack((blk_t, crs_t, rod_t), dim=0).unsqueeze(0)
 
+        self._init_patch_grid()
+
+    @staticmethod
+    def _validate_rgb(problem, rgb):
+        if rgb.shape != (*problem.dem.shape, 3) or rgb.dtype != np.uint8:
+            raise ValueError("FM-Steer requires a matching 1 m uint8 RGB raster")
+
+    def _init_patch_grid(self):
+        device = self.device
         sub_n = PATCH_SIZE * SUB_FACTOR
         lin = torch.linspace(-FOV_HALF + FOV_HALF / sub_n, FOV_HALF - FOV_HALF / sub_n, sub_n,
                              device=device, dtype=torch.float32)
@@ -54,7 +72,7 @@ class FlowScene:
         gy = 2.0 * world_xy[..., 1] / float(self.height) - 1.0
         oob = F.relu(gx.abs() - 0.995).square() + F.relu(gy.abs() - 0.995).square()
         grid = torch.stack((gx, gy), dim=-1).view(1, -1, 1, 2)
-        samp = F.grid_sample(self.field_f32, grid, mode="bilinear", padding_mode="border", align_corners=False)
+        samp = self._point_values("fields", grid)
         vals = samp.squeeze(0).squeeze(-1).transpose(0, 1).view(b, q, 2)
         return vals[..., 0], vals[..., 1], oob
 
@@ -64,7 +82,7 @@ class FlowScene:
         gx = 2.0 * pts_xy[:, 0].float() / float(self.width) - 1.0
         gy = 2.0 * pts_xy[:, 1].float() / float(self.height) - 1.0
         grid = torch.stack((gx, gy), dim=-1).view(1, -1, 1, 2)
-        samp = F.grid_sample(self.field_f32[:, 1:2], grid, mode="bilinear", padding_mode="border", align_corners=False)
+        samp = self._point_values("crossing", grid)
         return samp.view(-1)
 
     @torch.no_grad()
@@ -84,7 +102,7 @@ class FlowScene:
         ab_pts = torch.cat((a_f, b_f), dim=0)
         ab_grid = torch.stack((2.0 * ab_pts[:, 0] / float(self.width) - 1.0,
                                2.0 * ab_pts[:, 1] / float(self.height) - 1.0), dim=-1).view(1, -1, 1, 2)
-        ab_dem = F.grid_sample(self.dem_t, ab_grid, mode="bilinear", padding_mode="border", align_corners=False)
+        ab_dem = self._point_values("dem", ab_grid)
         ab_dem = ab_dem.view(2, b)
         dem_mid = 0.5 * (ab_dem[0] + ab_dem[1])[:, None, None, None]
 
@@ -99,29 +117,34 @@ class FlowScene:
         grid_f32 = torch.stack((2.0 * wx / float(self.width) - 1.0,
                                 2.0 * wy / float(self.height) - 1.0), dim=-1)
 
-        rgb_p = F.avg_pool2d(
-            F.grid_sample(self.rgb_t.expand(b, -1, -1, -1), grid_f32, mode="bilinear",
-                          padding_mode="border", align_corners=False),
-            kernel_size=SUB_FACTOR, stride=SUB_FACTOR,
-        )
-
-        dem_raw = F.avg_pool2d(
-            F.grid_sample(self.dem_t.expand(b, -1, -1, -1), grid_f32, mode="bilinear",
-                          padding_mode="border", align_corners=False),
-            kernel_size=SUB_FACTOR, stride=SUB_FACTOR,
-        )
+        rgb_p, dem_raw, masks_p, clr_min = self._patch_values(grid_f32)
         dem_p = ((dem_raw - dem_mid) / 100.0).clamp(-3.0, 3.0)
-
-        masks_p = F.avg_pool2d(
-            F.grid_sample(self.masks_t.expand(b, -1, -1, -1), grid_f32, mode="nearest",
-                          padding_mode="border", align_corners=False),
-            kernel_size=SUB_FACTOR, stride=SUB_FACTOR,
-        )
-
-        clr_raw = F.grid_sample(self.field_f32[:, 0:1].expand(b, -1, -1, -1), grid_f32, mode="bilinear",
-                                padding_mode="border", align_corners=False)
-        clr_min = -F.max_pool2d(-clr_raw, kernel_size=SUB_FACTOR, stride=SUB_FACTOR)
         clr_p = (clr_min / float(span_m)).clamp(0.0, 2.0)
 
         out = torch.cat((rgb_p, dem_p, masks_p[:, 0:1], clr_p, masks_p[:, 1:2], masks_p[:, 2:3]), dim=1)
         return out.to(dtype=out_dtype)
+
+    def _point_values(self, feature, grid):
+        texture = {"fields": self.field_f32, "crossing": self.field_f32[:, 1:2], "dem": self.dem_t}[feature]
+        return F.grid_sample(texture, grid, mode="bilinear", padding_mode="border", align_corners=False)
+
+    def _patch_values(self, grid):
+        def sample(texture, mode="bilinear"):
+            return F.grid_sample(texture.expand(len(grid), -1, -1, -1), grid, mode=mode,
+                                 padding_mode="border", align_corners=False)
+
+        rgb = _patch_mean(sample(self.rgb_t))
+        dem = _patch_mean(sample(self.dem_t))
+        masks = _patch_mean(sample(self.masks_t, "nearest"))
+        clearance = _patch_min(sample(self.field_f32[:, 0:1]))
+        return rgb, dem, masks, clearance
+
+
+def make_flow_scene(problem, rgb, device, gpu_memory_budget_mib):
+    try:
+        require_workspace(device, problem.dem.size * 56, gpu_memory_budget_mib)
+    except MemoryError:
+        from .tiles import TiledFlowScene
+
+        return TiledFlowScene(problem, rgb, device, gpu_memory_budget_mib)
+    return FlowScene(problem, rgb, device, gpu_memory_budget_mib)

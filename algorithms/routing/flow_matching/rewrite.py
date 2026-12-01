@@ -11,7 +11,7 @@ from ..evaluation_budget import UNBOUNDED
 from ..pilot_reference.tensor_population import TensorPopulation, ranked
 from ..pilot_reference.tensor_runtime import TensorRunState
 from .model import FOV_HALF, MAX_INTERIOR, TOWER_COUNTS, load_model
-from .scene import FlowScene
+from .scene import make_flow_scene
 from .steering import canonical_to_world_torch, sample_steered
 
 
@@ -209,7 +209,8 @@ class FlowRewriter:
             return []
 
         if self.cache is None:
-            self.cache = FlowScene(state.problem, self.rgb, self.device, state.config.gpu_memory_budget_mib)
+            self.cache = make_flow_scene(state.problem, self.rgb, self.device, state.config.gpu_memory_budget_mib)
+            self.stats["fm_texture_storage"] = self.cache.texture_storage
         all_probe = torch.from_numpy(np.vstack(probe_pts)).to(self.device, dtype=torch.float32)
         cross_probs = self.cache.sample_crossing_prob(all_probe).detach().cpu().numpy()
         for cand, (s0, s1) in zip(cand_list, probe_slices):

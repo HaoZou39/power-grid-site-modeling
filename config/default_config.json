@@ -248,6 +248,7 @@
             "projection_radius_m": 30.0
         }
     },
+    "routing_quick_generations": 8,
     "routing_result": {
         "max_tortuosity": 1.5,
         "corridor_max_groups": 6,

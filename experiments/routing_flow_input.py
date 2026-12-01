@@ -49,19 +49,21 @@ def _write_aligned_rgb(image, frame, target):
     from rasterio.transform import Affine
     from rasterio.warp import Resampling, reproject
 
-    rgb = np.empty((3, frame.height, frame.width), dtype=np.uint8)
+    rgb = np.lib.format.open_memmap(target, mode="w+", dtype=np.uint8, shape=(frame.height, frame.width, 3))
+    plane = np.empty((frame.height, frame.width), dtype=np.uint8)
     for index in range(3):
-        reproject(band(image, index + 1), rgb[index], dst_transform=Affine(*frame.transform),
+        reproject(band(image, index + 1), plane, dst_transform=Affine(*frame.transform),
                   dst_crs=frame.crs, resampling=Resampling.bilinear)
-    np.save(target, np.ascontiguousarray(np.moveaxis(rgb, 0, -1)))
+        rgb[..., index] = plane
+    rgb.flush()
 
 
-def _store_cached_rgb(cache, key, target):
+def _store_cached_rgb(cache, key, target, digest):
     cache.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=cache) as temporary:
         copy = Path(temporary) / FLOW_RGB
         shutil.copyfile(target, copy)
-        saved = cache / f"{key}-{_sha256(target)}.npy"
+        saved = cache / f"{key}-{digest}.npy"
         copy.replace(saved)
     # Snapshot writers for this scene hold the same cross-process scene lock.
     for old in cache.glob("*-*.npy"):
@@ -69,7 +71,8 @@ def _store_cached_rgb(cache, key, target):
             old.unlink(missing_ok=True)
 
 
-def snapshot_flow_imagery(scene, destination, metadata, task, *, cache=None):
+def snapshot_flow_imagery(scene, destination, metadata, task, *, cache=None, cache_report=None) -> str | None:
+    """Write an independent aligned snapshot and return its SHA-256."""
     import rasterio
 
     frame = RoutingFrame.from_metadata(metadata)
@@ -77,19 +80,21 @@ def snapshot_flow_imagery(scene, destination, metadata, task, *, cache=None):
     end = frame.to_local(task.end.lng, task.end.lat)
     selection = select_flow(task.algorithm, start, end)
     if not selection or not selection.enabled:
-        return False
+        return None
 
     source = _reference_imagery(scene, metadata)
     if source is None:
-        return False
+        return None
     target = destination / FLOW_RGB
     with rasterio.Env(), rasterio.open(source) as image:
         if image.count < 3 or image.crs is None:
-            return False
+            return None
         key = _cache_key(image, frame) if cache is not None else None
+        if cache_report is not None:
+            cache_report["hit"] = False
         if key is None:
             _write_aligned_rgb(image, frame, target)
-            return True
+            return _sha256(target)
 
     cached = next(cache.glob(f"{key}-*.npy"), None)
     if cached is not None:
@@ -98,21 +103,26 @@ def snapshot_flow_imagery(scene, destination, metadata, task, *, cache=None):
         except OSError as exc:
             logging.getLogger(__name__).warning("Could not copy cached routing imagery: %s", exc)
         else:
-            if _sha256(target) == cached.stem.split("-")[1]:
-                return True
+            digest = _sha256(target)
+            if digest == cached.stem.partition("-")[2]:
+                if cache_report is not None:
+                    cache_report["hit"] = True
+                return digest
 
-    # Bracket the GDAL reader (including its sidecar metadata) with fresh identities.
+    # Check the source independently after warping, including GDAL sidecars.
     with rasterio.open(source) as image:
         if image.count < 3 or image.crs is None:
-            return False
+            raise RuntimeError("FM reference imagery changed during snapshot alignment")
         _write_aligned_rgb(image, frame, target)
+    with rasterio.Env(), rasterio.open(source) as check:
+        if check.crs is None or _cache_key(check, frame) != key:
+            raise RuntimeError("FM reference imagery changed during snapshot alignment")
+    digest = _sha256(target)
     try:
-        with rasterio.Env(), rasterio.open(source) as check:
-            if check.crs is not None and _cache_key(check, frame) == key:
-                _store_cached_rgb(cache, key, target)
+        _store_cached_rgb(cache, key, target, digest)
     except OSError as exc:
         logging.getLogger(__name__).warning("Could not retain aligned routing imagery: %s", exc)
-    return True
+    return digest
 
 
 def _reference_imagery(scene: Path, metadata):

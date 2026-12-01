@@ -506,7 +506,7 @@ Browser recovery acceptance also restores an expired saved job ID: a temporary 5
 
 `test_routing_agent.py` checks routing-mode isolation with a scripted model: no site evaluation, ranking or proposal tools are available, and server validation rejects site edits. `test_routing_output.py` also rejects a registered farmland layer whose mask is missing.
 
-Run real-scene acceptance explicitly with `python -m experiments.validate_routing --config /path/to/task.json --output-root outputs/validation/routing --repeat`. It rechecks all feasible saved routes, verifies source hashes and independent snapshots, regenerates a selected FM-Steer RGB raster from the source GeoTIFF to verify its snapshot hash, optionally compares repeated route artifacts byte for byte, and reports peak RSS and timings. It requires explicit connection points and engineering inputs; it never invents production endpoints.
+Run real-scene acceptance explicitly with `python -m experiments.validate_routing --config /path/to/task.json --output-root outputs/validation/routing --repeat`. It rechecks all feasible saved routes, verifies source hashes and independent snapshots, regenerates a selected FM-Steer RGB raster from the source GeoTIFF to verify its snapshot hash, optionally compares repeated route artifacts byte for byte, and reports peak RSS and timings. The FM imagery regression also replaces the reference GeoTIFF during alignment and corrupts cached pixels while preserving the file size and modification time. It checks that the first case stops publication and the second rebuilds the snapshot. The real-scene acceptance requires explicit connection points and engineering inputs; it never invents production endpoints.
 
 ### Routing acceleration
 

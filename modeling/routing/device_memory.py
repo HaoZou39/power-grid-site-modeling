@@ -11,3 +11,4 @@ def require_workspace(device, additional_bytes, budget_mib):
     available = min(free, budget_mib * 1024**2 - torch.cuda.memory_allocated(device))
     if additional_bytes > available:
         raise MemoryError(f"routing working set on {device} exceeds memory budget; reduce evaluation batch or raise budget")
+    return available

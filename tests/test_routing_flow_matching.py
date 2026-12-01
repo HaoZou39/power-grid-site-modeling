@@ -1,6 +1,7 @@
 from dataclasses import asdict, replace
 import hashlib
 import json
+import os
 
 import numpy as np
 import pytest
@@ -117,9 +118,13 @@ def test_rgb_cache_checks_contents_and_keeps_snapshots_independent(tmp_path, mon
         builds.append(target)
         aligned(image, frame, target)
 
+    reports = []
+
     def snapshot(name):
         directory = tmp_path / name
-        snapshot_routing_scene(task.scene_name, directory, flow_task=task)
+        report = {}
+        snapshot_routing_scene(task.scene_name, directory, flow_task=task, rgb_cache_report=report)
+        reports.append(report["hit"])
         return directory / flow.FLOW_RGB
 
     monkeypatch.setattr(flow, "_write_aligned_rgb", count)
@@ -128,8 +133,16 @@ def test_rgb_cache_checks_contents_and_keeps_snapshots_independent(tmp_path, mon
     cache = scene / ".routing_rgb_cache"
     cached, = cache.glob("*.npy")
     assert not cached.samefile(first)
-    cached.write_bytes(b"interrupted copy")
+    # Simulate silent corruption with the same inode, size and modification time.
+    stat = cached.stat()
+    with cached.open("r+b") as stream:
+        stream.seek(-1, os.SEEK_END)
+        value = stream.read(1)[0]
+        stream.seek(-1, os.SEEK_END)
+        stream.write(bytes([value ^ 255]))
+    os.utime(cached, ns=(stat.st_atime_ns, stat.st_mtime_ns))
     recovered = snapshot("recovered")
+    assert reports == [False, True, False]
     assert builds == [first, recovered]
     assert recovered.read_bytes() == second.read_bytes() == first.read_bytes()
     with rasterio.open(scene / "satellite.tif", "r+") as dataset:
@@ -150,6 +163,71 @@ def test_rgb_cache_checks_contents_and_keeps_snapshots_independent(tmp_path, mon
     assert source.read_bytes() == tif_bytes and builds[-2:] == [with_mask, updated]
     metadata = json.loads((updated.parent / "data_metadata.json").read_text())
     _verify_snapshot_inputs(scene, updated.parent, metadata["input_hashes"], task)
+
+
+def test_source_replacement_during_rgb_alignment_rejects_snapshot(tmp_path, monkeypatch):
+    from experiments import routing_flow_input as flow
+
+    base = load_default_config().routing
+    task, scene = routing_task(tmp_path, monkeypatch, algorithm=asdict(
+        replace(base, flow_matching=replace(base.flow_matching, mode="on"))))
+    frame = RoutingFrame.from_metadata(json.loads((scene / "data_metadata.json").read_text()))
+    _write_scene_rgb(scene, frame)
+    align = flow._write_aligned_rgb
+
+    def replace_after_alignment(image, frame, target):
+        align(image, frame, target)
+        source = scene / "satellite.tif"
+        replacement = tmp_path / "replacement.tif"
+        replacement.write_bytes(source.read_bytes())
+        with rasterio.open(replacement, "r+") as dataset:
+            dataset.write(255 - dataset.read(1), 1)
+        replacement.replace(source)
+
+    monkeypatch.setattr(flow, "_write_aligned_rgb", replace_after_alignment)
+    with pytest.raises(RuntimeError, match="imagery changed"):
+        snapshot_routing_scene(task.scene_name, tmp_path / "snapshot", flow_task=task)
+    assert not (tmp_path / "snapshot" / "data_metadata.json").exists()
+    assert not list((scene / ".routing_rgb_cache").glob("*.npy"))
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_tiled_fm_matches_dense_sampler_interior_boundaries_and_gradients(device):
+    import torch
+    from types import SimpleNamespace
+    from algorithms.routing.flow_matching.scene import FlowScene
+    from algorithms.routing.flow_matching.tiles import TiledFlowScene
+
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA is unavailable")
+    rng = np.random.default_rng(17)
+    shape = (1130, 1278)
+    rgb = rng.integers(0, 256, (*shape, 3), dtype=np.uint8)
+    problem = SimpleNamespace(dem=rng.uniform(120, 410, shape).astype(np.float32),
+                              blocked_distance=rng.uniform(0, 30, shape).astype(np.float32),
+                              crossing_mask=rng.random(shape) < .23, tower_blocked=rng.random(shape) < .3,
+                              road_control=rng.random(shape) < .2)
+    dense = FlowScene(problem, rgb, torch.device(device), 2048)
+    tiled = TiledFlowScene(problem, rgb, torch.device(device), 2048)
+    xy = [[1019.9, 1080.345], [1020.567, 1020.125], [1041.736, 843.11],
+          [220.119, 400.832], [27.7539, 0.642], [-1., 1131.], [1278., -3.]]
+    points = [torch.tensor([xy], dtype=torch.float32, device=device, requires_grad=True) for _ in range(2)]
+    fields = [scene.sample_world_points(pts) for scene, pts in zip((dense, tiled), points)]
+    exact = device == "cuda"
+    for expected, current in zip(*fields):
+        torch.testing.assert_close(current, expected, atol=0 if exact else 5e-4, rtol=0)
+    for values in fields:
+        sum(component.sum() for component in values).backward()
+    torch.testing.assert_close(points[1].grad, points[0].grad, atol=0 if exact else 8e-4, rtol=0)
+    torch.testing.assert_close(tiled.sample_crossing_prob(points[0][0]), dense.sample_crossing_prob(points[0][0]),
+                               atol=0 if exact else 2e-5, rtol=0)
+
+    a = torch.tensor([[950., 942.], [3., 140.], [1150., 1060.]], device=device)
+    b = torch.tensor([[1100., 1024.], [127., 20.], [1240., 1125.]], device=device)
+    expected = dense.extract_patches(a, b, 200.)
+    actual = tiled.extract_patches(a, b, 200.)
+    torch.testing.assert_close(actual[:, [4, 6, 7]], expected[:, [4, 6, 7]], atol=0, rtol=0)
+    torch.testing.assert_close(actual, expected, atol=0 if exact else 8e-5, rtol=0)
 
 
 def test_frozen_fm_runs_via_registered_cpu_job_and_publishes(tmp_path, monkeypatch):

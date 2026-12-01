@@ -5,6 +5,7 @@ import time
 
 from algorithms.routing.types import ENDPOINT_UNREACHABLE
 from backend.app.domain.plugins import PluginResult, PluginSpec
+from config.project_config import load_default_config
 from config.routing_task import ConnectionPoint, RoutingParameters, RoutingRunConfig
 from plugins.schema import plugin_schema
 
@@ -16,7 +17,9 @@ class RoutingPlugin:
     def describe(self) -> PluginSpec:
         schema = plugin_schema(RoutingRunConfig)
         # Generic forms and the routing UI share the resolved schema defaults.
-        schema["properties"]["algorithm"]["default"] = RoutingParameters().model_dump()
+        algorithm = schema["properties"]["algorithm"]
+        algorithm["default"] = RoutingParameters().model_dump()
+        algorithm["x-quick-generations"] = load_default_config().routing_quick_generations
         return PluginSpec(self.id, self.version, "algorithm", "四目标杆塔选线",
             "固定接入点，优化新增塔数、DEM三维长度、水平曲折度与等权跨越长度；净空未校核。", schema)
 

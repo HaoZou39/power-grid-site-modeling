@@ -68,8 +68,15 @@ assert.equal(routingFlowMatchingNotice({ execution_details: { flow_matching: { m
 const info = { crs: "EPSG:32651", transform: [1, 0, 221000, 0, -1, 3046000], width: 32, height: 32 };
 const frame = siteFrameFromInfo(info);
 const schema = { properties: { road_setback_m: { default: defaults.modeling.road_setback_m },
-  highway_setback_m: { default: defaults.modeling.highway_setback_m }, algorithm: { default: defaults.routing } } };
+  highway_setback_m: { default: defaults.modeling.highway_setback_m }, algorithm: { default: defaults.routing, "x-quick-generations": defaults.routing_quick_generations } } };
 let edit = new RoutingEdit().defaults(schema);
+const quick = edit.useGenerationPreset("quick");
+assert.deepEqual(quick.algorithm, { ...edit.algorithm, max_generations: defaults.routing_quick_generations });
+assert.equal(quick.generationLimit, defaults.routing_quick_generations);
+assert.deepEqual(quick.useGenerationPreset("refinement").algorithm, edit.algorithm);
+const oldBudget = edit.copy({ algorithm: { ...edit.algorithm, max_generations: 19 } }).defaults(schema);
+assert.equal(oldBudget.generationLimit, 19);
+assert.equal(oldBudget.useGenerationPreset("refinement").generationLimit, defaults.routing.max_generations);
 assert.equal(edit.values.max_span_m, "");
 assert.throws(() => edit.task("test", "run", frame));
 edit = edit.picked("start", { x: 4, y: 8 }, frame).picked("end", { x: 28, y: 8 }, frame);
