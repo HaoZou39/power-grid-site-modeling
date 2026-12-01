@@ -20,13 +20,28 @@ export const ROUTING_ALGORITHM_LABELS: Record<string, string> = { seed: "随机�
 
 const MECHANISM_LABELS: Record<string, string> = {
   cpu_driver: "独立搜索驱动", astar: "多尺度 A*", rrt: "RRT", nearby_crossover: "邻近交叉",
-  distinct_parents: "父代重选", path_mutation: "多次变异", shorten: "删塔", smooth: "转角平滑",
-  elite_local_search: "精英 VNS", global_injection: "全局注入", population_dedup: "精确去重",
+  distinct_parents: "父代重选", path_mutation: "多次变异", shorten: "删塔", preserve_shortens: "保留少塔子代",
+  smooth: "转角平滑", elite_local_search: "精英 VNS", preserve_vns: "保留精英原塔位",
+  corridor_bispace: "走廊双空间选择", cd_rl: "走廊与塔数前瞻调度", cd_ql: "走廊与塔数 Q-learning",
+  ctx_ql: "上下文塔数 Q-learning",
+  global_injection: "全局注入", population_dedup: "精确去重",
 };
+
+const CORRIDOR_SCHEDULERS = ["cd_rl", "cd_ql", "ctx_ql"] as const;
+type CorridorScheduler = typeof CORRIDOR_SCHEDULERS[number];
+function isCorridorScheduler(name: string): name is CorridorScheduler {
+  return CORRIDOR_SCHEDULERS.some((scheduler) => scheduler === name);
+}
 
 function number(value: string, name: string): number {
   if (!value.trim() || !Number.isFinite(Number(value))) throw new Error(`${name}必须填写有限数值。`);
   return Number(value);
+}
+
+function positiveLength(value: unknown): number | null {
+  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return null;
+  const length = Number(value);
+  return Number.isFinite(length) && length > 0 ? length : null;
 }
 
 export class RoutingEdit {
@@ -45,6 +60,19 @@ export class RoutingEdit {
   get generationLimit(): number | null {
     const generations = Number(this.algorithm.max_generations);
     return Number.isSafeInteger(generations) && generations >= 1 ? generations : null;
+  }
+
+  get generationPresets(): { quick: number; refinement: number } | null {
+    const quick = this.algorithmSchema["x-quick-generations"];
+    const refinement = this.algorithmDefaults.max_generations;
+    return typeof quick === "number" && typeof refinement === "number" ? { quick, refinement } : null;
+  }
+
+  useGenerationPreset(preset: "quick" | "refinement"): RoutingEdit {
+    const generations = this.generationPresets?.[preset];
+    return generations === undefined ? this : this.copy({
+      algorithm: { ...this.algorithm, max_generations: generations },
+    });
   }
 
   resetAlgorithm(): RoutingEdit { return this.copy({ algorithm: { ...this.algorithmDefaults } }); }
@@ -73,7 +101,48 @@ export class RoutingEdit {
       if ("initialization_mode" in pilot) pilot.initialization_mode = "legacy";
       algorithm.pilot = pilot;
     }
-    return this.copy({ algorithm });
+    let next = this.copy({ algorithm });
+    const mechanisms = next.pilotParameters.enabled_mechanisms as string[] ?? [];
+    if ((algorithm.evolution_backend !== "tensor" || algorithm.evaluation_backend !== "tensor")
+        && mechanisms.some(isCorridorScheduler)) {
+      next = next.pilotParameter("enabled_mechanisms", mechanisms.filter((name) => !isCorridorScheduler(name)));
+    }
+    const mode = next.flowMatchingParameters.mode;
+    if (!next.tensorPilot && mode && mode !== "off") {
+      next = next.flowMatchingParameter("mode", "off");
+    }
+    return next;
+  }
+
+  get tensorPilot(): boolean {
+    return this.algorithm.search_strategy === "pilot_reference"
+      && this.algorithm.evolution_backend === "tensor" && this.algorithm.evaluation_backend === "tensor";
+  }
+
+  get flowMatchingParameters(): Record<string, unknown> {
+    return { ...this.algorithmDefaults.flow_matching as Record<string, unknown>,
+      ...this.algorithm.flow_matching as Record<string, unknown> };
+  }
+
+  flowMatchingParameter(name: "mode" | "min_length_m", value: string): RoutingEdit {
+    const profile = { ...this.flowMatchingParameters, [name]: value };
+    if (name === "mode" && value !== "auto" && positiveLength(profile.min_length_m) === null) {
+      const defaults = this.algorithmDefaults.flow_matching as Record<string, unknown> | undefined;
+      profile.min_length_m = defaults?.min_length_m;
+    }
+    return this.copy({ algorithm: { ...this.algorithm, flow_matching: profile } });
+  }
+
+  get lookaheadEnabled(): boolean {
+    return (this.pilotParameters.enabled_mechanisms as string[] ?? []).includes("cd_rl");
+  }
+
+  get qLearningEnabled(): boolean {
+    return (this.pilotParameters.enabled_mechanisms as string[] ?? []).includes("cd_ql");
+  }
+
+  get contextualQLearningEnabled(): boolean {
+    return (this.pilotParameters.enabled_mechanisms as string[] ?? []).includes("ctx_ql");
   }
 
   get mechanismSummary(): string {
@@ -95,14 +164,20 @@ export class RoutingEdit {
       if (value === "hybrid") mechanisms = [...new Set([...mechanisms, "astar"])];
       else if (this.pilotParameters.initialization_mode === "hybrid") mechanisms = mechanisms.filter((item) => item !== "astar");
     }
-    return this.copy({ algorithm: { ...this.algorithm, pilot: { ...this.pilotParameters, [name]: value,
-      enabled_mechanisms: mechanisms } } });
+    return this.copy({ algorithm: { ...this.algorithm, pilot: { ...this.pilotParameters,
+      enabled_mechanisms: mechanisms, [name]: value } } });
   }
 
   toggleRrt(enabled: boolean): RoutingEdit {
-    const mechanisms = [...this.pilotParameters.enabled_mechanisms as string[] ?? []];
-    const index = mechanisms.indexOf("rrt");
-    if (enabled && index < 0) mechanisms.push("rrt");
+    return this.toggleMechanism("rrt", enabled);
+  }
+
+  toggleMechanism(name: "rrt" | CorridorScheduler, enabled: boolean): RoutingEdit {
+    const current = this.pilotParameters.enabled_mechanisms as string[] ?? [];
+    const mechanisms = enabled && isCorridorScheduler(name)
+      ? current.filter((item) => item === name || !isCorridorScheduler(item)) : [...current];
+    const index = mechanisms.indexOf(name);
+    if (enabled && index < 0) mechanisms.push(name);
     if (!enabled && index >= 0) mechanisms.splice(index, 1);
     return this.copy({ algorithm: { ...this.algorithm,
       pilot: { ...this.pilotParameters, enabled_mechanisms: mechanisms } } });
@@ -172,6 +247,12 @@ export class RoutingEdit {
       if (Array.isArray(original)) return [name, value.split(",").map((item) => item.trim())];
       return [name, number(value, ROUTING_ALGORITHM_LABELS[name] ?? name)];
     }));
+    if (algorithm.flow_matching) {
+      const profile = this.flowMatchingParameters;
+      const minLength = positiveLength(profile.min_length_m);
+      if (minLength === null) throw new Error("FM 自动启用阈值必须为有限的正数。");
+      algorithm.flow_matching = { ...profile, min_length_m: minLength };
+    }
     return { scene_name: sceneName, experiment_name: experimentName, start, end, ...values,
       algorithm, no_tower_zones: rings("no_tower"), no_cross_zones: rings("no_cross"),
       existing_power_lines: lines, existing_line_crossing_buffer_m: buffer };

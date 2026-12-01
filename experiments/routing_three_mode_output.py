@@ -18,10 +18,9 @@ from algorithms.routing.three_mode import (
 )
 from config.project_config import load_default_config
 from algorithms.routing.types import RoutingResult
-from experiments.routing_output import json_safe, write_routing_json
+from experiments.routing_output import build_route_report, write_routing_json
 from modeling.routing.context import RoutingProblem
 from modeling.routing.evaluator import RouteEvaluator, tower_cache_budget
-from modeling.routing.geometry import turn_angles
 from modeling.routing.types import OBJECTIVE_NAMES
 
 logger = logging.getLogger("site-modeling.routing-three-mode")
@@ -40,26 +39,8 @@ def _revision(repository: Path) -> str | None:
     return commit
 
 
-def route_geometry(problem: RoutingProblem, route, evaluation, route_id: str, reported) -> dict:
-    points = route.points(problem.start, problem.end)
-    return json_safe({
-        "id": route_id,
-        "objectives": dict(zip(OBJECTIVE_NAMES, evaluation.objectives)),
-        "is_feasible": evaluation.is_feasible,
-        "is_pareto": True,
-        "violations": evaluation.violations,
-        "points": [
-            {"x": float(point[0]), "y": float(point[1]), "z": None if z is None else float(z),
-             "role": "start" if index == 0 else "end" if index == len(points) - 1 else "tower"}
-            for index, (point, z) in enumerate(zip(points, reported.elevations))
-        ],
-        "spans": reported.spans,
-        "turns_deg": np.degrees(turn_angles(points)),
-        "tower_slopes_deg": reported.tower_slopes_deg,
-    })
-
-
-def write_three_mode_documents(directory: Path, header: dict, geometries: list[dict], portfolio: dict, provenance: dict) -> None:
+def write_three_mode_documents(directory: Path, header: dict, geometries: list[dict], portfolio: dict,
+                               provenance: dict, *, experiment_id: str) -> None:
     identities = [item["id"] for item in geometries]
     if len(identities) != len(set(identities)):
         raise RuntimeError("full Pareto route ids are not unique")
@@ -97,7 +78,7 @@ def write_three_mode_documents(directory: Path, header: dict, geometries: list[d
         "schema_version": SCHEMA_VERSION,
         "status": "complete",
         "scene_id": header.get("scene_name"),
-        "experiment_id": directory.name,
+        "experiment_id": experiment_id,
         "data_version": header.get("data_version"),
         "algorithm_version": f"A5-hausdorff20-tower0-length30-bend3-crossing10+tortuosity<={limit:g}-before-a5",
         "source_revision": provenance.get("source_revision"),
@@ -146,7 +127,8 @@ def display_completion_message(outcome: dict | None) -> str:
 
 
 def _record_display_stages(directory: Path, *, all_pareto_saved: bool, filtered_saved: bool,
-                           seconds: float, message: str | None = None, counts: dict | None = None) -> None:
+                           seconds: float, output_evaluations: int,
+                           message: str | None = None, counts: dict | None = None) -> None:
     summary_path = directory / "run_summary.json"
     if not summary_path.is_file():
         return
@@ -159,6 +141,10 @@ def _record_display_stages(directory: Path, *, all_pareto_saved: bool, filtered_
     summary["three_mode"] = all_pareto_saved and filtered_saved
     summary["three_mode_status"] = "complete" if summary["three_mode"] else "failed"
     summary["three_mode_seconds"] = seconds
+    summary["output_evaluations"] = output_evaluations
+    if "elapsed_s" in summary:
+        summary["elapsed_s"] += seconds
+    summary.setdefault("timings", {})["three_mode_s"] = seconds
     if counts is not None:
         summary["three_mode_counts"] = counts
     if message:
@@ -167,12 +153,14 @@ def _record_display_stages(directory: Path, *, all_pareto_saved: bool, filtered_
 
 
 def write_three_mode_outputs(directory: Path, problem: RoutingProblem, result: RoutingResult,
-                             form: dict, metadata: dict, reporter=None) -> dict:
+                             form: dict, metadata: dict, reporter=None, *, reports: dict | None = None,
+                             evaluator: RouteEvaluator | None = None) -> dict:
     """Write the full front after routes.json. A failure here does not remove that file."""
     started = time.perf_counter()
     repository = Path(__file__).resolve().parents[1]
+    reports = {} if reports is None else reports
     try:
-        geometries, portfolio = build_from_result(problem, result, form, reporter)
+        geometries, portfolio = build_from_result(problem, result, form, reporter, reports, evaluator)
         header = {
             "schema_version": 1, "problem_type": "routing", "scene_name": form["scene_name"],
             "frame": header_frame(problem), "data_version": metadata["data_version"],
@@ -183,7 +171,7 @@ def write_three_mode_outputs(directory: Path, problem: RoutingProblem, result: R
                 "自动选线结果仍只保留每个场景最近 2 次已完成任务。"
                 "完整帕累托前沿和筛选方案随该任务目录保存，不表示更早的自动任务会被永久留下。"
             ),
-        })
+        }, experiment_id=form["experiment_name"])
     except Exception as exc:
         logger.exception("filtered portfolio output failed after routes.json was written")
         seconds = time.perf_counter() - started
@@ -192,7 +180,7 @@ def write_three_mode_outputs(directory: Path, problem: RoutingProblem, result: R
             "schema_version": SCHEMA_VERSION,
             "status": "failed",
             "scene_id": form["scene_name"],
-            "experiment_id": directory.name,
+            "experiment_id": form["experiment_name"],
             "message": message,
             "optimization_completed": True,
             "published_routes_saved": (directory / "routes.json").is_file(),
@@ -200,11 +188,13 @@ def write_three_mode_outputs(directory: Path, problem: RoutingProblem, result: R
             "filtered_saved": False,
             "published_file": "routes.json",
         })
-        _record_display_stages(directory, all_pareto_saved=False, filtered_saved=False, seconds=seconds, message=message)
+        _record_display_stages(directory, all_pareto_saved=False, filtered_saved=False, seconds=seconds,
+                               output_evaluations=len(reports), message=message)
         return {"status": "failed", "seconds": seconds, "message": message}
     seconds = time.perf_counter() - started
     _record_display_stages(
-        directory, all_pareto_saved=True, filtered_saved=True, seconds=seconds, counts=portfolio["counts"],
+        directory, all_pareto_saved=True, filtered_saved=True, seconds=seconds, output_evaluations=len(reports),
+        counts=portfolio["counts"],
     )
     return {"status": "complete", "seconds": seconds, "counts": portfolio["counts"]}
 
@@ -214,11 +204,13 @@ def header_frame(problem: RoutingProblem) -> dict:
     return asdict(problem.frame)
 
 
-def build_from_result(problem: RoutingProblem, result: RoutingResult, form: dict, reporter=None):
+def build_from_result(problem: RoutingProblem, result: RoutingResult, form: dict, reporter,
+                      reports: dict, evaluator: RouteEvaluator | None):
     pareto = list(result.pareto_indices)
-    evaluator = RouteEvaluator(problem).cache_geometry_checks(
-        tower_cache_budget(problem, form["algorithm"]["context_cache_mib"]),
-    )
+    if evaluator is None:
+        evaluator = RouteEvaluator(problem).cache_geometry_checks(
+            tower_cache_budget(problem, form["algorithm"]["context_cache_mib"]),
+        )
     geometries = []
     lines = []
     objectives = np.empty((len(pareto), len(OBJECTIVE_NAMES)), dtype=float)
@@ -228,13 +220,9 @@ def build_from_result(problem: RoutingProblem, result: RoutingResult, form: dict
             reporter(0.98, "report", f"正在写出完整帕累托线路 {position}/{len(pareto)}")
         route = result.routes[index]
         saved = result.evaluations[index]
-        reported = evaluator.evaluate(route, report=saved.is_feasible)
-        if reported.is_feasible != saved.is_feasible or not np.allclose(
-            reported.objectives, saved.objectives, rtol=1e-10, atol=1e-8,
-        ):
-            raise RuntimeError("full Pareto report disagrees with search validation")
-        route_id = f"route-{index + 1:06d}"
-        geometries.append(route_geometry(problem, route, saved, route_id, reported))
+        if index not in reports:
+            reports[index] = build_route_report(problem, result, index, evaluator)
+        geometries.append(reports[index])
         lines.append(np.asarray(route.points(problem.start, problem.end)[:, :2], dtype=float))
         objectives[position] = saved.objectives
     if len(objectives):

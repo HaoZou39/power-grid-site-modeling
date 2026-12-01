@@ -204,7 +204,7 @@ detach() {
     -u UPDATE_ID \
     -u SOFTWARE_UPDATE_FROM_API \
     -u AGENT_MODEL \
-    "$@" >> "$log" 2>&1 9>&- &
+    "$@" 9>&- >> "$log" 2>&1 &
 }
 
 # 回滚时追加日志，保留新版本失败的那段。

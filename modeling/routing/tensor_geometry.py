@@ -145,14 +145,29 @@ def crossing_lengths(starts, ends, mask, workspace_bytes):
         cols, rows = points.floor().long().unbind(-1)
         hit = torch.zeros_like(valid)
         for dc, dr in ((0, 0), (1, 0), (0, 1), (1, 1)):
-            rr, cc = rows - dr, cols - dc
             on_edge = torch.ones(len(a), device=a.device, dtype=torch.bool)
             if dc:
                 on_edge &= (d[:, 0] == 0) & (a[:, 0] == a[:, 0].floor())
             if dr:
                 on_edge &= (d[:, 1] == 0) & (a[:, 1] == a[:, 1].floor())
+            if (dc or dr) and a.device.type == "cpu" and not bool(on_edge.any()):
+                continue
+            rr, cc = rows - dr, cols - dc
             inside = (rr >= 0) & (rr < height) & (cc >= 0) & (cc < width)
             hit |= inside & on_edge[:, None] & mask[rr.clamp(0, height - 1), cc.clamp(0, width - 1)]
         amounts = torch.where(valid & hit, right - left, 0).sum(1)
         result[begin:begin + len(a)] = amounts * torch.linalg.vector_norm(d, dim=1)
     return result
+
+
+def crossing_lengths_reusing_spans(starts, ends, mask, workspace_bytes):
+    """Evaluate each bit-identical directed span once within the current batch."""
+    if len(starts) < 2:
+        return crossing_lengths(starts, ends, mask, workspace_bytes)
+    keys = torch.cat((starts, ends), dim=1).view(torch.int64)
+    unique_keys, inverse = torch.unique(keys, dim=0, return_inverse=True)
+    if len(unique_keys) == len(keys):
+        return crossing_lengths(starts, ends, mask, workspace_bytes)
+    coordinates = unique_keys.view(starts.dtype)
+    values = crossing_lengths(coordinates[:, :2].contiguous(), coordinates[:, 2:].contiguous(), mask, workspace_bytes)
+    return values[inverse]

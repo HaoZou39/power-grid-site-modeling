@@ -30,8 +30,10 @@ def _synchronize(devices):
 
 def _save_candidates(path, result):
     counts = np.array([len(route.towers) for route in result.routes], dtype=np.int64)
-    np.savez_compressed(path, xy=np.concatenate([r.towers for r in result.routes], axis=0), counts=counts,
-        objectives=np.array([e.objectives for e in result.evaluations]), feasible=np.array([e.is_feasible for e in result.evaluations]),
+    towers = np.concatenate([r.towers for r in result.routes], axis=0) if result.routes else np.empty((0, 2))
+    np.savez_compressed(path, xy=towers, counts=counts,
+        objectives=np.array([e.objectives for e in result.evaluations]).reshape(-1, 4),
+        feasible=np.array([e.is_feasible for e in result.evaluations], dtype=bool),
         pareto=np.array(result.pareto_indices, dtype=np.int64), evaluation_indices=result.evaluation_indices,
         evaluation_times_s=result.evaluation_times_s)
 

@@ -143,7 +143,52 @@
                 "local_include_rest": false,
                 "global_fraction": 0.15,
                 "global_min_new": 2,
-                "stagnation_limit": 20
+                "stagnation_limit": 20,
+                "bispace_samples": 16,
+                "corridor_separation_factor": 0.25
+            },
+            "lookahead": {
+                "history_decay": 0.75,
+                "discount": 0.8,
+                "exploration": 0.3,
+                "horizon": 3,
+                "micro_samples": 8,
+                "observation_limit": 192,
+                "front_limit": 160,
+                "incubation_limit": 32,
+                "shorten_limit": 8,
+                "core_gap": 0.12,
+                "qualified_gap": 0.25,
+                "incubation_gap": 0.35,
+                "weight_low": 0.65,
+                "weight_high": 1.35
+            },
+            "q_learning": {
+                "discount": 0.8,
+                "refinement_weight": 0.35,
+                "min_learning_rate": 0.2,
+                "replay_learning_rate": 0.15,
+                "replay_sweeps": 3,
+                "replay_capacity": 3072,
+                "variation_exploration": 0.15,
+                "refinement_exploration": 0.3,
+                "observation_limit": 192,
+                "front_limit": 160,
+                "incubation_limit": 32,
+                "shorten_limit": 8,
+                "incubation_gap": 0.35,
+                "qualified_gap": 0.25,
+                "weight_low": 0.65,
+                "weight_high": 1.35
+            },
+            "contextual_q_learning": {
+                "exploration": 0.25,
+                "ridge": 1.0,
+                "prior_value": 0.35,
+                "history_decay": 0.9,
+                "discount": 0.5,
+                "shorten_limit": 8,
+                "merge_pair_limit": 2
             },
             "enabled_mechanisms": [
                 "astar",
@@ -152,8 +197,11 @@
                 "distinct_parents",
                 "path_mutation",
                 "shorten",
+                "preserve_shortens",
                 "smooth",
                 "elite_local_search",
+                "preserve_vns",
+                "corridor_bispace",
                 "global_injection",
                 "population_dedup"
             ],
@@ -188,8 +236,19 @@
         "repair_attempts": 32,
         "navigation_step_m": 20,
         "front_merge_distance_m": 10.0,
-        "existing_line_crossing_buffer_m": 10.0
+        "existing_line_crossing_buffer_m": 10.0,
+        "flow_matching": {
+            "mode": "off",
+            "min_length_m": 7000.0,
+            "n_targets": 64,
+            "num_samples": 2,
+            "ode_steps": 8,
+            "steer_start_step": 4,
+            "polish_steps": 2,
+            "projection_radius_m": 30.0
+        }
     },
+    "routing_quick_generations": 8,
     "routing_result": {
         "max_tortuosity": 1.5,
         "corridor_max_groups": 6,

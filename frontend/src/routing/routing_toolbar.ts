@@ -14,9 +14,14 @@ export type RoutingToolbar = {
 export function routingToolbarCommands(commands: ToolbarCommand[], routing: RoutingToolbar): ToolbarCommand[] {
   const stationOnly = new Set(["exclusion", "exclusion-box", "feasible", "feasible-box", "origin", "pose-add", "adjust"]);
   const locked = new Set(["new-scene", "import-data", "prepare-scene", "import-case", "erase", "landuse-field", "landuse-building", "landuse-road", "landuse-water", "landuse-clear-class"]);
+  const labels: Record<string, string> = {
+    "focus-site": "定位选线区",
+    "export-solutions-csv": "导出筛选方案 CSV",
+    "export-solutions-json": "导出筛选方案 JSON",
+  };
   const shared = commands.filter((item) => !stationOnly.has(item.id)).map((item) => {
     const lockedDuringTask = routing.busy && locked.has(item.id) && !(item.id === "prepare-scene" && routing.allowStopPrepare);
-    return { ...item, label: item.id === "focus-site" ? "定位选线区" : item.label,
+    return { ...item, label: labels[item.id] ?? item.label,
       active: item.id === "pan" ? item.active && routing.picking === null : item.active,
       disabled: item.disabled || lockedDuringTask };
   });

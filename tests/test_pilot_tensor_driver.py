@@ -28,6 +28,25 @@ def routed_problem():
     return replace(problem, constraints=replace(problem.constraints, max_span_m=10.))
 
 
+@pytest.mark.parametrize("use_defaults", [True, False])
+def test_periodic_vns_receives_configured_retention_and_corridor_sampling(monkeypatch, use_defaults):
+    from algorithms.routing.pilot_reference import tensor_driver
+
+    config = full_config(["cpu"], generations=1)
+    if use_defaults:
+        config = replace(config, pilot=load_default_config().routing.pilot)
+    calls = []
+    refine = tensor_driver.refine_population
+
+    def record(*args, preserve_improvements, bispace_samples):
+        calls.append((preserve_improvements, bispace_samples))
+        return refine(*args, preserve_improvements=preserve_improvements, bispace_samples=bispace_samples)
+
+    monkeypatch.setattr(tensor_driver, "refine_population", record)
+    routing_search(routed_problem(), config)
+    assert calls == [(use_defaults, config.pilot.core.bispace_samples if use_defaults else 0)]
+
+
 @pytest.mark.parametrize("devices", [["cpu"], ["cuda:0"], ["cuda:0", "cuda:1"]])
 def test_full_pilot_tensor_driver_runs_all_phases_and_reproduces_across_microbatches(devices):
     if devices[0].startswith("cuda") and torch.cuda.device_count() < len(devices):
@@ -157,7 +176,54 @@ def test_elite_quota_is_split_equally_across_lanes_and_rejects_encoding_loss(ten
     assert state.diagnostics.get("local_encoded_accepts",0) == 0
 
 
-def test_full_pilot_cuda_runs_through_real_jobs_and_publishes_config(tmp_path, monkeypatch):
+def test_elite_refinement_keeps_only_feasible_in_range_scored_improvements(tensor_state, monkeypatch):
+    from algorithms.routing.pilot_reference import tensor_local_search as local
+    from algorithms.routing.ranges import TowerRange
+    from modeling.routing.tensor_types import TowerBatch
+    from modeling.routing.types import Route
+    from test_pilot_tensor_variation import scored
+
+    state = tensor_state
+    parents = scored(state, [
+        [[10., 10.], [18., 9.]], [[10., 11.], [19., 9.]],
+        [[14., 8.], [14.1, 8.]], [[12., 10.], [20., 9.]],
+    ])
+    raw = TowerBatch.from_routes([Route(towers) for towers in [
+        [[10., 8.], [18., 8.]], [[11., 8.]],
+        [[14., 8.], [14.4, 8.]], [[12., 8.], [20., 8.]],
+    ]], state.device)
+    monkeypatch.setattr(local, "elite_indices", lambda *args: (
+        torch.arange(4, device=state.device), torch.ones(4, device=state.device, dtype=torch.bool)))
+
+    def refine(current, state, window, **kwargs):
+        candidate = state.score(raw, window)
+        assert state.better(current, candidate).tolist() == [True, True, True, True]
+        assert (candidate.values.violation == 0).tolist() == [True, True, False, True]
+        return candidate
+
+    def encode(candidate, hint, bounds, state):
+        assert candidate.ids.tolist() == [5, 6]
+        assert hint.tolist() == [2, 2]
+        return TowerBatch.from_routes([Route([[11., 8.], [19., 8.]]), parents.routes.routes()[2]], state.device)
+
+    monkeypatch.setattr(local, "vns", refine)
+    monkeypatch.setattr(local, "encode_candidate", encode)
+
+    def select(pool):
+        assert pool.ids.tolist() == [0, 1, 2, 3, 4, 8, 7]
+        return pool.take([0, 1, 4, 5])
+
+    result = local.refine_population(parents, TowerRange(2, 2, 2), state, select, preserve_improvements=True)
+    assert result.ids.tolist() == [0, 1, 4, 8]
+    assert len(state.budget.records) == 10
+    assert state.diagnostics["local_retained_raw"] == 2
+    assert state.diagnostics["local_encoding_evaluations"] == 2
+    assert state.diagnostics["local_surviving_proposals"] == 2
+    assert state.diagnostics["local_retained_survivors"] == 1
+
+
+@pytest.mark.parametrize("scheduler", [None, "cd_rl", "cd_ql"])
+def test_full_pilot_cuda_runs_through_real_jobs_and_publishes_config(tmp_path, monkeypatch, scheduler):
     import json
     from dataclasses import asdict
     from experiments.validate_pilot_components import validate_job
@@ -165,6 +231,9 @@ def test_full_pilot_cuda_runs_through_real_jobs_and_publishes_config(tmp_path, m
     if not torch.cuda.is_available():
         pytest.skip("CUDA unavailable")
     config = full_config(["cuda:0"], budget=128)
+    if scheduler:
+        config = replace(config, max_generations=3, pilot=replace(config.pilot,
+            enabled_mechanisms=[*config.pilot.enabled_mechanisms, scheduler, "corridor_bispace", "preserve_vns", "preserve_shortens"]))
     task, _ = routing_task(tmp_path,monkeypatch,max_span_m=10,algorithm=asdict(config))
     task_path = tmp_path/"task.json"
     task_path.write_text(task.model_dump_json())
@@ -176,3 +245,12 @@ def test_full_pilot_cuda_runs_through_real_jobs_and_publishes_config(tmp_path, m
     assert summary["stop_reason"] == "generation_limit"
     assert summary["execution_details"]["pilot_initialization"]["implementation"] == "pilot_tensor"
     assert summary["execution_details"]["evolution_device"] == "cuda:0"
+    stats = summary["execution_details"]["pilot_initialization"]
+    assert (stats.get("cd_rl_bellman_backups", 0) > 0) == (scheduler == "cd_rl")
+    assert (stats.get("cd_bandit_updates", 0) > 0) == bool(scheduler)
+    assert (stats.get("cd_ql_replay_sweeps", 0) > 0) == (scheduler == "cd_ql")
+    assert (stats.get("cd_ql_requests", 0) > 0) == (scheduler == "cd_ql")
+    if scheduler == "cd_ql":
+        assert stats["elite_quota_schedule"] == "corridor_q_learning"
+        assert stats["cd_ql_requests"] == sum(stats.get(f"cd_ql_{kind}_outcomes", 0)
+                                            for kind in ("prior_evaluation", "current_call", "unscored"))

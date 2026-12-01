@@ -150,3 +150,65 @@ def test_rank_crowding_and_elite_priority_use_shared_math(device):
             indices, flags = elite_indices(pop, rank, crowd, cfg)
             assert indices.tolist() == expected
             assert flags.tolist() == [i in exhaustive for i in expected]
+
+
+def test_bispace_crowding_protects_rare_corridor_leader_against_twin(device):
+    state = state_for()
+    config = state.config
+    # 7 individuals on the same non-dominated front:
+    # 0..4 are south corridor (y ~ 5), well spread in objective space;
+    # 5, 6 are north corridor twins (y ~ 25), mutually non-dominated and tightly bracketed
+    # between 1 and 2 in every objective so standard objective crowding drops both 5 and 6 when selecting 5.
+    f = np.array([
+        [1., 100., 1.0, 10.],      # 0: boundary extreme
+        [2., 108., 0.85, 8.5],     # 1: south interior
+        [4., 112., 0.75, 7.5],     # 2: south interior
+        [5., 122., 0.55, 5.5],     # 3: south interior
+        [6., 130., 0.4, 4.],       # 4: boundary extreme
+        [3., 110.0, 0.801, 7.99],  # 5: north twin A
+        [3., 110.01, 0.800, 8.00], # 6: north twin B
+    ], dtype=float)
+    genes = [
+        [[10., 5.]],
+        [[11., 5.]],
+        [[12., 5.]],
+        [[13., 5.]],
+        [[14., 5.]],
+        [[10., 25.]],
+        [[10.05, 25.]],
+    ]
+    pop = population(f, np.zeros(7), device, genes)
+    std_selected = select_population(pop, 5, config, 8192, {}, deduplicate=False)
+    assert set(std_selected.ids.cpu().tolist()) == {0, 1, 2, 3, 4}
+    bi_diagnostics = {}
+    bi_selected = select_population(pop, 5, config, 8192, bi_diagnostics, deduplicate=False,
+                                    shape_samples=8, problem=state.problem)
+    kept = set(bi_selected.ids.cpu().tolist())
+    assert len(kept & {5, 6}) == 1
+    assert bi_diagnostics["bispace_selection_calls"] == 1
+    core = replace(config.pilot.core, corridor_separation_factor=100.)
+    wide = replace(config, pilot=replace(config.pilot, core=core))
+    one_cluster = select_population(pop, 5, wide, 8192, {}, deduplicate=False,
+                                    shape_samples=8, problem=state.problem)
+    assert set(one_cluster.ids.tolist()) == {0, 1, 2, 3, 4}
+
+
+def test_tiled_corridor_scores_preserve_order_and_nearest_positive_distance(device):
+    from algorithms.routing.pilot_reference.tensor_population import _corridor_partition, _front_shape_scores
+
+    offsets = torch.tensor([0., 3., 5., 9., 6., 9.] + [0.] * 120, dtype=torch.float64, device=device)
+    order = torch.arange(len(offsets) - 1, -1, -1, device=device)
+    shapes = offsets.new_zeros((len(order), 16, 2))
+    shapes[order, :, 1] = offsets[:, None]
+    representatives, cluster = _corridor_partition(shapes, order, separation=4.)
+    # The route at 3 joined the first cluster before the closer leader at 5 existed.
+    # The route at 9 is exactly four units from the preceding leader and starts a cluster.
+    assert representatives.tolist() == order[[0, 2, 3]].tolist()
+    assert cluster[order].tolist() == [0, 0, 1, 2, 1, 2] + [0] * 120
+    corridor = _front_shape_scores(shapes, representatives, cluster, budget_mib=2)
+    np.testing.assert_allclose(corridor[order].cpu(), [5, 2/122, 2, 3, 1/2, 3/2] + [3/122] * 120)
+
+    # Mandatory objective extremes remain distinct elites even inside the separation radius.
+    elites, forced_cluster = _corridor_partition(shapes, order, separation=4., forced_leaders=2)
+    assert elites.tolist() == order[[0, 1, 3]].tolist()
+    assert forced_cluster[order[4]] == 1  # Equal distances to the leaders at 3 and 9.

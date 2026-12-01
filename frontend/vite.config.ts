@@ -1,9 +1,16 @@
 import { Agent } from "node:http";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), {
+    name: "watch-project-config",
+    configureServer({ watcher }) {
+      // Git can replace files in this directory outside the Vite root.
+      watcher.add(fileURLToPath(new URL("../config/", import.meta.url)));
+    },
+  }],
   server: {
     host: "0.0.0.0",
     port: 5176,

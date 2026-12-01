@@ -104,6 +104,8 @@ class PilotCoreConfig:
     global_fraction: float
     global_min_new: int
     stagnation_limit: int
+    bispace_samples: int
+    corridor_separation_factor: float
     local_search_interval: int
     local_fraction: float
     local_min_elites: int
@@ -164,8 +166,107 @@ class PilotCoreConfig:
                 raise ValueError(f"pilot.core.{field.name} has an invalid numeric value")
             if ("probability" in field.name or "fraction" in field.name or field.name.endswith("_bias")) and value > 1:
                 raise ValueError(f"pilot.core.{field.name} must be at most one")
+        if self.bispace_samples < 2:
+            raise ValueError("pilot.core.bispace_samples requires at least two shape samples")
         if self.radius_min > self.radius_max:
             raise ValueError("PILOT neighborhood radius limits are reversed")
+
+
+@dataclass(frozen=True)
+class PilotLookaheadConfig:
+    history_decay: float
+    discount: float
+    exploration: float
+    horizon: int
+    micro_samples: int
+    observation_limit: int
+    front_limit: int
+    incubation_limit: int
+    shorten_limit: int
+    core_gap: float
+    qualified_gap: float
+    incubation_gap: float
+    weight_low: float
+    weight_high: float
+
+    def __post_init__(self):
+        for field in fields(self):
+            value = getattr(self, field.name)
+            if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+                raise ValueError(f"pilot.lookahead.{field.name} must be finite and positive")
+            if field.type == "int" and type(value) is not int:
+                raise ValueError(f"pilot.lookahead.{field.name} must be an integer")
+        if not (self.history_decay <= 1 and self.discount < 1 and self.micro_samples >= 2
+                and self.core_gap < self.qualified_gap <= self.incubation_gap and self.weight_low <= self.weight_high):
+            raise ValueError("invalid pilot.lookahead discount, shape samples, quality gates or quota weights")
+
+
+@dataclass(frozen=True)
+class PilotQLearningConfig:
+    discount: float
+    refinement_weight: float
+    min_learning_rate: float
+    replay_learning_rate: float
+    replay_sweeps: int
+    replay_capacity: int
+    variation_exploration: float
+    refinement_exploration: float
+    observation_limit: int
+    front_limit: int
+    incubation_limit: int
+    shorten_limit: int
+    incubation_gap: float
+    qualified_gap: float
+    weight_low: float
+    weight_high: float
+
+    def __post_init__(self):
+        for field in fields(self):
+            value = getattr(self, field.name)
+            if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+                raise ValueError(f"pilot.q_learning.{field.name} must be finite and nonnegative")
+            if field.type == "int" and (type(value) is not int or (value == 0 and field.name != "replay_sweeps")):
+                raise ValueError(f"invalid pilot.q_learning.{field.name}")
+        if not (self.discount < 1 and self.refinement_weight <= 1 and 0 < self.min_learning_rate <= 1
+                and 0 < self.replay_learning_rate <= 1 and 0 < self.qualified_gap <= self.incubation_gap
+                and 0 < self.weight_low <= self.weight_high):
+            raise ValueError("invalid pilot.q_learning discount, weights, learning rates or quality gates")
+
+
+@dataclass(frozen=True)
+class PilotContextualQLearningConfig:
+    exploration: float
+    ridge: float
+    prior_value: float
+    history_decay: float
+    discount: float
+    shorten_limit: int
+    merge_pair_limit: int
+
+    def __post_init__(self):
+        for name in ("exploration", "ridge", "prior_value", "history_decay", "discount"):
+            value = getattr(self, name)
+            if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+                raise ValueError(f"pilot.contextual_q_learning.{name} must be finite and nonnegative")
+        if not (self.ridge > 0 and self.prior_value <= 1 and 0 < self.history_decay <= 1 and self.discount < 1):
+            raise ValueError("invalid pilot.contextual_q_learning prior, ridge or discount")
+        for name in ("shorten_limit", "merge_pair_limit"):
+            value = getattr(self, name)
+            if type(value) is not int or value < 1:
+                raise ValueError(f"pilot.contextual_q_learning.{name} must be a positive integer")
+
+
+PILOT_CORRIDOR_SCHEDULERS = frozenset({"cd_rl", "cd_ql", "ctx_ql"})
+
+
+def _parse_pilot_profile(value, profile_type, name):
+    if not isinstance(value, dict):
+        return value
+    expected = {field.name for field in fields(profile_type)}
+    actual = value.keys()
+    if actual != expected:
+        raise ValueError(f"pilot.{name} fields mismatch: missing={sorted(expected - actual)}, extra={sorted(actual - expected)}")
+    return profile_type(**value)
 
 
 @dataclass(frozen=True)
@@ -185,15 +286,32 @@ class PilotRoutingConfig:
     rrt_attempt_factor: int
     rrt_min_attempts: int
     rrt_free_sample_attempts: int
+    lookahead: PilotLookaheadConfig | None = None
+    q_learning: PilotQLearningConfig | None = None
+    contextual_q_learning: PilotContextualQLearningConfig | None = None
 
     def __post_init__(self):
-        if isinstance(self.core, dict):
-            object.__setattr__(self, "core", PilotCoreConfig(**self.core))
+        object.__setattr__(self, "lookahead", _parse_pilot_profile(self.lookahead, PilotLookaheadConfig, "lookahead"))
+        if self.lookahead is not None and not isinstance(self.lookahead, PilotLookaheadConfig):
+            raise ValueError("pilot.lookahead requires a policy profile")
+        object.__setattr__(self, "q_learning", _parse_pilot_profile(self.q_learning, PilotQLearningConfig, "q_learning"))
+        if self.q_learning is not None and not isinstance(self.q_learning, PilotQLearningConfig):
+            raise ValueError("pilot.q_learning requires a policy profile")
+        contextual = _parse_pilot_profile(self.contextual_q_learning, PilotContextualQLearningConfig, "contextual_q_learning")
+        if contextual is not None and not isinstance(contextual, PilotContextualQLearningConfig):
+            raise ValueError("pilot.contextual_q_learning requires a policy profile")
+        object.__setattr__(self, "contextual_q_learning", contextual)
+        object.__setattr__(self, "core", _parse_pilot_profile(self.core, PilotCoreConfig, "core"))
         if not isinstance(self.core, PilotCoreConfig):
             raise ValueError("pilot.core requires a PilotCoreConfig")
         if self.initialization_mode not in {"legacy", "pruned", "balanced", "bounded", "hybrid"}:
             raise ValueError("unknown PILOT initialization mode")
-        if (not isinstance(self.enabled_mechanisms, list) or any(item not in {"rrt", "cpu_driver", "astar", "nearby_crossover", "distinct_parents", "path_mutation", "shorten", "smooth", "elite_local_search", "global_injection", "population_dedup"} for item in self.enabled_mechanisms)
+        known_mechanisms = PILOT_CORRIDOR_SCHEDULERS | {
+            "rrt", "cpu_driver", "astar", "nearby_crossover", "distinct_parents", "path_mutation", "shorten",
+            "preserve_shortens", "smooth", "elite_local_search", "preserve_vns", "corridor_bispace",
+            "global_injection", "population_dedup",
+        }
+        if (not isinstance(self.enabled_mechanisms, list) or any(type(item) is not str or item not in known_mechanisms for item in self.enabled_mechanisms)
                 or len(set(self.enabled_mechanisms)) != len(self.enabled_mechanisms)):
             raise ValueError("pilot.enabled_mechanisms contains an unimplemented mechanism")
         for name in ("initialization_budget_factor", "local_budget_factor", "global_budget_factor",
@@ -212,10 +330,37 @@ class PilotRoutingConfig:
 
 def parse_pilot_config(value):
     if isinstance(value, dict):
-        if set(value) != {f.name for f in fields(PilotRoutingConfig)}:
+        if (set(value) | {"lookahead", "q_learning", "contextual_q_learning"}) != {f.name for f in fields(PilotRoutingConfig)}:
             raise ValueError("pilot configuration fields mismatch")
         return PilotRoutingConfig(**value)
     return value
+
+
+@dataclass(frozen=True)
+class RoutingFlowMatchingConfig:
+    mode: Literal["off", "auto", "on"]
+    min_length_m: float
+    n_targets: int
+    num_samples: int
+    ode_steps: int
+    steer_start_step: int
+    polish_steps: int
+    projection_radius_m: float
+
+    def __post_init__(self):
+        if self.mode not in ("off", "auto", "on"):
+            raise ValueError("routing.flow_matching.mode must be off, auto or on")
+        for name in ("min_length_m", "projection_radius_m"):
+            value = getattr(self, name)
+            if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+                raise ValueError(f"routing.flow_matching.{name} must be finite and positive")
+        for name in ("n_targets", "num_samples", "ode_steps", "steer_start_step", "polish_steps"):
+            value = getattr(self, name)
+            minimum = 0 if name in ("steer_start_step", "polish_steps") else 1
+            if type(value) is not int or value < minimum:
+                raise ValueError(f"invalid routing.flow_matching.{name}")
+        if self.steer_start_step >= self.ode_steps:
+            raise ValueError("FM steering must start before the last ODE step")
 
 
 @dataclass(frozen=True)
@@ -241,13 +386,41 @@ class RoutingConfig:
     navigation_step_m: int
     front_merge_distance_m: float
     existing_line_crossing_buffer_m: float
+    flow_matching: RoutingFlowMatchingConfig | None = None
 
     def __post_init__(self) -> None:
+        flow = self.flow_matching
+        if isinstance(flow, dict):
+            if flow.keys() != {field.name for field in fields(RoutingFlowMatchingConfig)}:
+                raise ValueError("routing.flow_matching configuration fields mismatch")
+            flow = RoutingFlowMatchingConfig(**flow)
+            object.__setattr__(self, "flow_matching", flow)
+        if flow is not None and not isinstance(flow, RoutingFlowMatchingConfig):
+            raise ValueError("routing.flow_matching requires a policy profile")
+        if flow is not None and flow.mode != "off" and (
+            self.search_strategy != "pilot_reference"
+            or self.evolution_backend != "tensor" or self.evaluation_backend != "tensor"
+        ):
+            raise ValueError("FM-Steer requires PILOT tensor evolution and evaluation")
         object.__setattr__(self, "pilot", parse_pilot_config(self.pilot))
         if not isinstance(self.pilot, PilotRoutingConfig):
             raise ValueError("routing.pilot must contain a PilotRoutingConfig")
         if self.search_strategy not in {"standard", "pilot_reference"}:
             raise ValueError("routing.search_strategy must be standard or pilot_reference")
+        if flow is not None and flow.mode != "off" and self.pilot.contextual_q_learning is None:
+            raise ValueError("FM-Steer requires a contextual Q-learning profile")
+        schedulers = PILOT_CORRIDOR_SCHEDULERS.intersection(self.pilot.enabled_mechanisms)
+        if len(schedulers) > 1:
+            raise ValueError(f"PILOT schedulers are mutually exclusive: {', '.join(sorted(schedulers))}")
+        if "cd_rl" in self.pilot.enabled_mechanisms:
+            if self.evolution_backend != "tensor" or self.pilot.lookahead is None:
+                raise ValueError("cd_rl requires tensor routing and a lookahead policy profile")
+        if "cd_ql" in self.pilot.enabled_mechanisms:
+            if self.evolution_backend != "tensor" or self.evaluation_backend != "tensor" or self.pilot.q_learning is None:
+                raise ValueError("cd_ql requires tensor evolution and evaluation and a q_learning policy profile")
+        if "ctx_ql" in schedulers:
+            if self.evolution_backend != "tensor" or self.evaluation_backend != "tensor" or self.pilot.contextual_q_learning is None:
+                raise ValueError("ctx_ql requires tensor evolution and evaluation and a contextual_q_learning policy profile")
         if self.pilot.enabled_mechanisms and self.search_strategy != "pilot_reference":
             raise ValueError("PILOT mechanisms require the pilot_reference strategy")
         if self.pilot.initialization_mode != "legacy" and self.search_strategy != "pilot_reference":
@@ -382,6 +555,7 @@ class ProjectConfig:
     multistart_adam: MultiStartAdamConfig
     vae_like_multihead: VAELikeMultiheadConfig
     experiment_name: str
+    routing_quick_generations: int
 
 
 def _to_path(value: str | Path) -> Path:
@@ -426,7 +600,13 @@ def load_project_config(path: str | Path) -> ProjectConfig:
     modeling = ModelingConfig(**raw["modeling"])
     if not re.fullmatch(CUDA_DEVICE_PATTERN, modeling.device):
         raise ValueError(f"modeling.device must be cuda or cuda:<index>, got {modeling.device!r}")
+    if raw["routing"].get("flow_matching") is None:
+        raise ValueError("project routing.flow_matching requires a policy profile")
+    quick = raw["routing_quick_generations"]
+    if type(quick) is not int or not 1 <= quick < raw["routing"]["max_generations"]:
+        raise ValueError("routing_quick_generations must be positive and below the default generation count")
     return ProjectConfig(
+        routing_quick_generations=quick,
         default_scene=raw["default_scene"],
         data=DataConfig(**data_raw),
         modeling=modeling,

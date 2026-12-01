@@ -2,8 +2,10 @@
 
 import torch
 
+from modeling.routing.geometry import DISTANCE_TOL_M
 from modeling.routing.tensor_types import TowerBatch
 from modeling.routing.device_memory import require_workspace
+from .cd_contextual_q_learning import ContextualDimensionQLearner
 from .tensor_repair import sample_routes
 
 
@@ -110,13 +112,12 @@ def mutate(current, state, window, *, active=None, indices=None, proposals=None)
     radius = state.geometry.radii(base)
     projection = (radius / state.scale).round().clamp_min(state.core.projection_min_radius) * state.scale
     points = state.points(routes)
-    generator_state = state.generator.get_state() if proposals is None else None
     geometry = state.geometry.geometry
-    query_names = ("tower_queries", "span_queries", "path_queries", "cpu_rechecks")
-    query_state = tuple(getattr(geometry, name) for name in query_names)
-    candidates, allowed_before_paths, draw_counts = [], [], []
+    reusable = geometry.stable_paths(routes, active)
+    candidates, selections = [], []
+    remaining = window.remaining
     for attempt in range(max(1, state.core.mutation_tries)):
-        if not bool(active.any()):
+        if not remaining or not bool(active.any()):
             break
         if proposals is None:
             draw = torch.rand((len(routes), 2), device=rows.device, dtype=torch.float64, generator=state.generator)
@@ -125,65 +126,116 @@ def mutate(current, state, window, *, active=None, indices=None, proposals=None)
             moved = base + distance[:, None] * torch.stack((angle.cos(), angle.sin()), -1)
         else:
             moved = proposals[attempt]
-        draw_counts.append(active.sum())
+        state.count("mutation_draws", active.sum())
         moved = state.geometry.project(moved, projection, prefer_clearance=state.core.mutation_clearance_bias)
-        allowed = active & state.geometry.geometry.spans(points[rows, indices], moved)
-        allowed &= state.geometry.geometry.spans(moved, points[rows, indices + 2])
+        allowed = active & geometry.spans(points[rows, indices], moved)
+        allowed &= geometry.spans(moved, points[rows, indices + 2])
         candidate = state.geometry.deduplicate(_replace(routes, indices, moved))
+        allowed = geometry.paths_after_move(candidate, indices, allowed, reusable & (candidate.counts == routes.counts))
+        selected, remaining = _budgeted(allowed, remaining)
         candidates.append(candidate)
-        allowed_before_paths.append(allowed)
-    if not candidates:
-        return current
-    path_allowed = geometry.paths(TowerBatch.concatenate(candidates), selected=torch.cat(allowed_before_paths))
-    size = len(current)
-    allowed = [before & path_allowed[index * size:(index + 1) * size]
-               for index, before in enumerate(allowed_before_paths)]
-    selections, remaining = [], window.remaining
-    exhausted_early = False
-    for attempt, eligible in enumerate(allowed):
-        selected, remaining = _budgeted(eligible, remaining)
         selections.append(selected)
-        if not remaining and attempt + 1 < len(allowed):
-            exhausted_early = True
-            break
-    if exhausted_early:
-        if generator_state is not None:
-            state.generator.set_state(generator_state)
-        for name, value in zip(query_names, query_state):
-            setattr(geometry, name, value)
-        best = current
-        for attempt in range(max(1, state.core.mutation_tries)):
-            if not window.remaining or not bool(active.any()):
-                break
-            if proposals is None:
-                draw = torch.rand((len(routes), 2), device=rows.device, dtype=torch.float64,
-                                  generator=state.generator)
-                angle = draw[:, 0] * (2 * torch.pi)
-                distance = (state.core.mutation_min_fraction
-                            + draw[:, 1] * (1 - state.core.mutation_min_fraction)) * radius
-                moved = base + distance[:, None] * torch.stack((angle.cos(), angle.sin()), -1)
-            else:
-                moved = proposals[attempt]
-            state.count("mutation_draws", active.sum())
-            moved = state.geometry.project(moved, projection, prefer_clearance=state.core.mutation_clearance_bias)
-            eligible = active & geometry.spans(points[rows, indices], moved)
-            eligible &= geometry.spans(moved, points[rows, indices + 2])
-            candidate = state.geometry.deduplicate(_replace(routes, indices, moved))
-            eligible &= geometry.paths(candidate, selected=eligible)
-            best, _ = _fold(best, candidate, eligible, state, window, "mutation")
-        return best
-    for count in draw_counts:
-        state.count("mutation_draws", count)
-    # Every proposal is built from the unchanged input route.  A single score
-    # call preserves candidate order while avoiding one evaluator launch per try.
     return _fold_trials(current, candidates, selections, state, window, "mutation")
 
 
-def shorten(current, state, window):
-    routes = current.routes
+def _merge_adjacent_towers(routes, points, best, state, window, *, active, max_pairs):
+    geometry = state.geometry.geometry
+    maximum = state.problem.constraints.max_span_m + DISTANCE_TOL_M
+    n_routes, width = routes.xy.shape[:2]
+    if width < 2 or not window.remaining:
+        return best
+    if not bool(active.any()):
+        return best
+    device = routes.xy.device
+    left, first, second, right = points[:, :-3], points[:, 1:-2], points[:, 2:-1], points[:, 3:]
+    pair_cols = torch.arange(width - 1, device=device)[None, :]
+    d_sl = torch.linalg.vector_norm(second - left, dim=-1)
+    d_rf = torch.linalg.vector_norm(right - first, dim=-1)
+    d_rl = torch.linalg.vector_norm(right - left, dim=-1)
+    eligible = (routes.counts[:, None] > pair_cols + 1) & (d_sl > maximum) & (d_rf > maximum) & (d_rl <= 2 * maximum)
+    eligible &= active[:, None]
+    if not bool(eligible.any()):
+        return best
+
+    l1 = torch.linalg.vector_norm(first - left, dim=-1)
+    l2 = torch.linalg.vector_norm(second - first, dim=-1)
+    l3 = torch.linalg.vector_norm(right - second, dim=-1)
+    detour = ((l1 + l2 + l3 - d_rl) / d_rl.clamp_min(1.0)).clamp(0.0, 2.0)
+    span_slack = (1.0 - d_rl / max(2.0 * maximum, 1.0)).clamp(0.0, 1.0)
+    score = (span_slack - 0.5 * detour).masked_fill(~eligible, -torch.inf)
+    priority = score.argsort(dim=1, descending=True, stable=True)
+    sorted_eligible = eligible.gather(1, priority)
+    cols_w = torch.arange(width, device=device)[None, :]
+    counts = (routes.counts - 1).clamp_min(0)
+    pair_limit = min(width - 1, max_pairs)
+    for pos in range(pair_limit):
+        if not window.remaining:
+            break
+        lanes = sorted_eligible[:, pos].nonzero().flatten()
+        if not len(lanes):
+            break
+        state.count("merge_pairs_eligible", len(lanes))
+        idx_pos = priority[:, pos]
+        idx_l = idx_pos[lanes]
+        left_l = points[lanes, idx_l]
+        first_l = points[lanes, idx_l + 1]
+        second_l = points[lanes, idx_l + 2]
+        right_l = points[lanes, idx_l + 3]
+        kept = (cols_w + (cols_w > idx_pos[:, None])).clamp_max(width - 1)
+        prior = None
+        for a_l, b_l in ((first_l, second_l), (left_l, right_l)):
+            if not window.remaining:
+                break
+            center = (a_l + b_l) * 0.5
+            merged = state.geometry.project(center, state.core.resample_radius * state.scale)
+            live = torch.ones(len(lanes), dtype=torch.bool, device=device)
+            if prior is not None:
+                live &= (merged != prior).any(1)
+            prior = merged
+            live &= geometry.spans(left_l, merged) & geometry.spans(merged, right_l)
+            act_rows = lanes[live]
+            if not len(act_rows):
+                continue
+            xy = routes.xy.gather(1, kept[..., None].expand(-1, -1, 2))
+            xy[act_rows, idx_pos[act_rows]] = merged[live]
+            candidate = TowerBatch(xy, counts)
+            allowed = torch.zeros(n_routes, dtype=torch.bool, device=device)
+            allowed[act_rows] = geometry.paths(candidate.take(act_rows))
+            best, _ = _fold(best, candidate, allowed, state, window, "merge_pairs", target=1,
+                            margin=state.core.shorten_margin * state.scale)
+    return best
+
+
+def shorten(current, state, window, *, controller=None, merge_active=None, merged_out=None):
+    routes, best = current.routes, current
     width = routes.xy.shape[1]
     points = state.points(routes)
     rows = torch.arange(len(routes), device=routes.xy.device)
+    if controller is not None and width > 0:
+        priority, sorted_valid = controller.prioritize_shorten(routes, points, state)
+        columns = torch.arange(width, device=rows.device)[None, :]
+        max_pos = min(width, controller.profile.shorten_limit)
+        for pos in range(max_pos):
+            if not window.remaining:
+                break
+            valid_pos = sorted_valid[:, pos]
+            if not bool(valid_pos.any()):
+                break
+            index = priority[:, pos]
+            allowed = valid_pos & state.geometry.geometry.spans(points[rows, index], points[rows, index + 2])
+            if not bool(allowed.any()):
+                continue
+            source = (columns + (columns >= index[:, None])).clamp_max(max(0, width - 1))
+            xy = routes.xy.gather(1, source[..., None].expand(-1, -1, 2))
+            candidate = TowerBatch(xy, (routes.counts - 1).clamp_min(0))
+            best, _ = _fold(best, candidate, allowed, state, window, "shorten", target=1,
+                            margin=state.core.shorten_margin * state.scale)
+        if merge_active is not None:
+            result = _merge_adjacent_towers(routes, points, best, state, window, active=merge_active,
+                                            max_pairs=controller.profile.merge_pair_limit)
+            merged_out.copy_((result.ids != best.ids) & (result.routes.counts < routes.counts))
+            return result
+        return best
     candidates, selections = [], []
     remaining = window.remaining
     for index in range(width):
@@ -212,6 +264,8 @@ def smooth(current, state, window):
     angles = ((a * b).sum(-1) / denominator).clamp(-1, 1).acos().masked_fill(~routes.valid, -torch.inf)
     priority = angles.argsort(dim=1, descending=True, stable=True)
     rows = torch.arange(len(routes), device=routes.xy.device)
+    geometry = state.geometry.geometry
+    reusable = geometry.stable_paths(routes, routes.counts > 0)
     candidates, selections = [], []
     remaining = window.remaining
     for position in range(min(routes.xy.shape[1], state.core.smooth_max_points)):
@@ -226,8 +280,8 @@ def smooth(current, state, window):
                                     margin=state.core.smooth_margin)
             moved = state.geometry.project(moved, projection, prefer_clearance=state.core.smooth_clearance_bias)
             candidate = state.geometry.deduplicate(_replace(routes, index, moved))
-            allowed = position < routes.counts
-            allowed &= state.geometry.geometry.paths(candidate, selected=allowed)
+            allowed = geometry.paths_after_move(candidate, index, position < routes.counts,
+                                                reusable & (candidate.counts == routes.counts))
             selected, remaining = _budgeted(allowed, remaining)
             candidates.append(candidate)
             selections.append(selected)
@@ -249,10 +303,29 @@ def encode_candidate(best, hint, bounds, state):
     return route
 
 
-def offspring(first, second, bounds, state, window, *, target_count=None):
+def _finish_encoded_offspring(best, first, hint, bounds, state, window, since):
+    routes = encode_candidate(best, hint, bounds, state)
+    reused = state.reuse(routes, since)
+    state.count("evaluated_offspring_reuses", (reused.ids >= 0).sum())
+    before = len(state.budget.records)
+    scored = state.score(routes, window, allowed=reused.ids < 0, origin="offspring_encoding")
+    state.count("offspring_encoding_evaluations", len(state.budget.records) - before)
+    complete = reused.where(reused.ids >= 0, scored)
+    valid = (best.routes.counts >= bounds.lower) & (best.routes.counts <= bounds.upper)
+    fallback = best.where(valid, first)
+    return complete.where(complete.ids >= 0, fallback)
+
+
+def offspring(first, second, bounds, state, window, *, target_count=None, preserve_shortens=False, forced_target_index=None, controller=None):
     since = len(state.budget.records)
     best = second.where(state.better(first, second), first)
     hint = best.routes.counts.clone() if target_count is None else target_count
+    if controller is not None:
+        forced = hint[forced_target_index].clone() if forced_target_index is not None else None
+        hint = controller.select_target_counts(first, second, hint, bounds, state,
+                                               forced_target_index=forced_target_index)
+        if forced is not None:
+            hint[forced_target_index] = forced
     mechanisms = state.config.pilot.enabled_mechanisms
     for name, probability, operation in (("nearby_crossover", state.core.crossover_probability, crossover),
                                           ("path_mutation", state.core.mutation_probability, mutate)):
@@ -262,16 +335,56 @@ def offspring(first, second, bounds, state, window, *, target_count=None):
         state.count("crossover_calls" if name == "nearby_crossover" else "mutation_calls", active.sum())
         candidate = operation(first, second, state, window, active=active) if name == "nearby_crossover" else operation(best, state, window, active=active)
         best = candidate.where(state.better(best, candidate), best)
+    contextual = isinstance(controller, ContextualDimensionQLearner)
+    merge_mask = controller.merge_mask() if contextual else None
+    merged = torch.zeros_like(best.ids, dtype=torch.bool) if contextual else None
+    shortened = None
     for name, operation in (("shorten", shorten), ("smooth", smooth)):
         if name in mechanisms:
             state.count(name + "_calls", len(best))
-            candidate = operation(best, state, window)
-            best = candidate.where(state.better(best, candidate), best)
-    routes = encode_candidate(best, hint, bounds, state)
-    reused = state.reuse(routes, since)
-    state.count("evaluated_offspring_reuses", (reused.ids >= 0).sum())
-    scored = state.score(routes, window, allowed=reused.ids < 0, origin="offspring_encoding")
-    complete = reused.where(reused.ids >= 0, scored)
-    valid = (best.routes.counts >= bounds.lower) & (best.routes.counts <= bounds.upper)
-    fallback = best.where(valid, first)
-    return complete.where(complete.ids >= 0, fallback)
+            if name == "shorten" and controller is not None:
+                merge_active = merge_mask & (best.routes.counts > hint) if merge_mask is not None else None
+                candidate = shorten(best, state, window, controller=controller,
+                                    merge_active=merge_active, merged_out=merged)
+            else:
+                candidate = operation(best, state, window)
+            accepted = state.better(best, candidate)
+            if preserve_shortens and name == "shorten":
+                shortened = accepted & (candidate.routes.counts < best.routes.counts)
+            if merged is not None:
+                if name == "shorten":
+                    merged &= accepted
+                else:
+                    merged &= (~accepted) | (candidate.routes.counts == best.routes.counts)
+            best = candidate.where(accepted, best)
+    if controller is not None:
+        aligned = best.routes.counts == hint
+        shortened = aligned if shortened is None else shortened | aligned
+    if shortened is None:
+        return _finish_encoded_offspring(best, first, hint, bounds, state, window, since)
+
+    counts = best.routes.counts
+    retain = shortened & (best.ids >= since) & (best.values.violations == 0).all(1)
+    retain &= (counts >= bounds.lower) & (counts <= bounds.upper)
+    if forced_target_index is not None:
+        state.count("shorten_forced_targets")
+        retain[forced_target_index] = False
+    kept = retain.nonzero().flatten()
+    state.count("shorten_retained_offspring", len(kept))
+    if not len(kept):
+        children = _finish_encoded_offspring(best, first, hint, bounds, state, window, since)
+    elif len(kept) == len(best):
+        children = best
+    else:
+        remaining = (~retain).nonzero().flatten()
+        encoded = _finish_encoded_offspring(best.take(remaining), first.take(remaining), hint[remaining],
+                                            bounds, state, window, since)
+        order = torch.cat((kept, remaining)).argsort()
+        children = type(best).concatenate([best.take(kept), encoded]).take(order)
+    if contextual:
+        controller.record_variation_feedback(children, bounds, state, merged_mask=merged & retain)
+    else:
+        feedback = getattr(controller, "record_variation_feedback", None)
+        if feedback is not None:
+            feedback(children, bounds, state, since=since)
+    return children

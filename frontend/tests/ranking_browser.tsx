@@ -9,7 +9,9 @@ import type { RoutingCorridorView, RoutingMapState } from "../src/routing/routin
 import type { RoutingSolution } from "../src/routing/routing_result.js";
 import { routingRouteNumbers } from "../src/routing/routing_result.js";
 import type { RoutingPortfolio, RoutingDisplayMode } from "../src/routing/routing_portfolio.js";
-import type { SiteFrame } from "../src/map/site_frame.js";
+import type { SceneFrameInfo, SiteFrame } from "../src/map/site_frame.js";
+import { solutionContext } from "../src/map/solution_context.js";
+import { exportSolutionsCsv, exportSolutionsJson } from "../src/map/solution_export.js";
 import "../src/styles.css";
 import "../src/routing/routing.css";
 
@@ -20,6 +22,7 @@ import { defaultExportFilename } from "../src/map/scene_export.js";
 import type { FilterCaseSource } from "../src/results/use_filter_case_source.js";
 import { SaveExperimentDialog } from "../src/map/save_experiment_dialog.js";
 import { HistoryPanel } from "../src/map/history_panel.js";
+import { floatingPanelZIndex } from "../src/map/floating_panel_order.js";
 import type { ExperimentRecord } from "../src/api.js";
 import { MapToolbar } from "../src/map/map_toolbar.js";
 import { filteredExperimentName, siteExperimentName, routingExperimentName } from "../src/experiment_name.js";
@@ -31,6 +34,7 @@ const routes: RoutingSolution[] = Array.from({ length: 60 }, (_, index) => ({
   points: [{ x: 0, y: 0, z: 0, role: "start" }, { x: 7, y: Math.floor(index / 10) * 140 + 1, z: 0, role: "tower" }, { x: 14, y: 0, z: 0, role: "end" }],
   spans: [], turns_deg: [], tower_slopes_deg: [], tortuosity_k: 1 + index / 10, tortuosity_status: "ok",
 }));
+const siteGrid: SceneFrameInfo = { crs: "EPSG:32651", transform: [1, 0, 253000, 0, -1, 3100000], width: 8000, height: 8000, frame_id: "captured-grid" };
 const noop = () => {};
 const site = new URLSearchParams(location.search).has("site");
 const groupedFixture = new URLSearchParams(location.search).has("grouped");
@@ -41,13 +45,14 @@ const poses = routes.map((route, index) => ({ ...manualChoice(route.id, { x: ind
 const state: ComponentProps<typeof RoutingResults>["state"] = {
   filterSnapshot: null, resultTask: { scene_name: "fixture" }, bundle: { schema_version: 1, problem_type: "routing", scene_name: "fixture", frame: caseFrame, routes },
   front: routes, catalog: routes, routeNumbers: routingRouteNumbers(routes), loadedExperimentId: null, resultSummary: null, resultStale: false,
-  selected: null, selectedId: null, compared: [], toggleCompared: noop, selectRoute: noop,
+  selected: null, selectedId: null, compared: [], toggleCompared: noop, selectRoute: noop, deselectRoute: noop, closeInspection: noop,
   portfolio: null, displayMode: "all", setDisplayMode: noop, paretoPage: 0, setParetoPage: noop,
   routeQuery: "", setRouteQuery: noop,
 };
 let displayed = { ids: [] as string[] };
 const publish = (ids: string[]) => { displayed = { ids }; };
 let corridorView: RoutingCorridorView | null = null;
+const publishCorridor = (view: RoutingCorridorView | null) => { corridorView = view; };
 const root = document.getElementById("root")!;
 root.className = "map-app";
 root.dataset.theme = "dark";
@@ -88,9 +93,9 @@ function Fixture() {
       onSave={async (name) => { await saveFilterCase({ name, snapshot: pending }); setPending(null); }} />}
     {site ? <SiteResults active={active} key={snapshot ? "restored" : "original"} poses={poses} sourceKey="fixture" selectedId="route-60" hasOrigin={false} includeDemand={false}
     freshness={() => "current"} comparedIds={["route-59"]} onToggleCompare={noop} onSelect={noop} onRetainedChange={publish} onFilterSourceChange={setSource}
-    restoredSnapshot={snapshot} caseContext={{ problem_type: "site", scene_name: "fixture", source_experiment_id: "source", scene_version: {}, scope: {}, context: { frame: caseFrame, widthM: 10, heightM: 20 } }} />
+    restoredSnapshot={snapshot} caseContext={{ problem_type: "site", scene_name: "fixture", source_experiment_id: "source", scene_version: {}, scope: {}, context: { frame: siteGrid, widthM: 10, heightM: 20 } }} />
     : <RoutingResults active={active} key={snapshot ? "restored" : "original"} state={{ ...state, bundle, portfolio, displayMode, setDisplayMode, filterSnapshot: snapshot, paretoPage: page, setParetoPage: setPage }}
-      onDisplayedRoutesChange={publish} onCorridorViewChange={(view) => { corridorView = view; }} onFilterSourceChange={setSource} />}</>;
+      onDisplayedRoutesChange={publish} onCorridorViewChange={publishCorridor} onFilterSourceChange={setSource} />}</>;
 }
 createRoot(root).render(<Fixture />);
 const style = document.createElement("style");
@@ -134,9 +139,11 @@ async function run() {
     const groupButtons = [...document.querySelectorAll<HTMLButtonElement>(".corridor-group-button")];
     check(groupButtons.length >= 2 && corridorView?.bands.length === groupButtons.length,
       "A saved routing result with geometry did not show corridor groups");
-    const initialFocus = corridorView?.focusedId;
+    check(document.querySelector(".corridor-groups-head")?.textContent?.includes("蓝色越深"),
+      "The corridor legend must describe the blue density bands");
+    const initialFocus = corridorView?.focusedGroupId;
     groupButtons[1].click(); await settle();
-    check(corridorView?.focusedId !== initialFocus && groupButtons[1].getAttribute("aria-pressed") === "true",
+    check(corridorView?.focusedGroupId !== initialFocus && groupButtons[1].getAttribute("aria-pressed") === "true",
       "Clicking a corridor did not update map focus");
     document.body.dataset.result = "PASS";
     return;
@@ -188,8 +195,15 @@ async function run() {
   check(exportFilterResult(saved!, "csv").trim().split("\r\n").length === 56, "CSV lost retained rows");
   const doc = JSON.parse(exportFilterResult(saved!, "json"));
   check((site ? doc.solutions : doc.routes).length === 55 && doc.filter_snapshot.candidates.length === 60, "JSON must keep domain format and complete filter trace");
-  if (site) check(doc.coordinate_context.scene_id === "fixture" && doc.coordinate_context.frame.crs === caseFrame.crs,
-    "Filtered export must use the snapshot's solution coordinate context");
+  if (site) {
+    check(doc.coordinate_context.scene_id === "fixture" && doc.coordinate_context.frame.crs === siteGrid.crs,
+      "Filtered export must use the snapshot's solution coordinate context");
+    const context = solutionContext("fixture", siteGrid);
+    const kept = saved!.retained_ids.map((id) => poses.find((pose) => pose.id === id)!);
+    const full = JSON.parse(exportSolutionsJson(context, 10, 20, kept, saved!.captured_at));
+    check(exportFilterResult(saved!, "csv") === exportSolutionsCsv(context, kept), "Filtered CSV differs from the full export of the same sites");
+    check(JSON.stringify(doc.solutions) === JSON.stringify(full.solutions) && doc.coordinate_context.frame_id === siteGrid.frame_id, "Filtered JSON lost the captured coordinate frame");
+  }
   check(retainedFilterData(saved!).map((item) => item.id).join() === saved!.retained_ids.join(), "PNG geometry selection must use all retained IDs in order");
   mapCheckbox("全部方案").click(); await settle();
   check(displayed.ids.length === 60 && !mapCheckbox("只看前十").checked, "All mode failed or map options are not exclusive");
@@ -276,11 +290,12 @@ async function run() {
     enableModes(); await settle();
     const groupButtons = [...document.querySelectorAll<HTMLButtonElement>(".corridor-group-button")];
     check(groupButtons.length >= 2 && rowNumbers().every((number) => number <= 30), "Filtered mode did not group current routes");
-    const originalFocus = corridorView?.focusedId;
+    const originalFocus = corridorView?.focusedGroupId;
     groupButtons[1].click(); await settle();
-    check(corridorView?.focusedId !== originalFocus, "Clicking another corridor did not change the map focus");
-    const focusedBand = corridorView?.bands.find((band) => band.id === corridorView?.focusedId);
-    check(focusedBand && focusedBand.polygons.length > 0, "Focused corridor has no map area");
+    check(corridorView?.focusedGroupId !== originalFocus, "Clicking another corridor did not change the map focus");
+    const focusedBand = corridorView?.bands.find((band) => band.id === corridorView?.focusedGroupId);
+    check(focusedBand?.routes.length && corridorView?.bands.length === 1 && corridorView.cameraCommand?.kind === "focus",
+      "Focused corridor must supply its routes and a camera focus command");
     groupButtons[0].click(); await settle();
     check(!button("1").hasAttribute("title") && button("1").getAttribute("aria-label") === "线路 1", "Result labels must use numeric identifiers without raw ID tooltips");
     const modes = document.querySelector(".routing-mode-switch")!;
@@ -328,6 +343,9 @@ async function run() {
   historyRoot.render(<HistoryPanel experiments={cases} loading={false} error="" pendingDeleteId={null} onClose={noop}
     onImport={(id) => { imported = id; }} onAskDelete={noop} onConfirmDelete={noop} onCancelDelete={noop} />);
   await settle();
+  const drawer = historyHost.querySelector(".history-drawer")!;
+  check(Number(getComputedStyle(drawer).zIndex) > floatingPanelZIndex(["agent", "gis", "compare", "favorites", "scheme"], "scheme"),
+    "The case drawer must stay above floating scheme details");
   const search = () => historyHost.querySelector<HTMLInputElement>('input[aria-label="搜索案例"]')!;
   const names = () => [...historyHost.querySelectorAll(".history-row strong")].map((item) => item.textContent);
   async function searchFor(value: string) {

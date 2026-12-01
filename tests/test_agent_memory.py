@@ -100,7 +100,7 @@ def test_prompt_takes_global_and_current_scene_only() -> None:
     assert [entry.id for entry in select_for_prompt(entries(), "other")] == ["m1", "m3"]
     prompt = system_prompt(select_for_prompt(entries(), "cangnan"))
     assert "[m2 | 偏好 | cangnan | 推断] 进货原点常用 (1700, 100)" in prompt
-    assert "超过" not in prompt
+    assert f"超过 {MEMORY_PROMPT_LIMIT} 条" not in prompt
     many = [entries()[0].model_copy(update={"id": f"m{i}"}) for i in range(MEMORY_PROMPT_LIMIT + 1)]
     assert f"超过 {MEMORY_PROMPT_LIMIT} 条" in system_prompt(many)
     assert "记忆：暂无。" in system_prompt([])

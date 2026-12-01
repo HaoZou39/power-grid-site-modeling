@@ -1,6 +1,11 @@
 """Routing Jobs adapter; task schemas are independent of plugin execution."""
 
+import json
+import time
+
+from algorithms.routing.types import ENDPOINT_UNREACHABLE
 from backend.app.domain.plugins import PluginResult, PluginSpec
+from config.project_config import load_default_config
 from config.routing_task import ConnectionPoint, RoutingParameters, RoutingRunConfig
 from plugins.schema import plugin_schema
 
@@ -12,7 +17,9 @@ class RoutingPlugin:
     def describe(self) -> PluginSpec:
         schema = plugin_schema(RoutingRunConfig)
         # Generic forms and the routing UI share the resolved schema defaults.
-        schema["properties"]["algorithm"]["default"] = RoutingParameters().model_dump()
+        algorithm = schema["properties"]["algorithm"]
+        algorithm["default"] = RoutingParameters().model_dump()
+        algorithm["x-quick-generations"] = load_default_config().routing_quick_generations
         return PluginSpec(self.id, self.version, "algorithm", "四目标杆塔选线",
             "固定接入点，优化新增塔数、DEM三维长度、水平曲折度与等权跨越长度；净空未校核。", schema)
 
@@ -21,6 +28,10 @@ class RoutingPlugin:
 
     def run(self, config: dict, reporter) -> PluginResult:
         from experiments.launch_routing_run import launch_routing_run
+        started = time.perf_counter()
         directory = launch_routing_run(RoutingRunConfig.model_validate(config), reporter)
+        summary = json.loads((directory / "run_summary.json").read_text(encoding="utf-8"))
         return PluginResult("succeeded", {}, {"experiment_id": directory.name, "problem_type": "routing",
-            "optimizer_executed": True, "expected_artifacts": ["routes.json", "run_summary.json", "solutions.csv", "pareto_solutions.csv"]})
+            "task_elapsed_s": time.perf_counter() - started,
+            "optimizer_executed": summary["stop_reason"] != ENDPOINT_UNREACHABLE,
+            "expected_artifacts": ["routes.json", "run_summary.json", "solutions.csv", "pareto_solutions.csv"]})

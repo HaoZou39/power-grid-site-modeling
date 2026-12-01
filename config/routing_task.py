@@ -1,12 +1,12 @@
 """Routing task schemas shared by plugins, CLI and experiments."""
 
 from dataclasses import asdict, fields
-import math
 from typing import Annotated, get_type_hints
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, create_model, model_validator
 
-from config.project_config import PilotRoutingConfig, RoutingConfig, load_default_config, parse_pilot_config
+from config.project_config import (PilotRoutingConfig, RoutingConfig, RoutingFlowMatchingConfig,
+                                   load_default_config, parse_pilot_config)
 
 _DEFAULTS = load_default_config()
 _TYPES = get_type_hints(RoutingConfig)
@@ -26,22 +26,45 @@ def _pilot_parameters(value):
     return parse_pilot_config(value)
 
 
-def _fill_generations(value):
-    # Tasks saved before generation stopping keep their previous generation ceiling.
-    if isinstance(value, dict) and "max_generations" not in value:
+def _migrate_saved_parameters(cls, value):
+    if not isinstance(value, dict):
+        return value
+    if "max_generations" not in value:
         evaluations, population = value.get("max_evaluations"), value.get("popsize")
         if type(evaluations) is int and type(population) is int and population > 0:
-            value = {**value, "max_generations": math.ceil(evaluations / population)}
+            value = {**value, "max_generations": -(-evaluations // population)}
+    saved_backends = {"evolution_backend", "evaluation_backend"} <= value.keys()
+    earliest_format = value.get("algorithm_name") == "routing_nsga2" and "popsize" in value
+    if ("max_evaluations" in value and (saved_backends or earliest_format)
+            and "search_strategy" not in value and "pilot" not in value):
+        value = {"evolution_backend": "numpy", "evaluation_backend": "reference",
+                 "devices": ["cpu"], **value, "search_strategy": "standard"}
+    if value.get("search_strategy") == "standard" and "pilot" not in value:
+        value = {**value, "pilot": {**asdict(_DEFAULTS.routing.pilot),
+                                   "enabled_mechanisms": [], "initialization_mode": "legacy"}}
     return value
 
 
-def _ensure_generations(cls, value):
-    return _fill_generations(value)
+def _validate_parameters(self):
+    RoutingConfig(**self.model_dump())
+    return self
 
 
+def _flow_parameters(value):
+    if isinstance(value, dict):
+        defaults = asdict(_DEFAULTS.routing.flow_matching)
+        unknown = value.keys() - defaults.keys()
+        if unknown:
+            raise ValueError(f"unknown routing.flow_matching fields: {sorted(unknown)}")
+        return RoutingFlowMatchingConfig(**{**defaults, **value})
+    return value
+
+
+_TYPES["flow_matching"] = Annotated[RoutingFlowMatchingConfig, BeforeValidator(_flow_parameters)]
 _TYPES["pilot"] = Annotated[PilotRoutingConfig, BeforeValidator(_pilot_parameters)]
 RoutingParameters = create_model("RoutingParameters", __config__=ConfigDict(extra="forbid", strict=True), __validators__={
-    "_ensure_generations": model_validator(mode="before")(_ensure_generations),
+    "_migrate_saved_parameters": model_validator(mode="before")(_migrate_saved_parameters),
+    "_validate_parameters": model_validator(mode="after")(_validate_parameters),
 }, **{
     field.name: (_TYPES[field.name], Field(default=getattr(_DEFAULTS.routing, field.name)))
     for field in fields(RoutingConfig)
@@ -82,7 +105,7 @@ class RoutingRunConfig(BaseModel):
     max_turn_deg: float = Field(ge=0, le=180, strict=True, title="最大允许转角（°）")
     road_setback_m: float = Field(default=_DEFAULTS.modeling.road_setback_m, ge=0, title="普通道路控制距离（m）")
     highway_setback_m: float = Field(default=_DEFAULTS.modeling.highway_setback_m, ge=0, title="高速及匝道控制距离（m）")
-    algorithm: Annotated[RoutingParameters, BeforeValidator(_fill_generations)] = Field(default_factory=RoutingParameters, title="算法配置")
+    algorithm: RoutingParameters = Field(default_factory=RoutingParameters, title="算法配置")
     no_tower_zones: list[list[tuple[float, float]]] = Field(default_factory=list, title="禁止落塔区域（局部米坐标）")
     no_cross_zones: list[list[tuple[float, float]]] = Field(default_factory=list, title="禁止跨越区域（局部米坐标）")
     existing_power_lines: list[ExistingPowerLine] = Field(default_factory=list, title="既有输电线路（局部米坐标）")
@@ -92,7 +115,6 @@ class RoutingRunConfig(BaseModel):
 
     @model_validator(mode="after")
     def validate_task(self):
-        RoutingConfig(**self.algorithm.model_dump())
         for value in (self.scene_name, self.experiment_name):
             if value.strip() in {"", ".", ".."} or "/" in value or "\\" in value:
                 raise ValueError("scene and experiment names must be single directory names")

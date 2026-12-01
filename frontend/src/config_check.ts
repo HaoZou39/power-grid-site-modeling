@@ -22,6 +22,7 @@ export type CheckSchema = {
   "x-unit"?: string;
   "x-group"?: "identity" | "site" | "preference" | "algorithm";
   "x-readonly"?: boolean;
+  "x-quick-generations"?: number;
   $ref?: string;
   $defs?: Record<string, CheckSchema>;
   allOf?: CheckSchema[];

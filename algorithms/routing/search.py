@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict, replace
+from functools import partial
 from typing import Callable
 import time
 
@@ -9,30 +11,72 @@ import numpy as np
 
 from config.project_config import RoutingConfig
 from modeling.routing.context import RoutingProblem
+from modeling.routing.endpoint_preflight import unreachable_endpoints
+from modeling.routing.evaluator import RouteEvaluator
 from .evaluation_budget import EvaluationBudget
-from .types import RoutingResult
+from .ranges import minimum_towers
+from .types import ENDPOINT_UNREACHABLE, RoutingResult
 from .archive import archive_result
 
 
 def routing_search(problem: RoutingProblem, config: RoutingConfig,
-                   reporter: Callable[[float, str, str], None] | None = None) -> RoutingResult:
+                   reporter: Callable[[float, str, str], None] | None = None, *,
+                   flow_rgb: np.ndarray | None = None) -> RoutingResult:
     from .components import builtin_components
-    return run_with_components(problem, config, builtin_components(config), reporter)
+    from .flow_matching.policy import select_flow
+
+    components = builtin_components(config)
+    selection = select_flow(config, problem.start, problem.end)
+    if selection is None:
+        return run_with_components(problem, config, components, reporter)
+
+    rewriter = None
+    if selection.enabled and flow_rgb is None:
+        if selection.mode == "on":
+            raise ValueError("始终启用 FM-Steer 需要可对齐的三通道参考卫星影像")
+        selection = selection.skipped("imagery_unavailable")
+    if selection.enabled:
+        from .flow_matching.rewrite import FlowRewriter
+        rewriter = FlowRewriter(config.flow_matching, config.seed, flow_rgb)
+        components = replace(components, driver=partial(components.driver, local_rewrite=rewriter))
+    result = run_with_components(problem, config, components, reporter)
+    if result.stop_reason == ENDPOINT_UNREACHABLE:
+        selection = selection.skipped("endpoint_unreachable")
+    details = asdict(selection)
+    if selection.enabled:
+        from .flow_matching.model import MODEL_SHA256, MODEL_VERSION
+        details.update(model_version=MODEL_VERSION, model_sha256=MODEL_SHA256,
+                       tower_scheduler="ctx_onpolicy", model_loaded=rewriter.model is not None, stats=rewriter.stats)
+    result.execution["flow_matching"] = details
+    return result
 
 
 def run_with_components(problem, config, components, reporter=None):
     """Python research composition; the Jobs/config/public search contract stays unchanged."""
     from modeling.routing.evaluation_session import evaluation_session
     search_started = time.perf_counter()
+    if reporter:
+        reporter(0., "preflight", "正在检查两端是否可在最大档距内接出")
+    blocked = unreachable_endpoints(problem)
+    preflight_s = time.perf_counter() - search_started
+    if blocked:
+        RouteEvaluator(problem)  # Preserve the fixed-endpoint DEM validation.
+        lower = minimum_towers(problem)
+        return RoutingResult([], [], [], 0, lower, lower, lower, [],
+                             ENDPOINT_UNREACHABLE, 0, 0,
+                             execution={"devices": ["cpu"], "requested_devices": config.devices,
+                                        "timings": {"endpoint_preflight_s": preflight_s}},
+                             unreachable_endpoints=blocked)
     with evaluation_session(problem, config) as evaluator:
-        return _routing_search(problem, config, reporter, evaluator, search_started, components)
+        return _routing_search(problem, config, reporter, evaluator, search_started, preflight_s, components)
 
 
-def _routing_search(problem, config, reporter, evaluator, search_started, components):
+def _routing_search(problem, config, reporter, evaluator, search_started, preflight_s, components):
     rng = np.random.default_rng(config.seed)
     budget = EvaluationBudget(evaluator, None, search_started)
     records = budget.records
-    stage_times = {"evaluator_setup_s": time.perf_counter() - search_started, "evaluation_s": 0.,
+    stage_times = {"evaluator_setup_s": time.perf_counter() - search_started - preflight_s,
+                   "endpoint_preflight_s": preflight_s, "evaluation_s": 0.,
                    "initialization_s": 0., "ranking_s": 0., "variation_and_repair_s": 0.}
 
     def report(stage: str, message: str):

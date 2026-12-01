@@ -57,6 +57,41 @@ def test_no_solution_is_reported_as_budget_exhaustion():
     assert result.generation_count == small_config().max_generations
 
 
+@pytest.mark.parametrize(("cut", "blocked"), [(slice(0, 14), ("start",)), (slice(16, 32), ("end",)),
+                                             (slice(0, 32), ("start", "end"))])
+def test_certified_unreachable_endpoint_stops_before_evaluator(monkeypatch, cut, blocked):
+    from modeling.routing import evaluation_session
+
+    landuse = np.zeros((32, 32), dtype=np.int32)
+    landuse[:, cut] = 5
+    problem = make_problem(landuse=landuse)
+    problem = replace(problem, constraints=replace(problem.constraints, max_span_m=8))
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("certified result created a search evaluator")
+
+    monkeypatch.setattr(evaluation_session, "evaluation_session", forbidden)
+    result = routing_search(problem, small_config())
+    assert result.stop_reason == "endpoint_unreachable" and result.unreachable_endpoints == blocked
+    assert result.generation_count == result.initialization_evaluations == result.evaluation_count == 0
+    assert not result.routes and not result.published_indices
+
+
+def test_endpoint_preflight_keeps_direct_spans_and_pixel_edge_candidates():
+    from modeling.routing.endpoint_preflight import unreachable_endpoints
+
+    landuse = np.full((32, 32), 5, dtype=np.int32)
+    problem = make_problem(landuse=landuse)
+    assert unreachable_endpoints(problem) == ()
+    assert routing_search(problem, small_config()).pareto_indices
+    landuse[8, 11] = 0
+    landuse[8, 21] = 0
+    problem = make_problem(landuse=landuse, start=(2, 8.5), end=(31, 8.5))
+    problem = replace(problem, constraints=replace(problem.constraints, max_span_m=9.3, tower_radius_m=.1))
+    # (11.2, 8.5) and (21.8, 8.5) are reachable, even though the cell centers are not.
+    assert unreachable_endpoints(problem) == ()
+
+
 @pytest.mark.parametrize("backend", ["numpy", "tensor"])
 @pytest.mark.parametrize("generations", [1, 3])
 def test_generations_finish_after_initialization_without_a_short_last_generation(backend, generations):

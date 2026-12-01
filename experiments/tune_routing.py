@@ -13,6 +13,7 @@ import json
 import multiprocessing
 import os
 from pathlib import Path
+import subprocess
 import time
 
 import numpy as np
@@ -38,11 +39,12 @@ def merge(base, override):
     return result
 
 
-def candidate_config(overrides, seed, device="cpu"):
+def candidate_config(overrides, seed, device="cpu", *, fixed_generations=False):
     from config.project_config import RoutingConfig, load_default_config
 
     raw = merge(asdict(load_default_config().routing), overrides)
-    return RoutingConfig(**{**raw, "seed": seed, "max_generations": NO_STOP, "devices": [device],
+    return RoutingConfig(**{**raw, "seed": seed, "max_generations": raw["max_generations"] if fixed_generations else NO_STOP,
+                            "devices": [device],
                             "evolution_backend": "tensor", "evaluation_backend": "tensor"})
 
 
@@ -83,10 +85,10 @@ def class_seed(name, draw):
     return int.from_bytes(hashlib.sha256(f"{name}:{draw}".encode()).digest()[:4], "little")
 
 
-def instances(manifest, split):
+def instances(manifest, split, scene_root=None):
     rows = []
     for item in manifest["scene_classes"]:
-        landuse = np.load(SCENES_ROOT / item["scene"] / "landuse_1m.npy", mmap_mode="r")
+        landuse = np.load((scene_root or SCENES_ROOT) / item["scene"] / "landuse_1m.npy", mmap_mode="r")
         for draw in manifest[split]["endpoint_draws"]:
             start, end, distance, hit = sample_endpoints(landuse, item["distance_m"], item["obstacle"],
                                                          class_seed(item["name"], draw))
@@ -97,12 +99,12 @@ def instances(manifest, split):
 
 
 @lru_cache(maxsize=2)
-def _scene_problem(scene):
+def _scene_problem(scene, scene_root=None):
     from config.project_config import load_default_config
     from modeling.routing.context import build_routing_problem
     from modeling.routing.types import RoutingConstraints, RoutingFrame
 
-    directory = SCENES_ROOT / scene
+    directory = (scene_root or SCENES_ROOT) / scene
     frame = RoutingFrame.from_metadata(json.loads((directory / "data_metadata.json").read_text(encoding="utf-8")))
     farmland = directory / "protected_farmland_mask_1m.npy"
     modeling = load_default_config().modeling
@@ -123,12 +125,13 @@ def run_job(job):
 
     torch.set_num_threads(1)
     instance, candidate, seed, limit_s = job["instance"], job["candidate"], job["seed"], job["search_seconds"]
-    base = _scene_problem(instance["scene"])
+    base = _scene_problem(instance["scene"], job.get("scene_root"))
     c = base.constraints
     problem = replace(base, start=np.asarray(instance["start"]), end=np.asarray(instance["end"]),
                       constraints=RoutingConstraints(float(instance["span_m"]), c.tower_radius_m, c.max_turn_deg,
                                                      c.road_setback_m, c.highway_setback_m))
-    config = candidate_config(candidate["routing"], seed, _device)
+    fixed = job.get("fixed_generations", False)
+    config = candidate_config(candidate["routing"], seed, _device, fixed_generations=fixed)
     budgets = []
     original = search.EvaluationBudget
 
@@ -143,16 +146,19 @@ def run_job(job):
 
     search.EvaluationBudget = Recorded
     started = time.perf_counter()
+    result = None
     try:
-        search.routing_search(problem, config, stop_after_limit)
-        raise RuntimeError("search ended before the time limit; raise max_generations")
+        result = search.routing_search(problem, config, stop_after_limit)
+        if not fixed and not result.unreachable_endpoints:
+            raise RuntimeError("search ended before the time limit; raise max_generations")
     except _SearchTimeUp:
         pass
     finally:
         search.EvaluationBudget = original
-    budget = budgets[0]
+    budget = budgets[0] if budgets else None
+    records, record_times = (budget.records, budget.times) if budget is not None else ((), ())
     seen, objectives, feasible, times = set(), [], [], []
-    for (route, value), at in zip(budget.records, budget.times):
+    for (route, value), at in zip(records, record_times):
         key = route.towers.tobytes()
         if key in seen:
             continue
@@ -160,14 +166,19 @@ def run_job(job):
         objectives.append(value.objectives)
         feasible.append(value.is_feasible)
         times.append(at)
-    objectives, feasible, times = np.asarray(objectives), np.asarray(feasible), np.asarray(times)
+    objectives = np.asarray(objectives, dtype=float).reshape(-1, 4)
+    feasible, times = np.asarray(feasible, dtype=bool), np.asarray(times, dtype=float)
     valid = feasible & (times <= limit_s)
     values = objectives[valid]
     front = values[four_objective_front(values)] if len(values) else np.empty((0, 4))
+    extra = {}
+    if result is not None and result.unreachable_endpoints:
+        extra.update(stop_reason=result.stop_reason, unreachable_endpoints=list(result.unreachable_endpoints))
     return {"class": instance["class"], "draw": instance["draw"], "candidate": candidate["name"], "seed": seed,
-            "front": front.tolist(), "generations": budget.completed_generations,
-            "evaluations_by_limit": int((np.asarray(budget.times) <= limit_s).sum()),
-            "feasible_by_limit": int(valid.sum()), "wall_s": time.perf_counter() - started, "device": _device}
+            "front": front.tolist(), "generations": budget.completed_generations if budget is not None else 0,
+            "evaluations_by_limit": int((np.asarray(record_times) <= limit_s).sum()),
+            "first_feasible_s": float(times[feasible].min()) if feasible.any() else None,
+            "feasible_by_limit": int(valid.sum()), "wall_s": time.perf_counter() - started, "device": _device, **extra}
 
 
 def score(runs, ratio_floor):
@@ -188,7 +199,7 @@ def score(runs, ratio_floor):
     candidates = sorted({run["candidate"] for run in runs})
     eliminated = sorted({run["candidate"] for run in runs
                          if (run["class"], run["draw"]) in references and not len(run["front"])})
-    quality = {}
+    quality, epsilons = {}, {}
     for run in runs:
         key = (run["class"], run["draw"])
         if key not in references or not len(run["front"]):
@@ -196,9 +207,13 @@ def score(runs, ratio_floor):
         reference = references[key]
         minimum = reference.min(0)
         scale = np.where(reference.max(0) > minimum, reference.max(0) - minimum, 1.)
-        metric = compare_front(np.asarray(run["front"], dtype=float), reference, minimum, scale)["igd_plus"]
-        quality.setdefault((run["candidate"], run["class"]), []).append(metric)
+        metrics = compare_front(np.asarray(run["front"], dtype=float), reference, minimum, scale)
+        row = (run["candidate"], run["class"])
+        quality.setdefault(row, []).append(metrics["igd_plus"])
+        epsilons.setdefault(row, []).append(metrics["epsilon"])
     classes = sorted({run["class"] for run in runs if (run["class"], run["draw"]) in references})
+    if not classes:
+        return {"ranking": [], "candidates": {}, "eliminated": [], "skipped_instances": skipped}
     means = {key: float(np.mean(values)) for key, values in quality.items()}
     table = {}
     for name in candidates:
@@ -210,7 +225,8 @@ def score(runs, ratio_floor):
                        if other not in eliminated and (other, scene_class) in means)
             ratios[scene_class] = (means[(name, scene_class)] + ratio_floor) / (best + ratio_floor)
         table[name] = {"worst_ratio": max(ratios.values()), "ratios": ratios,
-                       "mean_igd_plus": {k: means[(name, k)] for k in classes}}
+                       "mean_igd_plus": {k: means[(name, k)] for k in classes},
+                       "mean_epsilon": {k: float(np.mean(epsilons[(name, k)])) for k in classes}}
     ranking = sorted(table, key=lambda name: table[name]["worst_ratio"])
     return {"ranking": ranking, "candidates": table, "eliminated": eliminated, "skipped_instances": skipped}
 
@@ -234,6 +250,7 @@ def main():
     parser.add_argument("--devices", default="cpu",
                         help="cpu, or comma-separated CUDA devices with exactly one worker pinned to each")
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--scene-root", type=Path, help="use an isolated prepared-scene snapshot root")
     args = parser.parse_args()
     manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
     if os.environ.get("OMP_NUM_THREADS") != "1":
@@ -246,14 +263,27 @@ def main():
     queue = multiprocessing.Queue()
     for device in devices:
         queue.put(device)
+    candidates = manifest["stages"][args.stage]
+    for candidate in candidates:
+        unknown = candidate.keys() - {"name", "routing"}
+        if unknown:
+            raise ValueError(f"unsupported candidate fields: {sorted(unknown)}")
     args.output_dir.mkdir(parents=True, exist_ok=False)
-    cases = instances(manifest, args.split)
-    jobs = [{"instance": instance, "candidate": candidate, "seed": seed, "search_seconds": manifest["search_seconds"]}
-            for instance in cases for candidate in manifest["stages"][args.stage]
+    cases = instances(manifest, args.split, args.scene_root)
+    jobs = [{"instance": instance, "candidate": candidate, "seed": seed, "search_seconds": manifest["search_seconds"],
+             "scene_root": args.scene_root, "fixed_generations": manifest.get("fixed_generations", False)}
+            for instance in cases for candidate in candidates
             for seed in manifest[args.split]["search_seeds"]]
+    scene_hashes = {}
+    if args.scene_root is not None:
+        for scene in dict.fromkeys(case["scene"] for case in cases):
+            metadata = json.loads((args.scene_root / scene / "data_metadata.json").read_text(encoding="utf-8"))
+            scene_hashes[scene] = metadata["input_hashes"]
     (args.output_dir / "plan.json").write_text(json.dumps(
         {"manifest": manifest, "split": args.split, "stage": args.stage, "workers": args.workers,
-         "devices": args.devices, "instances": cases, "jobs": len(jobs)}, ensure_ascii=False, indent=2), encoding="utf-8")
+         "devices": args.devices, "instances": cases, "jobs": len(jobs), "scene_hashes": scene_hashes,
+         "git_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()},
+        ensure_ascii=False, indent=2), encoding="utf-8")
     runs = []
     with (ProcessPoolExecutor(args.workers, initializer=_bind_device, initargs=(queue,)) as pool,
           (args.output_dir / "runs.jsonl").open("w", encoding="utf-8") as out):

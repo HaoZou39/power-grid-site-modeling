@@ -148,6 +148,15 @@ The script fast-forwards from the branch upstream first. If the pull fails, the 
 
 `frontend/package.json` asks for Node.js 22 or newer. The dev server listens on port 5176 and forwards `/api` to `http://127.0.0.1:8010`, so colleagues open only the page. The proxy opens a new connection per request; reusing idle connections raced uvicorn's 5 s keep-alive close and returned an occasional 502. On this machine that address is `http://10.28.0.176:5176`. On another machine, use that machine's LAN address with port 5176. The same page on the server itself is `http://127.0.0.1:5176`.
 
+The frontend image builds from the repository root. Its Dockerfile copies
+`config/default_config.json` alongside the frontend sources so production
+and local builds read the same project defaults.
+
+The Vite development server watches the repository's sibling `config/` directory
+so Git updates to `default_config.json` invalidate the JavaScript module served
+to the browser. If an older running frontend still serves stale defaults after
+a Git update, reload the frontend server and refresh the page.
+
 Without `REDIS_URL`, the API keeps jobs in memory and runs them in a background thread. Set `DATABASE_URL=sqlite:///outputs/v0/jobs.db` when a local file-backed job store is needed.
 
 The API and Worker select sequential Intel MKL threading before importing the
@@ -715,7 +724,7 @@ Routing execution options are declared in the project's routing JSON: evolution/
 
 Within the CPU reference strategy, `pilot.initialization_mode` selects legacy, seed pruning, a balanced initial population, or balanced initialization with reference-anchored tower-range probes (`legacy`, `pruned`, `balanced`, `bounded`), or the migrated multi-scale A*/RRT hybrid (`hybrid`). The UI also exposes the initialization evaluation cap as a population multiplier. Every full pruning/filling evaluation counts toward the unchanged total budget. Saved tasks retain the mode and explicit cap; missing historical modes resolve to legacy. Returning to standard clears the experimental mode. An empty mechanism list with a non-legacy mode is an explicit initialization control experiment, not a replay of standard search. No mode is a claim of improved quality; consult the experiment log for measured scope.
 
-Routing stops after `max_generations` complete iterations. Initialization is outside that count. One iteration evaluates `popsize` offspring and then runs any local search or global injection scheduled for that generation. Evaluation count is recorded and does not stop the run. Saved tasks that predate `max_generations` use `ceil(max_evaluations / popsize)` generations. The summary records `generation_count` and `initialization_evaluations`. Use "恢复当前算法默认参数" to adopt current algorithm defaults while preserving connection points, engineering constraints and regions.
+Endpoint preflight can complete a task with empty results and a recorded explanation. See the routing algorithm specification in `markdown/ALGORITHMS_MODULE_SUMMARY.md`. A task that passes preflight stops after `max_generations` complete iterations. Initialization is outside that count. One iteration evaluates `popsize` offspring and then runs any local search or global injection scheduled for that generation. Evaluation count is recorded and does not stop the run. Saved tasks that predate `max_generations` use `ceil(max_evaluations / popsize)` generations. The summary records `generation_count` and `initialization_evaluations`. Use "恢复当前算法默认参数" to adopt current algorithm defaults while preserving connection points, engineering constraints and regions.
 
 Run repeatable performance and quality matrices with `python -m experiments.benchmark_routing --manifest /path/to/manifest.json --output-root /path/to/new-directory`. The manifest provides task paths, named cases with routing overrides, seeds, warmup/repeat counts and search-time checkpoints. The benchmark saves full compact candidate coordinates and scores, source hashes, runtime/memory records and a frozen best-known reference front. It is separate from published software artifacts; no conductor-clearance check or global-optimality claim is implied.
 
@@ -731,6 +740,24 @@ On this workstation, the validated low-memory CUDA choice is `evolution_backend:
 `routing_search(problem, config, reporter=None)` remains the public search entry. Internal experiments can use `algorithms.routing.search.run_with_components` with an explicit `SearchComponents(initializer, driver)`. The native driver must match `config.evolution_backend`; NumPy and tensor variation remain separate implementations. Operator injection does not add Jobs fields or UI options, and changing evolution does not implicitly change seed filling.
 
 See `markdown/ALGORITHMS_MODULE_SUMMARY.md` for the authoritative composition example and `markdown/TESTING_STRATEGY.md` for source-snapshot and real-matrix equivalence commands. Algorithm parameters still come from `config/default_config.json`; this refactor does not introduce new defaults.
+
+In the advanced routing controls, tensor PILOT jobs can opt into corridor and tower-count lookahead (CD-RL). The job saves `cd_rl` in `algorithm.pilot.enabled_mechanisms` and its profile in `algorithm.pilot.lookahead`. Use the default profile when comparing a run with the research implementation. Select the CPU or a CUDA device through the existing device field.
+
+To use contextual tower-count Q-learning, select **上下文塔数 Q-learning（CTX-QL）** in the same controls. For a task JSON, add `ctx_ql` to `algorithm.pilot.enabled_mechanisms` and keep `algorithm.pilot.contextual_q_learning` from the default algorithm settings. Select at most one of CTX-QL, CD-QL and CD-RL. The software stops after the configured generation count and separately reports evaluation counts.
+
+In the advanced routing controls, select **Local Flow Matching (FM-Steer)** and choose **Off**, **Automatic by length**, or **Always on**. A routing task JSON can set `algorithm.flow_matching` to `{"mode": "auto", "min_length_m": 7000}`. Other profile values use the current default JSON when absent. The threshold measures the straight-line distance between the two fixed endpoints in the scene's metric frame. Automatic mode uses FM-Steer when the threshold is met, the first configured device is CUDA, and the scene has an alignable three-band reference GeoTIFF. Always on accepts both CPU and CUDA tensor PILOT and requires the imagery. The run summary reports the selected path, reason, and model identity. The software bundles the frozen TETCI v3 checkpoint with the routing module.
+
+When the full FM texture preflight exceeds the device memory budget, CUDA FM uses bounded native-resolution tiles. The run summary records the texture storage used by the rewrite and whether the aligned RGB scene cache was reused. The cache key includes the source imagery content and target grid. Each run saves an independent input snapshot.
+
+The advanced routing controls offer **Quick run** and **Refinement**. The preset buttons write only `algorithm.max_generations`. Refinement uses the configured default and quick run uses a shorter budget for preliminary results. The saved generation count also works with the CLI.
+
+Use a `torch311` worker with CUDA or add `deploy/compose.routing-cuda.yaml` after `deploy/compose.yaml` when deploying a CUDA worker with Docker. The overlay builds the worker with the same CUDA PyTorch version as the Conda environment and gives it access to NVIDIA GPUs. The host needs the NVIDIA Container Toolkit. Select `cuda:0` in the task to use automatic FM-Steer.
+
+```bash
+docker compose -f deploy/compose.yaml -f deploy/compose.routing-cuda.yaml up -d --build worker
+```
+
+[Docker Compose GPU access](https://docs.docker.com/compose/how-tos/gpu-support/)
 
 ## Full PILOT CPU experiment
 

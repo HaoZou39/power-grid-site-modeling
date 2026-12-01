@@ -7,3 +7,6 @@ outputs
 __pycache__
 *.pyc
 .pytest_cache
+
+paper
+算法改进建议.md

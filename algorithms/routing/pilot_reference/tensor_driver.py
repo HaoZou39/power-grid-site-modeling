@@ -3,12 +3,14 @@
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import replace
+from functools import partial
 import math
 import time
 
 import torch
 
 from algorithms.routing.evaluation_budget import UNBOUNDED
+from config.project_config import PILOT_CORRIDOR_SCHEDULERS
 from modeling.routing.compiled_evaluator import CompiledRouteEvaluator
 from modeling.routing.tensor_queries import TensorRouteGeometry
 from .driver import initialize as cpu_initialize
@@ -34,16 +36,23 @@ def _cpu_scoring(budget, evaluator):
 
 def initialize(evaluator, config, rng, budget, report, *, corridor=True):
     cpu = CompiledRouteEvaluator(evaluator.problem)
-    cpu_config = replace(config, evolution_backend="numpy", evaluation_backend="compiled_cpu", devices=["cpu"])
+    planner_pilot = config.pilot
+    schedulers = PILOT_CORRIDOR_SCHEDULERS.intersection(planner_pilot.enabled_mechanisms)
+    if schedulers:
+        planner_pilot = replace(planner_pilot, enabled_mechanisms=[m for m in planner_pilot.enabled_mechanisms if m not in schedulers])
+    cpu_config = replace(config, pilot=planner_pilot, evolution_backend="numpy", evaluation_backend="compiled_cpu",
+                         devices=["cpu"], flow_matching=None)
     full_tensor_path = not (set(config.pilot.enabled_mechanisms) <= {"cpu_driver", "rrt", "astar"})
     seed_target = min(config.popsize, TENSOR_INITIAL_SEED_CAP) if full_tensor_path else None
     with _cpu_scoring(budget, cpu):
         initial = cpu_initialize(cpu, cpu_config, rng, budget, report, corridor=corridor,
                                  seed_target=seed_target)
     initial.run_state.config = config
+    quota_schedule = {"cd_rl": "corridor_lookahead", "cd_ql": "corridor_q_learning"}
     initial.diagnostics.update(implementation="pilot_tensor", initialization_device="cpu",
         planner_device="cpu", initialization_evaluation_backend="compiled_cpu",
-        elite_quota_schedule="equal_batched", logical_batch_order="trial_then_route")
+        elite_quota_schedule=quota_schedule.get(next(iter(schedulers), None), "equal_batched"),
+        logical_batch_order="trial_then_route")
     initial.diagnostics.setdefault("initial_seed_population_size", len(initial.population))
     initial.diagnostics.setdefault("initial_seed_unique_population",
                                    len({p.genes.tobytes() for p in initial.population}))
@@ -63,7 +72,7 @@ def _unique_population_size(population, state):
     return len({state.budget.records[index][0].towers.tobytes() for index in population.ids.cpu().tolist()})
 
 
-def _expand_initial_population(population, bounds, state, window, select):
+def _expand_initial_population(population, bounds, state, window, select, generate):
     target = state.config.popsize
     if len(population) >= target:
         return population
@@ -77,7 +86,7 @@ def _expand_initial_population(population, bounds, state, window, select):
     state.count("initial_gpu_expansion_parent_retries", retries.sum())
     first, second = population.take(pairs[:, 0]), population.take(pairs[:, 1])
     hint = second.routes.counts.where(state.better(first, second), first.routes.counts)
-    children = offspring(first, second, bounds, state, window, target_count=hint)
+    children = generate(first, second, bounds, state, window, target_count=hint)
     state.count("initial_gpu_expansion_submitted", len(children))
     expanded = select(TensorPopulation.concatenate([population, children]))
     evaluations = len(state.budget.records) - before
@@ -93,7 +102,7 @@ def _expand_initial_population(population, bounds, state, window, select):
     return expanded
 
 
-def _inject(population, bounds, state, select, old_routes, old_survival, fresh_builder):
+def _inject(population, bounds, state, select, old_routes, old_survival, fresh_builder, generate):
     if not state.budget.remaining_for("global_search"):
         return population
     rank, _ = ranked(population, state.config, state.geometry.geometry.workspace_bytes)
@@ -127,7 +136,7 @@ def _inject(population, bounds, state, select, old_routes, old_survival, fresh_b
         pairs = torch.rand((target-count, len(pool)), device=state.device, dtype=torch.float64,
                            generator=state.generator).argsort(dim=1, stable=True)[:, :min(2, len(pool))]
         first, second = pool[pairs[:, 0]], pool[pairs[:, -1]]
-        added = offspring(population.take(first), population.take(second), bounds, state, window)
+        added = generate(population.take(first), population.take(second), bounds, state, window)
         additions.append(added)
         state.count("global_offspring_submitted", len(added))
     added = TensorPopulation.concatenate(additions)
@@ -144,16 +153,37 @@ def _inject(population, bounds, state, select, old_routes, old_survival, fresh_b
 
 
 @torch.no_grad()
-def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=None, max_generations=None):
+def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=None, max_generations=None,
+           local_rewrite=None):
     if max_generations is not None and (type(max_generations) is not int or max_generations < 1):
         raise ValueError("max_generations must be a positive integer")
     if config.evolution_backend != "tensor" or config.evaluation_backend != "tensor":
         raise ValueError("PILOT tensor driver requires tensor evolution and evaluation")
     if max_generations is not None:
         config = replace(config, max_generations=max_generations)
-    if set(config.pilot.enabled_mechanisms) <= {"cpu_driver", "rrt", "astar"}:
+    mechanisms = set(config.pilot.enabled_mechanisms)
+    if local_rewrite is None and mechanisms <= {"cpu_driver", "rrt", "astar"}:
         from ..components import tensor_driver
         return tensor_driver(evaluator, config, initial, budget, rng, report)
+    shape_samples = config.pilot.core.bispace_samples if "corridor_bispace" in mechanisms else 0
+    contextual = local_rewrite is not None or "ctx_ql" in mechanisms
+    controller = None
+    if contextual:
+        from .cd_contextual_q_learning import ContextualDimensionQLearner
+        controller = ContextualDimensionQLearner(config.pilot.contextual_q_learning,
+                                                 credit_requested_action=local_rewrite is not None)
+    elif "cd_rl" in mechanisms:
+        from .cd_lookahead import CorridorDimensionLookahead
+        controller = CorridorDimensionLookahead(config.pilot.lookahead)
+    elif "cd_ql" in mechanisms:
+        from .cd_q_learning import CorridorDimensionQLearner
+        controller = CorridorDimensionQLearner(config.pilot.q_learning)
+    generate = partial(offspring, preserve_shortens="preserve_shortens" in mechanisms)
+    refine = refine_population
+    if controller is not None:
+        generate = partial(generate, controller=controller)
+    if controller is not None and not contextual:
+        refine = partial(refine, controller=controller)
     engine = evaluator.engines[0] if hasattr(evaluator, "engines") else evaluator
     geometry = PilotTensorGeometry(TensorRouteGeometry(engine), config)
     state = TensorRunState(initial.run_state, geometry, torch.Generator(device=engine.device).manual_seed(config.seed))
@@ -162,7 +192,8 @@ def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=Non
     def select(population):
         started = time.perf_counter()
         result = select_population(population, config.popsize, config, geometry.geometry.workspace_bytes,
-                                   state.diagnostics, deduplicate="population_dedup" in config.pilot.enabled_mechanisms)
+                                   state.diagnostics, deduplicate="population_dedup" in mechanisms,
+                                   shape_samples=shape_samples, problem=state.problem)
         # Crossover/repair scratch capacity is not an inherited chromosome length.
         width = int(result.routes.counts.max()) if len(result) else 0
         result.routes = type(result.routes)(result.routes.xy[:, :width].contiguous(), result.routes.counts)
@@ -176,7 +207,7 @@ def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=Non
         window = budget.window("offspring", UNBOUNDED)
         if config.pilot.initialization_mode == "hybrid":
             started = time.perf_counter()
-            population = _expand_initial_population(population, bounds, state, window, select)
+            population = _expand_initial_population(population, bounds, state, window, select, generate)
             elapsed["initial_expansion_s"] = time.perf_counter() - started
         survival = updated_survival(None, None, population.routes, config.gpu_memory_budget_mib)
         while len(population) and generation < config.max_generations:
@@ -190,6 +221,8 @@ def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=Non
                     expansions[-1]["probe_upper"] = bounds.probe_upper
             started = time.perf_counter()
             rank, crowd = ranked(population, config, geometry.geometry.workspace_bytes)
+            if controller is not None:
+                controller.observe_population(population, rank, state, bounds)
             pairs, retries = parent_pairs(population, config.popsize, rank, crowd, config, state.generator,
                                           distinct="distinct_parents" in config.pilot.enabled_mechanisms)
             state.count("parent_pairs", len(pairs))
@@ -201,21 +234,30 @@ def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=Non
             if expanded:
                 hint[0] = bounds.probe_upper if bounds.probe_upper is not None else bounds.upper
             started, before_evaluation = time.perf_counter(), budget.evaluation_s
-            children = offspring(first, second, bounds, state, window, target_count=hint)
+            children = generate(first, second, bounds, state, window, target_count=hint,
+                                forced_target_index=0 if expanded else None)
             elapsed["variation_and_repair_s"] += time.perf_counter()-started-(budget.evaluation_s-before_evaluation)
             state.count("offspring_submitted", len(children))
             population = select(TensorPopulation.concatenate([population, children]))
+            if contextual:
+                controller.record_selection_feedback(population, bounds, state)
+            if local_rewrite is not None:
+                population = local_rewrite(population, bounds, state, select)
             if "elite_local_search" in config.pilot.enabled_mechanisms and local_due(generation, state.core):
                 state.diagnostics.setdefault("local_generations", []).append(generation)
                 started = time.perf_counter()
-                population = refine_population(population, bounds, state, select)
+                population = refine(population, bounds, state, select,
+                                             preserve_improvements="preserve_vns" in mechanisms,
+                                             bispace_samples=shape_samples)
                 elapsed["local_search_s"] += time.perf_counter()-started
             if global_enabled:
                 started = time.perf_counter()
-                population = _inject(population, bounds, state, select, old_routes, old_survival, fresh_builder)
+                population = _inject(population, bounds, state, select, old_routes, old_survival, fresh_builder, generate)
+                if contextual:
+                    controller.clear_pending()
                 elapsed["global_search_s"] += time.perf_counter()-started
-            survival = updated_survival(old_routes, old_survival, population.routes, config.gpu_memory_budget_mib)
             inherited = inherited_survival(old_routes, old_survival, population.routes, config.gpu_memory_budget_mib)
+            survival = inherited + 1
             totals = state.diagnostics.setdefault("new_survivor_sources", {})
             for candidate in _host_candidates(population.take(inherited == 0), state):
                 origin = state.host.origins[candidate.key]

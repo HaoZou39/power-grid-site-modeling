@@ -59,8 +59,10 @@ and comparison but includes output allocation and device-to-host copies.
 Filtered-site roundtrip checks retain an edited pose's current display metrics,
 full-precision values and feasibility independently of its original baseline.
 Explicit reset must still restore the original pose and metrics; legacy snapshots
-without a baseline remain readable. An incomplete legacy baseline may reuse current
-metrics only while its pose is unchanged. Routing Escape behavior is checked through
+without a baseline remain readable. A missing or incomplete legacy baseline may
+reuse current metrics only while its pose is unchanged. Empty or invalid current
+coordinates reject the import, while missing original coordinates use the current
+pose components. Routing Escape behavior is checked through
 the interaction function instead of parsing the workspace component source.
 
 Saved-case search checks cover case-insensitive name fragments, local date/month
@@ -504,9 +506,11 @@ Browser recovery acceptance also restores an expired saved job ID: a temporary 5
 
 `test_routing_agent.py` checks routing-mode isolation with a scripted model: no site evaluation, ranking or proposal tools are available, and server validation rejects site edits. `test_routing_output.py` also rejects a registered farmland layer whose mask is missing.
 
-Run real-scene acceptance explicitly with `python -m experiments.validate_routing --config /path/to/task.json --output-root outputs/validation/routing --repeat`. It rechecks all feasible saved routes, verifies source hashes and independent snapshots, optionally compares repeated route artifacts byte for byte, and reports peak RSS and timings. It requires explicit connection points and engineering inputs; it never invents production endpoints.
+Run real-scene acceptance explicitly with `python -m experiments.validate_routing --config /path/to/task.json --output-root outputs/validation/routing --repeat`. It rechecks all feasible saved routes, verifies source hashes and independent snapshots, regenerates a selected FM-Steer RGB raster from the source GeoTIFF to verify its snapshot hash, optionally compares repeated route artifacts byte for byte, and reports peak RSS and timings. The FM imagery regression also replaces the reference GeoTIFF during alignment and corrupts cached pixels while preserving the file size and modification time. It checks that the first case stops publication and the second rebuilds the snapshot. The real-scene acceptance requires explicit connection points and engineering inputs; it never invents production endpoints.
 
 ### Routing acceleration
+
+The FM snapshot tests check independent cold and warm copies, recovery from a damaged cache entry, and changes to both the TIFF and its external mask. The road setback tests compare cell values across tile corners at and just below the exact Euclidean threshold.
 
 Validate each acceleration independently against the NumPy/CPU reference before combining changes. Frozen objectives test dominance, ranks, crowding and stable selection; controlled operator inputs test variable tower counts and fixed endpoints. Compare every constraint and objective on exact grid boundaries, thin features, DEM nodata, polygons and masked padding. Feasibility must match; objective tolerance is atol=1e-8, rtol=1e-10. Recheck all published feasible routes on CPU.
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { cancelJob, createJob, fetchArtifactText, getExperiments, getPlugins } from "../api";
+import { ApiRequestError, cancelJob, createJob, fetchArtifactText, getExperiment, getExperiments, getPlugins, resolveRoutingParameters } from "../api";
 import type { ExperimentRecord, SceneRecord } from "../api";
 import { shouldPoll } from "../run_status";
 import { useJobPolling } from "../use_job_polling";
@@ -14,7 +14,7 @@ import { readRoutingExperiment } from "./routing_experiment";
 import type { FilterSnapshot } from "../results/filter_snapshot";
 import type { FilterCaseSource } from "../results/use_filter_case_source";
 import type { RoutingBundle } from "./routing_result";
-import { retainedRoutingChoices, routingRouteNumbers } from "./routing_result";
+import { retainedRoutingChoices, routingEndpointNotice, routingRouteNumbers } from "./routing_result";
 import { DEFAULT_ROUTING_MODE, ROUTING_MODES, readRoutingPortfolio, routingModeContent, routingFileRoutes } from "./routing_portfolio";
 import type { RoutingDisplayMode, RoutingPortfolio } from "./routing_portfolio";
 import type { RoutingCorridorView, RoutingInspection, RoutingMapState } from "./routing_layer";
@@ -119,8 +119,9 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
       setError("当前线路已绑定起终点，请先清空线路后再修改。"); return;
     }
     generation.current.advance(); setEdit(next); setError("");
+    if (routingEndpointNotice(resultSummary)) setNotice("");
     if (bundle) setResultStale(true);
-  }, [bundle, edit, endpointsLocked]);
+  }, [bundle, edit, endpointsLocked, resultSummary]);
   const onPick = useCallback((point: LocalPoint) => {
     if (!frame || busy) return;
     if (pick === "existing_line") {
@@ -284,16 +285,21 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     if (!scene) throw new Error("当前场景没有有效网格。");
     const token = generation.current.capture();
     const { bundle: parsed, task, edit: loaded, filterSnapshot: snapshot } = await readRoutingExperiment(record, scene, fetchArtifactText);
-    const loadedPortfolio = snapshot ? null : await readRoutingPortfolio(record, scene, fetchArtifactText);
     if (!generation.current.isCurrent(token)) return false;
-    const restored = defaults.current ? loaded.defaults(defaults.current) : loaded;
+    const [algorithm, loadedPortfolio] = await Promise.all([
+      resolveRoutingParameters(loaded.algorithm),
+      snapshot ? null : readRoutingPortfolio(record, scene, fetchArtifactText),
+    ]);
+    if (!generation.current.isCurrent(token)) return false;
+    const migrated = loaded.copy({ algorithm, algorithmDefaults: algorithm });
+    const restored = defaults.current ? migrated.defaults(defaults.current) : migrated;
     erasedRegion.current = null;
     const scope = snapshot?.scope as { display_mode?: RoutingDisplayMode; query?: string } | undefined;
     const mode = scope?.display_mode && ROUTING_MODES.some((item) => item.id === scope.display_mode)
       ? scope.display_mode : DEFAULT_ROUTING_MODE;
     setBundle(parsed); setPortfolio(loadedPortfolio); setDisplayMode(mode); setParetoPage(0);
     setRouteQuery(typeof scope?.query === "string" ? scope.query : "");
-    setResultTask(task); setResultSummary(record.summary); setResultStale(false); setInspection(null); setTowerEditRouteId(null); setAddingTowerRouteId(null); setCompared([]);
+    setResultTask({ ...task, algorithm }); setResultSummary(record.summary); setResultStale(false); setInspection(null); setCompared([]);
     setLoadedExperimentId(record.id);
     setFilterSnapshot(snapshot);
     setResultLoad((value) => value + 1);
@@ -302,7 +308,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     setError("");
     setNotice(snapshot
       ? `已恢复筛选案例：${snapshot.candidates.length} 个候选，保留 ${snapshot.retained_ids.length} 个。`
-      : "");
+      : routingEndpointNotice(record.summary));
     return true;
   }, [scene?.id, scene?.frame]);
 
@@ -311,13 +317,19 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     if (job.status === "succeeded") {
       importedJob.current = job.job_id;
       const token = generation.current.capture();
-      void getExperiments().then(async (records) => {
+      const experimentId = (job.result?.data as { experiment_id?: string } | undefined)?.experiment_id;
+      if (!experimentId) {
+        setError("任务完成，但未返回实验 ID。");
+        return;
+      }
+      void getExperiment(experimentId).then(async (record) => {
         if (!generation.current.isCurrent(token)) return;
-        const data = job.result?.data as { experiment_id?: string } | undefined;
-        const record = records.find((item) => item.id === data?.experiment_id);
-        if (!record) throw new Error("任务完成，但尚未找到实验产物；可刷新页面重试读取。");
         await loadExperiment(record);
-      }).catch((reason) => { if (generation.current.isCurrent(token)) setError(reason.message); });
+      }).catch((reason) => {
+        if (generation.current.isCurrent(token)) setError(reason instanceof ApiRequestError && reason.code === "experiment_not_found"
+          ? "任务完成，但尚未找到实验产物；可刷新页面重试读取。"
+          : String(reason.message ?? reason));
+      });
     } else if (job.status === "failed") {
       setNotice("");
       setError(String(job.error?.message ?? "选线任务失败"));

@@ -72,7 +72,8 @@ def test_documents_do_not_replace_published_routes(tmp_path):
     ids, objectives, lines, distance = _front()
     portfolio = build_filtered_portfolio(ids, objectives, lines, distance=distance, max_tortuosity=1.5)
     geometries = [{"id": route_id, "objectives": {"tower_count": 1, "length_3d_m": 2, "bend_sum_rad": 3, "crossing_3d_m": 4}} for route_id in ids]
-    write_three_mode_documents(tmp_path, {"schema_version": 1, "scene_name": "scene"}, geometries, portfolio, {"source_revision": "abc", "retention": "keep newest 2"})
+    write_three_mode_documents(tmp_path, {"schema_version": 1, "scene_name": "scene"}, geometries, portfolio,
+                               {"source_revision": "abc", "retention": "keep newest 2"}, experiment_id="test-experiment")
     assert published.read_bytes() == before
     manifest = json.loads((tmp_path / "routing_portfolio_manifest.json").read_text())
     assert manifest["all_pareto_count"] == 5
@@ -140,12 +141,14 @@ def test_filter_failure_keeps_published_routes(tmp_path, monkeypatch):
         raise FileNotFoundError("diagnostics/CANGNAN_ENGINEERING_PREFERENCE_PORTFOLIO/portfolio_rules.py")
 
     monkeypatch.setattr("experiments.routing_three_mode_output.build_from_result", boom)
-    outcome = write_three_mode_outputs(tmp_path, None, None, {"scene_name": "scene"}, {"data_version": {}}, None)
+    outcome = write_three_mode_outputs(tmp_path, None, None,
+                                       {"scene_name": "scene", "experiment_name": "failed-portfolio"}, {"data_version": {}}, None)
     manifest = json.loads((tmp_path / "routing_portfolio_manifest.json").read_text())
     summary = json.loads((tmp_path / "run_summary.json").read_text())
     message = display_completion_message(outcome)
     assert outcome["status"] == "failed"
     assert manifest["status"] == "failed"
+    assert manifest["experiment_id"] == "failed-portfolio"
     assert manifest["all_pareto_saved"] is False
     assert manifest["filtered_saved"] is False
     assert manifest["published_routes_saved"] is True

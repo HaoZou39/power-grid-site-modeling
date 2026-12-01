@@ -13,18 +13,25 @@ def _pareto_indices(objectives, feasible):
 
 
 def merge_similar_front(routes, evaluations, pareto, distance_m):
-    """Published front: most balanced first, drop routes whose every tower is within distance_m of a kept one."""
+    """Keep objective extrema, then add balanced representatives of geometrically distinct routes."""
     if not pareto:
         return []
     values = np.array([evaluations[i].objectives for i in pareto], dtype=float)
     span = np.ptp(values, axis=0)
-    score = ((values - values.min(axis=0)) / np.where(span > 0, span, 1.)).sum(axis=1)
-    kept = []
-    for position in np.argsort(score, kind="stable"):
-        towers = routes[pareto[position]].towers
+    minimum = values.min(axis=0)
+    score = ((values - minimum) / np.where(span > 0, span, 1.)).sum(axis=1)
+    order = np.argsort(score, kind="stable")
+    anchors = {pareto[order[np.flatnonzero(values[order, column] == minimum[column])[0]]]
+               for column in np.flatnonzero(span > 0)}
+    kept = sorted(anchors)
+    for position in order:
+        index = pareto[position]
+        if index in anchors:
+            continue
+        towers = routes[index].towers
         if not any(len(routes[j].towers) == len(towers)
                    and np.all(np.linalg.norm(routes[j].towers - towers, axis=1) <= distance_m) for j in kept):
-            kept.append(pareto[position])
+            kept.append(index)
     return sorted(kept)
 
 
@@ -61,7 +68,6 @@ def archive_result(problem, config, budget, bounds, expansions, generation,
     execution["validation_s"] = time.perf_counter() - started
     execution["validated_routes"] = len(seen)
     started = time.perf_counter()
-    pareto = _pareto_indices(objectives, feasible)
     published = merge_similar_front(routes, evaluations, pareto, config.front_merge_distance_m)
     execution["archive_s"] = time.perf_counter() - started
     return RoutingResult(routes, evaluations, pareto, len(records), bounds.lower, bounds.initial_upper,

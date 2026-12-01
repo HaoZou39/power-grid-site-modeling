@@ -13,6 +13,64 @@ from test_routing_context import make_problem
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_directed_span_reuse_keeps_crossings_bit_identical(device):
+    from modeling.routing.tensor_geometry import crossing_lengths, crossing_lengths_reusing_spans
+
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        pytest.skip("CUDA required")
+    rng = np.random.default_rng(2026)
+    mask = torch.as_tensor(rng.random((160, 160)) < .3, device=device)
+    spans = rng.uniform(0, 160, (80, 2, 2))
+    spans[:2] = [[[0, 31], [160, 31]], [[160, 31], [0, 31]]]
+    repeated = torch.as_tensor(spans[rng.integers(0, len(spans), 400)], device=device)
+    starts, ends = repeated[:, 0].contiguous(), repeated[:, 1].contiguous()
+    baseline = crossing_lengths(starts, ends, mask, 2**20)
+    reused = crossing_lengths_reusing_spans(starts, ends, mask, 2**20)
+    assert torch.equal(baseline, reused)
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_tensor_objective_span_reuse_dispatch_is_cpu_only(device, monkeypatch):
+    from modeling.routing import tensor_evaluator
+
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        pytest.skip("CUDA required")
+    monkeypatch.setattr(tensor_evaluator, "crossing_lengths", lambda *args: "original")
+    monkeypatch.setattr(tensor_evaluator, "crossing_lengths_reusing_spans", lambda *args: "reuse")
+    config = replace(load_default_config().routing, devices=[device], context_cache_mib=0)
+    evaluator = TensorRouteEvaluator(make_problem(), config)
+    starts = torch.empty((0, 2), dtype=torch.float64, device=device)
+    measured = evaluator._objective_crossings(starts, starts, None, 1)
+    assert measured == ("original" if device.startswith("cuda") else "reuse")
+    evaluator.close()
+
+
+def test_cpu_span_cache_preserves_width_direction_and_original_order(monkeypatch):
+    from modeling.routing import tensor_crossing_cache
+    from modeling.routing.tensor_geometry import crossing_lengths_reusing_spans
+
+    mask = (torch.arange(200).reshape(10, 20) % 3 == 0)
+    starts = torch.tensor([[0.2, 0.3], [1.0, 8.0], [19.0, 0.5]], dtype=torch.float64)
+    ends = torch.tensor([[8.1, 3.7], [2.0, 0.2], [0.3, 8.0]], dtype=torch.float64)
+    cache = tensor_crossing_cache.CrossingSpanCache(6)
+    original = tensor_crossing_cache.crossing_lengths
+    called = []
+
+    def track(a, b, *args):
+        called.append(len(a))
+        return original(a, b, *args)
+
+    monkeypatch.setattr(tensor_crossing_cache, "crossing_lengths", track)
+    for rows, reverse in (([0, 1, 2, 0], False), ([2, 0, 1], False), ([0, 0], False),
+                          ([0, 1, 2], True), ([2, 0, 1], False)):
+        a, b = (ends[rows], starts[rows]) if reverse else (starts[rows], ends[rows])
+        assert torch.equal(cache.lengths(a, b, mask, 1 << 16),
+                           crossing_lengths_reusing_spans(a, b, mask, 1 << 16))
+    assert called[:2] == [3, 1]
+    assert len(called) == 4 and len(cache.entries) == cache.capacity
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
 @pytest.mark.parametrize("batch_size", [1, 17])
 def test_tensor_evaluation_matches_every_objective_and_constraint(device, batch_size):
     if device.startswith("cuda") and not torch.cuda.is_available():

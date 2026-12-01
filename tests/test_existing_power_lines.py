@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+import torch
 
 from config.project_config import load_default_config
 from config.routing_task import ExistingPowerLine, RoutingRunConfig
@@ -7,6 +8,7 @@ from modeling.routing.compiled_evaluator import CompiledRouteEvaluator
 from modeling.routing.evaluator import RouteEvaluator
 from modeling.routing.existing_lines import existing_line_report, overlay_existing_lines
 from modeling.routing.tensor_evaluator import TensorRouteEvaluator
+from modeling.routing.tensor_queries import TensorRouteGeometry
 from modeling.routing.types import Route, RoutingConstraints
 from test_routing_context import make_problem
 from test_routing_output import routing_task
@@ -97,6 +99,32 @@ def test_reference_compiled_and_tensor_agree():
             np.testing.assert_allclose(expected.objectives, actual.objectives, atol=1e-6)
             np.testing.assert_allclose(list(expected.violations.values()), list(fast.violations.values()), atol=1e-8)
             np.testing.assert_allclose(list(expected.violations.values()), list(actual.violations.values()), atol=1e-6)
+    finally:
+        tensor.close()
+    assert tensor.existing_line_distance is None
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+@pytest.mark.parametrize("points,towers", [
+    ([[32, 4], [32, 28]], [[30, 23], [29.9, 23]]),
+    ([[4, 32], [28, 32]], [[16, 30], [16, 29.9]]),
+])
+def test_boundary_centerline_is_enforced_by_tensor_queries_and_evaluation(device, points, towers):
+    from dataclasses import replace
+
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    base = make_problem(constraints=RADIUS)
+    problem = overlay(base, [LINE, {"id": "boundary", "points": points}], 0)
+    routes = [Route(np.array([tower])) for tower in towers]
+    reference = RouteEvaluator(problem)
+    assert [reference.evaluate(route).is_feasible for route in routes] == [False, True]
+    config = replace(load_default_config().routing, devices=[device])
+    tensor = TensorRouteEvaluator(problem, config)
+    try:
+        coords = torch.tensor(towers, dtype=torch.float64, device=device)
+        assert TensorRouteGeometry(tensor).towers(coords).tolist() == [False, True]
+        assert [result.is_feasible for result in tensor.evaluate_many(routes)] == [False, True]
     finally:
         tensor.close()
 

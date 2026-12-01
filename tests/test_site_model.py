@@ -1,6 +1,7 @@
 """Site-model inheritance. These tests do not run a search."""
 
 import numpy as np
+import pytest
 import torch
 
 from algorithms.common.scalarization import OBJECTIVE_NAMES
@@ -27,6 +28,26 @@ def test_default_model_keeps_the_pareto_objective_names() -> None:
     assert all(isinstance(item, SiteObjective) for item in model.objectives)
     assert isinstance(model.constraint, SiteConstraint)
     assert [type(item) for item in model.objectives] == [DemSoft, ObstacleSoft, RoadDistance, DemandDistance]
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_dem_soft_rechecks_nonfinite_cells_outside_the_footprint(device):
+    from modeling.dem_model import compute_dem_soft_loss
+
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA required")
+    shared = np.zeros((1, 1, 32, 32), dtype=np.float32)
+    dem = torch.from_numpy(shared).to(device)
+    grid = torch.zeros((1, 1, 1, 2), device=device)
+    weight = torch.ones((1, 1, 1), device=device)
+    assert compute_dem_soft_loss(dem, grid, weight).item() == 0.
+    for invalid in (np.nan, np.inf, -np.inf):
+        if device == "cpu":
+            shared[0, 0, 0, 0] = invalid
+        else:
+            dem[0, 0, 0, 0] = invalid
+        with pytest.raises(ValueError, match="NaN or Inf"):
+            compute_dem_soft_loss(dem, grid, weight)
 
 
 def test_constraint_subclass_is_what_the_model_reports() -> None:

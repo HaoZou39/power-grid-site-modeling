@@ -10,6 +10,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import FileResponse, Response
 from config.project_config import load_default_config
+from config.routing_task import RoutingParameters
 
 _DEFAULT_MODELING = load_default_config().modeling
 
@@ -1091,6 +1092,10 @@ def router() -> APIRouter:
         except OSError as exc:
             raise HTTPException(500, detail={"code": "experiment_save_failed", "message": "结果目录不可写，无法保存。"}) from exc
         return {"id": experiment_id, "name": payload.name, "solution_count": len(poses)}
+
+    @api.post("/routing/resolve-parameters", response_model=RoutingParameters)
+    def resolve_routing_parameters(parameters: RoutingParameters) -> RoutingParameters:
+        return parameters
 
     @api.post("/routing-experiments", status_code=201)
     async def save_routing_experiment(payload: SaveRoutingExperimentRequest, request: Request) -> dict[str, Any]:

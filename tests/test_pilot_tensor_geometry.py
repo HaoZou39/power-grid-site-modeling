@@ -57,6 +57,35 @@ def test_native_evaluator_rejects_nonfinite_active_tower():
         engine.close()
 
 
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_single_tower_checks_match_full_paths_with_fallbacks(device):
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    landuse = np.zeros((32, 32), dtype=np.int32)
+    landuse[7:10, 16:18] = 2
+    polygon = [[[20, 12], [23, 12], [23, 15], [20, 15]]]
+    problem = make_problem(landuse=landuse, no_tower_zones=polygon, no_cross_zones=polygon)
+    original = [[[8., 8.], [13., 8.], [22., 8.]]] * 7 + [[[8., 8.], [17., 8.], [22., 8.]]]
+    routes = [Route(path) for path in original]
+    geometry = TensorRouteGeometry(TensorRouteEvaluator(problem, native_config(device)), 4096)
+    try:
+        batch = TowerBatch.from_routes(routes, device, 4)
+        active = torch.tensor([True] * 6 + [False, True], device=device)
+        reusable = geometry.stable_paths(batch, active)
+        assert reusable.tolist() == [True] * 6 + [False, False]
+        indices = torch.tensor([0, 2, 1, 2, 0, 2, 0, 1], device=device)
+        moved = torch.tensor([[7., 9.], [23., 10.], [17., 8.], [21., 13.],
+                              [21.5, 8.], [8., 8.], [7., 9.], [13., 8.]], device=device, dtype=torch.float64)
+        candidate = batch.clone()
+        candidate.xy[torch.arange(len(batch), device=device), indices] = moved
+        candidate.counts[5] -= 1
+        allowed = geometry.paths_after_move(candidate, indices, active, reusable & (candidate.counts == batch.counts))
+        assert torch.equal(allowed, active & geometry.paths(candidate))
+        assert allowed[-1].item()  # An invalid base can become legal by moving one tower.
+    finally:
+        geometry.evaluator.close()
+
+
 def test_geometry_precheck_tiles_paths_and_never_calls_objective_evaluation(monkeypatch):
     engine = TensorRouteEvaluator(make_problem(), native_config())
     geometry = TensorRouteGeometry(engine, 8192)

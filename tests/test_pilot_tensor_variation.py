@@ -185,3 +185,175 @@ def test_offspring_zero_budget_returns_only_completed_and_reuses_rechecked_paren
     assert result.ids.tolist() == [1] and len(state.budget.records) == 2
     exhausted = tensor.offspring(parent, parent, TowerRange(0, 4, 4), state, state.budget.window("offspring", 0))
     assert exhausted.ids.tolist() == parent.ids.tolist()
+
+
+def test_offspring_preserves_scored_shorten_and_encodes_forced_probe(tensor_state, monkeypatch):
+    state = tensor_state
+    state.config = replace(state.config, pilot=replace(state.config.pilot, enabled_mechanisms=["shorten"]))
+    parent = scored(state, [[[8., 8.], [20., 8.]], [[8., 8.], [20., 8.]]])
+    shortened = TowerBatch.from_routes([Route([[14., 8.]]), Route([[13., 8.]])], state.device)
+    monkeypatch.setattr(tensor, "shorten", lambda current, state, window: state.score(shortened, window))
+    hints = []
+    def encode(best, hint, *args):
+        hints.extend(hint.tolist())
+        return parent.routes.take([0])
+    monkeypatch.setattr(tensor, "encode_candidate", encode)
+    window = state.budget.window("offspring", 5)
+    result = tensor.offspring(parent, parent, TowerRange(0, 2, 3), state, window,
+                              target_count=torch.tensor([3, 2], device=state.device),
+                              preserve_shortens=True, forced_target_index=0)
+    assert hints == [3]
+    assert result.routes.counts.tolist() == [2, 1]
+    assert result.ids.tolist() == [4, 3]
+    assert window.used == 3
+    assert state.diagnostics["shorten_retained_offspring"] == state.diagnostics["shorten_forced_targets"] == 1
+
+
+def test_corridor_lookahead_backup_matches_scalar_neighbors():
+    import math
+    from types import SimpleNamespace
+    from algorithms.routing.pilot_reference.cd_lookahead import CorridorDimensionLookahead
+    from config.project_config import load_default_config
+
+    profile = load_default_config().routing.pilot.lookahead
+    controller = CorridorDimensionLookahead(profile)
+    keys = [(1, 0, -1), (0, 2, 0)]
+    controller.dim_stats = {(keys[0], 3): [2., 0.8], (keys[1], 4): [1., 0.1]}
+    controller.global_dim_stats = {3: [2., 0.8], 4: [1., 0.1]}
+    controller.dim_transitions = {(keys[0], 4, 3): [5., 4.]}
+    controller.total_dim_obs = 3.
+    for upper in (3, 5):
+        counts = range(3, upper + 1)
+        reward, values = {}, {}
+        for signature in keys:
+            for k in counts:
+                r, bonus = controller._raw_dim_reward(signature, k, math.log(4.))
+                prior = 0.02 * (upper - k) / max(1, upper - 3)
+                reward[signature, k] = r + prior
+                values[signature, k] = r + bonus + prior
+        for _ in range(profile.horizon):
+            updated = {}
+            for sig, k in values:
+                candidates = [values[sig, k], reward[sig, k] + profile.discount * values[sig, k]]
+                for neighbor in (k - 1, k + 1):
+                    if neighbor in counts:
+                        weight = 0.75 if (sig, k, neighbor) == (keys[0], 4, 3) else 0.55
+                        future = weight * values[sig, neighbor] + (1 - weight) * values[sig, k]
+                        candidates.append(reward[sig, neighbor] + profile.discount * future)
+                updated[sig, k] = max(candidates)
+            values = updated
+        controller._run_bellman_value_iteration(SimpleNamespace(lower=3, upper=upper), SimpleNamespace(count=lambda _: None))
+        assert controller.bellman_v_dim == values
+
+
+def test_q_learning_uses_configured_corridor_bins():
+    from types import SimpleNamespace
+    from algorithms.routing.pilot_reference.cd_q_learning import CorridorDimensionQLearner
+    from config.project_config import load_default_config
+
+    config = load_default_config().routing.pilot
+    agent = CorridorDimensionQLearner(config.q_learning)
+    shapes = torch.zeros(1, 16, 2, dtype=torch.float64)
+    shapes[:, :, 1] = 20.
+    problem = SimpleNamespace(start=(0., 0.), end=(100., 0.), constraints=SimpleNamespace(max_span_m=200.))
+    original = SimpleNamespace(problem=problem, core=config.core)
+    wider = SimpleNamespace(problem=problem, core=replace(config.core, corridor_separation_factor=.50))
+    assert agent._signatures(shapes, original) == [(1, 1, 1)]
+    assert agent._signatures(shapes, wider) == [(0, 0, 0)]
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_contextual_q_learning_credits_actual_merge_and_single_delete(device):
+    from contextlib import closing
+
+    from algorithms.routing.pilot_reference.cd_contextual_q_learning import ContextualDimensionQLearner
+    from algorithms.routing.pilot_reference.tensor_population import ranked
+    from config.project_config import load_default_config
+    from modeling.routing.types import RoutingConstraints
+
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    problem = make_problem(landuse=np.zeros((40, 50), dtype=np.int32), start=(10, 20), end=(40, 20),
+                           constraints=RoutingConstraints(15, 0.4, 90, 0, 0))
+    base = load_default_config().routing
+    config = replace(native_config(device), pilot=replace(base.pilot, enabled_mechanisms=["shorten"]))
+    host = state_for(problem, config)
+    with closing(TensorRouteEvaluator(problem, config)) as engine:
+        host.budget.evaluator = engine
+        geometry = PilotTensorGeometry(TensorRouteGeometry(engine), config)
+        try:
+            state = TensorRunState(host, geometry, torch.Generator(device=device).manual_seed(123))
+            parents = scored(state, [[[19., 20.], [31., 20.]], [[18., 22.], [20., 22.], [30., 22.]]])
+            bounds = TowerRange(1, 1, 4)
+            learner = ContextualDimensionQLearner(config.pilot.contextual_q_learning)
+            ranks, _ = ranked(parents, config, geometry.geometry.workspace_bytes)
+            learner.observe_population(parents, ranks, state, bounds)
+            learner.total_updates = 1
+            learner.b.zero_()
+            learner.b[4, 0], learner.b[0, 0] = 5.0, 2.0
+
+            window = state.budget.window("offspring", 16)
+            children = tensor.offspring(parents, parents, bounds, state, window,
+                                        preserve_shortens=True, controller=learner)
+            assert learner.merge_mask().tolist() == [True, False]
+            assert children.routes.counts.tolist() == [1, 2]
+            assert bool((children.values.violation <= 0).all())
+            learner.record_selection_feedback(children, bounds, state)
+            assert state.diagnostics["cd_ctx_merge_accepts"] == 1
+            assert state.diagnostics["cd_ql_offpolicy_shortens"] == 1
+            assert state.diagnostics["cd_ctx_td_bootstraps"] == 2
+            assert learner.b[1, 0] > 0 and learner.total_updates == 3
+            assert learner.merge_mask() is None
+        finally:
+            geometry.close()
+
+
+def test_q_learning_replay_reads_sweep_snapshot_and_keeps_recent_experiences():
+    from copy import deepcopy
+    from types import SimpleNamespace
+    from algorithms.routing.pilot_reference.cd_q_learning import CorridorDimensionQLearner
+    from config.project_config import load_default_config
+
+    profile = replace(load_default_config().routing.pilot.q_learning, replay_capacity=4)
+    ql = CorridorDimensionQLearner(profile)
+    corridor = (1, 1, 1)
+    for k in range(1, 6):
+        for action in range(max(1, k - 1), min(5, k + 1) + 1):
+            ql.q_var[(corridor, k, action)] = [4., .32]
+            ql.q_pool[(k, action)] = [4., .32]
+    chain = [(corridor, k, k - 1, .32, corridor, k - 1, True) for k in range(2, 6)]
+    ql.replay_buffer.extend([chain[0], *chain])
+    assert list(ql.replay_buffer) == chain
+    ql.q_vns_corridor[corridor] = [4., .35]
+    ql.q_vns[(corridor, 1)] = [4., .35]
+    changed = deepcopy(ql)
+    changed.q_vns[(corridor, 1)][1] = 1.10
+    state = SimpleNamespace(count=lambda _: None)
+    for agent in (ql, changed):
+        agent._run_experience_replay(1, 5, state)
+    for k in range(2, 5):
+        key = (corridor, k, k - 1)
+        assert changed.q_var[key][1] > ql.q_var[key][1]
+    assert changed.q_var[(corridor, 5, 4)] == ql.q_var[(corridor, 5, 4)]
+
+
+@pytest.mark.parametrize("low,high,limit", [(0.001, 1000., 8), (8e307, 1.1e308, 12)])
+def test_q_learning_elite_quotas_stay_within_the_phase_budget(tensor_state, low, high, limit):
+    from algorithms.routing.pilot_reference.cd_q_learning import CorridorDimensionQLearner
+
+    state = tensor_state
+    state.core = replace(state.core, corridor_separation_factor=.01)
+    profile = replace(state.config.pilot.q_learning, weight_low=low, weight_high=high)
+    controller = CorridorDimensionQLearner(profile)
+    towers = [[[12., 8. + offset]] for offset in range(4)]
+    population = scored(state, towers)
+    assert (population.values.violation == 0).all()
+    population.values.objectives[:] = population.values.objectives[0]
+    controller.route_refinements = {
+        np.asarray(route, dtype=np.float64).tobytes(): 1 for route in towers[1:]
+    }
+    rank = torch.zeros(4, device=state.device, dtype=torch.long)
+    crowding = torch.zeros(4, device=state.device, dtype=torch.float64)
+    priority, _, quota, _ = controller.select_elites_and_quotas(population, rank, crowding, state, limit)
+    assert len(priority) == 4 and (quota >= 1).all()
+    assert quota.sum().item() == limit

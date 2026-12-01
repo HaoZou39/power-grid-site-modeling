@@ -98,6 +98,14 @@ class TensorRouteGeometry:
 
     @torch.no_grad()
     def paths(self, batch, selected=None):
+        return self._batch_paths(batch, selected, stable_only=False)
+
+    @torch.no_grad()
+    def stable_paths(self, batch, active):
+        """Certify active base paths whose unchanged predicates can be reused."""
+        return self._batch_paths(batch, active, stable_only=True)
+
+    def _batch_paths(self, batch, selected, *, stable_only):
         if selected is None:
             selected = torch.ones(len(batch.xy), device=batch.xy.device, dtype=torch.bool)
         elif selected.shape != (len(batch.xy),) or selected.device != batch.xy.device:
@@ -113,11 +121,61 @@ class TensorRouteGeometry:
         checked = torch.zeros(len(active.xy), device=active.xy.device, dtype=torch.bool)
         for begin in range(0, len(active.xy), tile):
             piece = TowerBatch(active.xy[begin:begin + tile], active.counts[begin:begin + tile])
-            checked[begin:begin + tile] = self._paths(piece)
+            checked[begin:begin + tile] = self._paths(piece, stable_only=True) if stable_only else self._paths(piece)
         result[indices] = checked
         return result
 
-    def _paths(self, batch):
+    def _turn_excess(self, points):
+        delta = points[:, 1:] - points[:, :-1]
+        unit = delta / torch.linalg.vector_norm(delta, dim=-1).clamp_min(torch.finfo(points.dtype).tiny)[..., None]
+        cross = unit[:, :-1, 0] * unit[:, 1:, 1] - unit[:, :-1, 1] * unit[:, 1:, 0]
+        turns = torch.atan2(cross.abs(), (unit[:, :-1] * unit[:, 1:]).sum(-1))
+        return turns - math.radians(self.problem.constraints.max_turn_deg)
+
+    @torch.no_grad()
+    def paths_after_move(self, batch, indices, active, reusable):
+        """Check single-tower edits. Reusable rows must keep all other towers in place."""
+        fast = active & reusable & (indices >= 0) & (indices < batch.counts)
+        result = torch.zeros_like(active)
+        fallback = active & ~fast
+        rows = fast.nonzero().flatten()
+        tile = max(1, self.workspace_bytes // (max(1, batch.xy.shape[1]) * 128))
+        for part in rows.split(tile):
+            if not len(part):
+                continue
+            accepted, near = self._moved_paths(batch.take(part), indices[part])
+            result[part] = accepted
+            fallback[part] = near
+        result[fallback] = self.paths(batch.take(fallback))
+        return result
+
+    def _moved_paths(self, batch, indices):
+        xy = batch.xy
+        rows = torch.arange(len(xy), device=xy.device)
+        width = xy.shape[1]
+        index = indices[:, None]
+        moved = xy[rows, indices]
+        points = connected_points(xy, batch.counts, xy.new_tensor(self.problem.start.copy()),
+                                  xy.new_tensor(self.problem.end.copy()))
+        positions = (index + torch.arange(-1, 4, device=xy.device)).clamp(0, width + 1)
+        local = points[rows[:, None], positions]
+        valid_turns = index + torch.arange(-1, 2, device=xy.device)
+        valid_turns = (valid_turns >= 0) & (valid_turns < batch.counts[:, None])
+        allowed = self.towers(moved)
+        allowed &= self.spans(local[:, 1], moved) & self.spans(moved, local[:, 3])
+        excess = self._turn_excess(local)
+        allowed &= ~(valid_turns & (excess > 1e-12)).any(1)
+        eps = 128 * torch.finfo(xy.dtype).eps
+        near = (valid_turns & ((excess - 1e-12).abs() <= eps)).any(1)
+        towers = torch.arange(width, device=xy.device)
+        other_towers = (towers < batch.counts[:, None]) & (towers != index)
+        distance = torch.linalg.vector_norm(xy - moved[:, None], dim=-1)
+        overlap = 2 * self.problem.constraints.tower_radius_m - distance
+        allowed &= ~(other_towers & (overlap > DISTANCE_TOL_M)).any(1)
+        near |= (other_towers & ((overlap - DISTANCE_TOL_M).abs() <= eps * distance.clamp_min(1))).any(1)
+        return allowed, near
+
+    def _paths(self, batch, *, stable_only=False):
         xy, counts = batch.xy, batch.counts
         size, width = xy.shape[:2]
         valid = torch.arange(width, device=xy.device)[None, :] < counts[:, None]
@@ -131,11 +189,7 @@ class TensorRouteGeometry:
         spans = torch.ones_like(span_valid)
         spans[span_valid] = self.spans(points[:, :-1][span_valid], points[:, 1:][span_valid])
         result &= spans.all(1)
-        delta = points[:, 1:] - points[:, :-1]
-        unit = delta / torch.linalg.vector_norm(delta, dim=-1).clamp_min(torch.finfo(xy.dtype).tiny)[..., None]
-        cross = unit[:, :-1, 0] * unit[:, 1:, 1] - unit[:, :-1, 1] * unit[:, 1:, 0]
-        turns = torch.atan2(cross.abs(), (unit[:, :-1] * unit[:, 1:]).sum(-1))
-        excess = turns - math.radians(self.problem.constraints.max_turn_deg)
+        excess = self._turn_excess(points)
         result &= ~(valid & (excess > 1e-12)).any(1)
         near = (valid & ((excess - 1e-12).abs() <= 128 * torch.finfo(xy.dtype).eps)).any(1)
         step = max(1, self.workspace_bytes // max(1, size * max(1, width)) // 64)
@@ -150,6 +204,8 @@ class TensorRouteGeometry:
             result &= ~(pairs & (overlap > DISTANCE_TOL_M)).any((1, 2))
             near |= (pairs & ((overlap - DISTANCE_TOL_M).abs()
                               <= 128 * torch.finfo(xy.dtype).eps * distance.clamp_min(1))).any((1, 2))
+        if stable_only:
+            return result & ~near
         indices = near.nonzero().flatten()
         if len(indices):
             exact = [self._reference_path(route) for route in batch.take(indices).routes()]

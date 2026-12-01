@@ -1,0 +1,12 @@
+services:
+  worker:
+    build:
+      args:
+        TORCH_CUDA_INDEX_URL: https://download.pytorch.org/whl/cu128
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

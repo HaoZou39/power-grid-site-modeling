@@ -24,7 +24,7 @@ from modeling.routing.types import RoutingConstraints, RoutingFrame
 INPUT_FILES = ("dem_1m.npy", "landuse_1m.npy", "road_segments_local.npy", "road_segment_kind.npy")
 
 
-def snapshot_routing_scene(scene_name: str, destination: Path) -> dict:
+def snapshot_routing_scene(scene_name: str, destination: Path, *, flow_task=None, rgb_cache_report=None) -> dict:
     scene = scene_directory(scenes_root(), scene_name)
     destination.mkdir()
     with scene_write_lock(scene_name, scene.parent, blocking=True):
@@ -42,6 +42,12 @@ def snapshot_routing_scene(scene_name: str, destination: Path) -> dict:
             shutil.copyfile(source, target)
             with target.open("rb") as stream:
                 hashes[name] = hashlib.file_digest(stream, "sha256").hexdigest()
+        if flow_task is not None:
+            from experiments.routing_flow_input import FLOW_RGB, snapshot_flow_imagery
+            rgb_digest = snapshot_flow_imagery(scene, destination, metadata, flow_task,
+                                               cache=scene / ".routing_rgb_cache", cache_report=rgb_cache_report)
+            if rgb_digest is not None:
+                hashes[FLOW_RGB] = rgb_digest
         metadata = {**metadata, "scene_id": scene_name, "data_version": scene_data_version(scene, metadata), "input_hashes": hashes}
         write_routing_json(destination / "data_metadata.json", metadata)
         ensure_scene_readable(scene)
@@ -59,7 +65,7 @@ def problem_from_snapshot(directory: Path, task, metadata: dict, *, cache_report
     for name in set(INPUT_FILES) | set(metadata.get("input_hashes", {})):
         if not (directory / name).is_file():
             raise FileNotFoundError(directory / name)
-    hashes = metadata.get("input_hashes")
+    hashes = {name: digest for name, digest in metadata.get("input_hashes", {}).items() if name != "rgb_1m.npy"}
     key = json.dumps({"hashes": hashes, "frame": asdict(frame), "road_setback": task.road_setback_m,
                       "highway_setback": task.highway_setback_m}, sort_keys=True) if hashes else None
     def build():
@@ -87,29 +93,45 @@ def launch_routing_run(task, reporter, *, output_root: str | Path | None = None)
     started = time.perf_counter()
     with staged_experiment(output_dir, overwrite=task.overwrite_existing) as staged:
         reporter(.02, "snapshot", "正在独立保存选线输入快照")
-        metadata = snapshot_routing_scene(task.scene_name, staged / "scene_snapshot")
+        snapshot = staged / "scene_snapshot"
+        rgb_cache_report = {}
+        flow_options = {"flow_task": task, "rgb_cache_report": rgb_cache_report} if task.algorithm.flow_matching.mode != "off" else {}
+        metadata = snapshot_routing_scene(task.scene_name, snapshot, **flow_options)
         snapshot_s = time.perf_counter() - started
         reporter(.1, "context", "正在构建道路控制范围与选线上下文（CPU）")
         cache_report = {}
         problem = problem_from_snapshot(staged / "scene_snapshot", task, metadata, cache_report=cache_report)
         context_s = time.perf_counter() - started - snapshot_s
-        form = task.model_dump()
+        form = {**task.model_dump(), "experiment_name": output_dir.name}
         write_routing_json(staged / "resolved_config.json", {**form, "output_dir": str(output_dir),
             "start_local": problem.start, "end_local": problem.end})
         write_routing_json(staged / "data_metadata.json", metadata)
         search_started = time.perf_counter()
+        flow_inputs = {}
+        if "rgb_1m.npy" in metadata.get("input_hashes", {}):
+            flow_inputs["flow_rgb"] = np.load(snapshot / "rgb_1m.npy", allow_pickle=False)
         result = routing_search(problem, RoutingConfig(**task.algorithm.model_dump()),
-            lambda progress, stage, message: reporter(.2 + .7 * progress, stage, message))
+            lambda progress, stage, message: reporter(.2 + .7 * progress, stage, message), **flow_inputs)
         search_s = time.perf_counter() - search_started
+        if rgb_cache_report:
+            result.execution["flow_rgb_cache"] = rgb_cache_report
         result.execution["context_cache"] = cache_report
         outcome = write_routing_outputs(staged, problem, result, form, metadata, time.perf_counter() - started,
             timings={"snapshot_s": snapshot_s, "context_s": context_s, "search_and_validation_s": search_s,
                      "evaluations_per_search_second": result.evaluation_count / search_s}, reporter=reporter)
-        reporter(.98, "publishing", "线路已复核，正在发布完整实验")
+        reporter(.98, "publishing", "正在发布选线实验")
     from experiments.auto_result_retention import retain_published_auto_result
     from experiments.routing_three_mode_output import display_completion_message
     retain_published_auto_result(output_dir, "routing")
-    reporter(1., "completed", display_completion_message(outcome))
+    if result.unreachable_endpoints:
+        labels = {"start": "起点", "end": "终点"}
+        endpoints = "和".join(labels[name] for name in result.unreachable_endpoints)
+        message = f"{endpoints}在最大档距内无可落塔位置，已保存空结果。"
+        if outcome and outcome.get("status") == "failed":
+            message += outcome["message"]
+    else:
+        message = display_completion_message(outcome)
+    reporter(1., "completed", message)
     return output_dir
 
 

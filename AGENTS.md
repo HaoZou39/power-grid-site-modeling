@@ -22,7 +22,7 @@
 | `markdown/FIGURES_MODULE_SUMMARY.md` | 公共作图 |
 | `markdown/TESTING_STRATEGY.md` | pytest 与验收脚本的边界 |
 | `markdown/LOCAL_RUN_GUIDE.md` | 本机端到端运行 |
-| `markdown/EXPERIMENT_LOG.md` | 已完成实验的唯一记录 |
+| `markdown/EXPERIMENT_LOG.md` | 软件验收与工程实验的唯一记录 |
 | `markdown/V0_ARCHITECTURE.md` | v0 软件外壳、插件边界、任务流和部署结构 |
 | `markdown/AGENT_MODULE.md` | agent 与软件数据的读写接口、工具和确认流程 |
 | `markdown/CODE_MAP.md` | 当前目录、文件职责和跨模块依赖方向 |
@@ -241,11 +241,13 @@ deploy/     # Docker Compose 部署文件
 
 ## 实验记录
 
-`markdown/EXPERIMENT_LOG.md` 是已完成实验的唯一记录。实验没跑完不写入。一次实验追加一条，不另开散落笔记，也不把结果数字复制进 `AGENTS.md`。
+`markdown/EXPERIMENT_LOG.md` 记录支撑软件实现、发布和回归的工程实验。一次实验完成后追加一条。论文稿件、模板、图表、探索笔记、专题消融和事后分析数据统一保存在独立的本地研究工作区。研究算法纳入软件时，同步提交实现、配置、测试和使用说明，工程验收写入本日志。
 
 每条记录包含：记录日期、实验名、目的、入口脚本、关键配置、输出目录、主要结果、相关 git 提交、状态。状态只用「有效」或「作废」。作废后保留条目，产物按过期文件规则处理。
 
 ## Git 联动
+
+软件项目以 `master` 为团队协作主分支，本地 `master` 跟踪 `origin/master`。
 
 有效且必要的改动，在权威文档和实验记录已经同步之后，用 git 提交，使仓库保持最新项目状态。
 
