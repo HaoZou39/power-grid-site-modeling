@@ -46,9 +46,14 @@ def build_route_report(problem: RoutingProblem, result: RoutingResult, index: in
     evaluation = evaluator.evaluate(route, report=saved.is_feasible)
     if evaluation.is_feasible != saved.is_feasible or not np.allclose(evaluation.objectives, saved.objectives, rtol=1e-10, atol=1e-8):
         raise RuntimeError("routing output disagrees with search validation")
+    return evaluated_route_report(problem, route, evaluation, f"route-{index + 1:06d}", is_pareto=True, saved=saved)
+
+
+def evaluated_route_report(problem, route, evaluation, route_id, *, is_pareto, saved=None):
+    saved = evaluation if saved is None else saved
     points = route.points(problem.start, problem.end)
-    return json_safe({"id": f"route-{index + 1:06d}", "objectives": dict(zip(OBJECTIVE_NAMES, saved.objectives)),
-        "is_feasible": saved.is_feasible, "is_pareto": True, "violations": saved.violations,
+    return json_safe({"id": route_id, "objectives": dict(zip(OBJECTIVE_NAMES, saved.objectives)),
+        "is_feasible": saved.is_feasible, "is_pareto": is_pareto, "violations": saved.violations,
         **existing_line_report(problem, points, evaluation.elevations),
         "points": [{"x": point[0], "y": point[1], "z": z,
             "role": "start" if i == 0 else "end" if i == len(points) - 1 else "tower"}

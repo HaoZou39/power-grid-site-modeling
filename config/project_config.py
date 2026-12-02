@@ -462,6 +462,10 @@ class RoutingResultConfig:
     """结果展示筛选。不参与选线搜索、硬约束或帕累托支配。"""
 
     max_tortuosity: float
+    terrain_step_m: list[float]
+    terrain_directions: int
+    terrain_passes: int
+    terrain_cache_sites: int
     corridor_max_groups: int
     corridor_sample_points: int
     corridor_similarity_percentile: float
@@ -469,6 +473,12 @@ class RoutingResultConfig:
     corridor_visual_padding_m: float
 
     def __post_init__(self) -> None:
+        steps = self.terrain_step_m
+        if not isinstance(steps, list) or not steps or any(type(s) not in (float, int) or not math.isfinite(s) or s <= 0 for s in steps) or steps != sorted(set(steps)):
+            raise ValueError("routing_result.terrain_step_m requires increasing positive distances")
+        for name, minimum in (("terrain_directions", 3), ("terrain_passes", 1), ("terrain_cache_sites", 0)):
+            if type(getattr(self, name)) is not int or getattr(self, name) < minimum:
+                raise ValueError(f"routing_result.{name} must be an integer >= {minimum}")
         if isinstance(self.max_tortuosity, bool) or not isinstance(self.max_tortuosity, (int, float)) or not math.isfinite(self.max_tortuosity) or self.max_tortuosity <= 0:
             raise ValueError("routing_result.max_tortuosity must be a finite number > 0")
         if isinstance(self.corridor_max_groups, bool) or not isinstance(self.corridor_max_groups, int) or self.corridor_max_groups < 1:

@@ -208,7 +208,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
   const modeView = useMemo(() => activePortfolio ? routingModeContent(activePortfolio, displayMode, {
     query: routeQuery, page: paretoPage, sort: null, pinnedIds: [...compared, ...(selectedId ? [selectedId] : [])],
   }) : null, [activePortfolio, displayMode, routeQuery, paretoPage, compared, selectedId]);
-  const catalog = activePortfolio?.routes ?? published;
+  const catalog = (displayMode === "filtered" ? activePortfolio?.refinedCatalog : undefined) ?? activePortfolio?.routes ?? published;
   const routeNumbers = useMemo(() => routingRouteNumbers(catalog, filterSnapshot?.candidates), [catalog, filterSnapshot]);
   const fileRoutes = useMemo(() => routingFileRoutes(portfolio, bundle?.routes ?? []), [portfolio, bundle]);
   const saveCount = fileRoutes.length;

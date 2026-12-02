@@ -60,6 +60,8 @@ export function routingHoverText(properties: Record<string, unknown>, state: Rou
   const elevation = metric("地面高程", point.z, " m");
   const turn = metric("水平转角", route.turns_deg[index], "°");
   const slope = metric("塔基最大坡度", route.tower_slopes_deg[index], "°");
-  const metrics = [elevation, turn, slope].filter(Boolean);
+  const terrain = route.terrain_refinement;
+  const range = terrain ? `生成时塔基高差 ${terrain.tower_ranges_before_m[index].toFixed(2)} → ${terrain.tower_ranges_after_m[index].toFixed(2)} m` : "";
+  const metrics = [elevation, turn, slope, range].filter(Boolean);
   return `${label} · 塔位 ${index + 1}\n经度 ${location.lng.toFixed(7)}° · 纬度 ${location.lat.toFixed(7)}°${metrics.length ? `\n${metrics.join(" · ")}` : ""}${stale}`;
 }

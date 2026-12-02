@@ -11,17 +11,20 @@ from pathlib import Path
 
 import numpy as np
 
+from algorithms.common.pareto import feasible_front_indices
+from algorithms.routing.terrain_refinement import TowerTerrainRefiner
 from algorithms.routing.three_mode import (
+    horizontal_tortuosity,
     SCHEMA_VERSION,
     build_filtered_portfolio,
     legacy_portfolio_message,
 )
 from config.project_config import load_default_config
 from algorithms.routing.types import RoutingResult
-from experiments.routing_output import build_route_report, write_routing_json
+from experiments.routing_output import build_route_report, evaluated_route_report, write_routing_json
 from modeling.routing.context import RoutingProblem
 from modeling.routing.evaluator import RouteEvaluator, tower_cache_budget
-from modeling.routing.types import OBJECTIVE_NAMES
+from modeling.routing.types import OBJECTIVE_NAMES, Route
 
 logger = logging.getLogger("site-modeling.routing-three-mode")
 ALL_PARETO_NAME = "routes_all_pareto.json"
@@ -86,6 +89,7 @@ def write_three_mode_documents(directory: Path, header: dict, geometries: list[d
         "all_pareto_count": counts["all_pareto"],
         "filtered_count": counts["filtered"],
         "filtered_route_ids": filtered,
+        **({"terrain_refinement": portfolio["terrain_refinement"]} if "terrain_refinement" in portfolio else {}),
         "max_tortuosity": limit,
         "tortuosity_eligible_count": counts["tortuosity_eligible"],
         "tortuosity_rejected_count": counts["tortuosity_rejected"],
@@ -129,7 +133,7 @@ def display_completion_message(outcome: dict | None) -> str:
 
 def _record_display_stages(directory: Path, *, all_pareto_saved: bool, filtered_saved: bool,
                            seconds: float, output_evaluations: int,
-                           message: str | None = None, counts: dict | None = None) -> None:
+                           message: str | None = None, counts: dict | None = None, terrain: dict | None = None) -> None:
     summary_path = directory / "run_summary.json"
     if not summary_path.is_file():
         return
@@ -146,6 +150,9 @@ def _record_display_stages(directory: Path, *, all_pareto_saved: bool, filtered_
     if "elapsed_s" in summary:
         summary["elapsed_s"] += seconds
     summary.setdefault("timings", {})["three_mode_s"] = seconds
+    if terrain is not None:
+        summary["timings"]["terrain_refinement_s"] = terrain["seconds"]
+        summary["output_evaluations"] += terrain["reevaluated_routes"]
     if counts is not None:
         summary["three_mode_counts"] = counts
     if message:
@@ -195,7 +202,7 @@ def write_three_mode_outputs(directory: Path, problem: RoutingProblem, result: R
     seconds = time.perf_counter() - started
     _record_display_stages(
         directory, all_pareto_saved=True, filtered_saved=True, seconds=seconds, output_evaluations=len(reports),
-        counts=portfolio["counts"],
+        counts=portfolio["counts"], terrain=portfolio.get("terrain_refinement"),
     )
     return {"status": "complete", "seconds": seconds, "counts": portfolio["counts"]}
 
@@ -226,6 +233,51 @@ def build_from_result(problem: RoutingProblem, result: RoutingResult, form: dict
         geometries.append(reports[index])
         lines.append(np.asarray(route.points(problem.start, problem.end)[:, :2], dtype=float))
         objectives[position] = saved.objectives
-    limit = load_default_config().routing_result.max_tortuosity
+    config = load_default_config().routing_result
+    limit = config.max_tortuosity
     portfolio = build_filtered_portfolio([item["id"] for item in geometries], objectives, lines, max_tortuosity=limit)
+    terrain_started = time.perf_counter()
+    checked = refine_display_routes(geometries, portfolio["filtered_route_ids"], evaluator, config, reporter)
+    portfolio["terrain_refinement"] = {"seconds": time.perf_counter() - terrain_started,
+        "reevaluated_routes": checked, "step_m": config.terrain_step_m,
+        "directions": config.terrain_directions, "passes": config.terrain_passes}
     return geometries, portfolio
+
+
+def refine_display_routes(geometries, filtered_ids, evaluator, config, reporter=None):
+    """Attach the refined geometry only to representatives. Parent records are the original search front."""
+    by_id = {r["id"]: r for r in geometries}
+    refiner = TowerTerrainRefiner(evaluator, config)
+    variants = []
+    reevaluated = 0
+    for pos, route_id in enumerate(filtered_ids):
+        if reporter is not None:
+            reporter(0.98, "report", f"正在优化塔基地形 {pos + 1}/{len(filtered_ids)}")
+        source = by_id[route_id]
+        towers = np.asarray([[p["x"], p["y"]] for p in source["points"][1:-1]], dtype=float).reshape(-1, 2)
+        improved, metrics = refiner.refine(Route(towers))
+        if metrics["moved_towers"]:
+            reevaluated += 1
+            checked = evaluator.evaluate(improved, report=True)
+            if not checked.is_feasible:
+                raise RuntimeError(f"塔位微调未通过整线复核：{route_id}")
+            variant = evaluated_route_report(evaluator.problem, improved, checked, route_id, is_pareto=False)
+        else:
+            variant = dict(source)
+        points = improved.points(evaluator.problem.start, evaluator.problem.end)
+        k = horizontal_tortuosity(points)
+        if k is None or k > config.max_tortuosity:
+            raise RuntimeError(f"塔位微调超出曲折系数上限：{route_id}")
+        for key in ("length_3d_m", "crossing_3d_m"):
+            metrics[key + "_delta"] = variant["objectives"][key] - source["objectives"][key]
+        variant.update(terrain_refinement=metrics, tortuosity_k=k, tortuosity_status="ok")
+        variants.append(variant)
+        source["terrain_variant"] = variant
+
+    pool = geometries + variants
+    if variants:
+        objectives = np.array([[r["objectives"][key] for key in OBJECTIVE_NAMES] for r in pool])
+        front = set(feasible_front_indices(objectives, np.ones(len(pool), dtype=bool)))
+        for i, variant in enumerate(variants, len(geometries)):
+            variant["is_pareto"] = i in front
+    return reevaluated

@@ -219,3 +219,22 @@ def test_legacy_and_explicit_cases_are_listed(routing_workspace):
             (folder / "workspace_solutions.json").write_text('{}', encoding="utf-8")
     assert {item["id"] for item in client.get("/api/v1/experiments?cases_only=true").json()} == {
         "legacy-site", "legacy-routing", "future-routing"}
+
+def test_refined_case_uses_moved_towers_and_preserves_generation_report(routing_workspace):
+    client, root, _, source, task = routing_workspace
+    manifest = install_filtered_portfolio(source)
+    manifest["terrain_refinement"] = {"seconds": 1}
+    (source / "routing_portfolio_manifest.json").write_text(json.dumps(manifest))
+    path = source / "routes_all_pareto.json"
+    document = json.loads(path.read_text())
+    for raw in document["routes"]:
+        if raw["id"] in manifest["filtered_route_ids"]:
+            points = [dict(p) for p in raw["points"]]
+            points[1]["y"] += 1
+            raw["terrain_variant"] = {**raw, "points": points, "terrain_refinement": {"moved_towers": 1}}
+    path.write_text(json.dumps(document))
+    res = save(client, source.name, task)
+    assert res.status_code == 201, res.text
+    actual = json.loads((root / res.json()["id"] / "routes.json").read_text())["routes"]
+    assert [r["id"] for r in actual] == manifest["filtered_route_ids"]
+    assert all(r["points"][1]["y"] == 9 and r["is_feasible"] and r["terrain_refinement"]["moved_towers"] == 1 for r in actual)

@@ -618,6 +618,22 @@ assert.equal(routingFileRoutes({ ...portfolio, filteredRouteIds: [] }, bundle.ro
 assert.equal(routingFileRoutes({ ...portfolio, filteredRouteIds: null }, bundle.routes).length, 0);
 assert.equal(routingFileRoutes({ ...portfolio, status: "failed" }, bundle.routes).length, 0);
 assert.equal(routingFileRoutes(null, bundle.routes).length, bundle.routes.length);
+const terrainInput = JSON.parse(previewText);
+const terrainManifest = { ...JSON.parse(manifestText), terrain_refinement: { seconds: 1 } };
+for (const raw of terrainInput.routes.filter(r => terrainManifest.filtered_route_ids.includes(r.id))) {
+  raw.terrain_variant = { ...structuredClone(raw), objectives: { ...raw.objectives, length_3d_m: raw.objectives.length_3d_m + 2 },
+    terrain_refinement: { moved_towers: 0, length_3d_m_delta: 2, crossing_3d_m_delta: 0,
+      tower_ranges_before_m: raw.points.slice(1, -1).map(() => 2), tower_ranges_after_m: raw.points.slice(1, -1).map(() => 1),
+      max_slope_before_deg: null, max_slope_after_deg: null, mean_range_before_m: null, mean_range_after_m: null } };
+}
+const terrainPortfolio = parseRoutingPortfolio(JSON.stringify(terrainManifest), JSON.stringify(terrainInput), groupsText, null, "scene", info);
+const terrainOptions = { query: "", page: 0, sort: null, pinnedIds: [] };
+const terrainRow = routingModeContent(terrainPortfolio, "filtered", terrainOptions).allRoutes[0];
+const originalRow = routingModeContent(terrainPortfolio, "all", terrainOptions).allRoutes.find(row => row.id === terrainRow.id);
+assert.equal(terrainRow.objectives.length_3d_m - originalRow.objectives.length_3d_m, 2);
+assert.equal(originalRow.terrain_variant, undefined);
+assert.equal(routingFileRoutes(terrainPortfolio, []).find(row => row.id === terrainRow.id).objectives.length_3d_m, terrainRow.objectives.length_3d_m);
+assert.throws(() => parseRoutingPortfolio(JSON.stringify(terrainManifest), previewText, groupsText, null, "scene", info), /微调产物不完整/);
 const numbers = routingRouteNumbers(portfolio.routes);
 assert.deepEqual(Object.values(numbers), [1, 2, 3]);
 const fileRoutes = routingFileRoutes(portfolio, bundle.routes);

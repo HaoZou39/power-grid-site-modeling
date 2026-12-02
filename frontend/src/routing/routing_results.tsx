@@ -280,13 +280,22 @@ export function RoutingResults({ active = true, state, onDisplayedRoutesChange, 
       </div>}
       {!rows.length && portfolio && state.displayMode === "filtered" && portfolio.counts.filtered === 0 && <p>{FILTERED_EMPTY_MESSAGE}</p>}
       {!rows.length && !portfolio && <p>本次预算内未找到可行线路。可调整约束或计算预算后重试。</p>}
+      {selected?.terrain_refinement && <div className="hud-note">
+        <p>生成时微调 {selected.terrain_refinement.moved_towers} / {selected.points.length - 2} 基塔。
+          三维线长变化 {formatFinite(selected.terrain_refinement.length_3d_m_delta, 2)} m，
+          跨越长度变化 {formatFinite(selected.terrain_refinement.crossing_3d_m_delta, 2)} m。</p>
+        {selected.terrain_refinement.max_slope_before_deg != null && selected.terrain_refinement.max_slope_after_deg != null && <p>
+          最陡塔基 {formatFinite(selected.terrain_refinement.max_slope_before_deg)}° → {formatFinite(selected.terrain_refinement.max_slope_after_deg)}°。
+        </p>}
+        {selected.terrain_refinement.mean_range_before_m != null && <p>塔基平均高差 {formatFinite(selected.terrain_refinement.mean_range_before_m, 2)} m → {formatFinite(selected.terrain_refinement.mean_range_after_m, 2)} m。</p>}
+      </div>}
       {selected && maxTurnText(selected) && <p>{maxTurnText(selected)}</p>}
       {selected && (spanColumns.length > 0 || turns.length > 0 || slopes.length > 0) && <details open><summary>当前线路：逐档与塔基指标</summary>
         {spanColumns.length > 0 && <table><thead><tr><th>档</th>{spanColumns.map((column) => <th key={column.key}>{column.label}</th>)}</tr></thead><tbody>
           {selected.spans.map((span, index) => <tr key={index}><td>{index + 1}</td>{spanColumns.map((column) => <td key={column.key}>{formatFinite(span[column.key])}</td>)}</tr>)}
         </tbody></table>}
         {turns.length > 0 && <p>塔位水平转角（°）：{turns.map((item) => `${item.index}：${item.text}`).join("、")}</p>}
-        {slopes.length > 0 && <p>塔基最大坡度（°，仅报告）：{slopes.map((item) => `${item.index}：${item.text}`).join("、")}</p>}
+        {slopes.length > 0 && <p>塔基最大坡度（°）：{slopes.map((item) => `${item.index}：${item.text}`).join("、")}</p>}
       </details>}
       </div>}
       {!minimized && <button type="button" className="panel-resize" aria-label="调整选线结果面板大小" title="调整大小" {...panel.resizeHandleProps} />}

@@ -52,7 +52,17 @@ def read_workspace_routes(source: Path) -> dict:
     by_id = {route["id"]: route for route in number_routing_routes(complete["routes"])}
     if len(by_id) != len(complete["routes"]) or any(key not in by_id for key in ids):
         raise ValueError("筛选方案清单引用的线路缺失或重复。")
-    return {**complete, "routes": [by_id[key] for key in ids]}
+    chosen = []
+    for key in ids:
+        source_route = by_id[key]
+        if "terrain_refinement" in manifest:
+            variant = source_route.get("terrain_variant")
+            if not isinstance(variant, dict) or variant.get("id") != key or not variant.get("terrain_refinement"):
+                raise ValueError("筛选线路的塔基微调产物不完整。")
+            chosen.append({**variant, "number": source_route["number"]})
+        else:
+            chosen.append(source_route)
+    return {**complete, "routes": chosen}
 
 
 def save_routing_workspace(output_root: Path, name: str, task, source: Path) -> tuple[str, int]:
@@ -103,7 +113,8 @@ def save_routing_workspace(output_root: Path, name: str, task, source: Path) -> 
                 "points": [{"x": p[0], "y": p[1], "z": z, "role": "start" if i == 0 else "end" if i == len(coords)-1 else "tower"}
                            for i, (p, z) in enumerate(zip(coords, evaluation.elevations))],
                 "spans": evaluation.spans, **turn_report(coords),
-                "tower_slopes_deg": evaluation.tower_slopes_deg})
+                "tower_slopes_deg": evaluation.tower_slopes_deg,
+                **({"terrain_refinement": item["terrain_refinement"]} if "terrain_refinement" in item else {})})
         front = feasible_front_indices(np.asarray([e.objectives for e in evaluations]), np.asarray([e.is_feasible for e in evaluations]))
         for index in front:
             saved[index]["is_pareto"] = True

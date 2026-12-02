@@ -20,6 +20,13 @@ export type RoutingSolution = {
   max_turn_tower?: number | null;
   turns_deg: (number | null)[];
   tower_slopes_deg: (number | null)[];
+  terrain_refinement?: {
+    moved_towers: number;
+    max_slope_before_deg: number | null; max_slope_after_deg: number | null;
+    mean_range_before_m: number | null; mean_range_after_m: number | null;
+    length_3d_m_delta: number; crossing_3d_m_delta: number;
+    tower_ranges_before_m: number[]; tower_ranges_after_m: number[];
+  };
   existing_line_crossing_length_m?: number;
   existing_line_crossing_count?: number;
   existing_line_crossings?: { x: number; y: number }[];
@@ -80,8 +87,8 @@ function sortValue(route: RoutingSolution, key: RoutingSortKey): number | null {
   return finiteNumber(value);
 }
 
-export function parseRoutingResult(text: string, sceneName: string, frame: SceneFrameInfo): RoutingBundle {
-  const result = JSON.parse(text) as RoutingBundle;
+export function parseRoutingResult(text: string | RoutingBundle, sceneName: string, frame: SceneFrameInfo): RoutingBundle {
+  const result = typeof text === "string" ? JSON.parse(text) as RoutingBundle : text;
   if (!result || result.problem_type !== "routing" || result.schema_version !== 1 || result.scene_name !== sceneName || !Array.isArray(result.routes)) {
     throw new Error("这份产物不是当前场景的有效选线结果。");
   }
@@ -109,6 +116,14 @@ export function parseRoutingResult(text: string, sceneName: string, frame: Scene
         throw new Error("线路最大转角或塔号无效。");
       }
     }
+    const terrain = route.terrain_refinement;
+    if (terrain !== undefined && (!terrain || !Number.isSafeInteger(terrain.moved_towers)
+      || terrain.moved_towers < 0 || terrain.moved_towers > route.points.length - 2
+      || ![terrain.tower_ranges_before_m, terrain.tower_ranges_after_m].every(values => Array.isArray(values)
+        && values.length === route.points.length - 2 && values.every(v => Number.isFinite(v) && v >= 0))
+      || ![terrain.length_3d_m_delta, terrain.crossing_3d_m_delta].every(Number.isFinite)
+      || ![terrain.max_slope_before_deg, terrain.max_slope_after_deg, terrain.mean_range_before_m, terrain.mean_range_after_m]
+        .every(value => value === null || (Number.isFinite(value) && value >= 0)))) throw new Error("塔基微调报告无效。");
     normalizeOptionalReport(route);
     if (route.tortuosity_status != null && route.tortuosity_status !== "ok" && route.tortuosity_status !== "invalid") {
       throw new Error("线路曲折系数无效。");

@@ -249,6 +249,10 @@
     },
     "routing_quick_generations": 8,
     "routing_result": {
+        "terrain_step_m": [2, 5, 10],
+        "terrain_directions": 8,
+        "terrain_passes": 2,
+        "terrain_cache_sites": 8192,
         "max_tortuosity": 1.5,
         "corridor_max_groups": 6,
         "corridor_sample_points": 32,
