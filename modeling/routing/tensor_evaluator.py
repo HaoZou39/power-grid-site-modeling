@@ -18,6 +18,15 @@ from .tensor_geometry import _distance_bounds, clearance_miss, crossing_lengths,
 from .types import RouteEvaluation
 
 
+def _counts_failure(batch):
+    counts = batch.counts
+    bad = ((counts < 0) | (counts > batch.xy.shape[1])).nonzero().flatten()[:8]
+    rows = [(int(i), int(counts[i])) for i in bad]
+    return ("native routing counts exceed batch capacity: "
+            f"device={counts.device} xy={tuple(batch.xy.shape)} counts={tuple(counts.shape)} "
+            f"min={int(counts.min())} max={int(counts.max())} illegal={rows}")
+
+
 class TensorRouteEvaluator(CompiledRouteEvaluator):
     def _objective_crossings(self, starts, ends, mask, workspace_bytes):
         if self._span_cache is not None:
@@ -221,7 +230,7 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
                 or batch.counts.dtype != torch.int64 or batch.counts.device != self.device):
             raise ValueError("native routing batch requires xy [B,K,2] and int64 counts [B]")
         if bool(((batch.counts < 0) | (batch.counts > batch.xy.shape[1])).any()):
-            raise ValueError("native routing counts exceed batch capacity")
+            raise ValueError(_counts_failure(batch))
         _, tower_columns, _, _ = self._indices(len(batch.xy), batch.xy.shape[1])
         valid = tower_columns[None, :] < batch.counts[:, None]
         if not bool(torch.isfinite(torch.where(valid[..., None], batch.xy, 0)).all()):
