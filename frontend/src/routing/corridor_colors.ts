@@ -1,4 +1,4 @@
-const CORRIDOR_COLORS = ["#3277c8", "#00a38c", "#8250df", "#d07a16", "#d34d70", "#4b8b4b"] as const;
+const CORRIDOR_COLORS = ["#e58a3a", "#c85d86", "#7b69b3", "#c5a33e", "#3a9fa2", "#d75a49"] as const;
 
 export function corridorColor(index: number): string {
   return CORRIDOR_COLORS[((index % CORRIDOR_COLORS.length) + CORRIDOR_COLORS.length) % CORRIDOR_COLORS.length];

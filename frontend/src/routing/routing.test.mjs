@@ -439,15 +439,15 @@ assert.equal(clearedPaint.filter((item) => item.properties.kind === "existing-cr
 assert.equal(routingFeatures(frame, { ...state, routes: [selectedWithCrossing], selectedId: null,
   towerRouteIds: [solution.id] }).features.filter((item) => item.properties.kind === "tower").length, 1);
 const corridorFeatures = routingFeatures(frame, { ...state, routes: unsortedRoutes, selectedId: null, compared: [],
-  corridorView: { bands: [{ id: "a", routes: [{ id: solution.id, points: solution.points }] }],
+  corridorView: { bands: [{ id: "a", color: "#3277c8", routes: [{ id: solution.id, points: solution.points }] }],
     paddingM: 12, focusedGroupId: null, showTowerDensity: true } }).features;
 assert.equal(corridorFeatures.filter((feature) => feature.properties.kind === "corridor-density").length, 1);
 assert.equal(ROUTING_CORRIDOR_COLOR, "#7dfff1");
-assert.equal(corridorFeatures.find((feature) => feature.properties.kind === "corridor-density").properties.color, ROUTING_CORRIDOR_COLOR);
+assert.equal(corridorFeatures.find((feature) => feature.properties.kind === "corridor-density").properties.color, "#3277c8");
 assert.equal(corridorFeatures.filter((feature) => feature.properties.kind === "corridor-tower-density").length, 1);
 const focusedFeatures = routingFeatures(frame, { ...state, routes: unsortedRoutes.slice(0, 2), selectedId: null,
   towerRouteIds: ["route-1", "route-2"], corridorView: {
-    bands: [{ id: "a", routes: unsortedRoutes.slice(0, 2).map((route) => ({ id: route.id, points: route.points })) }],
+    bands: [{ id: "a", color: "#3277c8", routes: unsortedRoutes.slice(0, 2).map((route) => ({ id: route.id, points: route.points })) }],
     paddingM: 12, focusedGroupId: "a", showTowerDensity: false,
   } }).features;
 assert.equal(focusedFeatures.filter((feature) => feature.properties.kind === "corridor-density").length, 0,
