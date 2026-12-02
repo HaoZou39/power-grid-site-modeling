@@ -74,13 +74,14 @@ def write_three_mode_documents(directory: Path, header: dict, geometries: list[d
     })
     counts = portfolio["counts"]
     limit = portfolio["max_tortuosity"]
+    legacy_bend = "bend3-" if geometries and "bend_sum_rad" in geometries[0]["objectives"] else ""
     write_routing_json(directory / MANIFEST_NAME, {
         "schema_version": SCHEMA_VERSION,
         "status": "complete",
         "scene_id": header.get("scene_name"),
         "experiment_id": experiment_id,
         "data_version": header.get("data_version"),
-        "algorithm_version": f"A5-hausdorff20-tower0-length30-bend3-crossing10+tortuosity<={limit:g}-before-a5",
+        "algorithm_version": f"A5-hausdorff20-tower0-length30-{legacy_bend}crossing10+tortuosity<={limit:g}-before-a5",
         "source_revision": provenance.get("source_revision"),
         "all_pareto_count": counts["all_pareto"],
         "filtered_count": counts["filtered"],
@@ -225,8 +226,6 @@ def build_from_result(problem: RoutingProblem, result: RoutingResult, form: dict
         geometries.append(reports[index])
         lines.append(np.asarray(route.points(problem.start, problem.end)[:, :2], dtype=float))
         objectives[position] = saved.objectives
-    if len(objectives):
-        objectives[:, 2] = np.degrees(objectives[:, 2])
     limit = load_default_config().routing_result.max_tortuosity
     portfolio = build_filtered_portfolio([item["id"] for item in geometries], objectives, lines, max_tortuosity=limit)
     return geometries, portfolio

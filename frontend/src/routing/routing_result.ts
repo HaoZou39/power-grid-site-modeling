@@ -1,7 +1,7 @@
 import type { SceneFrameInfo } from "../map/site_frame.js";
 import { sameSceneGrid } from "../map/site_frame.js";
 
-export type RoutingObjectives = { tower_count: number; length_3d_m: number; bend_sum_rad: number; crossing_3d_m: number };
+export type RoutingObjectives = { tower_count: number; length_3d_m: number; crossing_3d_m: number };
 
 export function routingRouteNumbers(routes: readonly { id: string; number?: number }[], originals: readonly { id: string; original_number: number }[] = []): Record<string, number> {
   const restored = new Map(originals.map((item) => [item.id, item.original_number]));
@@ -10,12 +10,14 @@ export function routingRouteNumbers(routes: readonly { id: string; number?: numb
 export type RoutingSolution = {
   id: string;
   number?: number;
-  objectives: RoutingObjectives;
+  objectives: RoutingObjectives & { bend_sum_rad?: number };
   is_feasible: boolean;
   is_pareto: boolean;
   violations: Record<string, number>;
   points: { x: number; y: number; z: number | null; role: "start" | "tower" | "end" }[];
   spans: { horizontal_m: number | null; length_3d_m: number | null; crossing_3d_m: number | null }[];
+  max_turn_deg?: number;
+  max_turn_tower?: number | null;
   turns_deg: (number | null)[];
   tower_slopes_deg: (number | null)[];
   existing_line_crossing_length_m?: number;
@@ -26,7 +28,7 @@ export type RoutingSolution = {
 };
 export type RoutingBundle = { schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[] };
 
-export type RoutingSortKey = keyof RoutingObjectives | "tortuosity_k";
+export type RoutingSortKey = keyof RoutingObjectives | "bend_sum_rad" | "tortuosity_k";
 export type RoutingSort = { objective: RoutingSortKey; direction: "ascending" | "descending" };
 
 export function routingEndpointNotice(summary: Record<string, unknown> | null): string {
@@ -75,7 +77,7 @@ export function sortRoutingSolutions(routes: readonly RoutingSolution[], sort: R
 function sortValue(route: RoutingSolution, key: RoutingSortKey): number | null {
   if (key === "tortuosity_k") return routeTortuosity(route).k;
   const value = route.objectives[key];
-  return Number.isFinite(value) ? value : null;
+  return finiteNumber(value);
 }
 
 export function parseRoutingResult(text: string, sceneName: string, frame: SceneFrameInfo): RoutingBundle {
@@ -96,8 +98,17 @@ export function parseRoutingResult(text: string, sceneName: string, frame: Scene
       if (!Number.isSafeInteger(route.number) || route.number < 1 || numbers.has(route.number)) throw new Error("线路显示编号无效或重复。");
       numbers.add(route.number);
     }
-    if (route.is_feasible && ["tower_count", "length_3d_m", "bend_sum_rad", "crossing_3d_m"].some(
+    if (route.is_feasible && ["tower_count", "length_3d_m", "crossing_3d_m"].some(
       (key) => !Number.isFinite(route.objectives?.[key as keyof RoutingObjectives]))) throw new Error("可行线路的目标值无效。");
+    if (route.is_feasible && "bend_sum_rad" in route.objectives && !Number.isFinite(route.objectives.bend_sum_rad)) throw new Error("可行线路的目标值无效。");
+    if (route.max_turn_deg !== undefined || route.max_turn_tower !== undefined) {
+      const angle = route.max_turn_deg, tower = route.max_turn_tower;
+      const count = route.points.length - 2;
+      if (typeof angle !== "number" || !Number.isFinite(angle) || angle < 0 || angle > 180
+        || (count === 0 ? angle !== 0 || tower !== null : typeof tower !== "number" || !Number.isInteger(tower) || tower < 1 || tower > count)) {
+        throw new Error("线路最大转角或塔号无效。");
+      }
+    }
     normalizeOptionalReport(route);
     if (route.tortuosity_status != null && route.tortuosity_status !== "ok" && route.tortuosity_status !== "invalid") {
       throw new Error("线路曲折系数无效。");
@@ -161,6 +172,11 @@ export function finiteNumber(value: unknown): number | null {
 export function formatFinite(value: unknown, digits = 1): string {
   const number = finiteNumber(value);
   return number === null ? "" : number.toFixed(digits);
+}
+
+export function maxTurnText(route: RoutingSolution): string {
+  if (route.max_turn_tower == null) return route.max_turn_deg === 0 ? "最大水平转角 0°（无新增塔）" : "";
+  return `最大水平转角 ${formatFinite(route.max_turn_deg)}°（第 ${route.max_turn_tower} 基塔）`;
 }
 
 export function finiteEntries(values: readonly unknown[]): { index: number; text: string }[] {

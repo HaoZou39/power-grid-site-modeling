@@ -26,18 +26,17 @@ class PilotTensorGeometry:
     @torch.no_grad()
     def clearance(self, points):
         if self._clearance is None:
-            field = tower_clearance(self.problem)
-            self._clearance = False
-            if field is not None:
-                require_workspace(self.device, field.nbytes, self.geometry.evaluator.config.gpu_memory_budget_mib)
-                self._clearance = torch.tensor(field, device=self.device)
+            evaluator = self.geometry.evaluator
+            self._clearance = tuple(field for field in (evaluator.blocked_distance, evaluator.missing_distance)
+                                    if field.ndim == 2)
         radius = self.problem.constraints.tower_radius_m
         x, y = points.unbind(-1)
         margin = torch.stack((x, y, self.problem.frame.width - x, self.problem.frame.height - y), -1).amin(-1) - radius
-        if self._clearance is not False:
+        if self._clearance:
             columns = x.floor().long().clamp(0, self.problem.frame.width - 1)
             rows = y.floor().long().clamp(0, self.problem.frame.height - 1)
-            margin = margin.minimum(self._clearance[rows, columns].double() - radius)
+            for field in self._clearance:
+                margin = margin.minimum(field[rows, columns].double() - radius)
         if self.problem.no_tower_zones:
             values = [min(Point(point).distance(zone) for zone in self.problem.no_tower_zones) - radius
                       for point in points.detach().cpu().numpy()]

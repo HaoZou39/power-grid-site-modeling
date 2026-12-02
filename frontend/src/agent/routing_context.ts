@@ -32,10 +32,11 @@ export function routingContext(input: {
       points_local_m: selected.points,
       spans: selected.spans,
       turns_deg: selected.turns_deg,
+      max_turn_deg: selected.max_turn_deg, max_turn_tower: selected.max_turn_tower,
       tower_slopes_deg: selected.tower_slopes_deg,
       result_stale: input.resultStale,
     } : null,
-    objective_units: { tower_count: "座", length_3d_m: "米", bend_sum_rad: "弧度", crossing_3d_m: "米" },
+    objective_units: { tower_count: "座", length_3d_m: "米", ...(selected?.objectives && "bend_sum_rad" in selected.objectives ? { bend_sum_rad: "弧度" } : {}), crossing_3d_m: "米" },
     clearance_status: "净空未校核",
   };
 }

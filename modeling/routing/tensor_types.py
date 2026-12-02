@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 import torch
 
-from .types import Route
+from .types import OBJECTIVE_NAMES, Route
 
 
 @dataclass
@@ -125,7 +125,7 @@ class TensorEvaluationBatch:
     @classmethod
     def from_records(cls, records, device):
         from .compiled_evaluator import VIOLATION_NAMES
-        objectives = np.array([item.objectives for item in records], dtype=np.float64).reshape(-1, 4)
+        objectives = np.array([item.objectives for item in records], dtype=np.float64).reshape(-1, len(OBJECTIVE_NAMES))
         violations = np.array([[item.violations[name] for name in VIOLATION_NAMES] for item in records],
                               dtype=np.float64).reshape(-1, len(VIOLATION_NAMES))
         return cls(torch.tensor(objectives, device=device), torch.tensor(violations, device=device),

@@ -190,7 +190,6 @@ def evaluate_route(points, dem, blocked, crossing, radius, max_span, max_turn):
     values = np.zeros(8)
     elevations = np.empty(len(points))
     spans = np.zeros((len(points) - 1, 3))
-    turns = np.zeros(count)
     tower_hits = np.zeros(count, dtype=np.bool_)
     for i in range(len(points)):
         elevations[i] = dem_value(dem, points[i, 0], points[i, 1])
@@ -227,11 +226,10 @@ def evaluate_route(points, dem, blocked, crossing, radius, max_span, max_turn):
             # A zero span is invalid geometry; signed zero must not add a pi turn.
             angle = 0. if distance == 0 or previous_length == 0 else math.atan2(
                 abs(a[0] * b[1] - a[1] * b[0]), a[0] * b[0] + a[1] * b[1])
-            turns[i - 1] = angle
             if angle - max_turn > 1e-12:
                 values[6] += angle - max_turn
-    objectives = np.array([float(count), spans[:, 1].sum(), turns.sum(), spans[:, 2].sum()])
-    for i in range(4):
+    objectives = np.array([float(count), spans[:, 1].sum(), spans[:, 2].sum()])
+    for i in range(len(objectives)):
         if not math.isfinite(objectives[i]):
             objectives[i] = math.inf
     return objectives, values, elevations, spans, tower_hits
@@ -241,7 +239,7 @@ def evaluate_route(points, dem, blocked, crossing, radius, max_span, max_turn):
 def evaluate_routes_compact(towers, counts, start, end, dem, blocked, crossing,
                             radius, max_span, max_turn):
     """Evaluate packed variable-length routes in parallel without reports."""
-    objectives = np.empty((len(towers), 4), dtype=np.float64)
+    objectives = np.empty((len(towers), 3), dtype=np.float64)
     values = np.empty((len(towers), 8), dtype=np.float64)
     for index in prange(len(towers)):
         count = counts[index]

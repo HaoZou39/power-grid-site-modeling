@@ -164,7 +164,7 @@ class ContextualDimensionQLearner:
                                              state.problem.end[1] - state.problem.start[1])))
         norm_k = (k0.double() - float(k_low)) / k_span
         delta_k_alt = (k_alt.double() - k0.double()).clamp(-4.0, 4.0) / 4.0
-        cross_ratio = (chosen.values.objectives[:, 3] / base_len).clamp(0.0, 1.0)
+        cross_ratio = (chosen.values.objectives[:, 2] / base_len).clamp(0.0, 1.0)
         detour_ratio = (chosen.values.objectives[:, 1] / base_len - 1.0).clamp(0.0, 2.0)
         parent_feas = (chosen.values.violation <= 0).double()
 

@@ -18,7 +18,7 @@ def test_navigation_crosses_water_between_legal_towers():
     route = tower_navigation_route(evaluator, 2)
     assert route is not None
     result = evaluator.evaluate(route)
-    assert result.is_feasible and result.objectives[3] > 0
+    assert result.is_feasible and result.objectives[2] > 0
 
 
 def test_navigation_detours_when_water_is_wider_than_a_span():

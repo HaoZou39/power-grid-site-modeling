@@ -204,7 +204,7 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
                     points[:, :-1][active], points[:, 1:][active], self.nocross_mask, self.workspace_bytes) > 0
             near |= crossed.any(1)
         objectives = torch.stack((counts.double(), torch.where(spans_valid, spatial, 0).sum(1),
-            torch.where(tower_valid, turns, 0).sum(1), torch.where(spans_valid, crossings, 0).sum(1)), 1)
+            torch.where(spans_valid, crossings, 0).sum(1)), 1)
         objectives = torch.where(torch.isfinite(objectives), objectives, torch.inf)
         if not with_details:
             return objectives, values, near

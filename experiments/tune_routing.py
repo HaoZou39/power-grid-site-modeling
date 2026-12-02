@@ -18,7 +18,8 @@ import time
 
 import numpy as np
 
-from algorithms.common.four_objective_front import four_objective_front
+from algorithms.common.pareto import feasible_front_indices
+from modeling.routing.types import OBJECTIVE_NAMES
 from experiments.routing_metrics import compare_front, reference_front
 
 SCENES_ROOT = Path(__file__).resolve().parents[1] / "scenes"
@@ -166,11 +167,10 @@ def run_job(job):
         objectives.append(value.objectives)
         feasible.append(value.is_feasible)
         times.append(at)
-    objectives = np.asarray(objectives, dtype=float).reshape(-1, 4)
+    objectives = np.asarray(objectives, dtype=float).reshape(-1, len(OBJECTIVE_NAMES))
     feasible, times = np.asarray(feasible, dtype=bool), np.asarray(times, dtype=float)
     valid = feasible & (times <= limit_s)
-    values = objectives[valid]
-    front = values[four_objective_front(values)] if len(values) else np.empty((0, 4))
+    front = objectives[feasible_front_indices(objectives, valid)]
     extra = {}
     if result is not None and result.unreachable_endpoints:
         extra.update(stop_reason=result.stop_reason, unreachable_endpoints=list(result.unreachable_endpoints))
@@ -188,7 +188,7 @@ def score(runs, ratio_floor):
     """
     fronts = {}
     for run in runs:
-        fronts.setdefault((run["class"], run["draw"]), []).append(np.asarray(run["front"], dtype=float).reshape(-1, 4))
+        fronts.setdefault((run["class"], run["draw"]), []).append(np.asarray(run["front"], dtype=float))
     references, skipped = {}, []
     for key, items in fronts.items():
         reference = reference_front(items)
@@ -234,10 +234,10 @@ def score(runs, ratio_floor):
 def engineering_summary(runs):
     result = {}
     for run in runs:
-        front = np.asarray(run["front"], dtype=float).reshape(-1, 4)
+        front = np.asarray(run["front"], dtype=float)
         entry = result.setdefault(run["candidate"], {}).setdefault(run["class"], {"min_towers": [], "min_crossing_m": []})
         entry["min_towers"].append(float(front[:, 0].min()) if len(front) else None)
-        entry["min_crossing_m"].append(float(front[:, 3].min()) if len(front) else None)
+        entry["min_crossing_m"].append(float(front[:, -1].min()) if len(front) else None)
     return result
 
 

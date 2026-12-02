@@ -537,7 +537,7 @@ function RoutingPreferencePage({ preference, onSave }: {
   }
 
   return <div className="agent-log agent-memory">
-    <p className="hud-note">设置四个选线目标的重要程度：0 表示不关注，5 表示最看重。助手会在对话中参考已保存的偏好；它不会改变选线搜索或自动排序。</p>
+    <p className="hud-note">设置三个选线目标的重要程度：0 表示不关注，5 表示最看重。助手会在对话中参考已保存的偏好；它不会改变选线搜索或自动排序。</p>
     <p className="hud-note">{preference ? "已设定选线偏好" : "还没设定，目前各目标同样重要"}</p>
     {ROUTING_PREFERENCE_OBJECTIVES.map(({ key, label }) => <label className="agent-preference-row" key={key}>
       <span>{label}</span>

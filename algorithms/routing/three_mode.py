@@ -3,7 +3,7 @@
 The displayed filter uses algorithms.routing.similarity. It does not load
 diagnostics, recommendation rules, or a second front. build_three_mode still
 reads local diagnostic rules when that historical function is called.
-Bend is degrees, matching the A5 tolerances. This module does not rerun a search.
+Historical four-column portfolios store bend in degrees. This module does not rerun a search.
 """
 
 from __future__ import annotations
@@ -138,7 +138,7 @@ def build_three_mode(
             raise RuntimeError("representative is not a group member")
         for member in members:
             if not towers.member_accepts_representative(member, rep, objectives, distance):
-                raise RuntimeError(f"{route_ids[member]} is outside the five A5 conditions of {route_ids[rep]}")
+                raise RuntimeError(f"{route_ids[member]} is outside the A5 tolerances of {route_ids[rep]}")
     groups = []
     group_of = {}
     for rep in kept:
@@ -315,7 +315,7 @@ def _deduplicate_eligible(route_ids, objectives, lines, distance, eligible: list
     for rep, members in members_of.items():
         for member in members:
             if not member_accepts_representative(local_of[member], local_of[rep], sub_objectives, sub_distance):
-                raise RuntimeError(f"{route_ids[member]} is outside the five A5 conditions of {route_ids[rep]}")
+                raise RuntimeError(f"{route_ids[member]} is outside the A5 tolerances of {route_ids[rep]}")
     groups = []
     for rep in sorted(members_of):
         member_indexes = [rep, *[item for item in sorted(members_of[rep]) if item != rep]]

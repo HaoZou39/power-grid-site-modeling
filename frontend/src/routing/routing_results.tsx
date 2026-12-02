@@ -3,7 +3,7 @@ import { captureFilterSnapshot } from "../results/filter_snapshot.js";
 import type { RankingStage } from "../results/ranking_pipeline.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useDraggablePanel } from "../map/use_draggable_panel";
-import { finiteEntries, formatFinite, routeTortuosity, routingFlowMatchingNotice, visibleSpanColumns } from "./routing_result";
+import { finiteEntries, maxTurnText, formatFinite, routeTortuosity, routingFlowMatchingNotice, visibleSpanColumns } from "./routing_result";
 import type { RoutingSolution, RoutingSortKey } from "./routing_result";
 import { FILTERED_EMPTY_MESSAGE, HISTORICAL_FILTER_MESSAGE, LEGACY_PORTFOLIO_MESSAGE, ROUTING_MODES, ROUTING_PAGE_SIZE, routingModeContent } from "./routing_portfolio";
 import type { RoutingDisplayMode, RoutingPortfolio } from "./routing_portfolio";
@@ -19,13 +19,14 @@ import type { RoutingCorridorView } from "./routing_layer.js";
 
 type Results = Pick<RoutingController, "filterSnapshot" | "resultTask" | "bundle" | "front" | "catalog" | "routeNumbers" | "loadedExperimentId" | "resultSummary" | "resultStale" | "selected" | "selectedId" | "compared" | "toggleCompared" | "selectRoute" | "deselectRoute" | "closeInspection"
   | "portfolio" | "displayMode" | "setDisplayMode" | "paretoPage" | "setParetoPage" | "routeQuery" | "setRouteQuery">;
-const RANKING_FIELDS: readonly RankingField<RoutingSortKey>[] = [
+const LEGACY_FIELDS: readonly RankingField<RoutingSortKey>[] = [
   { key: "tortuosity_k", label: "曲折系数 K" },
   { key: "tower_count", label: "新增塔" },
   { key: "length_3d_m", label: "三维长度 m" },
   { key: "bend_sum_rad", label: "水平曲折 °" },
   { key: "crossing_3d_m", label: "跨越 m" },
 ];
+const ENGINEERING_FIELDS = LEGACY_FIELDS.filter(field => field.key !== "bend_sum_rad");
 const objectiveText = (value: unknown, digits = 1) => formatFinite(value, digits) || "不可用";
 
 export function RoutingResults({ active = true, state, onDisplayedRoutesChange, onCorridorViewChange, onFilterSourceChange }: {
@@ -42,6 +43,8 @@ export function RoutingResults({ active = true, state, onDisplayedRoutesChange, 
     query: state.routeQuery, page: 0, sort: null, pinnedIds: [],
   }) : null, [portfolio, state.displayMode, state.routeQuery]);
   const sourceRoutes = content?.allRoutes ?? (state.filterSnapshot ? state.catalog : front);
+  const legacy = sourceRoutes.some(route => route.objectives && "bend_sum_rad" in route.objectives);
+  const fields = legacy ? LEGACY_FIELDS : ENGINEERING_FIELDS;
   const groupable = state.displayMode === "filtered" && sourceRoutes.length > 0;
   const corridorResult = useMemo(() => {
     if (!groupable) return { snapshot: null, error: null };
@@ -59,7 +62,7 @@ export function RoutingResults({ active = true, state, onDisplayedRoutesChange, 
     mapMode: RankingMapMode; displaySort: RankingDisplaySort<RoutingSortKey>; activeMetric: RoutingSortKey; rangeExpanded: boolean; openGroupId: string | null;
     focusGroupId: string | null; focusHistory: (string | null)[]; cameraCommand: RoutingCorridorView["cameraCommand"]; showTowerDensity: boolean;
   }>(resultKey, state.displayMode, { mapMode: groups.length ? "grouped" : "retained", displaySort: state.filterSnapshot?.display_sort as RankingDisplaySort<RoutingSortKey> ?? null,
-    activeMetric: RANKING_FIELDS.some(({ key }) => key === initialMetric) ? initialMetric as RoutingSortKey : "tortuosity_k", rangeExpanded: false,
+    activeMetric: fields.some(({ key }) => key === initialMetric) ? initialMetric as RoutingSortKey : "tortuosity_k", rangeExpanded: false,
     openGroupId: groups[0]?.id ?? null, focusGroupId: null, focusHistory: [], cameraCommand: undefined, showTowerDensity: false });
   const setMapMode = (mapMode: RankingMapMode) => updateView((current) => ({ ...current, mapMode }));
   const setDisplaySort = (displaySort: RankingDisplaySort<RoutingSortKey>) => updateView((current) => ({ ...current, displaySort }));
@@ -68,18 +71,18 @@ export function RoutingResults({ active = true, state, onDisplayedRoutesChange, 
   const sourceKey = `${state.loadedExperimentId ?? "current"}:${state.displayMode}:${state.routeQuery}:${sourceRoutes.map(routeId).join(",")}`;
   const ranking = useRankingPipeline(sourceRoutes,
     resultKey,
-    RANKING_FIELDS.map(({ key }) => key), routeRankingValue, state.filterSnapshot?.stages as RankingStage<RoutingSortKey>[] | undefined, state.displayMode);
+    fields.map(({ key }) => key), routeRankingValue, state.filterSnapshot?.stages as RankingStage<RoutingSortKey>[] | undefined, state.displayMode);
   const displayRows = useMemo(() => sortRankingRows(ranking.result.rows, displaySort?.key ?? null,
     displaySort?.direction ?? "ascending", routeRankingValue), [ranking.result.rows, displaySort]);
   const captureFilter = state.bundle && state.resultTask ? () => captureFilterSnapshot({
     problem_type: "routing", scene_name: state.bundle!.scene_name, source_experiment_id: state.loadedExperimentId,
     scene_version: state.filterSnapshot?.scene_version ?? state.bundle!.data_version ?? {},
     scope: state.filterSnapshot?.scope ?? { display_mode: state.displayMode, query: state.routeQuery },
-    context: { frame: state.bundle!.frame, task: state.resultTask, metric_units: { bend_sum_rad: "degree", bend_sum_rad_raw: "radian" },
+    context: { frame: state.bundle!.frame, task: state.resultTask, metric_units: legacy ? { bend_sum_rad: "degree", bend_sum_rad_raw: "radian" } : { max_turn_deg: "degree" },
       ...(corridorResult.snapshot ? { corridor_grouping: corridorResult.snapshot } : {}) },
   }, sourceRoutes.map((route) => ({ id: route.id, original_number: state.routeNumbers[route.id], data: { ...route, number: state.routeNumbers[route.id] },
-    geometry: { points: route.points }, metrics: { ...route.objectives, bend_sum_rad_raw: route.objectives.bend_sum_rad,
-      ...Object.fromEntries(RANKING_FIELDS.map(({ key }) => [key, routeRankingValue(route, key)])) } })),
+    geometry: { points: route.points }, metrics: { ...(legacy ? { bend_sum_rad_raw: route.objectives.bend_sum_rad ?? null } : { max_turn_deg: route.max_turn_deg ?? null }),
+      ...Object.fromEntries(fields.map(({ key }) => [key, routeRankingValue(route, key)])) } })),
   displayRows, routeId, ranking.stages, ranking.result.retainedByStage, displaySort) : undefined;
   useFilterCaseSource(sourceKey, captureFilter ? { total: sourceRoutes.length, retained: ranking.result.active.length,
     hasFilter: hasRankingFilter(sourceRoutes, ranking.stages, routeRankingValue), capture: captureFilter } : null, onFilterSourceChange);
@@ -236,7 +239,7 @@ export function RoutingResults({ active = true, state, onDisplayedRoutesChange, 
         {portfolio && state.displayMode === "all" && <input aria-label="搜索线路编号" placeholder="线路序号或原始编号" value={state.routeQuery}
           onChange={(event) => state.setRouteQuery(event.target.value)} />}
       </div>
-      <RankingRecorder fields={RANKING_FIELDS} workflow={ranking} onEdit={editRankingStage} onRemove={removeRankingStage}
+      <RankingRecorder fields={fields} workflow={ranking} onEdit={editRankingStage} onRemove={removeRankingStage}
         onUndo={undoRankingStage} onClear={clearRanking} onMove={moveRankingStage} />
       {corridorResult.error && <p role="status">走廊分组不可用：{corridorResult.error}，已显示原线路列表。</p>}
       {resultStale && <p role="status">当前接入点或配置已修改，显示的是修改前的线路结果；请重新选线。</p>}
@@ -245,13 +248,13 @@ export function RoutingResults({ active = true, state, onDisplayedRoutesChange, 
       </p>}
       {flowNotice && <p aria-label="选线算法选择">{flowNotice}</p>}
       <table className="ranking-results-table">
-      <colgroup><col style={{ width: 32 }} /><col style={{ width: 90 }} />{RANKING_FIELDS.map(({ key }) => <col key={key} />)}</colgroup>
+      <colgroup><col style={{ width: 32 }} /><col style={{ width: 90 }} />{fields.map(({ key }) => <col key={key} />)}</colgroup>
       <thead>
       <tr><th scope="col">对比</th><th scope="col">编号</th>
-        {RANKING_FIELDS.map(({ key, label }) => <th key={key} scope="col"><div className="ranking-header-stack">
+        {fields.map(({ key, label }) => <th key={key} scope="col"><div className="ranking-header-stack">
           <RankingColumnHeader label={label} field={key} sort={displaySort} workflow={ranking}
             onSort={changeColumnSort} />
-          {activeMetric === key && <RankingRangeHeader field={key} fields={RANKING_FIELDS}
+          {activeMetric === key && <RankingRangeHeader field={key} fields={fields}
             valueOf={routeRankingValue} workflow={ranking} sort={displaySort}
             expanded={active && rangeExpanded} onExpandedChange={setRangeExpanded} />}
         </div></th>)}
@@ -266,7 +269,7 @@ export function RoutingResults({ active = true, state, onDisplayedRoutesChange, 
             </td>
             <td>{tortuosityText(route)}</td>
             <td>{objectiveText(route.objectives.tower_count, 0)}</td><td>{objectiveText(route.objectives.length_3d_m)}</td>
-            <td>{objectiveText(typeof route.objectives.bend_sum_rad === "number" ? route.objectives.bend_sum_rad * 180 / Math.PI : null)}</td><td>{objectiveText(route.objectives.crossing_3d_m)}</td>
+            {legacy && <td>{objectiveText(typeof route.objectives.bend_sum_rad === "number" ? route.objectives.bend_sum_rad * 180 / Math.PI : null)}</td>}<td>{objectiveText(route.objectives.crossing_3d_m)}</td>
           </tr>;
         })}
         </tbody></table>
@@ -277,6 +280,7 @@ export function RoutingResults({ active = true, state, onDisplayedRoutesChange, 
       </div>}
       {!rows.length && portfolio && state.displayMode === "filtered" && portfolio.counts.filtered === 0 && <p>{FILTERED_EMPTY_MESSAGE}</p>}
       {!rows.length && !portfolio && <p>本次预算内未找到可行线路。可调整约束或计算预算后重试。</p>}
+      {selected && maxTurnText(selected) && <p>{maxTurnText(selected)}</p>}
       {selected && (spanColumns.length > 0 || turns.length > 0 || slopes.length > 0) && <details open><summary>当前线路：逐档与塔基指标</summary>
         {spanColumns.length > 0 && <table><thead><tr><th>档</th>{spanColumns.map((column) => <th key={column.key}>{column.label}</th>)}</tr></thead><tbody>
           {selected.spans.map((span, index) => <tr key={index}><td>{index + 1}</td>{spanColumns.map((column) => <td key={column.key}>{formatFinite(span[column.key])}</td>)}</tr>)}
@@ -302,7 +306,7 @@ function routeRankingValue(route: RoutingSolution, key: RoutingSortKey): number 
     return tortuosity.status === "ok" ? tortuosity.k : null;
   }
   const value = route.objectives[key];
-  if (!Number.isFinite(value)) return null;
+  if (value == null || !Number.isFinite(value)) return null;
   return key === "bend_sum_rad" ? value * 180 / Math.PI : value;
 }
 

@@ -19,7 +19,7 @@ from experiments.output_writer import write_csv
 from modeling.routing.context import RoutingProblem
 from modeling.routing.evaluator import RouteEvaluator, tower_cache_budget
 from modeling.routing.existing_lines import existing_line_report
-from modeling.routing.geometry import turn_angles
+from modeling.routing.geometry import turn_report
 from modeling.routing.types import OBJECTIVE_NAMES
 
 
@@ -53,7 +53,7 @@ def build_route_report(problem: RoutingProblem, result: RoutingResult, index: in
         "points": [{"x": point[0], "y": point[1], "z": z,
             "role": "start" if i == 0 else "end" if i == len(points) - 1 else "tower"}
             for i, (point, z) in enumerate(zip(points, evaluation.elevations))],
-        "spans": evaluation.spans, "turns_deg": np.degrees(turn_angles(points)),
+        "spans": evaluation.spans, **turn_report(points),
         "tower_slopes_deg": evaluation.tower_slopes_deg})
 
 

@@ -39,8 +39,8 @@ def test_extra_towers_keep_a_lower_crossing_tradeoff():
     problem = make_problem(landuse=landuse)
     result = routing_search(problem, small_config())
     front = [result.evaluations[i].objectives for i in result.pareto_indices]
-    assert any(value[0] == 0 and value[3] > 0 for value in front)
-    assert any(value[0] > 0 and value[3] == 0 for value in front)
+    assert any(value[0] == 0 and value[2] > 0 for value in front)
+    assert any(value[0] > 0 and value[2] == 0 for value in front)
 
 
 def test_shared_ranking_is_constraint_first_and_handles_more_than_three_objectives():

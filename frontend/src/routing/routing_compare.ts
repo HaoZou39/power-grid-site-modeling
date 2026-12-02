@@ -1,11 +1,15 @@
-import type { RoutingObjectives, RoutingSolution } from "./routing_result.js";
+import type { RoutingSolution } from "./routing_result.js";
 
-export const ROUTING_COMPARE_AXES: readonly { key: keyof RoutingObjectives; label: string }[] = [
+export const ROUTING_COMPARE_AXES: readonly { key: keyof RoutingSolution["objectives"]; label: string }[] = [
   { key: "tower_count", label: "新增塔" },
   { key: "length_3d_m", label: "三维长度" },
   { key: "bend_sum_rad", label: "水平曲折" },
   { key: "crossing_3d_m", label: "跨越长度" },
 ];
+const ENGINEERING_AXES = ROUTING_COMPARE_AXES.filter(axis => axis.key !== "bend_sum_rad");
+export function routingCompareAxes(routes: readonly RoutingSolution[]) {
+  return routes.some(route => route.objectives && "bend_sum_rad" in route.objectives) ? ROUTING_COMPARE_AXES : ENGINEERING_AXES;
+}
 const COLORS = ["#39f3ff", "#ff8b96", "#ffd166", "#3dd68c", "#d78bff", "#ffae5b", "#94a7ff", "#f1a0e7"];
 
 export function routingCompareColor(index: number): string {
@@ -14,15 +18,16 @@ export function routingCompareColor(index: number): string {
 
 /** Each axis uses the same full Pareto set, so selecting another route does not move existing lines. */
 export function routingComparison(routes: readonly RoutingSolution[], compared: readonly string[]) {
-  const bounds = ROUTING_COMPARE_AXES.map(({ key }) => routes.filter((route) => route.is_feasible && Number.isFinite(route.objectives[key])).reduce(
-    (range, route) => ({ min: Math.min(range.min, route.objectives[key]), max: Math.max(range.max, route.objectives[key]) }),
+  const axes = routingCompareAxes(routes);
+  const bounds = axes.map(({ key }) => routes.filter((route) => route.is_feasible && Number.isFinite(route.objectives[key] ?? NaN)).reduce(
+    (range, route) => ({ min: Math.min(range.min, route.objectives[key] ?? NaN), max: Math.max(range.max, route.objectives[key] ?? NaN) }),
     { min: Infinity, max: -Infinity },
   ));
   return compared.flatMap((id, index) => {
     const route = routes.find((item) => item.id === id);
     if (!route) return [];
-    const values = ROUTING_COMPARE_AXES.map(({ key }, axis) => {
-      const value = route.objectives[key];
+    const values = axes.map(({ key }, axis) => {
+      const value = route.objectives[key] ?? NaN;
       const { min, max } = bounds[axis];
       if (!Number.isFinite(value) || !Number.isFinite(min) || !Number.isFinite(max)) return Number.NaN;
       return max === min ? 0 : (value - min) / (max - min);

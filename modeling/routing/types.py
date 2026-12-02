@@ -12,7 +12,7 @@ from pyproj import CRS
 
 from data_tools.scene_coordinates import local_to_lonlat, lonlat_to_local
 
-OBJECTIVE_NAMES = ("tower_count", "length_3d_m", "bend_sum_rad", "crossing_3d_m")
+OBJECTIVE_NAMES = ("tower_count", "length_3d_m", "crossing_3d_m")
 
 
 @dataclass(frozen=True)

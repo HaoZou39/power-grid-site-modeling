@@ -21,7 +21,7 @@ from experiments.scene_store import ensure_scene_readable, scene_directory, scen
 from experiments.scene_version import scene_data_version
 from modeling.routing.evaluator import RouteEvaluator
 from modeling.routing.existing_lines import existing_line_report
-from modeling.routing.geometry import turn_angles
+from modeling.routing.geometry import turn_report
 from modeling.routing.types import OBJECTIVE_NAMES, Route, RoutingFrame
 
 
@@ -102,7 +102,7 @@ def save_routing_workspace(output_root: Path, name: str, task, source: Path) -> 
                 **existing_line_report(problem, coords, evaluation.elevations),
                 "points": [{"x": p[0], "y": p[1], "z": z, "role": "start" if i == 0 else "end" if i == len(coords)-1 else "tower"}
                            for i, (p, z) in enumerate(zip(coords, evaluation.elevations))],
-                "spans": evaluation.spans, "turns_deg": np.degrees(turn_angles(coords)),
+                "spans": evaluation.spans, **turn_report(coords),
                 "tower_slopes_deg": evaluation.tower_slopes_deg})
         front = feasible_front_indices(np.asarray([e.objectives for e in evaluations]), np.asarray([e.is_feasible for e in evaluations]))
         for index in front:

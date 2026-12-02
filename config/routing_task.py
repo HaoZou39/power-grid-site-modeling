@@ -23,6 +23,7 @@ def _pilot_parameters(value):
             value["initialization_mode"] = "legacy"
         if isinstance(value.get("core"), dict):
             value["core"] = {**defaults["core"], **value["core"]}
+            value["core"].pop("smooth_margin", None)  # Only historical searches targeted cumulative turn.
     return parse_pilot_config(value)
 
 

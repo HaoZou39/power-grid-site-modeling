@@ -12,7 +12,7 @@ import math
 import numpy as np
 from numba import njit, prange
 
-A5_TOLERANCE = (0.0, 30.0, 3.0, 10.0)
+A5_TOLERANCE = (0.0, 30.0, 10.0)
 GEO_M = 20.0
 HAUSDORFF_DEFINITION = "vertex_then_sample_2m_pairs_le_52"
 
@@ -24,7 +24,8 @@ def normalized_sum(objectives: np.ndarray) -> np.ndarray:
 
 
 def _within_tolerance(delta: np.ndarray) -> bool:
-    return all(abs(float(delta[column])) <= A5_TOLERANCE[column] for column in range(4))
+    tolerances = (0.0, 30.0, 3.0, 10.0) if len(delta) == 4 else A5_TOLERANCE
+    return all(abs(float(value)) <= limit for value, limit in zip(delta, tolerances, strict=True))
 
 
 def a5_keep(

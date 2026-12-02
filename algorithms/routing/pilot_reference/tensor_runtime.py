@@ -2,6 +2,7 @@
 
 import torch
 
+from modeling.routing.types import OBJECTIVE_NAMES
 from modeling.routing.tensor_types import TowerBatch, TensorEvaluationBatch, connected_points
 from .tensor_population import TensorPopulation, better
 
@@ -26,7 +27,7 @@ class TensorRunState:
 
     def pending(self, routes):
         xy = routes.xy
-        return TensorPopulation(routes, TensorEvaluationBatch(xy.new_full((len(routes), 4), torch.inf),
+        return TensorPopulation(routes, TensorEvaluationBatch(xy.new_full((len(routes), len(OBJECTIVE_NAMES)), torch.inf),
             xy.new_full((len(routes), 8), torch.inf), xy.new_full((len(routes),), torch.inf)),
             torch.full((len(routes),), -1, device=xy.device, dtype=torch.long))
 

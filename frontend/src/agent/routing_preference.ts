@@ -5,12 +5,11 @@ export const ROUTING_PREFERENCE_KEY = "power-grid.routing-preference.v1";
 export const ROUTING_PREFERENCE_OBJECTIVES: readonly { key: keyof RoutingObjectives; label: string }[] = [
   { key: "tower_count", label: "新增塔数" },
   { key: "length_3d_m", label: "三维长度" },
-  { key: "bend_sum_rad", label: "水平曲折" },
   { key: "crossing_3d_m", label: "跨越长度" },
 ];
 
 export function defaultRoutingPreference(): RoutingPreference {
-  return { tower_count: 1, length_3d_m: 1, bend_sum_rad: 1, crossing_3d_m: 1 };
+  return { tower_count: 1, length_3d_m: 1, crossing_3d_m: 1 };
 }
 
 export function readRoutingPreference(storage: Pick<Storage, "getItem">): RoutingPreference | null {

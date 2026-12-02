@@ -3,7 +3,7 @@ import itertools
 import numpy as np
 import pytest
 
-from algorithms.common.four_objective_front import four_objective_front
+from algorithms.common.pareto import feasible_front_indices
 from experiments.routing_metrics import compare_front, reference_front
 from modeling.routing.evaluator import RouteEvaluator
 from modeling.routing.types import Route
@@ -32,7 +32,7 @@ def test_small_discrete_routing_problem_matches_enumerated_front():
     expected = np.array([not any(np.all(other <= row) and np.any(other < row) for other in values) for row in values])
     assert expected.sum() >= 2
     assert 0 in values[expected, 0] and np.any(values[expected, 0] > 0)
-    np.testing.assert_array_equal(four_objective_front(values), expected)
+    np.testing.assert_array_equal(feasible_front_indices(values, np.ones(len(values), dtype=bool)), np.flatnonzero(expected))
     np.testing.assert_array_equal(reference_front([values]), np.unique(values[expected], axis=0))
 
 

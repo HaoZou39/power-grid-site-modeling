@@ -60,7 +60,7 @@ def smooth(current, state, window):
                 return best
             state.mark(candidate, "smooth")
             state.count("smooth_evaluations")
-            if state.better(best, candidate, target=2, margin=state.core.smooth_margin):
+            if state.better(best, candidate):
                 best = candidate
                 state.count("smooth_accepts")
     return best

@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import numpy as np
 import pytest
 import torch
@@ -48,14 +50,14 @@ def test_centerline_radius_blocks_and_the_buffer_does_not():
 
 def test_buffer_adds_crossing_only_where_the_route_enters_it():
     empty = make_problem(constraints=RADIUS, start=(16, 2), end=(16, 30))
-    base = RouteEvaluator(empty).evaluate(Route(np.empty((0, 2)))).objectives[3]
+    base = RouteEvaluator(empty).evaluate(Route(np.empty((0, 2)))).objectives[2]
     narrow = overlay(empty, [LINE], 0)
     wide = overlay(empty, [LINE], 10)
-    assert RouteEvaluator(narrow).evaluate(Route(np.empty((0, 2)))).objectives[3] == pytest.approx(base)
-    crossed = RouteEvaluator(wide).evaluate(Route(np.empty((0, 2)))).objectives[3]
+    assert RouteEvaluator(narrow).evaluate(Route(np.empty((0, 2)))).objectives[2] == pytest.approx(base)
+    crossed = RouteEvaluator(wide).evaluate(Route(np.empty((0, 2)))).objectives[2]
     assert crossed > base
     missed = overlay(make_problem(constraints=RADIUS, start=(2, 2), end=(28, 2)), [LINE], 10)
-    assert RouteEvaluator(missed).evaluate(Route(np.empty((0, 2)))).objectives[3] == pytest.approx(0)
+    assert RouteEvaluator(missed).evaluate(Route(np.empty((0, 2)))).objectives[2] == pytest.approx(0)
     report = existing_line_report(wide, np.array([[16.0, 2.0], [16.0, 30.0]]), np.zeros(2))
     assert report["existing_line_crossing_length_m"] == pytest.approx(crossed)
     assert report["existing_line_crossing_count"] == 1
@@ -64,11 +66,11 @@ def test_buffer_adds_crossing_only_where_the_route_enters_it():
 def test_oblique_parallel_repeat_and_overlapping_buffers():
     line = LINE
     oblique = overlay(make_problem(constraints=RADIUS, start=(2, 2), end=(30, 30)), [line], 10)
-    assert RouteEvaluator(oblique).evaluate(Route(np.empty((0, 2)))).objectives[3] > 0
+    assert RouteEvaluator(oblique).evaluate(Route(np.empty((0, 2)))).objectives[2] > 0
     near = overlay(make_problem(constraints=RADIUS, start=(2, 20), end=(28, 20)), [line], 10)
     far = overlay(make_problem(constraints=RADIUS, start=(2, 30), end=(28, 30)), [line], 10)
-    assert RouteEvaluator(near).evaluate(Route(np.empty((0, 2)))).objectives[3] > 20
-    assert RouteEvaluator(far).evaluate(Route(np.empty((0, 2)))).objectives[3] == pytest.approx(0)
+    assert RouteEvaluator(near).evaluate(Route(np.empty((0, 2)))).objectives[2] > 20
+    assert RouteEvaluator(far).evaluate(Route(np.empty((0, 2)))).objectives[2] == pytest.approx(0)
     twice = overlay(make_problem(constraints=RADIUS, start=(4, 4), end=(28, 4)), [line], 10)
     points = np.array([[4.0, 4.0], [16.0, 28.0], [28.0, 4.0]])
     assert existing_line_report(twice, points, np.zeros(3))["existing_line_crossing_count"] == 2
@@ -79,18 +81,21 @@ def test_oblique_parallel_repeat_and_overlapping_buffers():
     assert existing_line_report(along, np.array([[4.0, 16.0], [24.0, 16.0]]), np.zeros(2))["existing_line_crossing_count"] == 1
     one = overlay(make_problem(constraints=RADIUS, start=(16, 2), end=(16, 30)), [line], 10)
     both = overlay(one, [line, {"id": "existing-line-002", "points": [[2.0, 20.0], [30.0, 20.0]]}], 10)
-    single = RouteEvaluator(one).evaluate(Route(np.empty((0, 2)))).objectives[3]
-    union = RouteEvaluator(both).evaluate(Route(np.empty((0, 2)))).objectives[3]
+    single = RouteEvaluator(one).evaluate(Route(np.empty((0, 2)))).objectives[2]
+    union = RouteEvaluator(both).evaluate(Route(np.empty((0, 2)))).objectives[2]
     assert single < union < 2 * single
 
 
-def test_reference_compiled_and_tensor_agree():
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_reference_compiled_and_tensor_agree(device):
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
     problem = overlay(make_problem(constraints=RADIUS, start=(4, 4), end=(28, 28)), [LINE], 10)
     routes = [Route(np.empty((0, 2))), Route(np.array([[16.0, 18.5]])), Route(np.array([[16.0, 16.0]])),
               Route(np.array([[10.0, 24.0], [22.0, 8.0]]))]
     reference = RouteEvaluator(problem)
     compiled = CompiledRouteEvaluator(problem)
-    tensor = TensorRouteEvaluator(problem, load_default_config().routing)
+    tensor = TensorRouteEvaluator(problem, replace(load_default_config().routing, devices=[device]))
     try:
         for route, actual in zip(routes, tensor.evaluate_many(routes)):
             expected, fast = reference.evaluate(route), compiled.evaluate(route)
@@ -110,8 +115,6 @@ def test_reference_compiled_and_tensor_agree():
     ([[4, 32], [28, 32]], [[16, 30], [16, 29.9]]),
 ])
 def test_boundary_centerline_is_enforced_by_tensor_queries_and_evaluation(device, points, towers):
-    from dataclasses import replace
-
     if device.startswith("cuda") and not torch.cuda.is_available():
         pytest.skip("CUDA unavailable")
     base = make_problem(constraints=RADIUS)
@@ -137,8 +140,8 @@ def test_a_later_buffer_replaces_only_the_task_mask():
     np.testing.assert_array_equal(base.crossing_mask, original)
     assert base.dem is first.dem is second.dem
     assert first.crossing_mask is not second.crossing_mask
-    wide = RouteEvaluator(first).evaluate(Route(np.empty((0, 2)))).objectives[3]
-    narrow = RouteEvaluator(second).evaluate(Route(np.empty((0, 2)))).objectives[3]
+    wide = RouteEvaluator(first).evaluate(Route(np.empty((0, 2)))).objectives[2]
+    narrow = RouteEvaluator(second).evaluate(Route(np.empty((0, 2)))).objectives[2]
     assert narrow > 0 and narrow < wide
 
 

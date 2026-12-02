@@ -231,6 +231,13 @@ const unsortedRoutes = [solution,
   { ...solution, id: "route-2", objectives: { tower_count: 2, length_3d_m: 20, bend_sum_rad: .8, crossing_3d_m: 1 } },
   { ...solution, id: "route-3", objectives: { tower_count: 1, length_3d_m: 40, bend_sum_rad: .2, crossing_3d_m: 3 } }];
 const orderedIds = (sort) => sortRoutingSolutions(unsortedRoutes, sort).map(({ route }) => route.id);
+const { bend_sum_rad: _, ...engineeringObjectives } = solution.objectives;
+const engineeringRoute = { ...solution, objectives: engineeringObjectives, max_turn_deg: 30, max_turn_tower: 1 };
+const currentBundle = { ...bundle, routes: [engineeringRoute] };
+assert.deepEqual(parseRoutingResult(JSON.stringify(currentBundle), "test", info).routes[0].objectives, engineeringObjectives);
+assert.equal(routingComparison([engineeringRoute], [engineeringRoute.id])[0].values.length, 3);
+assert.match(routingCsv(currentBundle), /最大单塔转角/);
+assert.doesNotMatch(routingCsv(currentBundle), /水平曲折/);
 assert.deepEqual(orderedIds(null), ["route-1", "route-2", "route-3"]);
 assert.deepEqual(orderedIds({ objective: "tower_count", direction: "ascending" }), ["route-1", "route-3", "route-2"]);
 assert.deepEqual(orderedIds({ objective: "tower_count", direction: "descending" }), ["route-2", "route-1", "route-3"]);

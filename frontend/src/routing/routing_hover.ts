@@ -1,6 +1,6 @@
 import type { LocalPoint, SiteFrame } from "../map/site_frame.js";
 import type { RoutingMapState } from "./routing_layer.js";
-import { finiteNumber, formatFinite } from "./routing_result.js";
+import { finiteNumber, formatFinite, maxTurnText } from "./routing_result.js";
 import type { RoutingSolution } from "./routing_result.js";
 
 type ScreenPoint = { x: number; y: number };
@@ -36,7 +36,7 @@ export function routingHoverText(properties: Record<string, unknown>, state: Rou
     const objectives = [
       `新增塔 ${finiteNumber(o.tower_count) === null ? "不可用" : formatFinite(o.tower_count, 0)} 座`,
       metric("三维长度", o.length_3d_m, " m") || "三维长度不可用",
-      `水平曲折 ${bend === null ? "不可用" : formatFinite(bend * 180 / Math.PI)}°`,
+      bend === null ? maxTurnText(route) : `水平曲折 ${formatFinite(bend * 180 / Math.PI)}°`,
       metric("跨越", o.crossing_3d_m, " m") || "跨越不可用",
     ];
     const { existing_line_crossing_length_m: existingLength, existing_line_crossing_count: existingCount } = route;
@@ -44,7 +44,7 @@ export function routingHoverText(properties: Record<string, unknown>, state: Rou
       ? [metric("既有线路影响带", existingLength, " m"), existingCount == null ? "" : `既有线路平面交叉 ${existingCount} 次`]
         .filter(Boolean).join(" · ")
       : "";
-    return `${label}${route.is_feasible ? "" : " · 不可行"}\n${objectives[0]} · ${objectives[1]}\n${objectives[2]} · ${objectives[3]}${existing ? `\n${existing}` : ""}${detail}${stale}`;
+    return `${label}${route.is_feasible ? "" : " · 不可行"}\n${objectives[0]} · ${objectives[1]}\n${objectives.slice(2).filter(Boolean).join(" · ")}${existing ? `\n${existing}` : ""}${detail}${stale}`;
   }
   if (properties.kind === "endpoint" && (properties.endpoint === "start" || properties.endpoint === "end")) {
     const point = state[properties.endpoint];

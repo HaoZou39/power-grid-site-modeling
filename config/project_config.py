@@ -113,7 +113,6 @@ class PilotCoreConfig:
     sparse_min_elites: int
     local_include_rest: bool
     shorten_margin: float
-    smooth_margin: float
     smooth_max_points: int
     smooth_previous_fraction: float
     smooth_next_fraction: float
