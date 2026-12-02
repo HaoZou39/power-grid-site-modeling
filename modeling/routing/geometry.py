@@ -8,6 +8,29 @@ import numpy as np
 DISTANCE_TOL_M = 1e-9
 
 
+def search_square_meets(origin, reach, radius, edge, geometries):
+    """True when a polygon or centerline can change legality or clearance inside the chebyshev search square.
+
+    ``reach`` is the square's half-width in metres. A gap to the geometry's box is only a lower bound,
+    so a closer exact distance is required before the square is treated as clear.
+    """
+    from shapely.geometry import Point
+
+    x, y = float(origin[0]), float(origin[1])
+    if not math.isfinite(x) or not math.isfinite(y):
+        return True
+    diagonal = math.sqrt(2)
+    limit = max(radius + DISTANCE_TOL_M + reach * diagonal, edge + reach * (1 + diagonal))
+    for geometry in geometries:
+        minx, miny, maxx, maxy = geometry.bounds
+        gap = math.hypot(max(minx - x, 0, x - maxx), max(miny - y, 0, y - maxy))
+        if gap > limit:
+            continue
+        if Point((x, y)).distance(geometry) <= limit:
+            return True
+    return False
+
+
 def circle_cells(point: np.ndarray, radius: float, shape: tuple[int, int]) -> tuple[np.ndarray, np.ndarray]:
     x, y = point
     # Subtracting cell boundaries loses more than one ulp of radius near tangency.

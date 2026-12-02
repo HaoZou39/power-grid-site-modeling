@@ -136,6 +136,36 @@ def test_batch_merge_handles_different_capacities_without_changing_parents():
     assert first.xy.shape[1] == 1 and second.xy.shape[1] == 3
 
 
+def test_far_towers_keep_the_compiled_projection_and_near_ones_match_the_ring_walk():
+    state, engine, geometry = path_geometry("cpu", True, 8192)
+    far = torch.tensor([[2., 2.]], dtype=torch.float64)
+    # (8, 8) does not overlap the zone, but the search square's clearance tie can still see it.
+    points = torch.tensor([[2., 2.], [8., 8.], [18., 16.], [21., 20.]], dtype=torch.float64)
+    radii = torch.tensor([3., 4., 8., 6.], dtype=torch.float64)
+    seen = []
+    original = geometry._project_reference
+
+    def counted(batch, radius, *, prefer_clearance=0.):
+        seen.append(len(batch))
+        return original(batch, radius, prefer_clearance=prefer_clearance)
+
+    geometry._project_reference = counted
+    bias = state.core.mutation_clearance_bias
+    try:
+        np.testing.assert_array_equal(geometry.project(far, radii[:1], prefer_clearance=bias),
+                                      geometry._project_table(far, radii[:1], prefer_clearance=bias))
+        assert seen == []
+        actual = geometry.project(points, radii, prefer_clearance=bias)
+        expected = np.array([state.project(point, float(radius), prefer_clearance=bias)
+                             for point, radius in zip(points.numpy(), radii.numpy())])
+        np.testing.assert_array_equal(actual.cpu(), expected)
+        assert seen == [3]
+        np.testing.assert_array_equal(
+            geometry.project(points, radii), original(points, radii, prefer_clearance=0.))
+    finally:
+        engine.close()
+
+
 def test_valid_projection_never_builds_a_clearance_field_and_empty_paths_work():
     state, engine, geometry = path_geometry()
     try:

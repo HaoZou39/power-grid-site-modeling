@@ -7,7 +7,7 @@ from shapely.geometry import Point
 from modeling.routing.compiled_geometry import project_clearance_points
 from modeling.routing.context import tower_clearance
 from modeling.routing.device_memory import require_workspace
-from modeling.routing.geometry import DISTANCE_TOL_M
+from modeling.routing.geometry import DISTANCE_TOL_M, search_square_meets
 from modeling.routing.tensor_types import TowerBatch, connected_points
 
 
@@ -64,11 +64,39 @@ class PilotTensorGeometry:
             self._score_distance_values = np.zeros(1, np.float32) if field is None else np.ascontiguousarray(field)
         return self._score_distance_values
 
+    def _search_reach(self, points, radii):
+        radii_t = torch.as_tensor(radii, device=points.device, dtype=points.dtype).expand(len(points))
+        reach = (radii_t / self.scale).ceil().clamp_min(1) * self.scale
+        return radii_t, reach
+
+    def _zone_can_change_projection(self, points, reach):
+        """A zone matters inside the chebyshev search square, not only at the original point."""
+        xy = points.detach().cpu().numpy()
+        reach_m = reach.detach().cpu().numpy()
+        radius = self.problem.constraints.tower_radius_m
+        width, height = float(self.problem.frame.width), float(self.problem.frame.height)
+        zones = self.problem.no_tower_zones
+        affected = np.array([
+            search_square_meets(point, float(span), radius, min(point[0], point[1], width - point[0], height - point[1]), zones)
+            for point, span in zip(xy, reach_m)
+        ])
+        return torch.tensor(affected, device=points.device)
+
     @torch.no_grad()
     def project(self, points, radii, *, prefer_clearance=0.):
-        if self.problem.no_tower_zones:
-            return self._project_reference(points, radii, prefer_clearance=prefer_clearance)
-        return self._project_table(points, radii, prefer_clearance=prefer_clearance)
+        if not len(points) or not self.problem.no_tower_zones:
+            return self._project_table(points, radii, prefer_clearance=prefer_clearance)
+        radii_t, reach = self._search_reach(points, radii)
+        affected = self._zone_can_change_projection(points, reach)
+        if not bool(affected.any()):
+            return self._project_table(points, radii_t, prefer_clearance=prefer_clearance)
+        if bool(affected.all()):
+            return self._project_reference(points, radii_t, prefer_clearance=prefer_clearance)
+        result = points.clone()
+        keep = ~affected
+        result[keep] = self._project_table(points[keep], radii_t[keep], prefer_clearance=prefer_clearance)
+        result[affected] = self._project_reference(points[affected], radii_t[affected], prefer_clearance=prefer_clearance)
+        return result
 
     @torch.no_grad()
     def _project_table(self, points, radii, *, prefer_clearance=0.):
