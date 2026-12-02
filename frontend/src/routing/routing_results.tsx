@@ -22,11 +22,11 @@ import type { SceneFrameInfo } from "../map/site_frame.js";
 type Results = Pick<RoutingController, "filterSnapshot" | "resultTask" | "bundle" | "front" | "catalog" | "routeNumbers" | "loadedExperimentId" | "resultSummary" | "resultStale" | "selected" | "selectedId" | "compared" | "toggleCompared" | "selectRoute" | "deselectRoute" | "closeInspection"
   | "portfolio" | "displayMode" | "setDisplayMode" | "paretoPage" | "setParetoPage" | "routeQuery" | "setRouteQuery">;
 const RANKING_FIELDS: readonly RankingField<RoutingSortKey>[] = [
-  { key: "tortuosity_k", label: "曲折系数 K" },
-  { key: "tower_count", label: "新增塔" },
-  { key: "length_3d_m", label: "三维长度 m" },
-  { key: "bend_sum_rad", label: "水平曲折 °" },
-  { key: "crossing_3d_m", label: "跨越 m" },
+  { key: "tortuosity_k", label: "绕行系数 K" },
+  { key: "tower_count", label: "新增塔位" },
+  { key: "length_3d_m", label: "线路长度 m" },
+  { key: "bend_sum_rad", label: "转角总和 °" },
+  { key: "crossing_3d_m", label: "跨越长度 m" },
 ];
 const objectiveText = (value: unknown, digits = 1) => formatFinite(value, digits) || "不可用";
 
@@ -304,8 +304,8 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
             aria-pressed={activeFocusGroupId === group.id} onClick={() => focusCorridor(group.id)}>
             <span className="corridor-group-label">走廊 {index + 1} · 代表线路 {state.routeNumbers[group.representative_route_id] ?? "—"}</span>
             <span>方案 {group.member_route_ids.length} 条 · 当前保留 {retained} 条</span>
-            <span>平均 K {formatFinite(metrics.tortuosity, 3) || "—"} · 平均塔数 {formatFinite(metrics.towers, 1) || "—"}</span>
-            <span>平均三维长度 {formatFinite(metrics.length) || "—"} m · 平均单线最大跨越 {formatFinite(metrics.maxCrossing) || "—"} m</span>
+            <span>平均绕行系数 {formatFinite(metrics.tortuosity, 3) || "—"} · 平均新增塔位 {formatFinite(metrics.towers, 1) || "—"}</span>
+            <span>平均线路长度 {formatFinite(metrics.length) || "—"} m · 平均单线最大跨越长度 {formatFinite(metrics.maxCrossing) || "—"} m</span>
             <span>成员到代表最大偏差 {formatFinite(group.max_member_distance_m)} m</span>
             {group.max_member_distance_m > corridorResult.snapshot!.config.corridor_similarity_m && <span title="组数上限导致此组包含较宽的线路走向">跨度较大</span>}
           </button>;
