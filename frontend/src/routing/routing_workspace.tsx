@@ -18,6 +18,7 @@ export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: Routing
   return <div style={{ display: props.active ? "contents" : "none" }}>
     <RoutingControls state={state} scene={props.scene} landuseBlocked={props.landuseBlocked} resizeHandle={props.resizeHandle}>{props.children}</RoutingControls>
     {state.bundle && <RoutingResults key={state.resultLoad} active={props.active} state={state}
+      sceneName={props.scene?.title ?? "当前场景"} frame={props.scene?.frame ?? null}
       onDisplayedRoutesChange={props.onDisplayedRoutesChange} onCorridorViewChange={props.onCorridorViewChange}
       onFilterSourceChange={props.onFilterSourceChange} />}
     {props.active && state.compared.length > 0 && <RoutingComparePanel routes={state.catalog} routeNumbers={state.routeNumbers} compared={state.compared}
@@ -27,6 +28,9 @@ export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: Routing
       positionRef={props.positionRef} obstacles={props.obstacles} projection={props.projection} workspaceBounds={props.workspaceBounds}
       route={state.selected} target={state.inspection} state={state.layer} frame={props.frame}
       selectionKey={`routing:${state.selected.id}:${state.inspectionToken}`}
+      towerEdit={state.towerEditRouteId === state.selected.id} addingTower={state.addingTowerRouteId === state.selected.id}
+      onToggleTowerEdit={() => { state.setTowerEditRouteId(state.towerEditRouteId === state.selected!.id ? null : state.selected!.id); state.setAddingTowerRouteId(null); }}
+      onAddTower={() => { state.setTowerEditRouteId(state.selected!.id); state.setAddingTowerRouteId(state.addingTowerRouteId === state.selected!.id ? null : state.selected!.id); }}
       compared={state.compared.includes(state.selected.id)} onToggleCompare={() => state.toggleCompared(state.selected!.id)}
       onAsk={props.onAsk} onClose={state.closeInspection} zIndex={props.zIndex} onBringToFront={props.onBringToFront} />}
   </div>;

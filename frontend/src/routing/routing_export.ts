@@ -12,9 +12,9 @@ export function routingCsv(bundle: RoutingBundle): string {
   const numbers = routingRouteNumbers(bundle.routes);
   for (const route of bundle.routes) {
     rows.push([numbers[route.id], route.is_feasible ? "可行" : "不可行", route.is_pareto ? "是" : "否",
-      route.objectives?.tower_count ?? "", route.objectives?.length_3d_m ?? "",
-      Number.isFinite(route.objectives?.bend_sum_rad) ? route.objectives.bend_sum_rad * 180 / Math.PI : "",
-      route.objectives?.crossing_3d_m ?? "", JSON.stringify(route.points)]);
+      route.objectives?.tower_count ?? "", route.manual_edit_pending_evaluation ? "待评价" : route.objectives?.length_3d_m ?? "",
+      route.manual_edit_pending_evaluation ? "待评价" : Number.isFinite(route.objectives?.bend_sum_rad) ? route.objectives.bend_sum_rad * 180 / Math.PI : "",
+      route.manual_edit_pending_evaluation ? "待评价" : route.objectives?.crossing_3d_m ?? "", JSON.stringify(route.points)]);
   }
   return "\ufeff" + rows.map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")).join("\r\n") + "\r\n";
 }

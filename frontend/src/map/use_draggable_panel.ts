@@ -14,6 +14,7 @@ type DraggablePanelOptions = {
   positionKey?: string;
   margin?: number;
   topInset?: number;
+  resizeAnchor?: "left" | "right";
 };
 
 const DEFAULT_MARGIN = 8;
@@ -85,6 +86,7 @@ export function useDraggablePanel<T extends HTMLElement>(
     positionKey = "",
     margin = DEFAULT_MARGIN,
     topInset = 0,
+    resizeAnchor = "right",
   }: DraggablePanelOptions,
 ) {
   const [desktop, setDesktop] = useState(() => (
@@ -301,6 +303,22 @@ export function useDraggablePanel<T extends HTMLElement>(
         topInset,
         margin,
       ));
+      return;
+    }
+    if (resizeAnchor === "left") {
+      const right = active.frame.x + active.frame.width;
+      const maxWidth = Math.max(1, right - margin);
+      const width = Math.min(
+        Math.max(active.frame.width - dx, Math.min(minSize.width, maxWidth)),
+        maxWidth,
+      );
+      const height = clampPanelResize(
+        { ...active.frame, width, height: active.frame.height + dy },
+        bounds,
+        minSize,
+        margin,
+      ).height;
+      setFrame({ ...active.frame, x: right - width, width, height });
       return;
     }
     setFrame(clampPanelResize(

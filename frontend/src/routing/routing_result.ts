@@ -23,6 +23,7 @@ export type RoutingSolution = {
   existing_line_crossings?: { x: number; y: number }[];
   tortuosity_k?: number | null;
   tortuosity_status?: "ok" | "invalid";
+  manual_edit_pending_evaluation?: boolean;
 };
 export type RoutingBundle = { schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[] };
 

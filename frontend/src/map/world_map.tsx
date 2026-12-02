@@ -33,6 +33,7 @@ type EraseTarget =
   | { kind: "pose"; id: string }
   | { kind: "landuse"; id: string }
   | { kind: "routing-region"; index: number }
+  | { kind: "routing-route"; id: string }
   | null;
 
 export type WorldMapCapture = {
@@ -166,7 +167,6 @@ export function WorldMap({
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
-  const corridorCameraHistory = useRef<{ center: [number, number]; zoom: number; bearing: number; pitch: number }[]>([]);
   const lastCorridorCommand = useRef<RoutingCorridorView["cameraCommand"]>(undefined);
   const [ready, setReady] = useState(false);
   const routingRef = useRef(routing);
@@ -256,6 +256,7 @@ export function WorldMap({
     skipClick: false,
     last: null as LocalPoint | null,
     routingEndpoint: null as "start" | "end" | null,
+    routingTowerIndex: null as number | null,
   });
   const framing = useRef(false);
   const clamping = useRef(false);
@@ -394,7 +395,9 @@ export function WorldMap({
         const zone = map.queryRenderedFeatures(event.point, { layers: ["routing-fill"] })
           .find((item) => item.properties?.kind === "zone");
         const index = zone?.properties?.region_index;
-        return typeof index === "number" && Number.isInteger(index) ? { kind: "routing-region", index } : null;
+        if (typeof index === "number" && Number.isInteger(index)) return { kind: "routing-region", index };
+        const routeId = map.getLayer("routing-lines") ? map.queryRenderedFeatures(event.point, { layers: ["routing-lines"] })[0]?.properties?.route_id : null;
+        return typeof routeId === "string" ? { kind: "routing-route", id: routeId } : null;
       }
       if (map.getLayer("origin-dot") && map.queryRenderedFeatures(event.point, { layers: ["origin-dot"] }).length > 0) {
         return { kind: "origin" };
@@ -441,7 +444,7 @@ export function WorldMap({
         className: "erase-tip",
       });
       erasePopup.current = popup;
-      popup.setLngLat(event.lngLat).setText(target.kind === "origin" ? "点击删除进货原点" : target.kind === "favorite" ? "点击删除收藏点" : target.kind === "pose" ? "点击删除优化方案" : target.kind === "landuse" ? "点击删除土地类型图斑" : "点击删除").addTo(map);
+      popup.setLngLat(event.lngLat).setText(target.kind === "origin" ? "点击删除进货原点" : target.kind === "favorite" ? "点击删除收藏点" : target.kind === "pose" ? "点击删除优化方案" : target.kind === "landuse" ? "点击删除土地类型图斑" : target.kind === "routing-route" ? "点击删除整条线路" : "点击删除").addTo(map);
     };
     const onClick = (event: maplibregl.MapMouseEvent) => {
       const action = handlers.current;
@@ -454,6 +457,10 @@ export function WorldMap({
         const point = frame.lngLatToLocal({ lng: event.lngLat.lng, lat: event.lngLat.lat });
         if (currentRouting.mode === "start" || currentRouting.mode === "end" || currentRouting.mode === "existing_line") currentRouting.onPick(point);
         else if (routingBox(currentRouting.mode)) currentRouting.onBoxClick(point);
+        return;
+      }
+      if (currentRouting?.active && currentRouting.addingTowerRouteId && tool === "pan") {
+        currentRouting.onAddTower?.(currentRouting.addingTowerRouteId, frame.lngLatToLocal({ lng: event.lngLat.lng, lat: event.lngLat.lat }));
         return;
       }
       if (currentRouting?.active && tool === "pan") {
@@ -522,6 +529,7 @@ export function WorldMap({
         else if (target?.kind === "pose") action.onErasePose(target.id);
         else if (target?.kind === "landuse") action.onDeleteLanduseEdit(target.id);
         else if (target?.kind === "routing-region") currentRouting?.onEraseRegion(target.index);
+        else if (target?.kind === "routing-route") currentRouting?.onEraseRoute?.(target.id);
         setEraseHover(null);
         return;
       }
@@ -561,6 +569,16 @@ export function WorldMap({
           }
         }
         return;
+      }
+      if (currentRouting?.active && tool === "pan" && currentRouting.towerEditRouteId && map.getLayer("routing-points")) {
+        const hit = map.queryRenderedFeatures(event.point, { layers: ["routing-points"] }).find((item) => item.properties?.kind === "tower"
+          && item.properties?.route_id === currentRouting.towerEditRouteId);
+        const index = hit?.properties?.point_index;
+        if (typeof index === "number") {
+          gesture.current.routingTowerIndex = index;
+          gesture.current.moved = false;
+          return;
+        }
       }
       if (currentRouting?.active && !isLanduseSketchTool(tool)) return;
       const action = handlers.current;
@@ -610,6 +628,13 @@ export function WorldMap({
             currentRouting.onPreviewStroke(current.stroke);
           }
         }
+        return;
+      }
+      if (current.routingTowerIndex !== null && currentRouting?.active && currentRouting.towerEditRouteId
+        && frame.inside(frame.lngLatToLocal({ lng: event.lngLat.lng, lat: event.lngLat.lat }))) {
+        currentRouting.onMoveTower?.(currentRouting.towerEditRouteId, current.routingTowerIndex,
+          frame.lngLatToLocal({ lng: event.lngLat.lng, lat: event.lngLat.lat }));
+        current.moved = true;
         return;
       }
       if (currentRouting?.active && tool === "pan") {
@@ -677,6 +702,12 @@ export function WorldMap({
       const currentRouting = routingRef.current;
       if (current.routingEndpoint) {
         current.routingEndpoint = null;
+        if (current.moved) current.skipClick = true;
+        current.moved = false;
+        return;
+      }
+      if (current.routingTowerIndex !== null) {
+        current.routingTowerIndex = null;
         if (current.moved) current.skipClick = true;
         current.moved = false;
         return;
@@ -943,13 +974,7 @@ export function WorldMap({
     if (!map || !container || !ready || !corridorCommand || lastCorridorCommand.current === corridorCommand) return;
     lastCorridorCommand.current = corridorCommand;
     map.stop();
-    if (corridorCommand.kind === "back") {
-      const previous = corridorCameraHistory.current.pop();
-      if (previous) map.easeTo({ ...previous, duration: 650 });
-      return;
-    }
     if (corridorCommand.kind === "overview") {
-      corridorCameraHistory.current = [];
       map.fitBounds(siteLngLatBounds(frame.ring()), { padding: measureMapPadding(container, true), duration: 650 });
       return;
     }
@@ -958,8 +983,6 @@ export function WorldMap({
       return [at.lng, at.lat] as [number, number];
     });
     if (points.length < 2) return;
-    const center = map.getCenter();
-    corridorCameraHistory.current.push({ center: [center.lng, center.lat], zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() });
     map.fitBounds(siteLngLatBounds(points), { padding: measureMapPadding(container, true), maxZoom: 17, duration: 650 });
   }, [corridorCommand, ready, frame]);
 
@@ -1230,6 +1253,11 @@ function syncMapInteraction(map: maplibregl.Map, tool: string): void {
 }
 
 function syncWorkspaceInteraction(map: maplibregl.Map, tool: string, routing: RoutingMapState | null): void {
+  if (routing?.active && routing.towerEditRouteId) {
+    map.dragPan.disable();
+    map.getCanvas().style.cursor = "crosshair";
+    return;
+  }
   const current = routing?.active ? routing.mode : null;
   if (current === "existing_line") {
     map.dragPan.enable();

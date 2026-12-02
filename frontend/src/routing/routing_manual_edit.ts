@@ -1,0 +1,34 @@
+import type { LocalPoint } from "../map/site_frame.js";
+import type { RoutingSolution } from "./routing_result.js";
+
+export function moveTower(route: RoutingSolution, index: number, point: LocalPoint): RoutingSolution {
+  if (route.points[index]?.role !== "tower") return route;
+  return edited(route, route.points.map((item, itemIndex) => itemIndex === index
+    ? { ...item, x: point.x, y: point.y, z: null } : item));
+}
+
+export function addTower(route: RoutingSolution, point: LocalPoint): RoutingSolution {
+  let segment = 0, nearest = Infinity;
+  for (let index = 1; index < route.points.length; index += 1) {
+    const a = route.points[index - 1], b = route.points[index];
+    const dx = b.x - a.x, dy = b.y - a.y, length2 = dx * dx + dy * dy;
+    const t = length2 === 0 ? 0 : Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / length2));
+    const distance = Math.hypot(point.x - a.x - t * dx, point.y - a.y - t * dy);
+    if (distance < nearest) { nearest = distance; segment = index; }
+  }
+  if (!segment) return route;
+  return edited(route, [...route.points.slice(0, segment), { x: point.x, y: point.y, z: null, role: "tower" }, ...route.points.slice(segment)]);
+}
+
+function edited(route: RoutingSolution, points: RoutingSolution["points"]): RoutingSolution {
+  const spans = points.slice(1).map((point, index) => {
+    const previous = points[index];
+    const horizontal = Math.hypot(point.x - previous.x, point.y - previous.y);
+    const length3d = point.z == null || previous.z == null ? null : Math.hypot(horizontal, point.z - previous.z);
+    return { horizontal_m: horizontal, length_3d_m: length3d, crossing_3d_m: null };
+  });
+  return { ...route, points, spans, objectives: { ...route.objectives,
+    tower_count: points.filter((item) => item.role === "tower").length },
+    turns_deg: points.slice(1, -1).map(() => null), tower_slopes_deg: points.slice(1, -1).map(() => null),
+    existing_line_crossings: [], tortuosity_k: null, tortuosity_status: undefined, manual_edit_pending_evaluation: true };
+}
