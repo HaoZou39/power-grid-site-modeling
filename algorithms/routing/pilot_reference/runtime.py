@@ -8,8 +8,8 @@ from shapely.geometry import Point
 
 from modeling.routing.compiled_evaluator import CompiledRouteEvaluator
 from modeling.routing.compiled_geometry import project_clearance_points
-from modeling.routing.context import needs_exact_tower, tower_clearance
-from modeling.routing.geometry import DISTANCE_TOL_M
+from modeling.routing.context import tower_clearance
+from modeling.routing.geometry import DISTANCE_TOL_M, search_square_meets
 from modeling.routing.types import Route
 from .adapter import PilotAdapter
 
@@ -143,12 +143,35 @@ class RunState:
         return self.project_many(np.asarray(point, dtype=float).reshape(1, 2), radius,
                                  prefer_clearance=prefer_clearance)[0]
 
+    def _needs_exact_projection(self, points, radius):
+        problem = self.problem
+        geometries = (*problem.no_tower_zones, *problem.existing_lines)
+        if not geometries:
+            return np.zeros(len(points), dtype=bool)
+        reach = max(1, math.ceil(radius / self.scale)) * self.scale
+        width, height = float(problem.frame.width), float(problem.frame.height)
+        return np.array([
+            search_square_meets(point, reach, problem.constraints.tower_radius_m,
+                                min(point[0], point[1], width - point[0], height - point[1]), geometries)
+            for point in points
+        ])
+
     def project_many(self, points, radius, *, prefer_clearance=0.):
-        """project() of every row in [N, 2]; compiled unless Shapely no-tower polygons are present."""
+        """project() of every row in [N, 2]. Exact ring walks stay on squares a zone or line can change."""
         points = np.asarray(points, dtype=float).reshape(-1, 2)
         evaluator = self.evaluator
-        if type(evaluator) is not CompiledRouteEvaluator or needs_exact_tower(self.problem):
+        if type(evaluator) is not CompiledRouteEvaluator:
             return np.array([self._project(p, radius, prefer_clearance) for p in points]).reshape(-1, 2)
+        affected = self._needs_exact_projection(points, radius)
+        result = np.empty_like(points)
+        if not affected.all():
+            result[~affected] = self._project_compiled(points[~affected], radius, prefer_clearance=prefer_clearance)
+        if affected.any():
+            result[affected] = np.array([self._project(point, radius, prefer_clearance) for point in points[affected]])
+        return result
+
+    def _project_compiled(self, points, radius, *, prefer_clearance=0.):
+        evaluator = self.evaluator
         if self._clearance is None:
             field = tower_clearance(self.problem)
             self._clearance = False if field is None else field
