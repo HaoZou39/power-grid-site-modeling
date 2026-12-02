@@ -464,6 +464,8 @@ class RoutingResultConfig:
     max_tortuosity: float
     terrain_step_m: list[float]
     terrain_directions: int
+    terrain_expansion_stages_m: list[list[float]]
+    terrain_expansion_directions: int
     terrain_passes: int
     terrain_cache_sites: int
     corridor_max_groups: int
@@ -473,10 +475,17 @@ class RoutingResultConfig:
     corridor_visual_padding_m: float
 
     def __post_init__(self) -> None:
-        steps = self.terrain_step_m
-        if not isinstance(steps, list) or not steps or any(type(s) not in (float, int) or not math.isfinite(s) or s <= 0 for s in steps) or steps != sorted(set(steps)):
-            raise ValueError("routing_result.terrain_step_m requires increasing positive distances")
-        for name, minimum in (("terrain_directions", 3), ("terrain_passes", 1), ("terrain_cache_sites", 0)):
+        if not isinstance(self.terrain_expansion_stages_m, list):
+            raise ValueError("routing_result.terrain_expansion_stages_m requires a list of stages")
+        previous = 0.
+        for stage in [self.terrain_step_m, *self.terrain_expansion_stages_m]:
+            if not isinstance(stage, list) or not stage:
+                raise ValueError("each terrain stage requires at least one distance")
+            for distance in stage:
+                if type(distance) not in (int, float) or not math.isfinite(distance) or distance <= previous:
+                    raise ValueError("terrain distances must increase across all stages")
+                previous = distance
+        for name, minimum in (("terrain_directions", 3), ("terrain_expansion_directions", 3), ("terrain_passes", 1), ("terrain_cache_sites", 0)):
             if type(getattr(self, name)) is not int or getattr(self, name) < minimum:
                 raise ValueError(f"routing_result.{name} must be an integer >= {minimum}")
         if isinstance(self.max_tortuosity, bool) or not isinstance(self.max_tortuosity, (int, float)) or not math.isfinite(self.max_tortuosity) or self.max_tortuosity <= 0:

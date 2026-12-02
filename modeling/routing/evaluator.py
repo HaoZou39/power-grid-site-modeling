@@ -70,8 +70,7 @@ class RouteEvaluator:
         rows, cols = circle_cells(point, radius, problem.dem.shape)
         outside = not (radius <= point[0] <= problem.frame.width - radius and radius <= point[1] <= problem.frame.height - radius)
         blocked = bool(problem.tower_blocked[rows, cols].any())
-        blocked |= any(Point(point).distance(zone) <= radius + DISTANCE_TOL_M for zone in problem.no_tower_zones)
-        blocked |= tower_hits_existing_line(point, problem)
+        blocked |= self.tower_hits_vector_exclusion(point)
         missing = not np.isfinite(sample_dem(problem.dem, np.asarray(point).reshape(1, 2))).all()
         missing |= not np.isfinite(problem.dem[rows, cols]).all()
         result = rows, cols, outside, blocked, missing
@@ -79,6 +78,12 @@ class RouteEvaluator:
             rows.flags.writeable = cols.flags.writeable = False
             _remember(self._tower_cache, key, result, self._tower_cache_capacity)
         return result
+
+    def tower_hits_vector_exclusion(self, point: np.ndarray) -> bool:
+        problem = self.problem
+        limit = problem.constraints.tower_radius_m + DISTANCE_TOL_M
+        return (any(Point(point).distance(zone) <= limit for zone in problem.no_tower_zones)
+                or tower_hits_existing_line(point, problem))
 
     def tower_allowed(self, point: np.ndarray) -> bool:
         return not any(self.tower_check(point)[2:])

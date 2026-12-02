@@ -251,6 +251,8 @@
     "routing_result": {
         "terrain_step_m": [2, 5, 10],
         "terrain_directions": 8,
+        "terrain_expansion_stages_m": [[20, 35, 50], [65, 80, 95, 100]],
+        "terrain_expansion_directions": 24,
         "terrain_passes": 2,
         "terrain_cache_sites": 8192,
         "max_tortuosity": 1.5,

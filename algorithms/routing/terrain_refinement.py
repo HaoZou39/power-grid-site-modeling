@@ -6,7 +6,8 @@ from functools import lru_cache, partial
 import numpy as np
 
 from algorithms.routing.three_mode import horizontal_tortuosity
-from modeling.routing.geometry import DISTANCE_TOL_M, footprint_slope, turn_angles
+from modeling.routing.geometry import DISTANCE_TOL_M, turn_angles
+from modeling.routing.terrain import terrain_scorer
 from modeling.routing.types import Route
 
 
@@ -14,24 +15,23 @@ class TowerTerrainRefiner:
     def __init__(self, evaluator, config):
         self.evaluator = evaluator
         self.config = config
-        angles = np.arange(config.terrain_directions) * (2 * np.pi / config.terrain_directions)
-        directions = np.column_stack([np.cos(angles), np.sin(angles)])
-        directions[np.abs(directions) < np.finfo(float).eps] = 0
-        offsets = np.vstack([np.zeros((1, 2)), *(step * directions for step in config.terrain_step_m)])
-        self.neighborhood = lru_cache(maxsize=config.terrain_cache_sites)(partial(self._neighborhood, evaluator, offsets))
+        rings = [np.zeros((1, 2))]
+        self.stage_ends = []
+        for stage, distances in enumerate([config.terrain_step_m, *config.terrain_expansion_stages_m]):
+            count = config.terrain_directions if stage == 0 else config.terrain_expansion_directions
+            angles = np.arange(count) * (2 * np.pi / count)
+            directions = np.column_stack([np.cos(angles), np.sin(angles)])
+            directions[np.abs(directions) < np.finfo(float).eps] = 0
+            rings.extend(step * directions for step in distances)
+            self.stage_ends.append(sum(len(ring) for ring in rings))
+        offsets = np.vstack(rings)
+        score = terrain_scorer(evaluator, config.terrain_cache_sites)
+        self.neighborhood = lru_cache(maxsize=config.terrain_cache_sites)(partial(self._neighborhood, score, offsets))
 
     @staticmethod
-    def _neighborhood(evaluator, offsets, x, y):
-        problem = evaluator.problem
+    def _neighborhood(score, offsets, x, y):
         sites = offsets + [x, y]
-        scores = np.full((len(sites), 2), np.inf)
-        for i, point in enumerate(sites):
-            rows, cols, outside, blocked, missing = evaluator.tower_check(point)
-            if outside or blocked or missing:
-                continue
-            heights = problem.dem[rows, cols]
-            slope = footprint_slope(problem.dem, rows, cols)
-            scores[i] = slope, float(heights.max()) - float(heights.min())
+        scores = score(sites)
         order = np.lexsort((np.arange(len(sites)), scores[:, 1], scores[:, 0]))
         return sites, scores, order
 
@@ -60,13 +60,14 @@ class TowerTerrainRefiner:
         count = len(neighborhoods)
         current = np.zeros(count, dtype=int)
         before = np.array([scores[0] for _, scores, _ in neighborhoods]).reshape(count, 2)
-        for _ in range(self.config.terrain_passes):
-            changed = False
-            slopes = [scores[current[i], 0] for i, (_, scores, _) in enumerate(neighborhoods)]
-            for i in np.argsort(-np.asarray(slopes), kind="stable"):
-                changed |= self._visit(int(i), neighborhoods, current, points)
-            if not changed:
-                break
+        for end in self.stage_ends:
+            for _ in range(self.config.terrain_passes):
+                changed = False
+                slopes = [scores[current[i], 0] for i, (_, scores, _) in enumerate(neighborhoods)]
+                for i in np.argsort(-np.asarray(slopes), kind="stable"):
+                    changed |= self._visit(int(i), neighborhoods, current, points, end)
+                if not changed:
+                    break
         after = np.array([scores[current[i]] for i, (_, scores, _) in enumerate(neighborhoods)]).reshape(count, 2)
         return Route(points[1:-1]), {
             "moved_towers": int(np.count_nonzero(current)),
@@ -78,7 +79,7 @@ class TowerTerrainRefiner:
             "tower_ranges_after_m": after[:, 1].tolist(),
         }
 
-    def _visit(self, i, neighborhoods, current, points):
+    def _visit(self, i, neighborhoods, current, points, end):
         _, scores, order = neighborhoods[i]
         old = scores[current[i]]
         if not np.isfinite(old).all() or (old == 0).all():
@@ -87,10 +88,8 @@ class TowerTerrainRefiner:
         groups = [[i], *[sorted((i, j)) for j in neighbors]]
         if len(neighbors) == 2:
             groups.append([i - 1, i, i + 1])
-        for offset in order:
-            score = scores[offset]
-            if not np.all(score <= old) or not np.any(score < old):
-                continue
+        eligible = (scores <= old).all(axis=1) & (scores < old).any(axis=1)
+        for offset in order[(order < end) & eligible[order]]:
             for group in groups:
                 if any(j != i and not np.all(neighborhoods[j][1][offset] <= neighborhoods[j][1][current[j]]) for j in group):
                     continue
