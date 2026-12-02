@@ -88,7 +88,15 @@ class TensorRouteGeometry:
         result = finite & within & (length > 0) & (length <= maximum + DISTANCE_TOL_M)
         near = (length - maximum - DISTANCE_TOL_M).abs() <= 128 * torch.finfo(starts.dtype).eps * length.clamp_min(maximum)
         if self.problem.no_cross_zones:
-            near = near | (crossing_lengths(starts, ends, self.evaluator.nocross_mask, self.workspace_bytes) > 0)
+            bounds = self.evaluator.no_cross_bounds
+            lo, hi = starts.minimum(ends), starts.maximum(ends)
+            possible = ((hi[:, None, 0] >= bounds[None, :, 0]) & (lo[:, None, 0] <= bounds[None, :, 2])
+                        & (hi[:, None, 1] >= bounds[None, :, 1]) & (lo[:, None, 1] <= bounds[None, :, 3])).any(1)
+            crossed = torch.zeros(len(starts), device=starts.device, dtype=torch.bool)
+            if bool(possible.any()):
+                crossed[possible] = crossing_lengths(
+                    starts[possible], ends[possible], self.evaluator.nocross_mask, self.workspace_bytes) > 0
+            near = near | crossed
         return self._exact(result, near & finite, self.reference.span_allowed, starts, ends)
 
     def _reference_path(self, route):
