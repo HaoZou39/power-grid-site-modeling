@@ -371,6 +371,7 @@ class RoutingConfig:
     evolution_backend: Literal["numpy", "tensor"]
     evaluation_backend: Literal["reference", "compiled_cpu", "tensor"]
     devices: list[str]
+    cpu_threads: int
     evaluation_batch_size: int
     gpu_memory_budget_mib: int
     context_cache_mib: int
@@ -442,7 +443,7 @@ class RoutingConfig:
             raise ValueError("routing.devices requires cpu alone or distinct cuda device names")
         for name in ("seed", "popsize", "max_generations", "max_evaluations", "reference_count", "expansion_interval",
                      "expansion_step", "repair_attempts", "navigation_step_m", "evaluation_batch_size",
-                     "gpu_memory_budget_mib", "context_cache_mib"):
+                     "gpu_memory_budget_mib", "context_cache_mib", "cpu_threads"):
             value = getattr(self, name)
             minimum = 0 if name in {"seed", "context_cache_mib"} else 1
             if type(value) is not int or value < minimum:

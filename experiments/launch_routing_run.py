@@ -8,6 +8,10 @@ import shutil
 import time
 from dataclasses import asdict
 
+from experiments.compute_resources import install_default_thread_env
+
+install_default_thread_env()
+
 import numpy as np
 
 from config.project_config import RoutingConfig
@@ -88,6 +92,13 @@ def problem_from_snapshot(directory: Path, task, metadata: dict, *, cache_report
 
 def launch_routing_run(task, reporter, *, output_root: str | Path | None = None) -> Path:
     from algorithms.routing.search import routing_search
+    from experiments.compute_resources import cpu_thread_scope, require_routing_resources, thread_report
+    require_routing_resources(list(task.algorithm.devices), task.algorithm.cpu_threads)
+    with cpu_thread_scope(task.algorithm.cpu_threads):
+        return _launch_routing_run(task, reporter, output_root, routing_search, thread_report)
+
+
+def _launch_routing_run(task, reporter, output_root, routing_search, thread_report) -> Path:
     root = Path(output_root or os.getenv("EXPERIMENT_OUTPUT_ROOT", "outputs"))
     output_dir = prepare_output_dir(root, task.experiment_name, task.overwrite_existing)
     started = time.perf_counter()
@@ -103,8 +114,11 @@ def launch_routing_run(task, reporter, *, output_root: str | Path | None = None)
         problem = problem_from_snapshot(staged / "scene_snapshot", task, metadata, cache_report=cache_report)
         context_s = time.perf_counter() - started - snapshot_s
         form = {**task.model_dump(), "experiment_name": output_dir.name}
+        threads = thread_report()
         write_routing_json(staged / "resolved_config.json", {**form, "output_dir": str(output_dir),
-            "start_local": problem.start, "end_local": problem.end})
+            "start_local": problem.start, "end_local": problem.end,
+            "compute": {"requested_devices": list(task.algorithm.devices), "devices": list(task.algorithm.devices),
+                        "requested_cpu_threads": task.algorithm.cpu_threads, **threads}})
         write_routing_json(staged / "data_metadata.json", metadata)
         search_started = time.perf_counter()
         flow_inputs = {}
@@ -112,6 +126,7 @@ def launch_routing_run(task, reporter, *, output_root: str | Path | None = None)
             flow_inputs["flow_rgb"] = np.load(snapshot / "rgb_1m.npy", allow_pickle=False)
         result = routing_search(problem, RoutingConfig(**task.algorithm.model_dump()),
             lambda progress, stage, message: reporter(.2 + .7 * progress, stage, message), **flow_inputs)
+        result.execution.update(requested_cpu_threads=task.algorithm.cpu_threads, **thread_report())
         search_s = time.perf_counter() - search_started
         if rgb_cache_report:
             result.execution["flow_rgb_cache"] = rgb_cache_report

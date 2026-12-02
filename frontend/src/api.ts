@@ -149,6 +149,9 @@ export type ExperimentRecord = Omit<components["schemas"]["ExperimentResponse"],
 export const getExperiments = (casesOnly = false) => request<ExperimentRecord[]>(`/api/v1/experiments${casesOnly ? "?cases_only=true" : ""}`);
 export const getExperiment = (id: string) => request<ExperimentRecord>(`/api/v1/experiments/${encodeURIComponent(id)}`);
 
+export const getComputeInventory = () => request<{ logical_cpus: number; available_cpus: number; cpu_quota: number | null;
+  cuda: boolean; gpus: { index: number; name: string; total_memory_mib: number }[] }>("/api/v1/compute-inventory");
+
 export const resolveRoutingParameters = (algorithm: Record<string, unknown>) =>
   request<Record<string, unknown>>("/api/v1/routing/resolve-parameters", {
     method: "POST", body: JSON.stringify(algorithm),

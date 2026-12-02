@@ -429,7 +429,7 @@ AGENT_API_KEY     密钥
 
 解释选线预检或发布方案时采用 `markdown/ALGORITHMS_MODULE_SUMMARY.md` 的「选线算法规格」与「发布前沿」。摘要给出不可达端点时可以说明最大档距内无法落塔。只读到普通代数用尽的空结果时，说明本次搜索未找到可行线路。
 
-选线高级参数支持独立选择演化/评价后端、CPU/CUDA 设备列表、评价批次、每卡显存与上下文缓存预算。助手只解释这些参数，不承诺 GPU 或双卡一定更快，不修改四目标或工程约束；实测推荐与运行方法见 `markdown/LOCAL_RUN_GUIDE.md`，加速验收和最佳已知质量记录只在 `markdown/EXPERIMENT_LOG.md` 维护。
+选线高级参数支持独立选择演化/评价后端、计算设备和 CPU 计算线程数、评价批次、每卡显存与上下文缓存预算。计算设备从实际执行任务的 Worker 读取，CPU 与 GPU 互斥，多块 GPU 可以组合；线程数默认来自项目 JSON，且不超过该 Worker 的可用逻辑核。旧任务缺少线程数时使用该默认值。历史设备在当前 Worker 上不存在时仍可查看结果，重新运行前必须改选，助手不能把它说成已经自动换成别的设备。助手只解释这些参数，不承诺 GPU 或双卡一定更快，不修改四目标或工程约束；实测推荐与运行方法见 `markdown/LOCAL_RUN_GUIDE.md`，加速验收和最佳已知质量记录只在 `markdown/EXPERIMENT_LOG.md` 维护。
 
 助手已同步选线按迭代次数停止：初始化不计入代数，评价次数只记录，运行状态随现有任务轮询显示从提交起计算的已用时。默认种群和默认迭代次数由 `agent/prompts.py` 从 `config/default_config.json` 的 `routing.popsize` 与 `routing.max_generations` 写入说明，不在提示里另写数字。历史表单与 Jobs 共用配置迁移，早于策略字段的旧任务可按原执行后端重跑，最早未记录后端时恢复 NumPy/reference/CPU。需要使用当前默认值时可在高级参数显式恢复；交互口径见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`。
 

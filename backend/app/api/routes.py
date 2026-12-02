@@ -1060,6 +1060,18 @@ def router() -> APIRouter:
         items = await asyncio.to_thread(service(request).list_plugins)
         return {"items": items}
 
+    @api.get("/compute-inventory")
+    async def compute_inventory(request: Request) -> dict[str, Any]:
+        from backend.app.infrastructure.queue import InMemoryTaskQueue
+        from experiments.compute_resources import compute_inventory as probe, load_published_inventory
+        if isinstance(service(request).queue, InMemoryTaskQueue):
+            return await asyncio.to_thread(probe)
+        try:
+            return load_published_inventory(request.app.state.experiment_catalog.root / "user-state/worker-compute.json")
+        except FileNotFoundError as exc:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail={
+                "code": "worker_inventory_unavailable", "message": str(exc)}) from exc
+
     @api.post("/filter-cases", status_code=201)
     async def save_filter_snapshot(payload: SaveFilterCaseRequest, request: Request) -> dict[str, Any]:
         from backend.app.infrastructure.filter_cases import save_filter_case

@@ -222,6 +222,7 @@
         "evolution_backend": "tensor",
         "evaluation_backend": "tensor",
         "devices": ["cpu"],
+        "cpu_threads": 16,
         "evaluation_batch_size": 256,
         "gpu_memory_budget_mib": 12288,
         "context_cache_mib": 1536,

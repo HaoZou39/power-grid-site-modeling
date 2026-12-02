@@ -13,7 +13,7 @@ export const ROUTING_FIELD_LABELS: Record<RoutingFields, string> = { max_span_m:
   max_turn_deg: "最大允许转角（°）", road_setback_m: "普通道路控制距离（m）", highway_setback_m: "高速及匝道控制距离（m）" };
 export const ROUTING_ALGORITHM_LABELS: Record<string, string> = { seed: "随机种子", popsize: "种群数量", max_generations: "迭代次数",
   search_strategy: "搜索策略",
-  evolution_backend: "演化后端", evaluation_backend: "评价后端", devices: "计算设备（逗号分隔）",
+  evolution_backend: "演化后端", evaluation_backend: "评价后端", devices: "计算设备", cpu_threads: "CPU计算线程数",
   evaluation_batch_size: "评价批次大小", gpu_memory_budget_mib: "每卡显存预算（MiB）", context_cache_mib: "上下文缓存上限（MiB）",
   reference_count: "参考曲线数量", mutation_scale: "移动尺度比例", expansion_interval: "塔数扩展周期（代）",
   expansion_step: "每次扩展塔数", repair_attempts: "塔位修复尝试次数", navigation_step_m: "初始化导航步长（m）" };
@@ -247,6 +247,12 @@ export class RoutingEdit {
       if (Array.isArray(original)) return [name, value.split(",").map((item) => item.trim())];
       return [name, number(value, ROUTING_ALGORITHM_LABELS[name] ?? name)];
     }));
+    const threads = algorithm.cpu_threads;
+    if (threads !== undefined) {
+      const parsed = typeof threads === "number" ? threads : number(String(threads), "CPU计算线程数");
+      if (!Number.isInteger(parsed) || parsed < 1) throw new Error("CPU计算线程数须为不小于 1 的整数。");
+      algorithm.cpu_threads = parsed;
+    }
     if (algorithm.flow_matching) {
       const profile = this.flowMatchingParameters;
       const minLength = positiveLength(profile.min_length_m);
@@ -316,6 +322,64 @@ export function commitExistingLine(points: readonly LocalPoint[], frame: SiteFra
   }
   if (kept.length < 2) throw new Error("既有线路至少需要两个不同的顶点。");
   return kept;
+}
+
+export type ComputeGpu = { index: number; name: string; total_memory_mib: number };
+export type ComputeInventory = { logical_cpus: number; available_cpus: number; cpu_quota: number | null;
+  cuda: boolean; gpus: ComputeGpu[] };
+
+export function normalizeDevices(value: unknown): string[] {
+  const items = Array.isArray(value) ? value : typeof value === "string" ? value.split(",") : [];
+  return items.map((item) => String(item).trim()).filter(Boolean);
+}
+
+export function defaultCpuThreads(configured: number, available: number): number {
+  return Math.max(1, Math.min(configured, available));
+}
+
+function gpuOptionLabel(group: ComputeGpu[]): string {
+  if (group.length === 1) return `GPU ${group[0].index} — ${group[0].name}`;
+  const names = new Set(group.map((gpu) => gpu.name));
+  const indexes = group.map((gpu) => gpu.index).join("+");
+  return names.size === 1 ? `GPU ${indexes} — ${[...names][0]}` : `GPU ${indexes}`;
+}
+
+function gpuGroups(gpus: ComputeGpu[]): ComputeGpu[][] {
+  const ordered = [...gpus].sort((left, right) => left.index - right.index);
+  if (ordered.length > 6) return [...ordered.map((gpu) => [gpu]), ordered];
+  const groups: ComputeGpu[][] = [];
+  for (let mask = 1; mask < (1 << ordered.length); mask += 1) {
+    groups.push(ordered.filter((_, index) => mask & (1 << index)));
+  }
+  return groups.sort((left, right) => left.length - right.length || left[0].index - right[0].index);
+}
+
+export function deviceChoices(inventory: ComputeInventory, gpuAllowed: boolean, current: string[]): { value: string; label: string }[] {
+  const cpu = { value: "cpu", label: `CPU（${inventory.logical_cpus}逻辑核心）` };
+  const groups = gpuAllowed && inventory.cuda ? gpuGroups(inventory.gpus) : [];
+  const choices = [cpu, ...groups.map((group) => ({ value: group.map((gpu) => `cuda:${gpu.index}`).join(","), label: gpuOptionLabel(group) }))];
+  const key = current.join(",");
+  if (key && !choices.some((choice) => choice.value === key)) choices.push({ value: key, label: current.join("、") });
+  return choices;
+}
+
+export function routingRunCheck(algorithm: Record<string, unknown>, inventory: ComputeInventory | null): string | null {
+  const devices = normalizeDevices(algorithm.devices);
+  if (!devices.length || new Set(devices).size !== devices.length || devices.includes("cpu") && devices.length > 1
+    || devices.some((device) => device !== "cpu" && !/^cuda:[0-9]+$/.test(device))) {
+    return "计算设备须为单独的 CPU，或若干不重复的 GPU。";
+  }
+  const threads = typeof algorithm.cpu_threads === "number" ? algorithm.cpu_threads : Number(algorithm.cpu_threads);
+  if (!Number.isInteger(threads) || threads < 1) return "CPU计算线程数须为不小于 1 的整数。";
+  if (!inventory) return null;
+  if (threads > inventory.available_cpus) return `CPU计算线程数须为 1 到 ${inventory.available_cpus} 的整数。`;
+  const present = new Set(["cpu", ...inventory.gpus.map((gpu) => `cuda:${gpu.index}`)]);
+  const missing = devices.filter((device) => !present.has(device));
+  if (missing.length) return `当前计算环境没有设备 ${missing.join("、")}，请重新选择计算设备后再运行。`;
+  if ((algorithm.evolution_backend !== "tensor" || algorithm.evaluation_backend !== "tensor") && devices.some((device) => device !== "cpu")) {
+    return "当前演化与评价后端只能使用 CPU。";
+  }
+  return null;
 }
 
 export function nextExistingLineId(lines: readonly { id: string }[]): string {

@@ -7,14 +7,14 @@ import type { RoutingController } from "./use_routing_controller";
 import type { ReactNode } from "react";
 import { useState } from "react";
 
-type Controls = Pick<RoutingController, "edit" | "pick" | "draft" | "busy" | "endpointsLocked" | "loadedExperimentId" | "jobId" | "job" | "error" | "notice" |
+type Controls = Pick<RoutingController, "edit" | "computeInventory" | "pick" | "draft" | "busy" | "endpointsLocked" | "loadedExperimentId" | "jobId" | "job" | "error" | "notice" |
   "update" | "beginPick" | "removeRegion" | "removeExistingLine" | "start" | "cancel" | "clearRoutes" | "clearRoutesDisabled">;
 
 export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, children }: {
   state: Controls; scene: SceneRecord | null;
   landuseBlocked: boolean; resizeHandle?: ReactNode; children?: ReactNode;
 }) {
-  const { edit, pick, draft, busy, endpointsLocked, loadedExperimentId, jobId, job, error, notice, update,
+  const { edit, computeInventory, pick, draft, busy, endpointsLocked, loadedExperimentId, jobId, job, error, notice, update,
     beginPick, removeRegion, removeExistingLine, start, cancel, clearRoutes, clearRoutesDisabled } = state;
   const [minimized, setMinimized] = useState(false);
   const elapsed = job ? jobElapsedSeconds(job) : null;
@@ -69,7 +69,7 @@ export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, ch
             <button type="button" onClick={() => removeExistingLine(line.id)}>删除</button>
           </div>)}
         </div>
-        <RoutingAlgorithmControls edit={edit} update={update} budget={routingBudget(edit)} />
+        <RoutingAlgorithmControls edit={edit} update={update} budget={routingBudget(edit)} inventory={computeInventory} />
       </fieldset>
       <div className="routing-actions">
         <button type="button" className="primary" onClick={() => void start()} disabled={busy || !scene?.ready || scene?.read_only === true || landuseBlocked}>开始选线</button>

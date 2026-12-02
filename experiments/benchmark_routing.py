@@ -1,5 +1,9 @@
 """Manifest-driven exact routing benchmarks, independent from published software runs."""
 
+from experiments.compute_resources import install_default_thread_env
+
+install_default_thread_env()
+
 import argparse
 from dataclasses import asdict, replace
 import hashlib
@@ -75,8 +79,11 @@ def benchmark(manifest, output_root):
                 info = {};started = time.perf_counter()
                 problem = problem_from_snapshot(scene_root / "snapshot", active_task, metadata, cache_report=info)
                 context_s = time.perf_counter() - started
+                from experiments.compute_resources import cpu_thread_scope, require_routing_resources
+                require_routing_resources(list(cfg.devices), cfg.cpu_threads)
                 for _ in range(manifest["warmups"]):
-                    routing_search(problem, cfg)
+                    with cpu_thread_scope(cfg.cpu_threads):
+                        routing_search(problem, cfg)
                 replay_hash = None
                 for repeat in range(manifest["repeats"]):
                     for device in cfg.devices:
@@ -85,7 +92,9 @@ def benchmark(manifest, output_root):
                                 torch.cuda.empty_cache();torch.cuda.reset_peak_memory_stats(device)
                     _synchronize(cfg.devices)
                     started = time.perf_counter()
-                    result = routing_search(problem, cfg)
+                    with cpu_thread_scope(cfg.cpu_threads) as threads:
+                        result = routing_search(problem, cfg)
+                        result.execution.update(requested_cpu_threads=cfg.cpu_threads, **threads)
                     _synchronize(cfg.devices)
                     elapsed = time.perf_counter() - started
                     run_name = f'{case["name"]}-seed{seed}-repeat{repeat}'

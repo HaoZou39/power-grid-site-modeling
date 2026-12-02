@@ -123,7 +123,7 @@ PILOT 原机制逐项迁移已获用户授权，完整边界、源码对照、�
 
 演化使用 float64 的 `[B,K,2]` 塔位和有效数量，容量随上界扩展；固定接入点独立保存。公共张量排序由站址与选线共用。比较固定输入的支配、rank、拥挤度与选择；前沿成员按稳定候选序号处理平局。原 NumPy 前沿展开的历史顺序保留在原后端，张量后端的稳定候选序号单独记录；不将不同随机生成器的同 seed 轨迹当作逐位一致契约。移动、插塔、删塔、交叉和有限修复须通过受控随机输入及边界案例。
 
-新增执行字段在唯一默认 JSON 中定义：`evolution_backend`（numpy/tensor）、`evaluation_backend`（reference/compiled_cpu/tensor）、`devices`、`evaluation_batch_size`、`gpu_memory_budget_mib`。设备列表首项承载张量演化，双 CUDA 设备同步分担评价后恢复候选顺序并统一选择，不采用岛模型。P0–P6 加速对照保留原参考运行与预算，以隔离加速收益；当前软件默认执行与预算以唯一 JSON 为准。显存预算只影响工作分块，不改变种群、评价次数、工程参数或数据分辨率；不足时明确失败。
+新增执行字段在唯一默认 JSON 中定义：`evolution_backend`（numpy/tensor）、`evaluation_backend`（reference/compiled_cpu/tensor）、`devices`、`cpu_threads`、`evaluation_batch_size`、`gpu_memory_budget_mib`。设备列表首项承载张量演化，双 CUDA 设备同步分担评价后恢复候选顺序并统一选择，不采用岛模型。`cpu_threads` 是这一次选线任务的 CPU 计算线程数，同时设置 PyTorch intra-op、Numba、OpenMP、MKL 和 OpenBLAS；PyTorch inter-op 固定为 1。线程池只在任务开始时设置，在任务结束时恢复，不在每一代重复修改。默认值在 JSON 中，实际不超过执行该任务的 Worker 可用逻辑核和资源配额；可用核少于该默认值时，新建任务使用可用核数。旧任务缺少该字段时按 JSON 默认值补齐，不改写已保存的 `devices`。当前 Worker 没有请求中的设备时，任务直接失败，不能静默换成别的设备。`resolved_config.json` 的 `compute` 和 `run_summary.json` 同时记录请求值与实际线程数、设备。P0–P6 加速对照保留原参考运行与预算，以隔离加速收益；当前软件默认执行与预算以唯一 JSON 为准。显存预算只影响工作分块，不改变种群、评价次数、工程参数或数据分辨率；不足时明确失败。
 
 `evaluation_batch_size` 控制原生张量评价的微批分块，不作为搜索预算。调整该值前必须用同一场景、配置和 seed 对照目标、可行性、评价次数、Pareto 前沿、最终塔位和耗时；没有同时证明质量口径与性能收益时，不修改默认值。
 

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiRequestError, cancelJob, createJob, fetchArtifactText, getExperiment, getExperiments, getPlugins, resolveRoutingParameters } from "../api";
+import { ApiRequestError, cancelJob, createJob, fetchArtifactText, getComputeInventory, getExperiment, getExperiments, getPlugins, resolveRoutingParameters } from "../api";
 import type { ExperimentRecord, SceneRecord } from "../api";
 import { shouldPoll } from "../run_status";
 import { useJobPolling } from "../use_job_polling";
 import { SolutionGeneration } from "../map/solution_generation";
 import type { LocalPoint, SiteFrame } from "../map/site_frame";
-import { RoutingEdit, commitExistingLine, nextExistingLineId } from "./routing_edit";
-import type { RoutingRegion } from "./routing_edit";
+import { RoutingEdit, commitExistingLine, defaultCpuThreads, nextExistingLineId, routingRunCheck } from "./routing_edit";
+import type { ComputeInventory, RoutingRegion } from "./routing_edit";
 import { rectangleCorners } from "../map/site_edit";
 import { routingBox, routingLoop, routingRectangle, routingRegionKind, routingStroke } from "./routing_interaction";
 import type { RoutingTool } from "./routing_interaction";
@@ -39,6 +39,7 @@ export interface RoutingWorkspaceProps {
 
 export function useRoutingController({ active, scene, frame, onLayer, onBusy, onBeginPick, onRegionErased, landuseBlocked, externalBusy }: RoutingWorkspaceProps) {
   const [edit, setEdit] = useState(new RoutingEdit());
+  const [computeInventory, setComputeInventory] = useState<ComputeInventory | null>(null);
   const [pick, setPick] = useState<PickingMode>(null);
   const [draft, setDraft] = useState<LocalPoint[]>([]);
   const [cursor, setCursor] = useState<LocalPoint | null>(null);
@@ -98,6 +99,22 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     }).catch((reason) => { if (!stopped) setError(String(reason.message ?? reason)); });
     return () => { stopped = true; };
   }, []);
+
+  useEffect(() => {
+    let stopped = false;
+    void getComputeInventory().then((inventory) => { if (!stopped) setComputeInventory(inventory); })
+      .catch((reason) => { if (!stopped) setError(reason instanceof Error ? reason.message : String(reason)); });
+    return () => { stopped = true; };
+  }, []);
+
+  const configuredThreads = Number(edit.algorithmDefaults.cpu_threads);
+  useEffect(() => {
+    if (!computeInventory || loadedExperimentId || !Number.isInteger(configuredThreads)) return;
+    const allowed = defaultCpuThreads(configuredThreads, computeInventory.available_cpus);
+    if (allowed === configuredThreads) return;
+    setEdit((current) => current.algorithm.cpu_threads === configuredThreads
+      ? current.algorithmParameter("cpu_threads", allowed) : current);
+  }, [computeInventory, loadedExperimentId, configuredThreads]);
 
   useEffect(() => {
     generation.current.advance(); historyGeneration.current.advance(); importedJob.current = null;
@@ -344,6 +361,8 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     setError(""); setNotice(""); setJobId(null); sessionStorage.removeItem(`routing-job:${scene.id}`);
     setStarting(true); setPick(null); setDraft([]); setCursor(null); setTowerEditRouteId(null); setAddingTowerRouteId(null); boxAnchor.current = null;
     try {
+      const rejected = routingRunCheck(edit.algorithm, computeInventory);
+      if (rejected) throw new Error(rejected);
       const task = edit.task(scene.id, `${routingExperimentName(scene.title, {
         lng: Number(edit.start.lng), lat: Number(edit.start.lat),
       }, { lng: Number(edit.end.lng), lat: Number(edit.end.lat) })}_${Date.now()}`, frame);
@@ -421,7 +440,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     });
   }
 
-  return { edit, pick, draft, busy, endpointsLocked, jobId, job, error: error || pollError, notice, history,
+  return { edit, computeInventory, pick, draft, busy, endpointsLocked, jobId, job, error: error || pollError, notice, history,
     bundle, resultTask, resultSummary, resultStale, loadedExperimentId, filterSnapshot, saveCount, fileRoutes, regionVisibility, setRegionVisibility, front, catalog, routeNumbers, selected, selectedId, compared, portfolio, displayMode, setDisplayMode: changeDisplayMode, paretoPage, setParetoPage, routeQuery, setRouteQuery: (value: string) => { setRouteQuery(value); setParetoPage(0); }, update, beginPick, removeRegion, removeExistingLine, undoRegionErase,
     toggleCompared, clearCompared: () => setCompared([]), selectRoute, deselectRoute, inspection, inspectionToken,
     closeInspection: () => { setInspection(null); setTowerEditRouteId(null); setAddingTowerRouteId(null); }, resultLoad, layer, start, cancel, refreshHistory, loadHistory, clearRoutes, clearRoutesDisabled,
