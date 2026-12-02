@@ -61,7 +61,7 @@
 .routing-results .corridor-count-toggle[aria-pressed="true"] { background:transparent; color:inherit; border-color:transparent; }
 .routing-results .corridor-back-icon { flex:none; padding:0 3px; border:0; background:transparent; font-size:24px; line-height:1; }
 .routing-results .corridor-back-icon:hover { color:#fff; }
-.routing-results-body { flex:0 1 auto; min-height:0; overflow:auto; scrollbar-gutter:stable; }
+.routing-results-body { box-sizing:border-box; flex:0 1 auto; min-height:0; overflow:auto; scrollbar-gutter:stable; padding-right:12px; }
 .routing-results.minimized { height:auto; max-height:none; }
 .routing-results .agent-min { flex:none; width:28px; height:28px; padding:0; }
 .routing-results .panel-resize { right:auto; left:2px; cursor:nesw-resize; background:linear-gradient(45deg, transparent 50%, var(--ok) 50%); }
@@ -87,8 +87,8 @@
 .corridor-groups { display:flex; flex:0 1 auto; flex-direction:column; min-height:0; overflow:hidden; align-self:flex-start; max-width:100%; margin:4px 0 8px; padding:0; border:0; }
 .corridor-groups-head { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:4px; font-size:11px; }
 .corridor-group-list { display:flex; flex:0 1 auto; flex-direction:column; gap:6px; min-width:0; min-height:0; max-height:min(58dvh, 620px); overflow-y:auto; padding:0 3px 2px 0; }
-.routing-results .corridor-group-button { width:fit-content; max-width:100%; min-width:0; display:flex; flex-direction:column; gap:3px; overflow:hidden; padding:8px 10px; text-align:left; font-size:11px; }
-.corridor-group-button span { display:block; width:100%; overflow:hidden; text-overflow:ellipsis; white-space:normal; line-height:1.25; }
+.routing-results .corridor-group-button { box-sizing:border-box; flex:none; width:100%; max-width:100%; min-width:0; display:flex; flex-direction:column; gap:3px; overflow:visible; padding:8px 10px; text-align:left; font-size:11px; }
+.corridor-group-button span { display:block; width:100%; min-width:0; overflow-wrap:anywhere; white-space:normal; line-height:1.35; }
 .routing-results .corridor-group-button { border-color:var(--corridor-color); border-left:4px solid var(--corridor-color); background:color-mix(in srgb, var(--corridor-color) 9%, #102630); }
 .corridor-group-button .corridor-group-label { display:flex; align-items:center; gap:5px; }
 .corridor-group-label::before { content:""; flex:none; width:7px; height:7px; border-radius:50%; background:var(--corridor-color); box-shadow:0 0 5px var(--corridor-color); }

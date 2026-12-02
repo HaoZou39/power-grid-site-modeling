@@ -1,9 +1,9 @@
 import type { RoutingObjectives, RoutingSolution } from "./routing_result.js";
 
 export const ROUTING_COMPARE_AXES: readonly { key: keyof RoutingObjectives; label: string }[] = [
-  { key: "tower_count", label: "新增塔" },
-  { key: "length_3d_m", label: "三维长度" },
-  { key: "bend_sum_rad", label: "水平曲折" },
+  { key: "tower_count", label: "新增塔位" },
+  { key: "length_3d_m", label: "线路长度" },
+  { key: "bend_sum_rad", label: "转角总和" },
   { key: "crossing_3d_m", label: "跨越长度" },
 ];
 const COLORS = ["#39f3ff", "#ff8b96", "#ffd166", "#3dd68c", "#d78bff", "#ffae5b", "#94a7ff", "#f1a0e7"];
