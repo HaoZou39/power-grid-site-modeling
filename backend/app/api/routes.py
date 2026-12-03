@@ -8,7 +8,7 @@ from typing import Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, status
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from config.project_config import load_default_config
 from config.routing_task import RoutingParameters
 
@@ -1181,7 +1181,7 @@ def router() -> APIRouter:
         return {"id": experiment_id, "deleted": True}
 
     @api.get("/experiments/{experiment_id}/artifacts/{artifact_id}")
-    async def get_artifact(experiment_id: str, artifact_id: str, request: Request) -> FileResponse:
+    async def get_artifact(experiment_id: str, artifact_id: str, request: Request, routing_table: bool = False) -> Response:
         try:
             path, artifact = await asyncio.to_thread(
                 experiments(request).resolve_artifact, experiment_id, artifact_id
@@ -1196,6 +1196,11 @@ def router() -> APIRouter:
                               "routing_portfolio_manifest.json"}:
             from experiments.auto_result_retention import note_displayed_auto_result
             note_displayed_auto_result(experiments(request).root, experiment_id)
+        if routing_table and artifact.name in {"routes.json", "routes_all_pareto.json", "filter_snapshot.json"}:
+            from experiments.routing_table_metrics import routing_table_artifact
+            document = await asyncio.to_thread(routing_table_artifact, path)
+            if document is not None:
+                return await asyncio.to_thread(JSONResponse, document, headers={"X-Artifact-Kind": artifact.kind})
         return FileResponse(
             path,
             media_type=media_type_for(path),

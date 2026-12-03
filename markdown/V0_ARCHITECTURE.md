@@ -239,7 +239,7 @@ API 层不读取算法代码，Worker 不处理 HTTP，插件不读取数据库�
 - `GET /api/v1/experiments`
 - `POST /api/v1/experiments`
 - `GET /api/v1/experiments/{experiment_id}`
-- `GET /api/v1/experiments/{experiment_id}/artifacts/{artifact_id}`
+- `GET /api/v1/experiments/{experiment_id}/artifacts/{artifact_id}`。选线表格可附 `routing_table=true` 读取带实际建筑净距的历史线路或筛选快照，原产物按原样保存。
 - `DELETE /api/v1/experiments/{experiment_id}`
 - `POST /api/v1/jobs`
 - `POST /api/v1/jobs/{job_id}/cancel`

@@ -535,6 +535,12 @@ export const postSoftwareUpdate = (password: string) =>
   });
 
 /** Read an artifact body as text. The URL must come from the experiment manifest. */
+export function fetchRoutingArtifactText(url: string): Promise<string> {
+  const target = new URL(url, window.location.href);
+  target.searchParams.set("routing_table", "true");
+  return fetchArtifactText(target.href);
+}
+
 export async function fetchArtifactText(url: string): Promise<string> {
   const response = await fetch(url);
   if (!response.ok) {

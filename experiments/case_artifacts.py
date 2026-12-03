@@ -37,7 +37,8 @@ def number_routing_routes(routes: list[dict]) -> list[dict]:
 
 def write_routing_case(directory: Path, routes: list[dict], task: dict, frame: dict, metadata: dict, summary: dict) -> None:
     routes = number_routing_routes(routes)
-    rows = [{"number": route["number"], **route["objectives"], "is_feasible": route["is_feasible"],
+    rows = [{"number": route["number"], **route["objectives"],
+             "min_building_clearance_m": route.get("min_building_clearance_m"), "is_feasible": route["is_feasible"],
              "is_pareto": route["is_pareto"], **route["violations"]} for route in routes]
     columns = list(dict.fromkeys(key for row in rows for key in row))
     write_csv(directory / "solutions.csv", rows, columns)

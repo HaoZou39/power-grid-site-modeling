@@ -3,7 +3,7 @@ import { captureFilterSnapshot } from "../results/filter_snapshot.js";
 import type { RankingStage } from "../results/ranking_pipeline.js";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useDraggablePanel } from "../map/use_draggable_panel";
-import { finiteEntries, maxTurnText, formatFinite, routeTortuosity, routingFlowMatchingNotice, visibleSpanColumns } from "./routing_result";
+import { buildingClearanceText, finiteEntries, routeRankingValue, maxTurnText, formatFinite, routeTortuosity, routingFlowMatchingNotice, visibleSpanColumns } from "./routing_result";
 import type { RoutingSolution, RoutingSortKey } from "./routing_result";
 import { FILTERED_EMPTY_MESSAGE, HISTORICAL_FILTER_MESSAGE, LEGACY_PORTFOLIO_MESSAGE, ROUTING_MODES, ROUTING_PAGE_SIZE, routingModeContent } from "./routing_portfolio";
 import type { RoutingDisplayMode, RoutingPortfolio } from "./routing_portfolio";
@@ -49,8 +49,9 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
   const sourceRoutes = content?.allRoutes ?? (state.filterSnapshot ? state.catalog : front);
   const legacy = sourceRoutes.some(route => route.objectives && "bend_sum_rad" in route.objectives);
   const building = sourceRoutes.some(route => route.objectives?.building_clearance_deficit_m !== undefined);
-  const fields = legacy ? LEGACY_FIELDS : building ? [...ENGINEERING_FIELDS,
-    { key: "building_clearance_deficit_m" as const, label: "建筑退距缺口 m" }] : ENGINEERING_FIELDS;
+  const fields: RankingField<RoutingSortKey>[] = [...(legacy ? LEGACY_FIELDS : ENGINEERING_FIELDS)];
+  if (building) fields.push({ key: "building_clearance_deficit_m", label: "建筑退距缺口 m" });
+  fields.push({ key: "min_building_clearance_m", label: "最小建筑净距（m）" });
   const groupable = state.displayMode === "filtered" && sourceRoutes.length > 0;
   const corridorResult = useMemo(() => {
     if (!groupable) return { snapshot: null, error: null };
@@ -103,7 +104,8 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
     scene_version: state.filterSnapshot?.scene_version ?? state.bundle!.data_version ?? {},
     scope: { ...(state.filterSnapshot?.scope ?? { display_mode: state.displayMode, query: state.routeQuery }),
       ...(activeFocusGroupId ? { corridor_id: activeFocusGroupId } : {}) },
-    context: { frame: state.bundle!.frame, task: state.resultTask, metric_units: legacy ? { bend_sum_rad: "degree", bend_sum_rad_raw: "radian" } : { max_turn_deg: "degree" },
+    context: { frame: state.bundle!.frame, task: state.resultTask, metric_units: { min_building_clearance_m: "m",
+      ...(legacy ? { bend_sum_rad: "degree", bend_sum_rad_raw: "radian" } : { max_turn_deg: "degree" }) },
       ...(corridorResult.snapshot ? { corridor_grouping: corridorResult.snapshot } : {}) },
   }, rankingRoutes.map((route) => ({ id: route.id, original_number: state.routeNumbers[route.id], data: { ...route, number: state.routeNumbers[route.id] },
     geometry: { points: route.points }, metrics: { ...(legacy ? { bend_sum_rad_raw: route.objectives.bend_sum_rad ?? null } : { max_turn_deg: route.max_turn_deg ?? null }),
@@ -345,7 +347,7 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
         {fields.map(({ key, label }) => <th key={key} scope="col"><div className="ranking-header-stack">
           <RankingColumnHeader label={label} field={key} sort={displaySort} workflow={ranking}
             onSort={changeColumnSort} />
-          {activeMetric === key && <RankingRangeHeader field={key} fields={fields}
+          {activeMetric === key && <RankingRangeHeader field={key} fields={fields} numericMin={key === "min_building_clearance_m" ? 0 : undefined}
             valueOf={routeRankingValue} workflow={ranking} sort={displaySort}
             expanded={active && rangeExpanded} onExpandedChange={setRangeExpanded} />}
         </div></th>)}
@@ -363,6 +365,7 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
             <td>{objectiveText(route.objectives.tower_count, 0)}</td><td>{route.manual_edit_pending_evaluation ? "待评价" : objectiveText(route.objectives.length_3d_m)}</td>
             {legacy && <td>{route.manual_edit_pending_evaluation ? "待评价" : objectiveText(typeof route.objectives.bend_sum_rad === "number" ? route.objectives.bend_sum_rad * 180 / Math.PI : null)}</td>}<td>{route.manual_edit_pending_evaluation ? "待评价" : objectiveText(route.objectives.crossing_3d_m)}</td>
             {building && <td>{route.manual_edit_pending_evaluation ? "待评价" : objectiveText(route.objectives.building_clearance_deficit_m)}</td>}
+            <td>{buildingClearanceText(route)}</td>
           </tr>;
         })}
         </tbody></table>
@@ -428,17 +431,6 @@ function tortuosityText(route: RoutingSolution): string {
 }
 
 function routeId(route: RoutingSolution): string { return route.id; }
-
-function routeRankingValue(route: RoutingSolution, key: RoutingSortKey): number | null {
-  if (key === "tortuosity_k") {
-    const tortuosity = routeTortuosity(route);
-    return tortuosity.status === "ok" ? tortuosity.k : null;
-  }
-  if (route.manual_edit_pending_evaluation && key !== "tower_count") return null;
-  const value = route.objectives[key];
-  if (value == null || !Number.isFinite(value)) return null;
-  return key === "bend_sum_rad" ? value * 180 / Math.PI : value;
-}
 
 function outsideMode(portfolio: RoutingPortfolio, mode: RoutingDisplayMode, selectedId: string): boolean {
   if (mode === "all") return !portfolio.routes.some((route) => route.id === selectedId);

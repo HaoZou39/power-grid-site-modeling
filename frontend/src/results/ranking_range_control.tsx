@@ -1,13 +1,14 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import type { CSSProperties, RefObject } from "react";
+import type { CSSProperties, ReactNode, RefObject } from "react";
 import { createPortal } from "react-dom";
 import { directionLabel, formatValue } from "./ranking_controls.js";
 import type { RankingDisplaySort, RankingField } from "./ranking_controls.js";
 import { valueDistribution, valueExtent } from "./ranking_pipeline.js";
 import type { RankingWorkflow } from "./use_ranking_pipeline.js";
 
-export function RankingRangeHeader<T, Key extends string>({ field, fields, valueOf, workflow, sort, expanded, onExpandedChange }: {
+export function RankingRangeHeader<T, Key extends string>({ field, fields, valueOf, workflow, sort, expanded, onExpandedChange, numericMin }: {
   field: Key;
+  numericMin?: number;
   fields: readonly RankingField<Key>[];
   valueOf: (item: T, key: Key) => number | null;
   workflow: RankingWorkflow<T, Key>;
@@ -61,15 +62,45 @@ export function RankingRangeHeader<T, Key extends string>({ field, fields, value
           workflow.updateDraft({ upper: value, upperText: String(value) });
         }} />
     </div>
+    {numericMin !== undefined && extent && <button type="button" className="ranking-enter-range" onClick={inspect}>输入米数</button>}
     <span className="ranking-range-summary">{extent ? `${formatValue(lower)}–${formatValue(upper)}` : "无有效数值"}</span>
   </div>
     {expanded && <RankingRangeDetail anchorRef={anchorRef} label={label} direction={directionLabel(direction)}
       extent={extent} lower={lower} upper={upper} bins={bins} retainedBins={retainedBins}
-      retainedCount={retained.length} rangeStyle={rangeStyle} onExpandedChange={onExpandedChange} />}
+      retainedCount={retained.length} rangeStyle={rangeStyle} onExpandedChange={onExpandedChange}>
+      {numericMin !== undefined && extent && <NumericRange key={`${field}/${lower}/${upper}`} minimum={numericMin}
+        initialLower={lower === extent.min ? "" : String(lower)} initialUpper={upper === extent.max || (upper === lower && lower > extent.max) ? "" : String(upper)}
+        onApply={(low, high) => {
+          const all = workflow.result.rows;
+          const maximum = high ?? all.reduce((max, row) => Math.max(max, valueOf(row.item, field) ?? low), low);
+          workflow.updateDraft({ lower: low, upper: maximum, lowerText: String(low), upperText: String(maximum) });
+        }} />}
+    </RankingRangeDetail>}
   </>;
 }
 
-function RankingRangeDetail({ anchorRef, label, direction, extent, lower, upper, bins, retainedBins, retainedCount, rangeStyle, onExpandedChange }: {
+function NumericRange({ minimum, initialLower, initialUpper, onApply }: {
+  minimum: number; initialLower: string; initialUpper: string;
+  onApply: (lower: number, upper: number | null) => void;
+}) {
+  const [lower, setLower] = useState(initialLower);
+  const [upper, setUpper] = useState(initialUpper);
+  const low = lower === "" ? minimum : Number(lower);
+  const high = upper === "" ? null : Number(upper);
+  const reversed = high !== null && high < low;
+  return <form className="ranking-numeric-range" onSubmit={event => {
+    event.preventDefault();
+    if (!reversed) onApply(low, high);
+  }}>
+    <label>下限（m）<input type="number" min={minimum} step="any" placeholder="不限" value={lower} onChange={e => setLower(e.target.value)} /></label>
+    <label>上限（m）<input type="number" min={minimum} step="any" placeholder="不限" value={upper} onChange={e => setUpper(e.target.value)} /></label>
+    <button type="submit" disabled={reversed}>应用区间</button>
+    {reversed && <span role="status">上限须大于或等于下限</span>}
+  </form>;
+}
+
+function RankingRangeDetail({ anchorRef, label, direction, extent, lower, upper, bins, retainedBins, retainedCount, rangeStyle, onExpandedChange, children }: {
+  children?: ReactNode;
   anchorRef: RefObject<HTMLDivElement | null>;
   label: string;
   direction: string;
@@ -121,6 +152,7 @@ function RankingRangeDetail({ anchorRef, label, direction, extent, lower, upper,
     <div className="ranking-range-title"><strong>{label}</strong><span>{direction}</span>
       <b>本轮保留 {retainedCount} 个</b><button type="button" onClick={() => onExpandedChange(false)}>关闭</button></div>
     <div className="ranking-range-values">保留区间：{extent ? `${formatValue(lower)} – ${formatValue(upper)}` : "无有效数值"}</div>
+    {children}
     <p className="ranking-note">柱顶为该值段总数（括号内为本轮保留数）；柱下为完整值段。区间外的柱子变暗。</p>
     <div className="ranking-distribution-scroll"><div className="ranking-distribution" role="img" aria-label="各值段的总数、本轮保留数和上下界">
       {bins.map((count, index) => {

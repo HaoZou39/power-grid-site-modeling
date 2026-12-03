@@ -24,6 +24,7 @@ from experiments.case_artifacts import number_routing_routes, write_routing_case
 from experiments.launch_routing_run import INPUT_FILES, problem_from_snapshot
 from experiments.protected_farmland import MASK_NAME as FARMLAND_MASK, META_NAME as FARMLAND_METADATA
 from experiments.routing_output import evaluated_route_report, json_safe
+from experiments.routing_table_metrics import fill_missing_clearances
 from algorithms.routing.three_mode import horizontal_tortuosity
 from experiments.scene_lock import scene_write_lock
 from experiments.scene_store import ensure_scene_readable, scene_directory, scenes_root
@@ -132,6 +133,7 @@ def save_routing_workspace(output_root: Path, name: str, task, source: Path, edi
             validate_s = time.perf_counter() - validate_started
             if fallback is None:
                 path = "fast_save"
+                fill_missing_clearances(routes, task.tower_radius_m, lambda: np.load(scene / "landuse_1m.npy", allow_pickle=False))
                 if subset_changed:
                     keys = list(OBJECTIVE_NAMES) + ([BUILDING_DEFICIT] if task.building_clearance_target_m is not None else [])
                     values = np.asarray([[row["objectives"][key] for key in keys] for row in routes])
@@ -252,6 +254,9 @@ def _complete_route(route: dict, names, distance) -> bool:
     if not isinstance(objectives, dict) or not isinstance(violations, dict) or not isinstance(points, list):
         return False
     if set(objectives) != set(names) or any(not _finite(objectives.get(name)) for name in names):
+        return False
+    clearance = route.get("min_building_clearance_m")
+    if clearance is not None and (not _finite(clearance) or clearance < 0 or len(points) == 2):
         return False
     report = route.get("building_clearance")
     if distance is not None:

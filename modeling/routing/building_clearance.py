@@ -1,4 +1,4 @@
-"""Capped tower-edge clearance to closed 1 m building cells. Only class 2 is indexed."""
+"""Tower-edge clearance to closed 1 m building cells. Only class 2 is indexed."""
 
 import math
 
@@ -109,15 +109,33 @@ class BuildingIndex:
         return _capped_gaps(xy, self.words, self.occupied, self.tile_distance, radius, target)
 
 
+    def minimum_gap(self, xy, radius):
+        if not len(xy) or self.empty:
+            return None
+        # The farthest possible map corner bounds every tower-to-cell distance.
+        height, width = self.landuse.shape
+        max_x, max_y = np.max(np.abs(xy), axis=0)
+        reach = math.hypot(width + max_x, height + max_y) + 1.0
+        return float(self.gaps(xy, radius, reach).min())
+
+
 def clearance_report(problem, towers):
     target = problem.clearance_distance
-    if target is None:
-        return {}
-    gaps = problem.building_index.gaps(towers, problem.constraints.tower_radius_m, target)
-    minimum = gaps.min(initial=target)
-    return {"building_clearance": {
-        "target_m": target, "capped_tower_gaps_m": gaps.tolist(),
-        "nearest_tower_gap_m": float(minimum) if minimum < target else None,
-        "status": ("no_towers" if not len(towers) else "no_buildings" if problem.building_index.empty
-                   else "met" if minimum >= target else "below_target"),
-        "nearest_tower": int(gaps.argmin()) + 1 if minimum < target else None}}
+    radius = problem.constraints.tower_radius_m
+    index = problem.report_building_index if len(towers) else None
+    report = {}
+    if target is not None:
+        gaps = index.gaps(towers, radius, target) if index is not None else np.empty(0)
+        minimum = float(gaps.min(initial=target))
+        below_target = minimum < target
+        report["building_clearance"] = {
+            "target_m": target, "capped_tower_gaps_m": gaps.tolist(),
+            "nearest_tower_gap_m": minimum if below_target else None,
+            "status": ("no_towers" if index is None else "no_buildings" if index.empty
+                       else "below_target" if below_target else "met"),
+            "nearest_tower": int(gaps.argmin()) + 1 if below_target else None,
+        }
+        if below_target:
+            return {**report, "min_building_clearance_m": minimum}
+    report["min_building_clearance_m"] = index.minimum_gap(towers, radius) if index is not None else None
+    return report

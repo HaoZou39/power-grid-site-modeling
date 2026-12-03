@@ -3,7 +3,7 @@ import maplibre from "maplibre-gl";
 import { validateStyleMin } from "@maplibre/maplibre-gl-style-spec";
 import { readFileSync } from "node:fs";
 import { RoutingEdit, commitExistingLine, workerAlgorithmDefaults, defaultCpuThreads, deviceChoices, nextExistingLineId, routingRunCheck } from "../../.tmp-routing/routing/routing_edit.js";
-import { finiteEntries, formatFinite, horizontalTortuosity, nextRoutingSort, parseRoutingResult, retainedRoutingChoices, routingEndpointNotice, routingFlowMatchingNotice, routingGeometryPending, routingOrdinarySaveStatus, routingRouteNumbers, routingSaveNeedsReevaluation, ROUTING_REEVALUATE_STATUS, ROUTING_SAVE_STATUS, routeTortuosity, sortRoutingSolutions, visibleSpanColumns } from "../../.tmp-routing/routing/routing_result.js";
+import { buildingClearanceText, finiteEntries, formatFinite, routeRankingValue, horizontalTortuosity, nextRoutingSort, parseRoutingResult, retainedRoutingChoices, routingEndpointNotice, routingFlowMatchingNotice, routingGeometryPending, routingOrdinarySaveStatus, routingRouteNumbers, routingSaveNeedsReevaluation, ROUTING_REEVALUATE_STATUS, ROUTING_SAVE_STATUS, routeTortuosity, sortRoutingSolutions, visibleSpanColumns } from "../../.tmp-routing/routing/routing_result.js";
 import { ROUTING_CORRIDOR_COLOR, routingFeatures, syncRoutingLayer } from "../../.tmp-routing/routing/routing_layer.js";
 import { siteFrameFromInfo } from "../../.tmp-routing/map/site_frame.js";
 import { SolutionGeneration } from "../../.tmp-routing/map/solution_generation.js";
@@ -260,6 +260,16 @@ const unsortedRoutes = [solution,
 const orderedIds = (sort) => sortRoutingSolutions(unsortedRoutes, sort).map(({ route }) => route.id);
 const { bend_sum_rad: _, ...engineeringObjectives } = solution.objectives;
 const engineeringRoute = { ...solution, objectives: engineeringObjectives, max_turn_deg: 30, max_turn_tower: 1 };
+const withClearance = { ...engineeringRoute, min_building_clearance_m: 20.24999 };
+assert.equal(buildingClearanceText(withClearance), "20.25");
+assert.equal(routeRankingValue(withClearance, "min_building_clearance_m"), 20.24999);
+assert.equal(buildingClearanceText({ ...withClearance, min_building_clearance_m: 0 }), "0.00");
+assert.equal(buildingClearanceText({ ...withClearance, manual_edit_pending_evaluation: true }), "待评价");
+assert.equal(routeRankingValue({ ...withClearance, manual_edit_pending_evaluation: true }, "min_building_clearance_m"), null);
+assert.equal(buildingClearanceText({ ...engineeringRoute, min_building_clearance_m: null }), "无已识别建筑");
+assert.equal(buildingClearanceText({ ...engineeringRoute, points: [solution.points[0], solution.points.at(-1)] }), "无新增塔");
+assert.equal(buildingClearanceText(engineeringRoute), "未评价");
+assert.ok(routingCsv({ routes: [withClearance] }).includes('"20.24999"'));
 const setbackRoute = { ...engineeringRoute, objectives: { ...engineeringObjectives, building_clearance_deficit_m: 9 },
   building_clearance: { target_m: 50, status: "below_target", nearest_tower: 1, capped_tower_gaps_m: [41] } };
 const setbackBundle = { ...bundle, routes: [setbackRoute] };

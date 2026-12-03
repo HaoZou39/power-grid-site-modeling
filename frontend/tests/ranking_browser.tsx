@@ -32,6 +32,7 @@ const routes: RoutingSolution[] = Array.from({ length: 60 }, (_, index) => ({
   id: `route-${index + 1}`, is_feasible: true, is_pareto: true, violations: {},
   objectives: { length_3d_m: index + 1, tower_count: index + 1, bend_sum_rad: index / 10, crossing_3d_m: index + 1 },
   points: [{ x: 0, y: 0, z: 0, role: "start" }, { x: 7, y: Math.floor(index / 10) * 140 + 1, z: 0, role: "tower" }, { x: 14, y: 0, z: 0, role: "end" }],
+  min_building_clearance_m: index === 59 ? null : index === 0 ? 20.24999 : index + .25,
   spans: [], turns_deg: [], tower_slopes_deg: [], tortuosity_k: 1 + index / 10, tortuosity_status: "ok",
 }));
 const siteGrid: SceneFrameInfo = { crs: "EPSG:32651", transform: [1, 0, 253000, 0, -1, 3100000], width: 8000, height: 8000, frame_id: "captured-grid" };
@@ -147,6 +148,17 @@ async function verifyRouting() {
     return;
   }
   check(displayed.ids.length === 60 && rowNumbers().length === 50, "Paging truncated the map");
+  header("最小建筑净距（m）").click(); await settle();
+  button("输入米数").click(); await settle();
+  const bounds = () => [...document.querySelectorAll<HTMLInputElement>(".ranking-numeric-range input")];
+  await change(bounds()[0], 20.25);
+  button("应用区间").click(); await settle();
+  check(displayed.ids.length === 39 && displayed.ids[0] === "route-21", "Decimal lower bound or missing clearance changed the retained set");
+  await change(bounds()[1], 20.25);
+  button("应用区间").click(); await settle();
+  check(displayed.ids.join() === "route-21", "Inclusive clearance bounds must compare full precision");
+  button("关闭", document.querySelector(".ranking-range-detail")!).click();
+  button("清空筛选").click(); await settle();
   header(metric).click(); await settle(); header(metric).click(); await settle();
   check(rowNumbers()[0] === 60, "Descending route sort or stable numbering failed");
   button("清空筛选").click(); await settle();

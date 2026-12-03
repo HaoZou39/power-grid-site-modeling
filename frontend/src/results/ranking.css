@@ -27,6 +27,10 @@
 .ranking-range-title b { margin-left:auto; white-space:nowrap; }
 .ranking-range-detail { position:fixed; z-index:1000; box-sizing:border-box; width:min(1060px, calc(100vw - 24px)); max-height:calc(100vh - 24px); overflow:auto; padding:12px 16px; border:1px solid #4f999c; border-radius:10px; background:#0a202a; color:#e3f1f7; box-shadow:0 8px 28px #0008; }
 .ranking-range-detail button { font-size:13px; padding:4px 10px; }
+.ranking-range-header .ranking-enter-range { cursor:pointer; color:inherit; background:transparent; border:0; text-decoration:underline; font:inherit; }
+.ranking-numeric-range { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:6px 0; }
+.ranking-numeric-range label { display:flex; align-items:center; gap:4px; }
+.ranking-numeric-range input { width:8em; color:var(--ink, #e3f1f7); background:var(--field, #15313e); border:1px solid var(--line, #355865); border-radius:4px; padding:3px 5px; }
 .ranking-range-values { margin:6px 0; font-size:15px; font-variant-numeric:tabular-nums; }
 .ranking-distribution-scroll { overflow-x:auto; margin-top:10px; }
 .ranking-distribution { display:grid; grid-template-columns:repeat(16, minmax(62px, 1fr)); gap:2px; }

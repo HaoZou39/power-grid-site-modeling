@@ -71,12 +71,8 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
     def solution_record(index):
         evaluation = result.evaluations[index]
         return json_safe({"route_id": f"route-{index + 1:06d}", **dict(zip(problem.objective_names, evaluation.objectives, strict=True)),
-            "is_feasible": evaluation.is_feasible, "is_pareto": True, **evaluation.violations})
+            "min_building_clearance_m": reports[index]["min_building_clearance_m"], "is_feasible": evaluation.is_feasible, "is_pareto": True, **evaluation.violations})
 
-    records = [solution_record(i) for i in published]
-    fields = list(records[0]) if records else ["route_id", *problem.objective_names, "is_feasible", "is_pareto"]
-    write_csv(directory / "solutions.csv", records, fields)
-    write_csv(directory / "pareto_solutions.csv", records, fields)
     header = {"schema_version": 1, "problem_type": "routing", "scene_name": form["scene_name"],
               "objective_names": problem.objective_names, "building_clearance_target_m": problem.building_clearance_target_m,
               "building_clearance_filter_m": problem.building_clearance_filter_m,
@@ -93,6 +89,10 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
                 stream.write(',\n')
             json.dump(reports[index], stream, ensure_ascii=False, allow_nan=False)
         stream.write('\n]}\n')
+    records = [solution_record(i) for i in published]
+    fields = list(records[0]) if records else ["route_id", *problem.objective_names, "min_building_clearance_m", "is_feasible", "is_pareto"]
+    write_csv(directory / "solutions.csv", records, fields)
+    write_csv(directory / "pareto_solutions.csv", records, fields)
     repository = Path(__file__).resolve().parents[1]
     commit = os.getenv("SOURCE_REVISION")
     if commit is None and (repository / ".git").exists():

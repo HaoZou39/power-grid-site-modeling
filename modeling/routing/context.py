@@ -84,10 +84,12 @@ class RoutingProblem:
     def objective_names(self):
         return OBJECTIVE_NAMES if self.building_clearance_target_m is None else (*OBJECTIVE_NAMES, BUILDING_DEFICIT)
 
-    @cached_property
+    @property
     def building_index(self):
-        if self.clearance_distance is None:
-            return None
+        return self.report_building_index if self.clearance_distance is not None else None
+
+    @cached_property
+    def report_building_index(self):
         if self.cached_buildings is not None and self.cached_buildings.landuse is self.landuse:
             return self.cached_buildings
         return BuildingIndex(self.landuse)

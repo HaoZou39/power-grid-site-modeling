@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiRequestError, cancelJob, createJob, fetchArtifactText, getComputeInventory, getExperiment, getExperiments, getPlugins, resolveRoutingParameters } from "../api";
+import { ApiRequestError, cancelJob, createJob, fetchRoutingArtifactText, getComputeInventory, getExperiment, getExperiments, getPlugins, resolveRoutingParameters } from "../api";
 import type { ExperimentRecord, SceneRecord } from "../api";
 import { shouldPoll } from "../run_status";
 import { useJobPolling } from "../use_job_polling";
@@ -315,11 +315,11 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
   const loadExperiment = useCallback(async (record: ExperimentRecord) => {
     if (!scene) throw new Error("当前场景没有有效网格。");
     const token = generation.current.capture();
-    const { bundle: parsed, task, edit: loaded, filterSnapshot: snapshot } = await readRoutingExperiment(record, scene, fetchArtifactText);
+    const { bundle: parsed, task, edit: loaded, filterSnapshot: snapshot } = await readRoutingExperiment(record, scene, fetchRoutingArtifactText);
     if (!generation.current.isCurrent(token)) return false;
     const [algorithm, loadedPortfolio] = await Promise.all([
       resolveRoutingParameters(loaded.algorithm),
-      snapshot ? null : readRoutingPortfolio(record, scene, fetchArtifactText),
+      snapshot ? null : readRoutingPortfolio(record, scene, fetchRoutingArtifactText),
     ]);
     if (!generation.current.isCurrent(token)) return false;
     const migrated = loaded.copy({ algorithm, algorithmDefaults: algorithm });

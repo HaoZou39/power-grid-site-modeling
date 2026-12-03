@@ -32,7 +32,7 @@ function edited(route: RoutingSolution, points: RoutingSolution["points"]): Rout
     ...("bend_sum_rad" in route.objectives ? { bend_sum_rad: NaN } : {}),
     ...("building_clearance_deficit_m" in route.objectives ? { building_clearance_deficit_m: NaN } : {}),
     tower_count: points.filter((item) => item.role === "tower").length },
-    is_feasible: null, is_pareto: false, violations: {}, building_clearance: undefined, terrain_refinement: undefined,
+    is_feasible: null, is_pareto: false, violations: {}, min_building_clearance_m: undefined, building_clearance: undefined, terrain_refinement: undefined,
     existing_line_crossing_length_m: undefined, existing_line_crossing_count: undefined,
     max_turn_deg: undefined, max_turn_tower: undefined,
     turns_deg: points.slice(1, -1).map(() => null), tower_slopes_deg: points.slice(1, -1).map(() => null),

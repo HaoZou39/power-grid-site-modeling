@@ -30,6 +30,24 @@ def test_closed_cells_radius_and_threshold():
     assert reference_gaps(single, tangent, 1., .2)[0] == BuildingIndex(single).gaps(tangent, 1., .2)[0] == .2
 
 
+@pytest.mark.parametrize("setting", [{}, {"building_clearance_target_m": 10.}, {"building_clearance_filter_m": 10.}])
+def test_actual_minimum_is_independent_of_the_search_cap(setting):
+    land = np.zeros((64, 80), np.uint8)
+    land[10, 10] = 2
+    land[10, 32] = 3
+    problem = replace(make_problem(landuse=land, start=(10, 10)), **setting)
+    for towers in (np.array([[48., 15.], [32.5, 10.]]), np.array([[-120.5, -6.]]), np.array([[10., 10.]])):
+        report = clearance_report(problem, towers)
+        expected = min(reference_gaps(land, towers, problem.constraints.tower_radius_m, 1000))
+        assert report["min_building_clearance_m"] == pytest.approx(expected, abs=1e-12)
+        if setting:
+            assert min(report["building_clearance"]["capped_tower_gaps_m"]) == min(10., expected)
+        else:
+            assert "building_clearance" not in report
+    assert clearance_report(problem, np.empty((0, 2)))["min_building_clearance_m"] is None
+    assert clearance_report(replace(make_problem(), **setting), np.array([[2., 3.]]))["min_building_clearance_m"] is None
+
+
 @pytest.mark.parametrize("device", ["cpu", "cuda:0"])
 def test_all_evaluators_and_active_towers(device):
     if device.startswith("cuda") and not torch.cuda.is_available():
@@ -168,7 +186,8 @@ def test_standard_job_saves_and_reopens_with_four_objectives(tmp_path, monkeypat
     names = [*OBJECTIVE_NAMES, BUILDING_DEFICIT]
     assert read(run / "run_summary.json")["objective_names"] == names
     with (run / "solutions.csv").open(encoding="utf-8-sig") as source:
-        assert BUILDING_DEFICIT in next(csv.reader(source))
+        columns = next(csv.reader(source))
+        assert {BUILDING_DEFICIT, "min_building_clearance_m"} <= set(columns)
     rows = read_workspace_routes(run / "routes.json")["routes"]
     assert rows
     case, count = save_routing_workspace(root, "clearance", task, run / "routes.json")
@@ -177,6 +196,9 @@ def test_standard_job_saves_and_reopens_with_four_objectives(tmp_path, monkeypat
     for expected, actual in zip(rows, saved["routes"], strict=True):
         assert list(actual["objectives"]) == names
         assert actual["building_clearance"] == expected["building_clearance"]
+        towers = np.array([[p["x"], p["y"]] for p in actual["points"][1:-1]])
+        assert actual["min_building_clearance_m"] == expected["min_building_clearance_m"] == pytest.approx(
+            min(reference_gaps(land, towers, task.tower_radius_m, 100.)))
         gaps = actual["building_clearance"]["capped_tower_gaps_m"]
         assert actual["objectives"][BUILDING_DEFICIT] == 5 - min(gaps, default=5.)
 

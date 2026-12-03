@@ -243,6 +243,56 @@ def install_trusted(scene, source, task, routes, *, manifest=True):
     return version
 
 
+def test_archived_clearance_uses_each_geometry_and_the_original_landuse(routing_workspace):
+    client, _, scene, source, task = routing_workspace
+    raw = complete_route("r1", 1)
+    moved = {**raw, "points": [raw["points"][0], {**raw["points"][1], "x": 15.5}, raw["points"][2]]}
+    raw["terrain_variant"] = moved
+    pending = {**moved, "id": "edited", "manual_edit_pending_evaluation": True}
+    version = install_trusted(scene, source, task, [raw, pending])
+    path = source / "routes_all_pareto.json"
+    document = json.loads(path.read_text())
+    document["screened_routes"] = [moved]
+    path.write_text(json.dumps(document))
+    original = path.read_bytes()
+    land = np.zeros((32, 32), np.uint8)
+    land[8, 31] = 2
+    np.save(scene / "landuse_1m.npy", land)
+    url = f"/api/v1/experiments/{source.name}/artifacts/{path.name}"
+    def table():
+        response = client.get(url, params={"routing_table": True})
+        assert response.status_code == 200, response.text
+        return response.json()
+    viewed = table()
+    key = "min_building_clearance_m"
+    assert viewed["routes"][0][key] == pytest.approx(20.6)
+    assert viewed["routes"][0]["terrain_variant"][key] == viewed["screened_routes"][0][key] == pytest.approx(15.1)
+    assert key not in viewed["routes"][1]
+    metadata = json.loads((scene / "data_metadata.json").read_text())
+    (scene / "data_metadata.json").write_text(json.dumps({**metadata, "scene_revision": "new"}))
+    assert key not in table()["routes"][0]
+    snapshot = source / "scene_snapshot"
+    snapshot.mkdir()
+    np.save(snapshot / "landuse_1m.npy", land)
+    (snapshot / "data_metadata.json").write_text(json.dumps({"scene_id": scene.name, "data_version": version}))
+    assert table()["routes"][0][key] == pytest.approx(20.6)
+    assert path.read_bytes() == client.get(url).content == original
+
+    case = source.parent / "archived-filter"
+    case.mkdir()
+    (case / "run_summary.json").write_text('{"problem_type":"routing"}')
+    archived = {"problem_type": "routing", "scene_name": scene.name, "scene_version": version,
+                "source_experiment_id": source.name, "context": {"task": task},
+                "candidates": [{"data": moved, "metrics": {}}]}
+    artifact = case / "filter_snapshot.json"
+    artifact.write_text(json.dumps(archived))
+    restored = client.get(f"/api/v1/experiments/{case.name}/artifacts/{artifact.name}?routing_table=true")
+    assert restored.status_code == 200, restored.text
+    candidate = restored.json()["candidates"][0]
+    assert candidate["data"][key] == candidate["metrics"][key] == pytest.approx(15.1)
+    assert json.loads(artifact.read_text()) == archived
+
+
 def forbid_reevaluation(monkeypatch):
     def rejected(*_args, **_kwargs):
         raise AssertionError("fast save must not rebuild or re-evaluate")
@@ -274,6 +324,7 @@ def test_fast_save_reuses_filtered_evaluations(routing_workspace, monkeypatch):
     assert saved["routes"][0]["is_pareto"] is False
     assert saved["routes"][0]["objectives"]["length_3d_m"] == 12345.6
     assert saved["routes"][0]["tortuosity_k"] == 1.25
+    assert saved["routes"][0]["min_building_clearance_m"] is None
     assert saved["routes"][0]["points"][1] == {"x": 10, "y": 8, "z": 4.0, "role": "tower"}
     assert saved["data_version"] == version
     summary = json.loads((case / "run_summary.json").read_text(encoding="utf-8"))
@@ -406,7 +457,10 @@ def test_refined_case_uses_moved_towers_and_preserves_generation_report(routing_
 
 def test_save_uses_submitted_edits_and_rechecks_objective_identity(routing_workspace):
     client, root, scene, source, task = routing_workspace
-    original = complete_route("r", 1)
+    land = np.zeros((32, 32), np.uint8)
+    land[9, 31] = 2
+    np.save(scene / "landuse_1m.npy", land)
+    original = {**complete_route("r", 1), "min_building_clearance_m": 20.6}
     install_trusted(scene, source, task, [original])
     def save_edits(towers, parameters):
         response = client.post("/api/v1/routing-experiments", json={
@@ -418,6 +472,7 @@ def test_save_uses_submitted_edits_and_rechecks_objective_identity(routing_works
     row = result["routes"][0]
     assert info["evaluation_path"] == "reevaluation" and row["objectives"]["tower_count"] == 2
     assert [(p["x"], p["y"]) for p in row["points"][1:-1]] == [(10, 9), (18, 9)]
+    assert row["min_building_clearance_m"] == pytest.approx(12.6)
     assert row["objectives"]["length_3d_m"] != original["objectives"]["length_3d_m"]
     assert not row.get("manual_edit_pending_evaluation") and "terrain_refinement" not in row
     result, info = save_edits({}, {**task, "building_clearance_target_m": 3})

@@ -20,6 +20,7 @@ export type RoutingSolution = {
   max_turn_tower?: number | null;
   turns_deg: (number | null)[];
   tower_slopes_deg: (number | null)[];
+  min_building_clearance_m?: number | null;
   building_clearance?: {
     target_m: number; capped_tower_gaps_m: number[]; nearest_tower: number | null;
     status: "no_towers" | "no_buildings" | "met" | "below_target";
@@ -40,7 +41,7 @@ export type RoutingSolution = {
 };
 export type RoutingBundle = { screened_routes?: RoutingSolution[]; building_clearance_filter_m?: number | null; schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[] };
 
-export type RoutingSortKey = keyof RoutingObjectives | "bend_sum_rad" | "building_clearance_deficit_m" | "tortuosity_k";
+export type RoutingSortKey = keyof RoutingObjectives | "bend_sum_rad" | "building_clearance_deficit_m" | "tortuosity_k" | "min_building_clearance_m";
 export type RoutingSort = { objective: RoutingSortKey; direction: "ascending" | "descending" };
 
 export function routingEndpointNotice(summary: Record<string, unknown> | null): string {
@@ -77,8 +78,8 @@ export function nextRoutingSort(current: RoutingSort | null, objective: RoutingS
 export function sortRoutingSolutions(routes: readonly RoutingSolution[], sort: RoutingSort | null) {
   const rows = routes.map((route, index) => ({ route, index }));
   if (sort) rows.sort((a, b) => {
-    const left = sortValue(a.route, sort.objective);
-    const right = sortValue(b.route, sort.objective);
+    const left = routeRankingValue(a.route, sort.objective);
+    const right = routeRankingValue(b.route, sort.objective);
     if (left == null || right == null) return left == null && right == null ? a.index - b.index : left == null ? 1 : -1;
     const difference = left - right;
     return (sort.direction === "ascending" ? difference : -difference) || a.index - b.index;
@@ -86,10 +87,20 @@ export function sortRoutingSolutions(routes: readonly RoutingSolution[], sort: R
   return rows;
 }
 
-function sortValue(route: RoutingSolution, key: RoutingSortKey): number | null {
+export function routeRankingValue(route: RoutingSolution, key: RoutingSortKey): number | null {
   if (key === "tortuosity_k") return routeTortuosity(route).k;
-  const value = route.objectives[key];
-  return finiteNumber(value);
+  if (route.manual_edit_pending_evaluation && key !== "tower_count") return null;
+  if (key === "min_building_clearance_m") return finiteNumber(route.min_building_clearance_m);
+  const value = finiteNumber(route.objectives[key]);
+  return key === "bend_sum_rad" && value !== null ? value * 180 / Math.PI : value;
+}
+
+export function buildingClearanceText(route: RoutingSolution): string {
+  if (route.manual_edit_pending_evaluation) return "待评价";
+  if (route.points.length === 2) return "无新增塔";
+  if (route.min_building_clearance_m === null) return "无已识别建筑";
+  if (route.min_building_clearance_m === undefined) return "未评价";
+  return formatFinite(route.min_building_clearance_m, 2);
 }
 
 export function parseRoutingResult(text: string | RoutingBundle, sceneName: string, frame: SceneFrameInfo): RoutingBundle {
@@ -121,6 +132,10 @@ export function parseRoutingResult(text: string | RoutingBundle, sceneName: stri
         || (count === 0 ? angle !== 0 || tower !== null : typeof tower !== "number" || !Number.isInteger(tower) || tower < 1 || tower > count)) {
         throw new Error("线路最大转角或塔号无效。");
       }
+    }
+    const clearance = route.min_building_clearance_m;
+    if (clearance != null && (!Number.isFinite(clearance) || clearance < 0 || route.points.length === 2)) {
+      throw new Error("线路最小建筑净距无效。");
     }
     const report = route.building_clearance;
     const deficit = route.objectives?.building_clearance_deficit_m;
