@@ -1,0 +1,213 @@
+{
+  "compile_or_cached_warmup_s": 0.24551425874233246,
+  "scenes": {
+    "cangnan": {
+      "road_setback_m": 5.0,
+      "highway_setback_m": 30.0,
+      "first_total_s": 0.30330411717295647,
+      "first_build_s": 0.256241362541914,
+      "disk_write_s": 0.04706275463104248,
+      "cold_disk_s": 0.04640397056937218,
+      "cold_read_mib": 21.6484375,
+      "cold_level": "disk",
+      "warm_disk_s": 0.04116008058190346,
+      "warm_read_mib": 0.0,
+      "warm_level": "disk",
+      "memory_s": 0.001374751329421997,
+      "memory_level": "memory",
+      "rss_after_first_mib": 740.37890625,
+      "cache_bytes": 22682107,
+      "arrays": {
+        "dem": {
+          "shape": [
+            1800,
+            1800
+          ],
+          "dtype": "<f4",
+          "nbytes": 12960000
+        },
+        "landuse": {
+          "shape": [
+            1800,
+            1800
+          ],
+          "dtype": "<i4",
+          "nbytes": 12960000
+        },
+        "road_control": {
+          "shape": [
+            1800,
+            1800
+          ],
+          "dtype": "|b1",
+          "nbytes": 3240000
+        },
+        "tower_blocked": {
+          "shape": [
+            1800,
+            1800
+          ],
+          "dtype": "|b1",
+          "nbytes": 3240000
+        },
+        "crossing_mask": {
+          "shape": [
+            1800,
+            1800
+          ],
+          "dtype": "|b1",
+          "nbytes": 3240000
+        },
+        "blocked_distance": {
+          "shape": [
+            1800,
+            1800
+          ],
+          "dtype": "<f4",
+          "nbytes": 12960000
+        },
+        "missing_distance": null
+      }
+    },
+    "km10": {
+      "road_setback_m": 5.0,
+      "highway_setback_m": 30.0,
+      "first_total_s": 10.5228038020432,
+      "first_build_s": 9.259050790220499,
+      "disk_write_s": 1.2637530118227005,
+      "cold_disk_s": 3.9084913693368435,
+      "cold_read_mib": 667.58984375,
+      "cold_level": "disk",
+      "warm_disk_s": 3.646626550704241,
+      "warm_read_mib": 0.0,
+      "warm_level": "disk",
+      "memory_s": 0.0014846846461296082,
+      "memory_level": "memory",
+      "rss_after_first_mib": 2238.1875,
+      "cache_bytes": 700002125,
+      "arrays": {
+        "dem": {
+          "shape": [
+            10000,
+            10000
+          ],
+          "dtype": "<f4",
+          "nbytes": 400000000
+        },
+        "landuse": {
+          "shape": [
+            10000,
+            10000
+          ],
+          "dtype": "<i4",
+          "nbytes": 400000000
+        },
+        "road_control": {
+          "shape": [
+            10000,
+            10000
+          ],
+          "dtype": "|b1",
+          "nbytes": 100000000
+        },
+        "tower_blocked": {
+          "shape": [
+            10000,
+            10000
+          ],
+          "dtype": "|b1",
+          "nbytes": 100000000
+        },
+        "crossing_mask": {
+          "shape": [
+            10000,
+            10000
+          ],
+          "dtype": "|b1",
+          "nbytes": 100000000
+        },
+        "blocked_distance": {
+          "shape": [
+            10000,
+            10000
+          ],
+          "dtype": "<f4",
+          "nbytes": 400000000
+        },
+        "missing_distance": null
+      }
+    },
+    "km18": {
+      "road_setback_m": 10.0,
+      "highway_setback_m": 50.0,
+      "first_total_s": 28.573783189058304,
+      "first_build_s": 24.512157380580902,
+      "disk_write_s": 4.061625808477402,
+      "cold_disk_s": 14.948809713125229,
+      "cold_read_mib": 2162.9453125,
+      "cold_level": "disk",
+      "warm_disk_s": 26.535952351987362,
+      "warm_read_mib": 0.0,
+      "warm_level": "disk",
+      "memory_s": 334.124533187598,
+      "memory_level": "disk",
+      "rss_after_first_mib": 5450.2734375,
+      "cache_bytes": 2268002128,
+      "arrays": {
+        "dem": {
+          "shape": [
+            18000,
+            18000
+          ],
+          "dtype": "<f4",
+          "nbytes": 1296000000
+        },
+        "landuse": {
+          "shape": [
+            18000,
+            18000
+          ],
+          "dtype": "<i4",
+          "nbytes": 1296000000
+        },
+        "road_control": {
+          "shape": [
+            18000,
+            18000
+          ],
+          "dtype": "|b1",
+          "nbytes": 324000000
+        },
+        "tower_blocked": {
+          "shape": [
+            18000,
+            18000
+          ],
+          "dtype": "|b1",
+          "nbytes": 324000000
+        },
+        "crossing_mask": {
+          "shape": [
+            18000,
+            18000
+          ],
+          "dtype": "|b1",
+          "nbytes": 324000000
+        },
+        "blocked_distance": {
+          "shape": [
+            18000,
+            18000
+          ],
+          "dtype": "<f4",
+          "nbytes": 1296000000
+        },
+        "missing_distance": null
+      }
+    }
+  },
+  "scipy_blocked_distance_s": 66.01649441570044,
+  "blocked_distance_equal": true,
+  "blocked_distance_max_abs": 0.0,
+  "missing_distance": null
+}

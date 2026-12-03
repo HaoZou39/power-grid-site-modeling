@@ -497,13 +497,13 @@ Routing frontend contracts run with `npm --prefix frontend run test:routing`. Th
 while renaming and deleting their snapshot directories. Cached and uncached
 rasters must remain readable, read-only, and free of file-backed `np.memmap`
 bases. This protects Windows publication and cancellation from retained file
-handles. `test_routing_output.py` checks successful publication and cancellation
+handles. The same suite alternates landuse snapshots through the disk cache, checks that each building index uses the current landuse array, and rebuilds from the snapshot when a manifest or cache directory is unusable. `test_routing_output.py` checks successful publication and cancellation
 preserving old results; JSON fixtures and assertions use explicit UTF-8.
 `test_experiment_output_writer.py` verifies that a failed temporary-directory
 cleanup records its own cause without replacing the original search error, and
 that cleanup failures without an earlier error remain visible.
 
-Browser recovery acceptance also restores an expired saved job ID: a temporary 503 must retry, then a real 404 must stop polling, clear only the matching saved job, unlock inputs/history and retain any displayed result. Compare two saved routes on the same map and verify the selected route's per-span table.
+Browser recovery acceptance also restores an expired saved job ID: a temporary 503 must retry, then a real 404 must stop polling, clear only the matching saved job, unlock inputs/history and retain any displayed result. With a completed experiment ID and an expired job ID for the same scene, reload the page against a fresh API and verify the matching experiment is restored. Edit a tower, save the selection and reopen the case to check its new coordinates. Compare two saved routes on the same map and verify the selected route's per-span table.
 
 `test_routing_agent.py` checks routing-mode isolation with a scripted model: no site evaluation, ranking or proposal tools are available, and server validation rejects site edits. `test_routing_output.py` also rejects a registered farmland layer whose mask is missing.
 
