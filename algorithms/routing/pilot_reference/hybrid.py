@@ -1,12 +1,12 @@
 """PILOT A*/RRT construction and variable-count fill without legacy chromosomes."""
 
 import math
+import time
 from collections import Counter
 
 import numpy as np
 from algorithms.common.nsga2 import Individual, select_population
 from modeling.routing.compiled_evaluator import CompiledRouteEvaluator
-from modeling.routing.context import needs_exact_tower
 from modeling.routing.geometry import DISTANCE_TOL_M
 from ..repair import repair_reference_spans
 from .astar import metric_astar
@@ -50,6 +50,7 @@ def rrt_seed(state, lower, *, corridor=False, reuse=True):
     if reuse:
         cached = state.take_planner_seed(corridor=corridor)
         if cached is not None:
+            state.adapter.rrt_profile["cache_hits"] += 1
             return cached
     cfg, problem = state.config.pilot, state.problem
     upper = np.array([problem.frame.width, problem.frame.height], dtype=float)
@@ -61,8 +62,7 @@ def rrt_seed(state, lower, *, corridor=False, reuse=True):
         return None
     state.count("rrt_attempts")
     stats = {"rrt_iterations": 0}
-    if (type(state.evaluator) is CompiledRouteEvaluator and not needs_exact_tower(problem)
-            and (corridor or not problem.no_cross_zones)):
+    if type(state.evaluator) is CompiledRouteEvaluator:
         path = compiled_rrt_path(state.adapter, upper, max_iters=cfg.rrt_iterations_per_span * (lower + 1),
             goal_bias=cfg.rrt_goal_bias, min_step=cfg.rrt_min_step_ratio * problem.constraints.max_span_m,
             max_step=problem.constraints.max_span_m, free_attempts=cfg.rrt_free_sample_attempts,
@@ -98,12 +98,16 @@ def build_population(state, bounds, window, target, *, include_astar, include_rr
     def append(path, count, source, *, record_base=True):
         if not window.remaining:
             return False
+        started = time.perf_counter()
         route = sample_route(path, count, state)
+        state.adapter.rrt_profile["resample_s"] += time.perf_counter() - started
         key = route.towers.tobytes()
         if key in seen:
             record_count("initial_duplicate_candidates")
             return False
+        started = time.perf_counter()
         candidate = state.score(route, window)
+        state.adapter.rrt_profile["evaluate_s"] += time.perf_counter() - started
         if candidate is None:
             return False
         state.mark(candidate, category + "_" + source)

@@ -213,6 +213,24 @@ def test_compiled_projection_matches_the_python_ring_walk_and_its_check_count(pr
     assert compiled[1] == python[1]
 
 
+def test_existing_line_projection_matches_the_ring_walk_and_skips_distant_points():
+    from modeling.routing.compiled_evaluator import CompiledRouteEvaluator
+    from modeling.routing.existing_lines import overlay_existing_lines
+
+    problem = overlay_existing_lines(
+        make_problem(no_tower_zones=[[[20, 20], [24, 20], [24, 24], [20, 24]]]),
+        [{"id": "line-a", "points": [[2.0, 30.0], [30.0, 30.0]]}], 0)
+    state = state_for(problem)
+    state.adapter.evaluator = CompiledRouteEvaluator(problem)
+    points = np.array([[4., 4.], [8., 8.], [16., 28.], [22., 22.]])
+    for prefer in (0., 0.35):
+        actual = state.project_many(points, 3., prefer_clearance=prefer)
+        expected = np.array([state._project(point, 3., prefer) for point in points])
+        np.testing.assert_array_equal(actual, expected)
+    affected = state._needs_exact_projection(points, 3.)
+    assert affected.tolist() == [False, False, True, True]
+
+
 def test_astar_three_dimensional_cost_selects_a_shorter_spatial_detour():
     from algorithms.routing.pilot_reference.astar import astar_grid
     heights=np.zeros((3,5));heights[1,1:4]=100

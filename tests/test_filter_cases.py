@@ -92,3 +92,19 @@ def test_inconsistent_snapshot_is_rejected_without_partial_case(tmp_path, bad):
         response = client.post("/api/v1/filter-cases", json={"name": "invalid", "snapshot": value})
         assert response.status_code == 422
     assert not list(tmp_path.glob("saved-*"))
+
+
+def test_edited_geometry_is_preserved_without_counting_it_as_feasible(tmp_path):
+    value = snapshot("routing")
+    row = value["candidates"][0]["data"]
+    row.update(is_feasible=None, is_pareto=False, manual_edit_pending_evaluation=True)
+    row["objectives"].update(length_3d_m=None, crossing_3d_m=None)
+    with TestClient(create_app("sqlite://:memory:", "", experiment_root=tmp_path)) as client:
+        response = client.post("/api/v1/filter-cases", json={"name": "pending", "snapshot": value})
+        assert response.status_code == 201, response.text
+    directory = tmp_path / response.json()["id"]
+    summary = json.loads((directory / "run_summary.json").read_text())
+    assert summary["n_feasible"] == summary["n_pareto"] == len(value["retained_ids"]) - 1
+    saved = json.loads((directory / "routes.json").read_text())["routes"][-1]
+    assert saved["id"] == row["id"] and saved["points"] == row["points"]
+    assert saved["is_feasible"] is None and saved["manual_edit_pending_evaluation"] is True

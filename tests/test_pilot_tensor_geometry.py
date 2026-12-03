@@ -111,6 +111,22 @@ def test_geometry_precheck_tiles_paths_and_never_calls_objective_evaluation(monk
         engine.close()
 
 
+def test_spans_outside_a_no_cross_box_skip_the_exact_intersection():
+    polygon = [[[20, 12], [23, 12], [23, 15], [20, 15]]]
+    problem = make_problem(no_cross_zones=polygon)
+    engine = TensorRouteEvaluator(problem, native_config())
+    geometry = TensorRouteGeometry(engine, 4096)
+    starts = torch.tensor([[2., 8.], [21., 8.], [14., 14.]], dtype=torch.float64)
+    ends = torch.tensor([[8., 8.], [21., 18.], [22., 14.]], dtype=torch.float64)
+    try:
+        allowed = geometry.spans(starts, ends)
+        reference = [geometry.reference.span_allowed(a.numpy(), b.numpy()) for a, b in zip(starts, ends)]
+        assert allowed.tolist() == reference
+        assert geometry.cpu_rechecks == 2
+    finally:
+        engine.close()
+
+
 def test_geometry_path_selection_skips_unrequested_routes():
     engine = TensorRouteEvaluator(make_problem(), native_config())
     geometry = TensorRouteGeometry(engine)

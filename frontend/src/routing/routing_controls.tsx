@@ -7,14 +7,14 @@ import type { RoutingController } from "./use_routing_controller";
 import type { ReactNode } from "react";
 import { useState } from "react";
 
-type Controls = Pick<RoutingController, "edit" | "pick" | "draft" | "busy" | "endpointsLocked" | "loadedExperimentId" | "jobId" | "job" | "error" | "notice" |
+type Controls = Pick<RoutingController, "edit" | "computeInventory" | "pick" | "draft" | "busy" | "endpointsLocked" | "resultRead" | "jobId" | "job" | "error" | "notice" |
   "update" | "beginPick" | "removeRegion" | "removeExistingLine" | "start" | "cancel" | "clearRoutes" | "clearRoutesDisabled">;
 
 export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, children }: {
   state: Controls; scene: SceneRecord | null;
   landuseBlocked: boolean; resizeHandle?: ReactNode; children?: ReactNode;
 }) {
-  const { edit, pick, draft, busy, endpointsLocked, loadedExperimentId, jobId, job, error, notice, update,
+  const { edit, computeInventory, pick, draft, busy, endpointsLocked, resultRead, jobId, job, error, notice, update,
     beginPick, removeRegion, removeExistingLine, start, cancel, clearRoutes, clearRoutesDisabled } = state;
   const [minimized, setMinimized] = useState(false);
   const elapsed = job ? jobElapsedSeconds(job) : null;
@@ -45,11 +45,19 @@ export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, ch
             </label>)}
           </div>
           <p className="hud-note">道路控制距离同时影响塔基避让与跨越长度。</p>
-          <label>建筑期望退距（m）
-            <input type="number" step="any" placeholder="留空关闭" value={edit.buildingClearance ?? ""}
-              onChange={(event) => update(edit.copy({ buildingClearance: event.target.value }))} />
+          <label>建筑净距
+            <select value={edit.clearanceMode} onChange={event => update(edit.copy({
+              buildingClearanceMode: event.target.value as "off" | "objective" | "filter",
+            }))}>
+              <option value="off">关闭</option><option value="objective">作为第四目标</option><option value="filter">三目标搜索后筛选</option>
+            </select>
           </label>
-          <p className="hud-note">按离建筑最近的一基塔计算。达到期望退距后，继续远离建筑的方案得分相同。</p>
+          {edit.clearanceMode !== "off" && <label>{edit.clearanceMode === "filter" ? "逐塔净距门槛（m）" : "建筑期望退距（m）"}
+            <input type="number" min="0" step="any" value={edit.buildingClearance ?? ""}
+              onChange={event => update(edit.copy({ buildingClearance: event.target.value }))} />
+          </label>}
+          {edit.clearanceMode === "objective" && <p className="hud-note">按离建筑最近的一基新增塔计算，达到期望净距时缺口为零。</p>}
+          {edit.clearanceMode === "filter" && <p className="hud-note">搜索完成后筛选每基新增塔都达标的路线，精修后再次核对。</p>}
           <label>既有线路跨越影响距离（m）
             <input aria-label="既有线路跨越影响距离（m）" value={edit.existingLineBuffer}
               onChange={(event) => update(edit.copy({ existingLineBuffer: event.target.value }))} />
@@ -74,7 +82,7 @@ export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, ch
             <button type="button" onClick={() => removeExistingLine(line.id)}>删除</button>
           </div>)}
         </div>
-        <RoutingAlgorithmControls edit={edit} update={update} budget={routingBudget(edit)} />
+        <RoutingAlgorithmControls edit={edit} update={update} budget={routingBudget(edit)} inventory={computeInventory} />
       </fieldset>
       <div className="routing-actions">
         <button type="button" className="primary" onClick={() => void start()} disabled={busy || !scene?.ready || scene?.read_only === true || landuseBlocked}>开始选线</button>
@@ -91,7 +99,7 @@ export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, ch
           <div className="build-progress" aria-hidden="true"><span style={{ width: `${Math.round(job.progress * 100)}%` }} /></div>
           {routingJobDetail(job, error) && <p className="hud-note">{routingJobDetail(job, error)}</p>}
         </>}
-        {job?.status === "succeeded" && !loadedExperimentId && <p className="hud-note">选线结果尚未读取成功，暂不能另存；请等待或查看错误提示。</p>}
+        {resultRead === "loading" && <p className="hud-note" role="status">正在读取选线结果。</p>}
         {error && <p className="error" role="alert">{error}</p>}
         {notice && <p className="hud-note">{notice}</p>}
       </section>}

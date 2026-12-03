@@ -221,6 +221,7 @@
         "evolution_backend": "tensor",
         "evaluation_backend": "tensor",
         "devices": ["cuda:0"],
+        "cpu_threads": 16,
         "evaluation_batch_size": 256,
         "gpu_memory_budget_mib": 12288,
         "context_cache_mib": 1536,
@@ -249,6 +250,7 @@
     },
     "routing_quick_generations": 8,
     "routing_building_clearance_target_m": null,
+    "routing_building_clearance_filter_m": null,
     "routing_result": {
         "building_clearance_merge_tolerance_m": 5,
         "terrain_step_m": [2, 5, 10],

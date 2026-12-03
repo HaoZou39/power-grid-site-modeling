@@ -12,6 +12,12 @@ function find(node) {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
     }).outputText);
   }
+  if (ts.isCallExpression(node) && node.expression.getText(source) === "useEffect"
+      && node.arguments[1]?.elements?.some((dep) => dep.getText(source) === "corridorCommand")) {
+    handlers.set("corridorCamera", ts.transpileModule(`(${node.arguments[0].getText(source)})`, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022 },
+    }).outputText);
+  }
   ts.forEachChild(node, find);
 }
 find(source);
@@ -33,7 +39,7 @@ const context = {
     getLayer: (name) => name === "favorite-fill",
     queryRenderedFeatures: () => [{ properties: { id: "saved-favorite" } }],
   },
-  gesture: { current: { dragging: false, drawing: false, moved: false, skipClick: false, last: null, stroke: [], routingEndpoint: null } },
+  gesture: { current: { dragging: false, drawing: false, moved: false, skipClick: false, last: null, stroke: [], routingEndpoint: null, routingTowerIndex: null } },
   frame: { lngLatToLocal: (point) => ({ x: point.lng, y: point.lat }), inside: () => true },
   isLoopTool: () => false,
   isBoxTool: () => false,
@@ -206,3 +212,24 @@ run("onClick", mouse(15, 25));
 assert.equal(inspections.at(-1).target.kind, "route");
 assert.equal(inspections.at(-1).target.spanIndex, 1);
 console.log("routing hover: points, lines, selection and dragging passed");
+
+const fittedBounds = [];
+const camera = {
+  ready: true, editingTower: true,
+  mapRef: { current: { stop() {}, fitBounds: (bounds) => fittedBounds.push(bounds) } },
+  containerRef: { current: {} }, lastCorridorCommand: { current: undefined },
+  corridorCommand: { kind: "focus", points: [{ x: 1, y: 2 }, { x: 3, y: 4 }] },
+  frame: { localToLngLat: ({ x, y }) => ({ lng: x, lat: y }) },
+  siteLngLatBounds: (points) => points, measureMapPadding: () => ({}),
+};
+const applyCamera = () => vm.runInNewContext(handlers.get("corridorCamera"), camera)();
+applyCamera();
+camera.corridorCommand = { kind: "focus", points: [{ x: 5, y: 6 }, { x: 7, y: 8 }] };
+applyCamera();
+assert.equal(fittedBounds.length, 0, "route geometry updates during tower editing must keep the map fixed");
+assert.equal(camera.lastCorridorCommand.current, undefined);
+camera.editingTower = false;
+applyCamera();
+applyCamera();
+assert.deepEqual(structuredClone(fittedBounds), [[[5, 6], [7, 8]]]);
+console.log("routing camera: refit the final corridor once after tower editing ends");

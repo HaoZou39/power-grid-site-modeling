@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import maplibre from "maplibre-gl";
 import { validateStyleMin } from "@maplibre/maplibre-gl-style-spec";
 import { readFileSync } from "node:fs";
-import { RoutingEdit, commitExistingLine, nextExistingLineId } from "../../.tmp-routing/routing/routing_edit.js";
-import { finiteEntries, formatFinite, horizontalTortuosity, nextRoutingSort, parseRoutingResult, retainedRoutingChoices, routingEndpointNotice, routingFlowMatchingNotice, routingRouteNumbers, routeTortuosity, sortRoutingSolutions, visibleSpanColumns } from "../../.tmp-routing/routing/routing_result.js";
+import { RoutingEdit, commitExistingLine, workerAlgorithmDefaults, defaultCpuThreads, deviceChoices, nextExistingLineId, routingRunCheck } from "../../.tmp-routing/routing/routing_edit.js";
+import { finiteEntries, formatFinite, horizontalTortuosity, nextRoutingSort, parseRoutingResult, retainedRoutingChoices, routingEndpointNotice, routingFlowMatchingNotice, routingGeometryPending, routingOrdinarySaveStatus, routingRouteNumbers, routingSaveNeedsReevaluation, ROUTING_REEVALUATE_STATUS, ROUTING_SAVE_STATUS, routeTortuosity, sortRoutingSolutions, visibleSpanColumns } from "../../.tmp-routing/routing/routing_result.js";
 import { ROUTING_CORRIDOR_COLOR, routingFeatures, syncRoutingLayer } from "../../.tmp-routing/routing/routing_layer.js";
 import { siteFrameFromInfo } from "../../.tmp-routing/map/site_frame.js";
 import { SolutionGeneration } from "../../.tmp-routing/map/solution_generation.js";
@@ -138,6 +138,32 @@ assert.equal(RoutingEdit.fromTask(tensorTask).algorithm.evolution_backend, "tens
 const backToCpu = tensorPilot.algorithmParameter("evaluation_backend", "compiled_cpu");
 assert.equal(backToCpu.algorithm.evolution_backend, "numpy");
 assert.deepEqual(backToCpu.algorithm.devices, ["cpu"]);
+assert.equal(task.algorithm.cpu_threads, defaults.routing.cpu_threads);
+const savedThreads = edit.copy({ algorithm: { ...edit.algorithm, cpu_threads: 8, devices: ["cuda:0", "cuda:1"] } });
+assert.equal(savedThreads.task("test", "threads", frame).algorithm.cpu_threads, 8);
+assert.deepEqual(savedThreads.task("test", "threads", frame).algorithm.devices, ["cuda:0", "cuda:1"]);
+assert.throws(() => edit.copy({ algorithm: { ...edit.algorithm, cpu_threads: "0" } }).task("test", "threads", frame), /CPU计算线程数/);
+const savedCase = RoutingEdit.fromTask({ ...task, algorithm: { ...task.algorithm } });
+delete savedCase.algorithm.cpu_threads;
+savedCase.algorithm.devices = ["cuda:3"];
+const reopened = savedCase.defaults(schema);
+assert.equal(reopened.algorithm.cpu_threads, defaults.routing.cpu_threads);
+assert.deepEqual(reopened.algorithm.devices, ["cuda:3"]);
+const inventory = { logical_cpus: 160, available_cpus: 8, cpu_quota: 8, cuda: true, gpus: [
+  { index: 0, name: "NVIDIA RTX 4090", total_memory_mib: 24564 },
+  { index: 1, name: "NVIDIA RTX 4090", total_memory_mib: 24564 }] };
+assert.equal(defaultCpuThreads(16, 8), 8);
+assert.equal(defaultCpuThreads(16, 160), 16);
+const choices = deviceChoices(inventory, true, ["cpu"]);
+assert.equal(choices[0].label, "CPU（160逻辑核心）");
+assert.deepEqual(choices.map((choice) => choice.value), ["cpu", "cuda:0", "cuda:1", "cuda:0,cuda:1"]);
+assert.equal(choices[1].label, "GPU 0 — NVIDIA RTX 4090");
+assert.deepEqual(deviceChoices(inventory, false, ["cuda:3"]).map((choice) => choice.value), ["cpu", "cuda:3"]);
+assert.equal(deviceChoices({ ...inventory, cuda: false, gpus: [] }, true, ["cpu"]).length, 1);
+assert.equal(routingRunCheck({ ...edit.algorithm, cpu_threads: 16, devices: ["cpu"] }, inventory), "CPU计算线程数须为 1 到 8 的整数。");
+assert.match(routingRunCheck({ ...edit.algorithm, cpu_threads: 4, devices: ["cuda:3"], evolution_backend: "tensor", evaluation_backend: "tensor" }, inventory), /cuda:3/);
+assert.equal(routingRunCheck({ ...edit.algorithm, cpu_threads: 4, devices: ["cuda:0", "cuda:1"], evolution_backend: "tensor", evaluation_backend: "tensor" }, inventory), null);
+assert.match(routingRunCheck({ ...edit.algorithm, cpu_threads: 4, devices: ["cuda:0"], evolution_backend: "numpy", evaluation_backend: "compiled_cpu" }, inventory), /只能使用 CPU/);
 const lookahead = tensorPilot.toggleMechanism("cd_rl", true);
 assert.equal(RoutingEdit.fromTask(lookahead.task("test", "lookahead", frame)).lookaheadEnabled, true);
 assert.equal(lookahead.algorithmParameter("evolution_backend", "numpy").lookaheadEnabled, false);
@@ -393,8 +419,38 @@ assert.equal(controllerSource.includes("const clearRoutesDisabled = routingBusy 
 assert.equal(clearBody.includes("setBundle(null)"), true);
 assert.equal(clearBody.includes("setSelectedId(null)"), true);
 assert.equal(clearBody.includes("setCompared([])"), true);
+assert.equal(clearBody.includes("setJobId(null)"), true);
+assert.equal(clearBody.includes("sessionStorage.removeItem"), true);
+assert.equal(clearBody.includes("importedJob.current = null"), true);
+assert.equal(clearBody.includes("readingJob.current = null"), true);
 assert.equal(clearBody.includes("setEdit"), false);
 assert.equal(clearBody.includes("deleteExperiment"), false);
+assert.equal(controlsSource.includes("暂不能另存"), false);
+assert.equal(controlsSource.includes("正在读取选线结果。"), true);
+const importBody = controllerSource.slice(controllerSource.indexOf('if (job.status === "succeeded")'), controllerSource.indexOf('} else if (job.status === "failed")'));
+assert.ok(importBody.indexOf("await loadExperiment(record)") < importBody.lastIndexOf("importedJob.current = job.job_id"), "成功读取后才标记任务已导入");
+assert.equal(importBody.includes("setResultRead(\"failed\")"), true);
+const workspaceSource = readFileSync(new URL("../map/map_workspace.tsx", import.meta.url), "utf8");
+assert.equal(workspaceSource.includes("routing.busy || !routing.loadedExperimentId || routing.saveCount === 0"), true);
+assert.equal(workspaceSource.includes("routingGeometryPending(routing.fileRoutes)"), true);
+assert.equal(workspaceSource.includes("edited_towers: editedTowers"), true);
+assert.equal(workspaceSource.includes("routingOrdinarySaveStatus"), true);
+const dialogSource = readFileSync(new URL("../map/save_experiment_dialog.tsx", import.meta.url), "utf8");
+assert.equal(dialogSource.includes("statusText ?? (filtered"), true);
+assert.equal(dialogSource.includes("正在评价并保存方案，请稍候…"), true);
+const saveTask = { scene_name: "s", start: { lng: 1, lat: 2 }, end: { lng: 3, lat: 4 }, max_span_m: 400, tower_radius_m: 10, max_turn_deg: 90, road_setback_m: 10, highway_setback_m: 50, no_tower_zones: [], no_cross_zones: [], existing_power_lines: [], existing_line_crossing_buffer_m: 0, algorithm: { popsize: 1536, cpu_threads: 16, devices: ["cpu"] } };
+const saveVersion = { frame_id: "frame", scene_revision: "revision" };
+assert.equal(routingSaveNeedsReevaluation({ ...saveTask, algorithm: { popsize: 8, cpu_threads: 1, devices: ["cuda"], max_generations: 3 } }, saveTask, saveVersion, saveVersion), false);
+assert.equal(routingSaveNeedsReevaluation({ ...saveTask, no_cross_zones: [[[0, 0], [1, 0], [1, 1]]] }, saveTask, saveVersion, saveVersion), true);
+assert.equal(routingSaveNeedsReevaluation(saveTask, saveTask, saveVersion, { frame_id: "frame", scene_revision: "edited-landuse" }), true);
+assert.equal(routingSaveNeedsReevaluation(saveTask, saveTask, {}, saveVersion), true);
+assert.equal(routingOrdinarySaveStatus(saveTask, saveTask, saveVersion, saveVersion), ROUTING_SAVE_STATUS);
+assert.equal(routingOrdinarySaveStatus(null, saveTask, saveVersion, saveVersion), ROUTING_REEVALUATE_STATUS);
+assert.equal(ROUTING_SAVE_STATUS, "正在保存方案，请稍候…");
+assert.equal(routingGeometryPending([{ manual_edit_pending_evaluation: true }]), true);
+assert.equal(routingGeometryPending([{}]), false);
+assert.equal(workspaceSource.includes("暂不能另存"), false);
+assert.equal(workspaceSource.includes('routing.resultRead === "failed"'), true);
 const deselectBody = controllerSource.slice(controllerSource.indexOf("const deselectRoute = useCallback"), controllerSource.indexOf("const layer = useMemo"));
 assert.equal(deselectBody.includes("setSelectedId(null)"), true);
 assert.equal(deselectBody.includes("setInspection(null)"), true);
@@ -402,7 +458,7 @@ assert.equal(deselectBody.includes("setCompared"), false);
 assert.equal(deselectBody.includes("setBundle"), false);
 assert.match(controllerSource, /setSelectedId\(null\);\s+setEdit\(restored\)/);
 assert.equal(controllerSource.includes("setSelectedId(opening"), false);
-assert.equal(controllerSource.includes("closeInspection: () => setInspection(null)"), true);
+assert.equal(controllerSource.includes("closeInspection: () => { setInspection(null); setTowerEditRouteId(null); setAddingTowerRouteId(null); }"), true);
 const resultsSource = readFileSync(new URL("./routing_results.tsx", import.meta.url), "utf8");
 assert.equal(resultsSource.includes("state.deselectRoute()"), true);
 assert.equal(resultsSource.includes("if (selectedId && !members.has(selectedId)) state.deselectRoute()"), true);
@@ -459,15 +515,15 @@ assert.equal(clearedPaint.filter((item) => item.properties.kind === "existing-cr
 assert.equal(routingFeatures(frame, { ...state, routes: [selectedWithCrossing], selectedId: null,
   towerRouteIds: [solution.id] }).features.filter((item) => item.properties.kind === "tower").length, 1);
 const corridorFeatures = routingFeatures(frame, { ...state, routes: unsortedRoutes, selectedId: null, compared: [],
-  corridorView: { bands: [{ id: "a", routes: [{ id: solution.id, points: solution.points }] }],
+  corridorView: { bands: [{ id: "a", color: "#3277c8", routes: [{ id: solution.id, points: solution.points }] }],
     paddingM: 12, focusedGroupId: null, showTowerDensity: true } }).features;
 assert.equal(corridorFeatures.filter((feature) => feature.properties.kind === "corridor-density").length, 1);
 assert.equal(ROUTING_CORRIDOR_COLOR, "#7dfff1");
-assert.equal(corridorFeatures.find((feature) => feature.properties.kind === "corridor-density").properties.color, ROUTING_CORRIDOR_COLOR);
+assert.equal(corridorFeatures.find((feature) => feature.properties.kind === "corridor-density").properties.color, "#3277c8");
 assert.equal(corridorFeatures.filter((feature) => feature.properties.kind === "corridor-tower-density").length, 1);
 const focusedFeatures = routingFeatures(frame, { ...state, routes: unsortedRoutes.slice(0, 2), selectedId: null,
   towerRouteIds: ["route-1", "route-2"], corridorView: {
-    bands: [{ id: "a", routes: unsortedRoutes.slice(0, 2).map((route) => ({ id: route.id, points: route.points })) }],
+    bands: [{ id: "a", color: "#3277c8", routes: unsortedRoutes.slice(0, 2).map((route) => ({ id: route.id, points: route.points })) }],
     paddingM: 12, focusedGroupId: "a", showTowerDensity: false,
   } }).features;
 assert.equal(focusedFeatures.filter((feature) => feature.properties.kind === "corridor-density").length, 0,
@@ -562,7 +618,7 @@ assert.deepEqual(validateStyleMin({ version: 8,
 }), [], "corridor density layers pass MapLibre style validation");
 assert.equal(painted.features.filter((item) => item.properties.kind === "route").length, 1);
 
-assert.equal(fakeMap.getPaintProperty("routing-lines", "line-opacity").at(-1), .8);
+assert.equal(fakeMap.getPaintProperty("routing-lines", "line-opacity").at(-1), 1);
 const corridorState = { ...visible, corridorView: { bands: [{ id: "a", routes: [selectedWithCrossing] }],
   paddingM: 12, focusedGroupId: null, showTowerDensity: false } };
 measuredFrame.ring = () => frame.ring();
@@ -744,7 +800,7 @@ const partialSpans = [
   { horizontal_m: 0, length_3d_m: null, crossing_3d_m: 12 },
 ];
 assert.deepEqual(visibleSpanColumns(partialSpans).map((column) => column.key), ["horizontal_m", "crossing_3d_m"]);
-assert.deepEqual(visibleSpanColumns([{ horizontal_m: 1, length_3d_m: null, crossing_3d_m: undefined }]).map((column) => column.label), ["水平 m"]);
+assert.deepEqual(visibleSpanColumns([{ horizontal_m: 1, length_3d_m: null, crossing_3d_m: undefined }]).map((column) => column.label), ["水平长度 m"]);
 assert.equal(formatFinite(0), "0.0");
 assert.equal(formatFinite(null), "");
 assert.equal(formatFinite(undefined), "");
@@ -767,8 +823,18 @@ sparse.routes[0].spans[0].length_3d_m = "缺失";
 assert.throws(() => parseRoutingResult(JSON.stringify(sparse), "scene", info), /逐档或塔基/);
 const bareHover = { ...hoverRoute, spans: [{ horizontal_m: 165.4, length_3d_m: null, crossing_3d_m: null }], turns_deg: [0], tower_slopes_deg: [null] };
 const bareText = routingHoverText({ kind: "route", route_id: solution.id }, { ...hoverState, routes: [bareHover] }, frame, 0);
-assert.equal(bareText.split("\n").find((line) => line.startsWith("第 1 档")), "第 1 档：水平 165.4 m");
+assert.equal(bareText.split("\n").find((line) => line.startsWith("第 1 档")), "第 1 档：水平长度 165.4 m");
 assert.doesNotMatch(bareText, /无数据|缺失/);
 const bareTower = routingHoverText(towerFeature.properties, { ...hoverState, routes: [bareHover] }, frame);
 assert.match(bareTower, /水平转角 0.0°/);
 assert.doesNotMatch(bareTower, /无数据|缺失|坡度/);
+
+const screenEdit = edit.copy({ buildingClearanceMode: "filter", buildingClearance: "10" });
+const screenTask = screenEdit.task("test", "screen", frame);
+assert.equal(screenTask.building_clearance_target_m, null);
+assert.equal(screenTask.building_clearance_filter_m, 10);
+assert.equal(RoutingEdit.fromTask(screenTask).clearanceMode, "filter");
+const workerDefaults = { cpu_threads: 16, evolution_backend: "tensor", evaluation_backend: "tensor" };
+assert.deepEqual(workerAlgorithmDefaults(workerDefaults, { cuda: false, gpus: [], available_cpus: 2 }).devices, ["cpu"]);
+assert.deepEqual(workerAlgorithmDefaults(workerDefaults, { cuda: true, gpus: [{ index: 3 }], available_cpus: 8 }).devices, ["cuda:3"]);
+assert.equal(routingSaveNeedsReevaluation(screenTask, { ...screenTask, building_clearance_filter_m: 5 }, saveVersion, saveVersion), true);

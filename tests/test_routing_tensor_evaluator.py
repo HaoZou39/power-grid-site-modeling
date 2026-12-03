@@ -117,7 +117,9 @@ def test_tensor_exact_polygon_boundary_is_reference_checked():
     for route, result in zip(routes, evaluator.evaluate_many(routes)):
         expected = RouteEvaluator(problem).evaluate(route)
         assert result.violations == expected.violations
-    assert evaluator.boundary_rechecks == 2
+    # The empty route only touches the no-cross polygon, so its count stays on the span.
+    # The interior tower still needs the no-tower reference check.
+    assert evaluator.boundary_rechecks == 1
 
 
 def test_cuda_scene_budget_rejected_before_allocation():

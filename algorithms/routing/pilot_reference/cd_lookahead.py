@@ -76,14 +76,16 @@ class CorridorDimensionLookahead:
 
     @staticmethod
     def _ideal_and_scale(objectives: torch.Tensor, front_indices: torch.Tensor, problem) -> tuple[torch.Tensor, torch.Tensor]:
-        """Compute ideal point and reference scale aligned with [K, L_3D, C_cross]."""
+        """Use engineering scales for the three base objectives and the requested setback for its deficit."""
         obj_f = objectives.index_select(0, front_indices)
         f_min = obj_f.amin(0)
         f_span = obj_f.amax(0) - f_min
         base_len = float(math.hypot(problem.end[0] - problem.start[0], problem.end[1] - problem.start[1]))
         max_span = float(problem.constraints.max_span_m)
-        floors = obj_f.new_tensor([1.0, max(0.05 * base_len, 1.0), max(0.20 * max_span, 10.0)])
-        scale = torch.maximum(f_span, floors)
+        floors = [1.0, max(0.05 * base_len, 1.0), max(0.20 * max_span, 10.0)]
+        if problem.building_clearance_target_m is not None:
+            floors.append(problem.building_clearance_target_m)
+        scale = torch.maximum(f_span, obj_f.new_tensor(floors))
         return f_min, scale
 
     def _raw_dim_reward(self, sig: tuple[int, int, int], k_cand: int, log_tot: float) -> tuple[float, float]:

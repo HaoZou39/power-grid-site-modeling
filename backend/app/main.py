@@ -5,6 +5,9 @@ from __future__ import annotations
 import os
 
 os.environ.setdefault("MKL_THREADING_LAYER", "SEQUENTIAL")
+from experiments.compute_resources import install_default_thread_env
+
+install_default_thread_env()
 
 import threading
 import logging

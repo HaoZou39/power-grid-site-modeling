@@ -26,6 +26,7 @@ export function exportFilterResult(snapshot: FilterSnapshot, format: "csv" | "js
     const numbers = new Map(snapshot.candidates.map((item) => [item.id, item.original_number]));
     const bundle: RoutingBundle = { schema_version: 1, problem_type: "routing", scene_name: snapshot.scene_name,
       frame: snapshot.context.frame as RoutingBundle["frame"], data_version: snapshot.scene_version,
+      building_clearance_filter_m: (snapshot.context.task as { building_clearance_filter_m?: number | null }).building_clearance_filter_m,
       routes: (retained as RoutingSolution[]).map((route) => ({ ...route, number: numbers.get(route.id)! })) };
     content = format === "csv" ? routingCsv(bundle) : routingJson(bundle, snapshot.context.task as Record<string, unknown>);
   }

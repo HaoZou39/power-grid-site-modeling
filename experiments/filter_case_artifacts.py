@@ -38,8 +38,10 @@ def write_filter_artifacts(directory: Path, snapshot: dict, summary: dict) -> No
             names.insert(2, "bend_sum_rad")
         elif BUILDING_DEFICIT in sample or (not sample and context["task"].get("building_clearance_target_m") is not None):
             names.append(BUILDING_DEFICIT)
+        evaluated = [route for route in routes if not route.get("manual_edit_pending_evaluation")]
         summary.update(algorithm="routing_workspace", schema_version=1,
-                       n_feasible=sum(route["is_feasible"] for route in routes), n_pareto=sum(route["is_pareto"] for route in routes),
+                       n_feasible=sum(route["is_feasible"] is True for route in evaluated),
+                       n_pareto=sum(route["is_pareto"] is True for route in evaluated),
                        objective_names=names, clearance_status="净空未校核")
         write_routing_case(directory, routes, {**context["task"], "scene_name": snapshot["scene_name"], "experiment_name": summary["display_name"]},
                            context["frame"], metadata, summary)

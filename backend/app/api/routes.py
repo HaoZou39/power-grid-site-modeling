@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from backend.app.application.service import JobService, release_cuda_cache
 from backend.app.application.experiment_save import (
-    ActiveSceneJobs, InvalidSaveScene, require_idle_scene, save_site_case,
+    ActiveSceneJobs, InvalidSaveScene, require_idle_scene, save_routing_case, save_site_case,
 )
 from backend.app.infrastructure.filter_cases import SaveFilterCaseRequest
 from experiments.scene_lock import SceneBusyError
@@ -318,6 +318,8 @@ class SaveExperimentRequest(PoseObjectivesRequest):
 
 class SaveRoutingExperimentRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    edited_towers: dict[str, list[tuple[float, float]]] = Field(default_factory=dict)
+    retained_route_ids: list[str] | None = None
     name: str = Field(min_length=1, max_length=120)
     source_experiment_id: str = Field(min_length=1)
     task: dict[str, Any]
@@ -1060,6 +1062,18 @@ def router() -> APIRouter:
         items = await asyncio.to_thread(service(request).list_plugins)
         return {"items": items}
 
+    @api.get("/compute-inventory")
+    async def compute_inventory(request: Request) -> dict[str, Any]:
+        from backend.app.infrastructure.queue import InMemoryTaskQueue
+        from experiments.compute_resources import compute_inventory as probe, load_published_inventory
+        if isinstance(service(request).queue, InMemoryTaskQueue):
+            return await asyncio.to_thread(probe)
+        try:
+            return load_published_inventory(request.app.state.experiment_catalog.root / "user-state/worker-compute.json")
+        except FileNotFoundError as exc:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail={
+                "code": "worker_inventory_unavailable", "message": str(exc)}) from exc
+
     @api.post("/filter-cases", status_code=201)
     async def save_filter_snapshot(payload: SaveFilterCaseRequest, request: Request) -> dict[str, Any]:
         from backend.app.infrastructure.filter_cases import save_filter_case
@@ -1100,18 +1114,10 @@ def router() -> APIRouter:
     @api.post("/routing-experiments", status_code=201)
     async def save_routing_experiment(payload: SaveRoutingExperimentRequest, request: Request) -> dict[str, Any]:
         try:
-            from config.routing_task import RoutingRunConfig
-            from experiments.auto_result_retention import pin_auto_result
-            from experiments.save_routing_workspace import save_routing_workspace
-            # Display names can contain characters that are invalid for task directory names.
-            task = RoutingRunConfig.model_validate({**payload.task, "experiment_name": "routing-workspace"})
-            require_idle_scene(service(request).repository, task.scene_name)
             catalog = experiments(request)
-            record = catalog.get_experiment(payload.source_experiment_id)
-            artifact = "filter_snapshot.json" if record.summary.get("case_kind") == "filter_result" else "routes.json"
-            source, _ = catalog.resolve_artifact(payload.source_experiment_id, artifact)
-            with pin_auto_result(catalog.root, payload.source_experiment_id):
-                experiment_id, count = await asyncio.to_thread(save_routing_workspace, catalog.root, payload.name, task, source)
+            experiment_id, count = await asyncio.to_thread(
+                save_routing_case, catalog, service(request).repository, payload.name, payload.task,
+                payload.source_experiment_id, payload.edited_towers, payload.retained_route_ids)
         except ActiveSceneJobs as exc:
             raise _active_scene_jobs_error(exc) from exc
         except (FileNotFoundError, ValueError) as exc:
@@ -1201,9 +1207,13 @@ def router() -> APIRouter:
         from experiments.scene_lock import SceneBusyError
 
         try:
-            record = await asyncio.to_thread(
-                service(request).create_job, payload.plugin_id, payload.config
-            )
+            config = payload.config
+            if payload.plugin_id == "routing.nsga2":
+                algorithm = config.get("algorithm", {})
+                if isinstance(algorithm, dict) and not {"devices", "cpu_threads"} <= algorithm.keys():
+                    from config.routing_task import new_routing_task
+                    config = new_routing_task(config, await compute_inventory(request))
+            record = await asyncio.to_thread(service(request).create_job, payload.plugin_id, config)
         except SceneBusyError as exc:
             raise HTTPException(status_code=409, detail={"code": "scene_busy",
                 "message": "场景正被其他计算读取或写入，请稍后再提交。"}) from exc

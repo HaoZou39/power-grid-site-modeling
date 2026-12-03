@@ -67,11 +67,18 @@ class RoutingProblem:
     existing_line_buffer_m: float = 0.0
     building_clearance_target_m: float | None = None
     cached_buildings: BuildingIndex | None = field(default=None, repr=False, compare=False)
+    building_clearance_filter_m: float | None = None
 
     def __post_init__(self):
-        target = self.building_clearance_target_m
+        if self.building_clearance_target_m is not None and self.building_clearance_filter_m is not None:
+            raise ValueError("building clearance modes are mutually exclusive")
+        target = self.clearance_distance
         if target is not None and (isinstance(target, bool) or not math.isfinite(target) or target <= 0):
-            raise ValueError("building_clearance_target_m must be positive and finite")
+            raise ValueError("building clearance distance must be positive and finite")
+
+    @property
+    def clearance_distance(self):
+        return self.building_clearance_filter_m if self.building_clearance_filter_m is not None else self.building_clearance_target_m
 
     @property
     def objective_names(self):
@@ -79,7 +86,7 @@ class RoutingProblem:
 
     @cached_property
     def building_index(self):
-        if self.building_clearance_target_m is None:
+        if self.clearance_distance is None:
             return None
         if self.cached_buildings is not None and self.cached_buildings.landuse is self.landuse:
             return self.cached_buildings
@@ -105,6 +112,7 @@ def build_routing_problem(
     no_tower_zones: Sequence = (),
     no_cross_zones: Sequence = (),
     building_clearance_target_m: float | None = None,
+    building_clearance_filter_m: float | None = None,
 ) -> RoutingProblem:
     shape = (frame.height, frame.width)
     if dem.shape != shape or landuse.shape != shape:
@@ -136,4 +144,5 @@ def build_routing_problem(
         mask_distance(blocked), mask_distance(~np.isfinite(dem)),
         readonly(start_point.copy()), readonly(end_point.copy()), frame, constraints,
         polygons(no_tower_zones), polygons(no_cross_zones), building_clearance_target_m=building_clearance_target_m,
+        building_clearance_filter_m=building_clearance_filter_m,
     )

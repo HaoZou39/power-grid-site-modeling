@@ -22,11 +22,11 @@ export type RoutingInspection = {
 };
 
 export type RoutingCorridorView = {
-  bands: { id: string; routes: { id: string; points: RoutingSolution["points"] }[] }[];
+  bands: { id: string; color: string; routes: { id: string; points: RoutingSolution["points"] }[] }[];
   paddingM: number;
   focusedGroupId: string | null;
   showTowerDensity: boolean;
-  cameraCommand?: { kind: "focus"; points: readonly LocalPoint[] } | { kind: "back" } | { kind: "overview" };
+  cameraCommand?: { kind: "focus"; points: readonly LocalPoint[] } | { kind: "overview" };
 };
 
 export type RoutingMapState = {
@@ -44,6 +44,8 @@ export type RoutingMapState = {
   compared?: readonly string[];
   routeNumbers?: Readonly<Record<string, number>>;
   towerRouteIds?: readonly string[];
+  towerEditRouteId?: string | null;
+  addingTowerRouteId?: string | null;
   corridorView?: RoutingCorridorView | null;
   resultStale?: boolean;
   towerRadius: number;
@@ -54,6 +56,9 @@ export type RoutingMapState = {
   onBoxClick: (point: LocalPoint) => void;
   onBoxMove: (point: LocalPoint) => void;
   onMoveEndpoint: (which: "start" | "end", point: LocalPoint) => void;
+  onMoveTower?: (routeId: string, pointIndex: number, point: LocalPoint) => void;
+  onAddTower?: (routeId: string, point: LocalPoint) => void;
+  onEraseRoute?: (routeId: string) => void;
   onEraseRegion: (index: number) => void;
   onSelect: (id: string, inspection?: RoutingInspection) => void;
   onDeselect?: () => void;
@@ -118,7 +123,8 @@ export function routingFeatures(frame: SiteFrame, state: RoutingMapState | null)
       const { line } = projectRoute(frame, route.points);
       if (state.corridorView?.focusedGroupId == null) {
         add(line, {
-          kind: "corridor-density", corridor_id: band.id, color: ROUTING_CORRIDOR_COLOR, opacity: .24,
+          kind: "corridor-density", corridor_id: band.id, color: band.color || ROUTING_CORRIDOR_COLOR,
+          opacity: band.routes.length ? 1 - Math.pow(1 - .42, 1 / band.routes.length) : 0,
         });
       }
       if (state.corridorView?.showTowerDensity) for (const [index, point] of route.points.entries()) if (point.role === "tower") {
@@ -185,26 +191,29 @@ function sameGeometry(a: RoutingMapState | null, b: RoutingMapState | null): boo
   if ((a.corridorView?.showTowerDensity ?? false) !== (b.corridorView?.showTowerDensity ?? false)
       || (a.corridorView?.focusedGroupId == null) !== (b.corridorView?.focusedGroupId == null)
       || !sameItems(a.corridorView?.bands ?? [], b.corridorView?.bands ?? [], (left, right) => left.id === right.id
-        && sameItems(left.routes, right.routes, (one, other) => one.points === other.points))
+        && left.color === right.color && sameItems(left.routes, right.routes, (one, other) => one.id === other.id && one.points === other.points))
       || !sameItems(selectedCrossings(a), selectedCrossings(b), samePoint)) return false;
   const priorTowers = visibleTowerRoutes(a), nextTowers = visibleTowerRoutes(b);
   return sameItems(a.routes, b.routes, (left, right) => left.id === right.id && left.points === right.points)
     && b.routes.every(({ id }) => priorTowers.has(id) === nextTowers.has(id));
 }
 
-function syncRouteStyles(map: Map, selectedId: string | null, compared: readonly string[], corridor: boolean): void {
+function syncRouteStyles(map: Map, selectedId: string | null, compared: readonly string[], corridorView: RoutingCorridorView | null): void {
   const routeId: ExpressionSpecification = ["get", "route_id"];
   const selected: ExpressionSpecification = ["==", routeId, selectedId ?? ""];
   const inComparison: ExpressionSpecification = ["in", routeId, ["literal", compared]];
   const priority: ExpressionSpecification = ["case", selected, 2, inComparison, 1, 0];
-  let color: string | ExpressionSpecification = "#ba9cfa";
+  const corridorColors = corridorView?.bands.flatMap((band) => band.routes.flatMap(({ id }) => [id, band.color])) ?? [];
+  let color: string | ExpressionSpecification = corridorColors.length
+    ? ["match", routeId, ...corridorColors, "#ba9cfa"] as ExpressionSpecification
+    : "#ba9cfa";
   if (compared.length) {
     color = ["match", routeId, ...compared.flatMap((id, index) => [id, routingCompareColor(index)]), color] as ExpressionSpecification;
   }
   map.setLayoutProperty("routing-lines", "line-sort-key", priority);
   map.setPaintProperty("routing-lines", "line-color", ["case", selected, "#49e4cf", color]);
-  map.setPaintProperty("routing-lines", "line-width", ["case", selected, 4, inComparison, 3, 2]);
-  map.setPaintProperty("routing-lines", "line-opacity", ["case", ["any", selected, inComparison], 1, corridor ? .8 : .65]);
+  map.setPaintProperty("routing-lines", "line-width", ["case", selected, 4, inComparison, 3, corridorView ? 3.5 : 2]);
+  map.setPaintProperty("routing-lines", "line-opacity", ["case", ["any", selected, inComparison], 1, corridorView ? 1 : .65]);
   const isTower: ExpressionSpecification = ["==", ["get", "kind"], "tower"];
   map.setLayoutProperty("routing-points", "circle-sort-key", ["case", isTower, priority, -1]);
   map.setPaintProperty("routing-points", "circle-color", ["case", ["all", isTower, selected], "#ffe1a2", ["get", "color"]]);
@@ -265,10 +274,13 @@ export function syncRoutingLayer(map: Map, frame: SiteFrame, state: RoutingMapSt
     source.setData(routingFeatures(frame, state));
   }
   const selected = state?.selectedId ?? null, compared = state?.compared ?? [];
-  const corridor = Boolean(state?.corridorView);
-  if (!previous || selected !== (previous.state?.selectedId ?? null) || corridor !== Boolean(previous.state?.corridorView)
+  const corridorView = state?.corridorView ?? null;
+  const corridorChanged = !sameItems(corridorView?.bands ?? [], previous?.state?.corridorView?.bands ?? [], (left, right) => left.id === right.id
+    && left.color === right.color && sameItems(left.routes, right.routes, (one, other) => one.id === other.id));
+  if (!previous || selected !== (previous.state?.selectedId ?? null) || Boolean(corridorView) !== Boolean(previous.state?.corridorView)
+      || corridorChanged
       || !sameItems(compared, previous.state?.compared ?? [], (a, b) => a === b)) {
-    syncRouteStyles(map, selected, compared, corridor);
+    syncRouteStyles(map, selected, compared, corridorView);
   }
   renderedRouting.set(source, { frame, state });
 }

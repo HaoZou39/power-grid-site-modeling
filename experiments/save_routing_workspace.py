@@ -1,9 +1,16 @@
-"""Re-evaluate retained routes and publish an independent workspace case."""
+"""Publish an independent routing case from an existing result.
+
+Unchanged evaluation context reuses the source metrics. Scene, engineering
+constraints, or missing provenance fall back to re-evaluation.
+"""
 
 import hashlib
 import json
+import logging
+import math
 import shutil
 import tempfile
+import time
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12,23 +19,32 @@ from uuid import uuid4
 import numpy as np
 
 from algorithms.common.pareto import feasible_front_indices
-from experiments.launch_routing_run import INPUT_FILES, problem_from_snapshot
+from data_tools.metric_grid import frame_id
 from experiments.case_artifacts import number_routing_routes, write_routing_case
+from experiments.launch_routing_run import INPUT_FILES, problem_from_snapshot
 from experiments.protected_farmland import MASK_NAME as FARMLAND_MASK, META_NAME as FARMLAND_METADATA
-from experiments.routing_output import json_safe
+from experiments.routing_output import evaluated_route_report, json_safe
+from algorithms.routing.three_mode import horizontal_tortuosity
 from experiments.scene_lock import scene_write_lock
 from experiments.scene_store import ensure_scene_readable, scene_directory, scenes_root
 from experiments.scene_version import scene_data_version
+from modeling.routing.compiled_evaluator import VIOLATION_NAMES
 from modeling.routing.evaluator import RouteEvaluator
-from modeling.routing.existing_lines import existing_line_report
-from modeling.routing.geometry import turn_report
-from modeling.routing.building_clearance import clearance_report
-from modeling.routing.types import Route, RoutingFrame
+from modeling.routing.types import BUILDING_DEFICIT, OBJECTIVE_NAMES, Route, RoutingFrame
+
+logger = logging.getLogger("site-modeling.routing-save")
+
+# These change a stored evaluation. Population, generations, threads and devices do not.
+_EVALUATION_FIELDS = (
+    "scene_name", "start", "end", "max_span_m", "tower_radius_m", "max_turn_deg",
+    "road_setback_m", "highway_setback_m", "no_tower_zones", "no_cross_zones",
+    "existing_power_lines", "existing_line_crossing_buffer_m", "building_clearance_target_m", "building_clearance_filter_m",
+)
 
 
 def read_workspace_routes(source: Path) -> dict:
     """Reuse the result panel's recorded selection, rather than run a second deduplication."""
-    original = json.loads(source.read_text(encoding="utf-8"))
+    original = _read_json(source)
     if source.name == "filter_snapshot.json":
         # File → Save experiment keeps its existing re-evaluation semantics, including gray candidates.
         return {**original, "frame": original["context"]["frame"], "routes": [
@@ -37,7 +53,7 @@ def read_workspace_routes(source: Path) -> dict:
     manifest_path = source.parent / "routing_portfolio_manifest.json"
     if not manifest_path.is_file():
         return original
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest = _read_json(manifest_path)
     if manifest.get("status") == "legacy_published_only":
         return original
     ids = manifest.get("filtered_route_ids")
@@ -47,11 +63,17 @@ def read_workspace_routes(source: Path) -> dict:
         raise ValueError("筛选方案为空，没有可保存的线路。")
     if any(not isinstance(key, str) or not key for key in ids) or len(set(ids)) != len(ids) or manifest.get("filtered_count") != len(ids):
         raise ValueError("筛选方案清单的编号或数量无效。")
-    complete = json.loads((source.parent / "routes_all_pareto.json").read_text(encoding="utf-8"))
+    complete_path = source.parent / "routes_all_pareto.json"
+    if not complete_path.is_file():
+        raise ValueError("来源实验的完整线路结果缺失，无法另存。")
+    complete = _read_json(complete_path)
     if complete.get("scene_name") != original.get("scene_name") or complete.get("frame") != original.get("frame"):
         raise ValueError("筛选方案与来源线路的场景或坐标网格不一致。")
-    by_id = {route["id"]: route for route in number_routing_routes(complete["routes"])}
-    if len(by_id) != len(complete["routes"]) or any(key not in by_id for key in ids):
+    catalog = complete.get("screened_routes") if "clearance_screen" in manifest else complete.get("routes")
+    if not isinstance(catalog, list):
+        raise ValueError("筛选方案的来源线路缺失。")
+    by_id = {route["id"]: route for route in number_routing_routes(catalog)}
+    if len(by_id) != len(catalog) or any(key not in by_id for key in ids):
         raise ValueError("筛选方案清单引用的线路缺失或重复。")
     chosen = []
     for key in ids:
@@ -63,76 +85,306 @@ def read_workspace_routes(source: Path) -> dict:
             chosen.append({**variant, "number": source_route["number"]})
         else:
             chosen.append(source_route)
-    return {**complete, "routes": chosen}
+    return {**original, **{k: v for k, v in complete.items() if k not in ("routes", "screened_routes")}, "routes": chosen}
 
 
-def save_routing_workspace(output_root: Path, name: str, task, source: Path) -> tuple[str, int]:
-    original = read_workspace_routes(source)
-    if original.get("problem_type") != "routing" or original.get("scene_name") != task.scene_name:
-        raise ValueError("线路结果与当前场景不一致。")
-    routes = original.get("routes")
+def save_routing_workspace(output_root: Path, name: str, task, source: Path, edited_towers=None, retained_route_ids=None) -> tuple[str, int]:
+    started = time.perf_counter()
+    read_s = validate_s = evaluate_s = write_s = 0.0
+    path, fallback = "reevaluation", ""
+    experiment_id, count = "", 0
+    try:
+        read_started = time.perf_counter()
+        original = read_workspace_routes(source)
+        read_s = time.perf_counter() - read_started
+        if original.get("problem_type") != "routing" or original.get("scene_name") != task.scene_name:
+            raise ValueError("线路结果与当前场景不一致。")
+        routes = original.get("routes")
+        _require_routes(routes)
+        subset_changed = False
+        if retained_route_ids is not None:
+            retained = set(retained_route_ids)
+            if not retained or len(retained) != len(retained_route_ids) or retained - {row["id"] for row in routes}:
+                raise ValueError("保留线路清单为空、重复或超出当前保存范围。")
+            subset_changed = len(retained) != len(routes)
+            original["routes"] = routes = [row for row in routes if row["id"] in retained]
+        if edited_towers:
+            by_id = {row["id"]: row for row in routes}
+            if edited_towers.keys() - by_id.keys():
+                raise ValueError("待评价线路超出当前保存范围。")
+            for key, towers in edited_towers.items():
+                row = by_id[key]
+                row["points"] = [row["points"][0], *({"x": x, "y": y, "role": "tower"} for x, y in towers), row["points"][-1]]
+                row["manual_edit_pending_evaluation"] = True
+            _require_routes(routes)
+        scene = scene_directory(scenes_root(), task.scene_name)
+        with scene_write_lock(task.scene_name, scene.parent, blocking=True):
+            validate_started = time.perf_counter()
+            ensure_scene_readable(scene)
+            metadata = _read_json(scene / "data_metadata.json")
+            if (metadata.get("protected_farmland") or (scene / FARMLAND_METADATA).exists()) and not (scene / FARMLAND_MASK).is_file():
+                raise FileNotFoundError(scene / FARMLAND_MASK)
+            frame = RoutingFrame.from_metadata(metadata)
+            if json_safe(asdict(frame)) != original.get("frame"):
+                raise ValueError("线路结果与当前场景的坐标网格不一致。")
+            _require_endpoints(frame, task, routes)
+            fallback = _reuse_block_reason(metadata, task, original, source)
+            validate_s = time.perf_counter() - validate_started
+            if fallback is None:
+                path = "fast_save"
+                if subset_changed:
+                    keys = list(OBJECTIVE_NAMES) + ([BUILDING_DEFICIT] if task.building_clearance_target_m is not None else [])
+                    values = np.asarray([[row["objectives"][key] for key in keys] for row in routes])
+                    front = set(feasible_front_indices(values, np.asarray([row["is_feasible"] for row in routes])))
+                    for index, row in enumerate(routes):
+                        row["is_pareto"] = index in front
+                write_started = time.perf_counter()
+                experiment_id, count = _publish_reused(output_root, name, task, source, original, frame)
+                write_s = time.perf_counter() - write_started
+            else:
+                evaluate_started = time.perf_counter()
+                saved, evaluated = _reevaluate(scene, task, routes, metadata, source)
+                evaluate_s = time.perf_counter() - evaluate_started
+                write_started = time.perf_counter()
+                experiment_id, count = _publish(
+                    output_root, name, task, frame, saved, evaluated["metadata"], evaluated["summary"],
+                    evaluated["start"], evaluated["end"])
+                write_s = time.perf_counter() - write_started
+        return experiment_id, count
+    finally:
+        logger.info(
+            "routing_save path=%s source=%s saved=%s routes=%d fallback=%s read_s=%.3f validate_s=%.3f evaluate_s=%.3f write_s=%.3f total_s=%.3f",
+            path, source.parent.name, experiment_id or "-", count, fallback or "-",
+            read_s, validate_s, evaluate_s, write_s, time.perf_counter() - started,
+        )
+
+
+def _read_json(path: Path) -> dict:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError("来源实验结果已损坏，无法安全另存。") from exc
+    if not isinstance(value, dict):
+        raise ValueError("来源实验结果已损坏，无法安全另存。")
+    return value
+
+
+def _require_routes(routes) -> None:
     if not isinstance(routes, list) or not routes:
         raise ValueError("没有可保存的线路。")
-    scene = scene_directory(scenes_root(), task.scene_name)
-    with scene_write_lock(task.scene_name, scene.parent, blocking=True):
-        ensure_scene_readable(scene)
-        metadata = json.loads((scene / "data_metadata.json").read_text(encoding="utf-8"))
-        if (metadata.get("protected_farmland") or (scene / FARMLAND_METADATA).exists()) and not (scene / FARMLAND_MASK).is_file():
-            raise FileNotFoundError(scene / FARMLAND_MASK)
-        metadata["data_version"] = scene_data_version(scene, metadata)
-        names = [*INPUT_FILES, *([FARMLAND_MASK] if (scene / FARMLAND_MASK).is_file() else []),
-                 *([FARMLAND_METADATA] if (scene / FARMLAND_METADATA).is_file() else [])]
-        metadata["input_hashes"] = {}
-        for filename in names:
-            with (scene / filename).open("rb") as stream:
-                metadata["input_hashes"][filename] = hashlib.file_digest(stream, "sha256").hexdigest()
-        source_metadata = source.parent / "data_metadata.json"
-        metadata.pop("source_input_hashes", None)
-        if source_metadata.is_file():
-            metadata["source_input_hashes"] = json.loads(source_metadata.read_text(encoding="utf-8")).get("input_hashes", {})
-        frame = RoutingFrame.from_metadata(metadata)
-        if json_safe(asdict(frame)) != original.get("frame"):
-            raise ValueError("线路结果与当前场景的坐标网格不一致。")
-        # Do not cache mutable live-scene inputs; hashes still describe this evaluation.
-        problem = problem_from_snapshot(scene, task, {key: value for key, value in metadata.items() if key != "input_hashes"})
-        evaluator = RouteEvaluator(problem)
-        saved, evaluations, seen = [], [], set()
-        for item in routes:
-            route_id, points = item.get("id"), item.get("points")
-            if not isinstance(route_id, str) or not route_id or route_id in seen or not isinstance(points, list) or len(points) < 2:
-                raise ValueError("线路编号或接点无效。")
-            seen.add(route_id)
-            coords = np.asarray([[p["x"], p["y"]] for p in points], dtype=float)
-            if not np.isfinite(coords).all() or not np.allclose(coords[[0, -1]], [problem.start, problem.end], rtol=0, atol=1e-5):
-                raise ValueError("线路起终点与当前设置不一致，请先重新选线。")
-            route = Route(coords[1:-1])
-            evaluation = evaluator.evaluate(route, report=True)
-            evaluations.append(evaluation)
-            saved.append({"number": item["number"], "id": route_id, "objectives": dict(zip(problem.objective_names, evaluation.objectives, strict=True)),
-                "is_feasible": evaluation.is_feasible, "is_pareto": False, "violations": evaluation.violations,
-                **clearance_report(problem, route.towers),
-                **existing_line_report(problem, coords, evaluation.elevations),
-                "points": [{"x": p[0], "y": p[1], "z": z, "role": "start" if i == 0 else "end" if i == len(coords)-1 else "tower"}
-                           for i, (p, z) in enumerate(zip(coords, evaluation.elevations))],
-                "spans": evaluation.spans, **turn_report(coords),
-                "tower_slopes_deg": evaluation.tower_slopes_deg,
-                **({"terrain_refinement": item["terrain_refinement"]} if "terrain_refinement" in item else {})})
-        front = feasible_front_indices(np.asarray([e.objectives for e in evaluations]), np.asarray([e.is_feasible for e in evaluations]))
-        for index in front:
-            saved[index]["is_pareto"] = True
-        output_root.mkdir(parents=True, exist_ok=True)
-        experiment_id = f"saved-{uuid4().hex}"
-        temporary = Path(tempfile.mkdtemp(prefix=".saving-", dir=output_root))
+    seen = set()
+    for item in routes:
+        route_id, points = item.get("id"), item.get("points")
+        if not isinstance(route_id, str) or not route_id or route_id in seen or not isinstance(points, list) or len(points) < 2:
+            raise ValueError("线路编号或接点无效。")
+        if any(not isinstance(point, dict) or not _finite(point.get("x")) or not _finite(point.get("y")) for point in points):
+            raise ValueError("线路编号或接点无效。")
+        seen.add(route_id)
+
+
+def _require_endpoints(frame: RoutingFrame, task, routes: list[dict]) -> None:
+    start = frame.to_local(task.start.lng, task.start.lat)
+    end = frame.to_local(task.end.lng, task.end.lat)
+    for item in routes:
+        points = item["points"]
+        coords = np.asarray([[points[0]["x"], points[0]["y"]], [points[-1]["x"], points[-1]["y"]]], dtype=float)
+        if not np.isfinite(coords).all() or not np.allclose(coords, [start, end], rtol=0, atol=1e-5):
+            raise ValueError("线路起终点与当前设置不一致，请先重新选线。")
+
+
+def _reuse_block_reason(metadata: dict, task, original: dict, source: Path) -> str | None:
+    live = _trusted_scene_version(metadata)
+    stored = original.get("data_version")
+    if live is None or not isinstance(stored, dict):
+        return "untrusted_scene_version"
+    if stored.get("frame_id") != live["frame_id"] or stored.get("scene_revision") != live["scene_revision"]:
+        return "scene_changed"
+    if any(route.get("manual_edit_pending_evaluation") for route in original["routes"]):
+        return "route_geometry_pending"
+    config_path = source.parent / "resolved_config.json"
+    if not config_path.is_file():
+        return "missing_resolved_config"
+    saved = _read_json(config_path)
+    if not _same_evaluation(saved, task):
+        return "evaluation_parameters_changed"
+    names = (*OBJECTIVE_NAMES, BUILDING_DEFICIT) if task.building_clearance_target_m is not None else OBJECTIVE_NAMES
+    if "objective_names" in original and tuple(original["objective_names"]) != names:
+        return "objective_names_changed"
+    distance = task.building_clearance_target_m or task.building_clearance_filter_m
+    if not all(_complete_route(route, names, distance) for route in original["routes"]):
+        return "incomplete_evaluation"
+    return None
+
+
+def _trusted_scene_version(metadata: dict) -> dict | None:
+    """Use the stored revision and grid identity. Do not hash raster bytes or fall back to mtimes."""
+    revision = metadata.get("scene_revision")
+    dem = metadata.get("dem") or {}
+    shape = dem.get("shape")
+    if not isinstance(revision, str) or not revision or not shape or not dem.get("target_transform") or not dem.get("reference_crs"):
+        return None
+    return {"frame_id": frame_id({"crs": dem["reference_crs"], "transform": dem["target_transform"],
+                                  "height": shape[0], "width": shape[1]}),
+            "scene_revision": revision}
+
+
+def _same_evaluation(saved: dict, task) -> bool:
+    current = task.model_dump()
+    return all(_canonical(saved.get(key)) == _canonical(current.get(key)) for key in _EVALUATION_FIELDS)
+
+
+def _canonical(value):
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, (int, float)):
+        return round(float(value), 9)
+    if isinstance(value, dict):
+        return {key: _canonical(value[key]) for key in sorted(value)}
+    if isinstance(value, (list, tuple)):
+        return [_canonical(item) for item in value]
+    return value
+
+
+def _complete_route(route: dict, names, distance) -> bool:
+    objectives = route.get("objectives")
+    violations = route.get("violations")
+    points = route.get("points")
+    if not isinstance(objectives, dict) or not isinstance(violations, dict) or not isinstance(points, list):
+        return False
+    if set(objectives) != set(names) or any(not _finite(objectives.get(name)) for name in names):
+        return False
+    report = route.get("building_clearance")
+    if distance is not None:
+        if not isinstance(report, dict) or report.get("target_m") != distance:
+            return False
+        gaps = report.get("capped_tower_gaps_m")
+        if not isinstance(gaps, list) or len(gaps) != len(points) - 2 or any(not _finite(g) or not 0 <= g <= distance for g in gaps):
+            return False
+        deficit = distance - min(gaps, default=distance)
+        if BUILDING_DEFICIT in names and objectives[BUILDING_DEFICIT] != deficit:
+            return False
+        if deficit > 0:
+            if (report.get("status") != "below_target" or report.get("nearest_tower_gap_m") != min(gaps)
+                    or report.get("nearest_tower") != gaps.index(min(gaps)) + 1):
+                return False
+        elif (report.get("status") not in ({"met", "no_buildings"} if gaps else {"no_towers"})
+              or report.get("nearest_tower") is not None or report.get("nearest_tower_gap_m") is not None):
+            return False
+    elif report is not None:
+        return False
+    if not _finite(route.get("max_turn_deg")) or (len(points) > 2 and not (
+            type(route.get("max_turn_tower")) is int and 1 <= route["max_turn_tower"] <= len(points) - 2)):
+        return False
+    if type(route.get("is_feasible")) is not bool or type(route.get("is_pareto")) is not bool:
+        return False
+    if any(not _finite(violations.get(name)) for name in VIOLATION_NAMES):
+        return False
+    count = len(points)
+    if any(not _finite(point.get("z")) for point in points):
+        return False
+    if not isinstance(route.get("spans"), list) or len(route["spans"]) != count - 1:
+        return False
+    if not isinstance(route.get("turns_deg"), list) or len(route["turns_deg"]) != max(0, count - 2):
+        return False
+    if not isinstance(route.get("tower_slopes_deg"), list) or len(route["tower_slopes_deg"]) != max(0, count - 2):
+        return False
+    if not _finite(route.get("existing_line_crossing_length_m")) or type(route.get("existing_line_crossing_count")) is not int:
+        return False
+    if not isinstance(route.get("existing_line_crossings"), list):
+        return False
+    status = route.get("tortuosity_status")
+    if status == "ok":
+        return _finite(route.get("tortuosity_k"))
+    return status == "invalid" and route.get("tortuosity_k") is None
+
+
+def _finite(value) -> bool:
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _publish_reused(output_root, name, task, source, original, frame) -> tuple[str, int]:
+    routes = original["routes"]
+    version = original["data_version"]
+    metadata = {"data_version": version, "evaluation_source_experiment_id": source.parent.name, **_copied_provenance(source)}
+    summary = _summary(name, task, source, version, routes, "fast_save")
+    start, end = frame.to_local(task.start.lng, task.start.lat), frame.to_local(task.end.lng, task.end.lat)
+    return _publish(output_root, name, task, frame, routes, metadata, summary, start, end)
+
+
+def _reevaluate(scene, task, routes, metadata, source) -> tuple[list[dict], dict]:
+    metadata = dict(metadata)
+    metadata["data_version"] = scene_data_version(scene, metadata)
+    names = [*INPUT_FILES, *([FARMLAND_MASK] if (scene / FARMLAND_MASK).is_file() else []),
+             *([FARMLAND_METADATA] if (scene / FARMLAND_METADATA).is_file() else [])]
+    metadata["input_hashes"] = {}
+    for filename in names:
+        with (scene / filename).open("rb") as stream:
+            metadata["input_hashes"][filename] = hashlib.file_digest(stream, "sha256").hexdigest()
+    source_metadata = source.parent / "data_metadata.json"
+    metadata.pop("source_input_hashes", None)
+    if source_metadata.is_file():
+        metadata["source_input_hashes"] = json.loads(source_metadata.read_text(encoding="utf-8")).get("input_hashes", {})
+    # Do not cache mutable live-scene inputs; hashes still describe this evaluation.
+    problem = problem_from_snapshot(scene, task, {key: value for key, value in metadata.items() if key != "input_hashes"})
+    evaluator = RouteEvaluator(problem)
+    saved, evaluations = [], []
+    for item in routes:
+        coords = np.asarray([[point["x"], point["y"]] for point in item["points"]], dtype=float)
+        route = Route(coords[1:-1])
+        evaluation = evaluator.evaluate(route, report=True)
+        evaluations.append(evaluation)
+        record = evaluated_route_report(problem, route, evaluation, item["id"], is_pareto=False)
+        k = horizontal_tortuosity(coords)
+        record.update(number=item["number"], tortuosity_k=k, tortuosity_status="invalid" if k is None else "ok")
+        if "terrain_refinement" in item and not item.get("manual_edit_pending_evaluation"):
+            record["terrain_refinement"] = item["terrain_refinement"]
+        saved.append(record)
+    front = feasible_front_indices(np.asarray([item.objectives for item in evaluations]), np.asarray([item.is_feasible for item in evaluations]))
+    for index in front:
+        saved[index]["is_pareto"] = True
+    summary = _summary("", task, source, metadata["data_version"], saved, "reevaluation")
+    return saved, {"metadata": metadata, "summary": summary, "start": problem.start, "end": problem.end}
+
+
+def _summary(name, task, source, version, routes, evaluation_path: str) -> dict:
+    return {"schema_version": 1, "is_case": True, "algorithm": "routing_workspace", "problem_type": "routing",
+        "display_name": name, "scene_name": task.scene_name, "source_experiment_id": source.parent.name,
+        "evaluation_source_experiment_id": source.parent.name, "evaluation_path": evaluation_path,
+        "saved_at": datetime.now(timezone.utc).isoformat(), "data_version": version,
+        "objective_names": list(routes[0]["objectives"]), "building_clearance_target_m": task.building_clearance_target_m,
+        "building_clearance_filter_m": task.building_clearance_filter_m, "n_solutions": len(routes),
+        "n_feasible": sum(bool(route["is_feasible"]) for route in routes),
+        "n_pareto": sum(bool(route["is_pareto"]) for route in routes), "clearance_status": "净空未校核"}
+
+
+def _copied_provenance(source: Path) -> dict:
+    copied = {}
+    for path in (source.parent / "data_metadata.json", source.parent / "scene_snapshot" / "data_metadata.json"):
+        if not path.is_file():
+            continue
         try:
-            summary = {"schema_version": 1, "is_case": True, "algorithm": "routing_workspace", "problem_type": "routing",
-                "display_name": name, "scene_name": task.scene_name, "source_experiment_id": source.parent.name,
-                "saved_at": datetime.now(timezone.utc).isoformat(), "data_version": metadata["data_version"],
-                "building_clearance_target_m": problem.building_clearance_target_m, "objective_names": problem.objective_names, "n_solutions": len(saved), "n_feasible": sum(e.is_feasible for e in evaluations),
-                "n_pareto": len(front), "clearance_status": "净空未校核"}
-            write_routing_case(temporary, json_safe(saved), json_safe({**task.model_dump(), "experiment_name": name,
-                "start_local": problem.start, "end_local": problem.end}), json_safe(asdict(frame)), json_safe(metadata), json_safe(summary))
-            temporary.rename(output_root / experiment_id)
-        finally:
-            if temporary.exists():
-                shutil.rmtree(temporary)
-    return experiment_id, len(saved)
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        if isinstance(payload.get("input_hashes"), dict) and "input_hashes" not in copied:
+            copied["input_hashes"] = payload["input_hashes"]
+        if isinstance(payload.get("source_input_hashes"), dict) and "source_input_hashes" not in copied:
+            copied["source_input_hashes"] = payload["source_input_hashes"]
+    return copied
+
+
+def _publish(output_root, name, task, frame, routes, metadata, summary, start, end) -> tuple[str, int]:
+    output_root.mkdir(parents=True, exist_ok=True)
+    experiment_id = f"saved-{uuid4().hex}"
+    temporary = Path(tempfile.mkdtemp(prefix=".saving-", dir=output_root))
+    try:
+        summary = {**summary, "display_name": name}
+        write_routing_case(temporary, json_safe(routes), json_safe({**task.model_dump(), "experiment_name": name,
+            "start_local": start, "end_local": end}), json_safe(asdict(frame)), json_safe(metadata), json_safe(summary))
+        temporary.rename(output_root / experiment_id)
+    finally:
+        if temporary.exists():
+            shutil.rmtree(temporary)
+    return experiment_id, len(routes)

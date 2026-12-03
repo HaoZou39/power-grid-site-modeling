@@ -32,8 +32,8 @@ class TowerTerrainRefiner:
         sites = offsets + [x, y]
         scores = score(sites)
         p = self.evaluator.problem
-        if p.building_clearance_target_m is not None:
-            gaps = p.building_index.gaps(sites, p.constraints.tower_radius_m, p.building_clearance_target_m)
+        if p.clearance_distance is not None:
+            gaps = p.building_index.gaps(sites, p.constraints.tower_radius_m, p.clearance_distance)
             scores = np.column_stack((scores, -gaps))
         order = np.lexsort((np.arange(len(sites)), scores[:, 1], scores[:, 0]))
         return sites, scores, order

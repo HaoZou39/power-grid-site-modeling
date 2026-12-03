@@ -67,6 +67,13 @@ def test_run_roundtrip_and_independent_input_snapshot(tmp_path, monkeypatch):
         if route["is_feasible"]:
             assert len(route["tower_slopes_deg"]) == route["objectives"]["tower_count"]
     assert summary["timings"]["output_s"] > 0
+    assert summary["requested_devices"] == ["cpu"] and summary["devices"] == ["cpu"]
+    assert summary["requested_cpu_threads"] == task.algorithm.cpu_threads == summary["cpu_threads"]
+    assert summary["torch_interop_threads"] == 1 and summary["numba_threads"] == task.algorithm.cpu_threads
+    if summary.get("omp_threads") is not None:
+        assert summary["omp_threads"] == task.algorithm.cpu_threads
+    resolved = json.loads((output / "resolved_config.json").read_text(encoding="utf-8"))
+    assert resolved["compute"]["requested_devices"] == ["cpu"] and resolved["compute"]["cpu_threads"] == task.algorithm.cpu_threads
     source = scene / "landuse_1m.npy"; snapshot = output / "scene_snapshot" / source.name
     before = snapshot.read_bytes()
     assert snapshot.stat().st_ino != source.stat().st_ino

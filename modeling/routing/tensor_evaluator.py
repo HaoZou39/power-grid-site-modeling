@@ -12,10 +12,19 @@ from .geometry import DISTANCE_TOL_M
 from .device_memory import require_workspace
 from .clearance import zone_mask
 from .context import mask_distance
-from .existing_lines import CENTERLINE_RASTER_SLACK_M
+from .existing_lines import CENTERLINE_RASTER_SLACK_M, tower_hits_existing_line
 from .tensor_crossing_cache import CrossingSpanCache
 from .tensor_geometry import _distance_bounds, clearance_miss, crossing_lengths, crossing_lengths_reusing_spans, sample_dem, tower_flags
 from .types import RouteEvaluation
+
+
+def _counts_failure(batch):
+    counts = batch.counts
+    bad = ((counts < 0) | (counts > batch.xy.shape[1])).nonzero().flatten()[:8]
+    rows = [(int(i), int(counts[i])) for i in bad]
+    return ("native routing counts exceed batch capacity: "
+            f"device={counts.device} xy={tuple(batch.xy.shape)} counts={tuple(counts.shape)} "
+            f"min={int(counts.min())} max={int(counts.max())} illegal={rows}")
 
 
 class TensorRouteEvaluator(CompiledRouteEvaluator):
@@ -160,12 +169,20 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         work = torch.zeros_like(tower_valid); work[tower_valid] = critical
         near |= work.any(1)
         if self.existing_line_distance.ndim == 2 and bool(tower_valid.any()):
+            # The raster total already counted landuse hits. A centerline can add a hit
+            # only where its distance bound reaches the tower radius; the rest of the route stays.
             lower, _, known = _distance_bounds(self.existing_line_distance, xy[tower_valid])
             margin = c.tower_radius_m + DISTANCE_TOL_M + CENTERLINE_RASTER_SLACK_M
             unsure = (~known) | (lower <= margin)
-            work = torch.zeros_like(tower_valid)
-            work[tower_valid] = unsure
-            near |= work.any(1)
+            if bool(unsure.any()):
+                candidates = xy[tower_valid][unsure].detach().cpu().numpy()
+                already = hit[unsure].detach().cpu().numpy()
+                extra = torch.zeros(int(tower_valid.sum()), device=xy.device, dtype=xy.dtype)
+                hits = [not already[i] and tower_hits_existing_line(point, p) for i, point in enumerate(candidates)]
+                extra[unsure] = extra.new_tensor([float(item) for item in hits])
+                added = torch.zeros_like(tower_valid, dtype=xy.dtype)
+                added[tower_valid] = extra
+                values[:, 2] += added.sum(1)
         pair_step = max(1, self.workspace_bytes // max(1, len(xy) * max(1, k)) // 64)
         for begin in range(0, active_width, pair_step):
             stop = min(begin + pair_step, k)
@@ -205,7 +222,9 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
             zone_hit[tower_valid] = ~missed & possible
             near |= zone_hit.any(1)
         if p.no_cross_zones:
-            active = spans_valid & torch.isfinite(points[:, :-1]).all(-1) & torch.isfinite(points[:, 1:]).all(-1)
+            # Count a touched span here. A raster length of zero still includes boundary contact,
+            # and that contact must not send the rest of the route through a full evaluation.
+            active = spans_valid & (horizontal > 0) & within[:, :-1] & within[:, 1:]
             segment_lo = points[:, :-1].minimum(points[:, 1:])
             segment_hi = points[:, :-1].maximum(points[:, 1:])
             possible = ((segment_hi[..., None, 0] >= self.no_cross_bounds[None, None, :, 0])
@@ -213,11 +232,18 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
                         & (segment_hi[..., None, 1] >= self.no_cross_bounds[None, None, :, 1])
                         & (segment_lo[..., None, 1] <= self.no_cross_bounds[None, None, :, 3])).any(-1)
             active &= possible
-            crossed = torch.zeros_like(active)
             if bool(active.any()):
-                crossed[active] = crossing_lengths(
-                    points[:, :-1][active], points[:, 1:][active], self.nocross_mask, self.workspace_bytes) > 0
-            near |= crossed.any(1)
+                from shapely import intersects as shapely_intersects
+                from shapely import linestrings
+                a = points[:, :-1][active].detach().cpu().numpy()
+                b = points[:, 1:][active].detach().cpu().numpy()
+                lines = linestrings(np.stack((a, b), axis=1))
+                hit = np.zeros(len(a), dtype=bool)
+                for zone in p.no_cross_zones:
+                    hit |= shapely_intersects(lines, zone)
+                added = torch.zeros_like(active, dtype=xy.dtype)
+                added[active] = torch.as_tensor(hit, device=xy.device, dtype=xy.dtype)
+                values[:, 7] += added.sum(1)
         objectives = torch.stack((counts.double(), torch.where(spans_valid, spatial, 0).sum(1),
             torch.where(spans_valid, crossings, 0).sum(1)), 1)
         if p.building_clearance_target_m is not None:
@@ -245,7 +271,7 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
                 or batch.counts.dtype != torch.int64 or batch.counts.device != self.device):
             raise ValueError("native routing batch requires xy [B,K,2] and int64 counts [B]")
         if bool(((batch.counts < 0) | (batch.counts > batch.xy.shape[1])).any()):
-            raise ValueError("native routing counts exceed batch capacity")
+            raise ValueError(_counts_failure(batch))
         _, tower_columns, _, _ = self._indices(len(batch.xy), batch.xy.shape[1])
         valid = tower_columns[None, :] < batch.counts[:, None]
         if not bool(torch.isfinite(torch.where(valid[..., None], batch.xy, 0)).all()):

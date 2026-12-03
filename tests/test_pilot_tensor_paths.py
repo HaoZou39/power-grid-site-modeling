@@ -136,6 +136,36 @@ def test_batch_merge_handles_different_capacities_without_changing_parents():
     assert first.xy.shape[1] == 1 and second.xy.shape[1] == 3
 
 
+def test_far_towers_keep_the_compiled_projection_and_near_ones_match_the_ring_walk():
+    state, engine, geometry = path_geometry("cpu", True, 8192)
+    far = torch.tensor([[2., 2.]], dtype=torch.float64)
+    # (8, 8) does not overlap the zone, but the search square's clearance tie can still see it.
+    points = torch.tensor([[2., 2.], [8., 8.], [18., 16.], [21., 20.]], dtype=torch.float64)
+    radii = torch.tensor([3., 4., 8., 6.], dtype=torch.float64)
+    seen = []
+    original = geometry._project_reference
+
+    def counted(batch, radius, *, prefer_clearance=0.):
+        seen.append(len(batch))
+        return original(batch, radius, prefer_clearance=prefer_clearance)
+
+    geometry._project_reference = counted
+    bias = state.core.mutation_clearance_bias
+    try:
+        np.testing.assert_array_equal(geometry.project(far, radii[:1], prefer_clearance=bias),
+                                      geometry._project_table(far, radii[:1], prefer_clearance=bias))
+        assert seen == []
+        actual = geometry.project(points, radii, prefer_clearance=bias)
+        expected = np.array([state.project(point, float(radius), prefer_clearance=bias)
+                             for point, radius in zip(points.numpy(), radii.numpy())])
+        np.testing.assert_array_equal(actual.cpu(), expected)
+        assert seen == [3]
+        np.testing.assert_array_equal(
+            geometry.project(points, radii), original(points, radii, prefer_clearance=0.))
+    finally:
+        engine.close()
+
+
 def test_valid_projection_never_builds_a_clearance_field_and_empty_paths_work():
     state, engine, geometry = path_geometry()
     try:
@@ -145,5 +175,29 @@ def test_valid_projection_never_builds_a_clearance_field_and_empty_paths_work():
         empty = TowerBatch.from_routes([], "cpu", 0)
         assert len(geometry.resample(empty, torch.empty(0, dtype=torch.int64))) == 0
         assert len(geometry.sanitize(empty)) == 0
+    finally:
+        engine.close()
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_existing_line_alone_changes_projection_and_clearance(device):
+    from modeling.routing.existing_lines import overlay_existing_lines
+
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    p = make_problem()
+    p = replace(p, constraints=replace(p.constraints, max_span_m=40., tower_radius_m=2.))
+    p = overlay_existing_lines(p, [{"id": "line", "points": [[5, 16], [27, 16]]}], 0.)
+    state = state_for(p)
+    engine = TensorRouteEvaluator(p, native_config(device))
+    geometry = PilotTensorGeometry(TensorRouteGeometry(engine), state.config)
+    xy = torch.tensor([[16., 16.], [16., 17.], [5., 4.]], dtype=torch.float64, device=device)
+    try:
+        np.testing.assert_allclose(geometry.clearance(xy).cpu(), [state.clearance(q) for q in xy.cpu().numpy()])
+        for bias in (0., state.core.vns_clearance_bias):
+            actual = geometry.project(xy, 8., prefer_clearance=bias).cpu().numpy()
+            expected = [state.project(q, 8., prefer_clearance=bias) for q in xy.cpu().numpy()]
+            np.testing.assert_array_equal(actual, expected)
+            assert all(state.adapter.tower_allowed(q) for q in actual)
     finally:
         engine.close()

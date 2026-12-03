@@ -13,7 +13,7 @@ export const ROUTING_FIELD_LABELS: Record<RoutingFields, string> = { max_span_m:
   max_turn_deg: "最大允许转角（°）", road_setback_m: "普通道路控制距离（m）", highway_setback_m: "高速及匝道控制距离（m）" };
 export const ROUTING_ALGORITHM_LABELS: Record<string, string> = { seed: "随机种子", popsize: "种群数量", max_generations: "迭代次数",
   search_strategy: "搜索策略",
-  evolution_backend: "演化后端", evaluation_backend: "评价后端", devices: "计算设备（逗号分隔）",
+  evolution_backend: "演化后端", evaluation_backend: "评价后端", devices: "计算设备", cpu_threads: "CPU计算线程数",
   evaluation_batch_size: "评价批次大小", gpu_memory_budget_mib: "每卡显存预算（MiB）", context_cache_mib: "上下文缓存上限（MiB）",
   reference_count: "参考曲线数量", mutation_scale: "移动尺度比例", expansion_interval: "塔数扩展周期（代）",
   expansion_step: "每次扩展塔数", repair_attempts: "塔位修复尝试次数", navigation_step_m: "初始化导航步长（m）" };
@@ -52,6 +52,11 @@ export class RoutingEdit {
   existingLines: ExistingPowerLine[] = [];
   existingLineBuffer = "";
   buildingClearance: string | undefined;
+  buildingClearanceMode?: "off" | "objective" | "filter";
+
+  get clearanceMode() {
+    return this.buildingClearanceMode ?? (this.buildingClearance ? "objective" : "off");
+  }
   algorithm: Record<string, unknown> = {};
   algorithmDefaults: Record<string, unknown> = {};
   algorithmSchema: JsonSchema = {};
@@ -195,7 +200,8 @@ export class RoutingEdit {
     if (!this.existingLineBuffer && typeof bufferDefault !== "number") throw new Error("既有线路跨越影响距离缺少默认值。");
     const buffer = this.existingLineBuffer || String(bufferDefault);
     return this.copy({ values, existingLineBuffer: buffer,
-      buildingClearance: this.buildingClearance ?? String(properties.building_clearance_target_m?.default ?? ""), algorithmDefaults, algorithmSchema: properties.algorithm ?? {},
+      buildingClearance: this.buildingClearance ?? String(properties.building_clearance_filter_m?.default ?? properties.building_clearance_target_m?.default ?? ""),
+      buildingClearanceMode: this.buildingClearanceMode ?? (properties.building_clearance_filter_m?.default != null ? "filter" : undefined), algorithmDefaults, algorithmSchema: properties.algorithm ?? {},
       algorithm: { ...algorithmDefaults, ...this.algorithm } });
   }
 
@@ -225,9 +231,9 @@ export class RoutingEdit {
     if (values.max_span_m <= 0 || values.tower_radius_m <= 0) throw new Error("最大档距和塔基控制半径必须大于零。");
     if (values.max_turn_deg < 0 || values.max_turn_deg > 180) throw new Error("最大允许转角须在 0–180° 内。");
     if (values.road_setback_m < 0 || values.highway_setback_m < 0) throw new Error("道路控制距离不能小于零。");
-    const input = this.buildingClearance?.trim();
+    const input = this.clearanceMode === "off" ? "" : this.buildingClearance?.trim();
     const target = input ? positiveLength(input) : null;
-    if (input && target === null) throw new Error("建筑期望退距必须为有限正数。");
+    if (this.clearanceMode !== "off" && target === null) throw new Error("建筑期望退距必须为有限正数。");
     const buffer = number(this.existingLineBuffer, "既有线路跨越影响距离（m）");
     if (buffer < 0) throw new Error("既有线路跨越影响距离不能小于零。");
     const seen = new Set<string>();
@@ -252,6 +258,12 @@ export class RoutingEdit {
       if (Array.isArray(original)) return [name, value.split(",").map((item) => item.trim())];
       return [name, number(value, ROUTING_ALGORITHM_LABELS[name] ?? name)];
     }));
+    const threads = algorithm.cpu_threads;
+    if (threads !== undefined) {
+      const parsed = typeof threads === "number" ? threads : number(String(threads), "CPU计算线程数");
+      if (!Number.isInteger(parsed) || parsed < 1) throw new Error("CPU计算线程数须为不小于 1 的整数。");
+      algorithm.cpu_threads = parsed;
+    }
     if (algorithm.flow_matching) {
       const profile = this.flowMatchingParameters;
       const minLength = positiveLength(profile.min_length_m);
@@ -260,7 +272,9 @@ export class RoutingEdit {
     }
     return { scene_name: sceneName, experiment_name: experimentName, start, end, ...values,
       algorithm, no_tower_zones: rings("no_tower"), no_cross_zones: rings("no_cross"),
-      existing_power_lines: lines, existing_line_crossing_buffer_m: buffer, building_clearance_target_m: target };
+      existing_power_lines: lines, existing_line_crossing_buffer_m: buffer,
+      building_clearance_target_m: this.clearanceMode === "objective" ? target : null,
+      building_clearance_filter_m: this.clearanceMode === "filter" ? target : null };
   }
 
   static fromTask(task: Record<string, unknown>): RoutingEdit {
@@ -299,7 +313,9 @@ export class RoutingEdit {
         edit.existingLines.push({ id: line.id, points: points.map(([x, y]) => ({ x, y })) });
       }
     }
-    const target = task.building_clearance_target_m;
+    if (task.building_clearance_filter_m != null && task.building_clearance_target_m != null) throw new Error("建筑净距模式冲突。");
+    const target = task.building_clearance_filter_m ?? task.building_clearance_target_m;
+    edit.buildingClearanceMode = task.building_clearance_filter_m != null ? "filter" : target == null ? "off" : "objective";
     if (target != null && (typeof target !== "number" || !Number.isFinite(target) || target <= 0)) throw new Error("建筑期望退距无效。");
     edit.buildingClearance = String(target ?? "");
     if (task.existing_line_crossing_buffer_m !== undefined) {
@@ -324,6 +340,71 @@ export function commitExistingLine(points: readonly LocalPoint[], frame: SiteFra
   }
   if (kept.length < 2) throw new Error("既有线路至少需要两个不同的顶点。");
   return kept;
+}
+
+export type ComputeGpu = { index: number; name: string; total_memory_mib: number };
+export type ComputeInventory = { logical_cpus: number; available_cpus: number; cpu_quota: number | null;
+  cuda: boolean; gpus: ComputeGpu[] };
+
+export function normalizeDevices(value: unknown): string[] {
+  const items = Array.isArray(value) ? value : typeof value === "string" ? value.split(",") : [];
+  return items.map((item) => String(item).trim()).filter(Boolean);
+}
+
+export function workerAlgorithmDefaults(defaults: Record<string, unknown>, inventory: ComputeInventory): Record<string, unknown> {
+  const gpu = inventory.cuda && defaults.evolution_backend === "tensor" && defaults.evaluation_backend === "tensor"
+    ? inventory.gpus[0] : undefined;
+  return { ...defaults, devices: [gpu ? `cuda:${gpu.index}` : "cpu"],
+    cpu_threads: defaultCpuThreads(Number(defaults.cpu_threads), inventory.available_cpus) };
+}
+
+export function defaultCpuThreads(configured: number, available: number): number {
+  return Math.max(1, Math.min(configured, available));
+}
+
+function gpuOptionLabel(group: ComputeGpu[]): string {
+  if (group.length === 1) return `GPU ${group[0].index} — ${group[0].name}`;
+  const names = new Set(group.map((gpu) => gpu.name));
+  const indexes = group.map((gpu) => gpu.index).join("+");
+  return names.size === 1 ? `GPU ${indexes} — ${[...names][0]}` : `GPU ${indexes}`;
+}
+
+function gpuGroups(gpus: ComputeGpu[]): ComputeGpu[][] {
+  const ordered = [...gpus].sort((left, right) => left.index - right.index);
+  if (ordered.length > 6) return [...ordered.map((gpu) => [gpu]), ordered];
+  const groups: ComputeGpu[][] = [];
+  for (let mask = 1; mask < (1 << ordered.length); mask += 1) {
+    groups.push(ordered.filter((_, index) => mask & (1 << index)));
+  }
+  return groups.sort((left, right) => left.length - right.length || left[0].index - right[0].index);
+}
+
+export function deviceChoices(inventory: ComputeInventory, gpuAllowed: boolean, current: string[]): { value: string; label: string }[] {
+  const cpu = { value: "cpu", label: `CPU（${inventory.logical_cpus}逻辑核心）` };
+  const groups = gpuAllowed && inventory.cuda ? gpuGroups(inventory.gpus) : [];
+  const choices = [cpu, ...groups.map((group) => ({ value: group.map((gpu) => `cuda:${gpu.index}`).join(","), label: gpuOptionLabel(group) }))];
+  const key = current.join(",");
+  if (key && !choices.some((choice) => choice.value === key)) choices.push({ value: key, label: current.join("、") });
+  return choices;
+}
+
+export function routingRunCheck(algorithm: Record<string, unknown>, inventory: ComputeInventory | null): string | null {
+  const devices = normalizeDevices(algorithm.devices);
+  if (!devices.length || new Set(devices).size !== devices.length || devices.includes("cpu") && devices.length > 1
+    || devices.some((device) => device !== "cpu" && !/^cuda:[0-9]+$/.test(device))) {
+    return "计算设备须为单独的 CPU，或若干不重复的 GPU。";
+  }
+  const threads = typeof algorithm.cpu_threads === "number" ? algorithm.cpu_threads : Number(algorithm.cpu_threads);
+  if (!Number.isInteger(threads) || threads < 1) return "CPU计算线程数须为不小于 1 的整数。";
+  if (!inventory) return null;
+  if (threads > inventory.available_cpus) return `CPU计算线程数须为 1 到 ${inventory.available_cpus} 的整数。`;
+  const present = new Set(["cpu", ...inventory.gpus.map((gpu) => `cuda:${gpu.index}`)]);
+  const missing = devices.filter((device) => !present.has(device));
+  if (missing.length) return `当前计算环境没有设备 ${missing.join("、")}，请重新选择计算设备后再运行。`;
+  if ((algorithm.evolution_backend !== "tensor" || algorithm.evaluation_backend !== "tensor") && devices.some((device) => device !== "cpu")) {
+    return "当前演化与评价后端只能使用 CPU。";
+  }
+  return null;
 }
 
 export function nextExistingLineId(lines: readonly { id: string }[]): string {

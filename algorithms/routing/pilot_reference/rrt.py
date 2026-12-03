@@ -5,11 +5,13 @@ The coarse-cell rounding, legacy encoding and A* fallback are deliberately absen
 """
 
 import math
+import time
 
 import numpy as np
 from numba import njit
 
 from modeling.routing.compiled_geometry import _placeable
+from modeling.routing.existing_lines import CENTERLINE_RASTER_SLACK_M
 from modeling.routing.geometry import DISTANCE_TOL_M
 from ..initialization import prune_reference
 from .astar import _fma, _length2, _norm2
@@ -148,66 +150,270 @@ def _extension_allowed(nodes, parents, last, tx, ty, fixed, corridor, max_span, 
 
 
 @njit(cache=True, nogil=True)
-def _rrt_kernel(nodes, parents, counts, python_state, numpy_state, begin, stop, end, upper, goal_bias,
-                min_step, max_step, free_attempts, corridor, max_span, min_gap, max_turn,
-                blocked_distance, missing_distance, dem, blocked, radius):
-    """Iterations [begin, stop) of rrt_path; counts = [node_count, node_checks, edge_checks].
+def _trace(trace, cursor, code, x, y, accepted, parent_x, parent_y, fixed):
+    if trace.shape[0] == 0:
+        return
+    index = cursor[0]
+    if index >= trace.shape[0]:
+        return
+    trace[index, 0] = code
+    trace[index, 1] = x
+    trace[index, 2] = y
+    trace[index, 3] = accepted
+    trace[index, 4] = parent_x
+    trace[index, 5] = parent_y
+    trace[index, 6] = fixed
+    cursor[0] = index + 1
 
-    Returns the iterations run and the tree node whose chain plus `end` is the path, or -1.
+
+@njit(cache=True, nogil=True)
+def _point_needs_exact(x, y, zone_bounds, line_field, radius, cell_slack, line_margin, force_line):
+    """True when a box or centerline lower bound cannot prove the tower clear of vector constraints."""
+    limit = radius + 1e-9
+    for index in range(zone_bounds.shape[0]):
+        minx, miny, maxx, maxy = zone_bounds[index, 0], zone_bounds[index, 1], zone_bounds[index, 2], zone_bounds[index, 3]
+        dx = minx - x if x < minx else (x - maxx if x > maxx else 0.)
+        dy = miny - y if y < miny else (y - maxy if y > maxy else 0.)
+        if math.hypot(dx, dy) <= limit:
+            return True
+    if force_line:
+        return True
+    height, width = line_field.shape
+    if height == 0 or width == 0:
+        return False
+    row0, col0 = int(math.floor(y - 0.5)), int(math.floor(x - 0.5))
+    lower, found = -np.inf, False
+    for dr in range(2):
+        for dc in range(2):
+            row, col = row0 + dr, col0 + dc
+            if 0 <= row < height and 0 <= col < width:
+                gap = math.hypot(col + 0.5 - x, row + 0.5 - y)
+                lower = max(lower, float(line_field[row, col]) - gap - cell_slack)
+                found = True
+    if not found:
+        return True
+    return not (lower > limit + line_margin)
+
+
+@njit(cache=True, nogil=True)
+def _span_needs_exact(ax, ay, tx, ty, cross_bounds):
+    """True when the segment box meets a no-cross box, including a shared boundary."""
+    minx = ax if ax < tx else tx
+    maxx = tx if ax < tx else ax
+    miny = ay if ay < ty else ty
+    maxy = ty if ay < ty else ay
+    for index in range(cross_bounds.shape[0]):
+        if (maxx >= cross_bounds[index, 0] and minx <= cross_bounds[index, 2]
+                and maxy >= cross_bounds[index, 1] and miny <= cross_bounds[index, 3]):
+            return True
+    return False
+
+
+@njit(cache=True, nogil=True)
+def _steer(nodes, counts, numpy_state, tx, ty, hold, phase_state, min_step, max_step, frame_w, frame_h):
+    """Nearest node and clipped step. Returns 0 when this iteration grows no candidate.
+
+    The step length is drawn only after a positive separation, matching rrt_path.
+    """
+    nearest, best = 0, np.inf
+    for index in range(counts[0]):
+        value = _length2(nodes[index, 0] - tx, nodes[index, 1] - ty)
+        if value < best:
+            nearest, best = index, value
+    ax, ay = nodes[nearest, 0], nodes[nearest, 1]
+    dx, dy = tx - ax, ty - ay
+    distance = _norm2(dx, dy)
+    if distance <= 1e-8:
+        return 0
+    extend = min_step + (max_step - min_step) * _mt_random(numpy_state)
+    step = min(extend, distance)
+    hold[2] = min(max(ax + dx / distance * step, 0.), frame_w)
+    hold[3] = min(max(ay + dy / distance * step, 0.), frame_h)
+    if _norm2(hold[2] - ax, hold[3] - ay) <= 1e-8:
+        return 0
+    phase_state[3] = nearest
+    return 1
+
+
+@njit(cache=True, nogil=True)
+def _queue_extension(nodes, parents, counts, last, tx, ty, fixed, corridor, max_span, frame_w, frame_h, min_gap,
+                     max_turn, blocked_distance, missing_distance, dem, blocked, radius, zone_bounds, cross_bounds,
+                     line_field, cell_slack, line_margin, force_line, phase_state, hold, trace, cursor, waiting):
+    """1 pauses for an exact answer, 2 rejects, 3 accepts. Edge checks follow adapter.extension_allowed."""
+    ax, ay = nodes[last, 0], nodes[last, 1]
+    if not corridor:
+        counts[2] += 1
+    span_exact = (not corridor) and _span_needs_exact(ax, ay, tx, ty, cross_bounds)
+    tower_exact = (not fixed) and _point_needs_exact(tx, ty, zone_bounds, line_field, radius, cell_slack, line_margin, force_line)
+    if not span_exact and not fixed and not _placeable(blocked_distance, missing_distance, dem, blocked, tx, ty, radius):
+        _trace(trace, cursor, 2, tx, ty, 0, ax, ay, 0)
+        return 2
+    if span_exact or tower_exact:
+        hold[2], hold[3] = tx, ty
+        phase_state[0] = waiting
+        phase_state[6] = int(tower_exact) + 2 * int(span_exact)
+        return 1
+    ok = _extension_allowed(nodes, parents, last, tx, ty, fixed, corridor, max_span, frame_w, frame_h, min_gap,
+                            max_turn, blocked_distance, missing_distance, dem, blocked, radius)
+    _trace(trace, cursor, 2, tx, ty, 1 if ok else 0, ax, ay, 1 if fixed else 0)
+    return 3 if ok else 2
+
+
+@njit(cache=True, nogil=True)
+def _rrt_kernel(nodes, parents, counts, python_state, numpy_state, phase_state, hold, verdict, stop, end, upper,
+                goal_bias, min_step, max_step, free_attempts, corridor, max_span, min_gap, max_turn,
+                blocked_distance, missing_distance, dem, blocked, radius, zone_bounds, cross_bounds, line_field,
+                cell_slack, line_margin, force_line, trace, cursor):
+    """Continue rrt_path until `stop`, a path, or an exact-check pause.
+
+    phase_state is [phase, iteration, attempt, nearest, new_index, counted_through].
+    A non-zero phase is waiting for `verdict` and must resume without drawing new samples.
+    Returns the connected node index, or -1, and how many iterations this call started.
     """
     ex, ey, frame_w, frame_h = end[0], end[1], upper[0], upper[1]
-    for iteration in range(begin, stop):
-        if _mt_random(python_state) < goal_bias:
-            tx, ty = ex, ey
-        else:
-            found = False
-            for _ in range(free_attempts):
-                tx = 0. + (frame_w - 0.) * _mt_random(python_state)
-                ty = 0. + (frame_h - 0.) * _mt_random(python_state)
-                counts[1] += 1
-                if _placeable(blocked_distance, missing_distance, dem, blocked, tx, ty, radius):
-                    found = True
-                    break
-            if not found:
+    started = 0
+    while True:
+        phase = phase_state[0]
+        if phase == 11 or phase == 12 or phase == 21:
+            last = phase_state[3] if phase != 21 else phase_state[4]
+            if verdict == 0:
+                phase_state[0] = 0
+                phase_state[1] += 1
                 continue
-        nearest, best = 0, np.inf
-        for index in range(counts[0]):
-            value = _length2(nodes[index, 0] - tx, nodes[index, 1] - ty)
-            if value < best:
-                nearest, best = index, value
-        ax, ay = nodes[nearest, 0], nodes[nearest, 1]
-        dx, dy = tx - ax, ty - ay
-        distance = _norm2(dx, dy)
-        if distance <= 1e-8:
+            if phase == 21 or (phase == 11 and hold[2] == ex and hold[3] == ey):
+                phase_state[0] = 0
+                return last, started
+            new = counts[0]
+            nodes[new, 0], nodes[new, 1], parents[new] = hold[2], hold[3], phase_state[3]
+            counts[0] = new + 1
+            phase_state[4] = new
+            if _norm2(hold[2] - ex, hold[3] - ey) <= max_step:
+                goal = _queue_extension(nodes, parents, counts, new, ex, ey, True, corridor, max_span, frame_w,
+                    frame_h, min_gap, max_turn, blocked_distance, missing_distance, dem, blocked, radius,
+                    zone_bounds, cross_bounds, line_field, cell_slack, line_margin, force_line, phase_state, hold,
+                    trace, cursor, 21)
+                if goal == 1:
+                    return -1, started
+                if goal == 3:
+                    phase_state[0] = 0
+                    return new, started
+            phase_state[0] = 0
+            phase_state[1] += 1
             continue
-        extend = min_step + (max_step - min_step) * _mt_random(numpy_state)
-        step = min(extend, distance)
-        nx = min(max(ax + dx / distance * step, 0.), frame_w)
-        ny = min(max(ay + dy / distance * step, 0.), frame_h)
-        if _norm2(nx - ax, ny - ay) <= 1e-8:
+        if phase == 2:
+            phase_state[0] = 10 if verdict else 1
+            if verdict == 0:
+                phase_state[2] += 1
             continue
-        args = (corridor, max_span, frame_w, frame_h, min_gap, max_turn,
-                blocked_distance, missing_distance, dem, blocked, radius)
-        counts[2] += 0 if corridor else 1
-        if nx == ex and ny == ey:
-            if _extension_allowed(nodes, parents, nearest, ex, ey, True, *args):
-                return iteration + 1 - begin, nearest
+        if phase == 1:
+            found = False
+            while phase_state[2] < free_attempts:
+                tx = frame_w * _mt_random(python_state)
+                ty = frame_h * _mt_random(python_state)
+                counts[1] += 1
+                attempt = phase_state[2]
+                if not _placeable(blocked_distance, missing_distance, dem, blocked, tx, ty, radius):
+                    _trace(trace, cursor, 1, tx, ty, 0, np.nan, np.nan, 0)
+                    phase_state[2] = attempt + 1
+                    continue
+                if _point_needs_exact(tx, ty, zone_bounds, line_field, radius, cell_slack, line_margin, force_line):
+                    hold[0], hold[1] = tx, ty
+                    phase_state[0] = 2
+                    return -1, started
+                _trace(trace, cursor, 1, tx, ty, 1, np.nan, np.nan, 0)
+                hold[0], hold[1] = tx, ty
+                found = True
+                break
+            if not found:
+                phase_state[0] = 0
+                phase_state[1] += 1
+                continue
+            phase_state[0] = 10
             continue
-        if not _extension_allowed(nodes, parents, nearest, nx, ny, False, *args):
+        if phase == 10:
+            if _steer(nodes, counts, numpy_state, hold[0], hold[1], hold, phase_state, min_step, max_step, frame_w, frame_h) == 0:
+                phase_state[0] = 0
+                phase_state[1] += 1
+                continue
+            fixed = hold[2] == ex and hold[3] == ey
+            result = _queue_extension(nodes, parents, counts, phase_state[3], hold[2], hold[3], fixed, corridor,
+                max_span, frame_w, frame_h, min_gap, max_turn, blocked_distance, missing_distance, dem, blocked, radius,
+                zone_bounds, cross_bounds, line_field, cell_slack, line_margin, force_line, phase_state, hold, trace,
+                cursor, 12 if corridor else 11)
+            if result == 1:
+                return -1, started
+            if result == 2:
+                phase_state[0] = 0
+                phase_state[1] += 1
+                continue
+            if fixed:
+                phase_state[0] = 0
+                return phase_state[3], started
+            new = counts[0]
+            nodes[new, 0], nodes[new, 1], parents[new] = hold[2], hold[3], phase_state[3]
+            counts[0] = new + 1
+            phase_state[4] = new
+            if _norm2(hold[2] - ex, hold[3] - ey) <= max_step:
+                goal = _queue_extension(nodes, parents, counts, new, ex, ey, True, corridor, max_span, frame_w,
+                    frame_h, min_gap, max_turn, blocked_distance, missing_distance, dem, blocked, radius,
+                    zone_bounds, cross_bounds, line_field, cell_slack, line_margin, force_line, phase_state, hold,
+                    trace, cursor, 21)
+                if goal == 1:
+                    return -1, started
+                if goal == 3:
+                    phase_state[0] = 0
+                    return new, started
+            phase_state[0] = 0
+            phase_state[1] += 1
             continue
-        new = counts[0]
-        nodes[new, 0], nodes[new, 1], parents[new] = nx, ny, nearest
-        counts[0] += 1
-        if _norm2(nx - ex, ny - ey) <= max_step:
-            counts[2] += 0 if corridor else 1
-            if _extension_allowed(nodes, parents, new, ex, ey, True, *args):
-                return iteration + 1 - begin, new
-    return stop - begin, -1
+        if phase_state[1] >= stop:
+            return -1, started
+        if phase_state[5] == phase_state[1]:
+            phase_state[5] = phase_state[1] + 1
+            started += 1
+        if _mt_random(python_state) < goal_bias:
+            hold[0], hold[1] = ex, ey
+            phase_state[0] = 10
+        else:
+            phase_state[2] = 0
+            phase_state[0] = 1
+
+
+def _exact_resume(evaluator, nodes, parents, phase_state, hold, end, trace, cursor):
+    """Answer one paused check with the same predicate rrt_path would call, then record it."""
+    phase = int(phase_state[0])
+    back = 0.0
+    if phase == 2:
+        point = hold[:2].copy()
+        started = time.perf_counter()
+        ok = bool(evaluator.tower_allowed(point))
+        elapsed = time.perf_counter() - started
+        _trace(trace, cursor, 1, point[0], point[1], 1.0 if ok else 0.0, np.nan, np.nan, 0.0)
+        return ok, "tower", elapsed, back
+    if phase == 12:
+        parent = nodes[int(phase_state[3])]
+        started = time.perf_counter()
+        ok = corridor_extension_allowed(evaluator, parent.reshape(1, 2), hold[2:4].copy(), fixed_endpoint=False)
+        elapsed = time.perf_counter() - started
+        _trace(trace, cursor, 2, hold[2], hold[3], 1.0 if ok else 0.0, parent[0], parent[1], 0.0)
+        return ok, "tower", elapsed, back
+    last = int(phase_state[3] if phase == 11 else phase_state[4])
+    fixed = phase == 21 or (hold[2] == end[0] and hold[3] == end[1])
+    target = np.asarray(end if fixed else hold[2:4], dtype=float)
+    started = time.perf_counter()
+    prefix = _backtrack(nodes, parents, last)
+    back = time.perf_counter() - started
+    started = time.perf_counter()
+    ok = bool(evaluator.extension_allowed(prefix, target, fixed_endpoint=fixed))
+    elapsed = time.perf_counter() - started
+    parent = nodes[last]
+    _trace(trace, cursor, 2, float(target[0]), float(target[1]), 1.0 if ok else 0.0, parent[0], parent[1], 1.0 if fixed else 0.0)
+    return ok, "extension", elapsed, back
 
 
 def compiled_rrt_path(adapter, upper, *, max_iters, goal_bias, min_step, max_step, free_attempts, corridor,
-                      checkpoint=None, stats=None):
-    """rrt_path with adapter tower/extension callbacks (strict) or corridor_extension_allowed, compiled."""
+                      checkpoint=None, stats=None, trace=None):
+    """rrt_path compiled. A box or centerline bound only skips an exact check; it never accepts a vector hit."""
     problem, evaluator = adapter.problem, adapter.evaluator
     constraints = problem.constraints
     blocked_distance, missing_distance = evaluator._distance_fields()
@@ -219,26 +425,68 @@ def compiled_rrt_path(adapter, upper, *, max_iters, goal_bias, min_step, max_ste
     parents = np.empty(max_iters + 2, dtype=np.int64)
     nodes[0], parents[0] = problem.start, -1
     counts = np.array([1, 0, 0], np.int64)
-    found = -1
+    # phase, iteration, free-sample attempt, nearest, inserted node, next uncounted iteration, pause reason
+    phase_state = np.zeros(7, np.int64)
+    hold = np.empty(4, dtype=float)
+    zone_bounds = np.array([zone.bounds for zone in problem.no_tower_zones], dtype=np.float64).reshape(-1, 4)
+    cross_source = () if corridor else problem.no_cross_zones
+    cross_bounds = np.array([zone.bounds for zone in cross_source], dtype=np.float64).reshape(-1, 4)
+    field = problem.existing_line_distance
+    force_line = bool(problem.existing_lines) and not (getattr(field, "ndim", 0) == 2)
+    line_field = np.zeros((0, 0), np.float32) if force_line or getattr(field, "ndim", 0) != 2 else np.asarray(field)
+    cell_slack = math.sqrt(2) / 2 + 0.05
+    line_margin = CENTERLINE_RASTER_SLACK_M
+    if trace is None:
+        trace = np.zeros((0, 7), dtype=float)
+    cursor = np.zeros(1, np.int64)
+    found, verdict, started_total = -1, 0, 0
+    profile = adapter.rrt_profile
+    profile["calls"] += 1
     try:
-        for begin in range(0, max_iters, 64):
-            if checkpoint is not None:
+        while phase_state[0] != 0 or phase_state[1] < max_iters:
+            if phase_state[0] == 0 and checkpoint is not None and int(phase_state[1]) % 64 == 0:
                 checkpoint()
-            ran, found = _rrt_kernel(nodes, parents, counts, python_state, numpy_state, begin, min(begin + 64, max_iters),
+            stop = min((int(phase_state[1]) // 64) * 64 + 64, max_iters)
+            started_at = time.perf_counter()
+            found, started = _rrt_kernel(
+                nodes, parents, counts, python_state, numpy_state, phase_state, hold, verdict, stop,
                 np.asarray(problem.end, dtype=float), np.asarray(upper, dtype=float), goal_bias, min_step, max_step,
                 free_attempts, corridor, constraints.max_span_m + DISTANCE_TOL_M,
                 2 * constraints.tower_radius_m - DISTANCE_TOL_M, math.radians(constraints.max_turn_deg),
-                blocked_distance, missing_distance, evaluator._dem, evaluator._blocked, float(constraints.tower_radius_m))
-            if stats is not None:
-                stats["rrt_iterations"] += ran
-            if found >= 0:
-                break
+                blocked_distance, missing_distance, evaluator._dem, evaluator._blocked, float(constraints.tower_radius_m),
+                zone_bounds, cross_bounds, line_field, cell_slack, line_margin, force_line, trace, cursor)
+            profile["kernel_s"] += time.perf_counter() - started_at
+            started_total += int(started)
+            if phase_state[0] == 0:
+                if found >= 0:
+                    break
+                verdict = 0
+                continue
+            ok, kind, elapsed, back = _exact_resume(evaluator, nodes, parents, phase_state, hold, problem.end, trace, cursor)
+            profile["backtrack_s"] += back
+            reason = 1 if kind == "tower" else int(phase_state[6])
+            if reason & 1:
+                profile["exact_tower"] += 1
+            if reason & 2:
+                profile["exact_extension"] += 1
+            if reason & 2:
+                profile["exact_extension_s"] += elapsed
+            elif reason & 1:
+                profile["exact_tower_s"] += elapsed
+            verdict = 1 if ok else 0
     finally:
         adapter.python_rng.setstate((version, tuple(int(word) for word in python_state), gauss))
         adapter.numpy_rng.set_state((name, numpy_state[:624].astype(np.uint32), int(numpy_state[624]), has_gauss, cached))
         adapter.node_checks += int(counts[1])
         adapter.edge_checks += int(counts[2])
-    return None if found < 0 else np.vstack([_backtrack(nodes, parents, found), problem.end])
+        if stats is not None:
+            stats["rrt_iterations"] += started_total
+    if found < 0:
+        return None
+    started_at = time.perf_counter()
+    path = np.vstack([_backtrack(nodes, parents, found), problem.end])
+    profile["backtrack_s"] += time.perf_counter() - started_at
+    return path
 
 
 def append_rrt_seeds(initial, adapter, config, window, *, checkpoint=None):

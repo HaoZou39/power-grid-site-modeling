@@ -8,7 +8,7 @@ from .device_memory import require_workspace
 from .evaluator import RouteEvaluator
 from .geometry import DISTANCE_TOL_M
 from .existing_lines import CENTERLINE_RASTER_SLACK_M
-from .tensor_geometry import _distance_bounds, clearance_miss, crossing_lengths, tower_flags
+from .tensor_geometry import _distance_bounds, clearance_miss, tower_flags
 from .tensor_types import TowerBatch, connected_points
 
 
@@ -88,7 +88,12 @@ class TensorRouteGeometry:
         result = finite & within & (length > 0) & (length <= maximum + DISTANCE_TOL_M)
         near = (length - maximum - DISTANCE_TOL_M).abs() <= 128 * torch.finfo(starts.dtype).eps * length.clamp_min(maximum)
         if self.problem.no_cross_zones:
-            near = near | (crossing_lengths(starts, ends, self.evaluator.nocross_mask, self.workspace_bytes) > 0)
+            bounds = self.evaluator.no_cross_bounds
+            lo, hi = starts.minimum(ends), starts.maximum(ends)
+            possible = ((hi[:, None, 0] >= bounds[None, :, 0]) & (lo[:, None, 0] <= bounds[None, :, 2])
+                        & (hi[:, None, 1] >= bounds[None, :, 1]) & (lo[:, None, 1] <= bounds[None, :, 3])).any(1)
+            # A zero raster length does not prove the span misses the polygon.
+            near = near | possible
         return self._exact(result, near & finite, self.reference.span_allowed, starts, ends)
 
     def _reference_path(self, route):

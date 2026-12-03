@@ -79,6 +79,7 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
     write_csv(directory / "pareto_solutions.csv", records, fields)
     header = {"schema_version": 1, "problem_type": "routing", "scene_name": form["scene_name"],
               "objective_names": problem.objective_names, "building_clearance_target_m": problem.building_clearance_target_m,
+              "building_clearance_filter_m": problem.building_clearance_filter_m,
               "frame": asdict(problem.frame), "data_version": metadata["data_version"]}
     evaluator = RouteEvaluator(problem).cache_geometry_checks(tower_cache_budget(problem, form["algorithm"]["context_cache_mib"]))
     reports = {}
@@ -101,13 +102,15 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
     sources.extend(repository / name for name in ("algorithms/common/nsga2.py", "algorithms/common/tensor_nsga2.py", "algorithms/common/pareto.py",
         "modeling/context.py", "config/project_config.py", "config/routing_task.py", "config/default_config.json",
         "experiments/launch_routing_run.py", "experiments/routing_output.py", "experiments/routing_three_mode_output.py",
+        "experiments/compute_resources.py",
         "plugins/routing_plugin.py"))
     source_hashes = {str(path.relative_to(repository)): hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(sources)}
     output_s = time.perf_counter() - write_started
     write_routing_json(directory / "run_summary.json", {"schema_version": 1, "problem_type": "routing",
         "algorithm": "routing_nsga2", "scene_name": form["scene_name"], "experiment_name": form["experiment_name"],
         **auto_marker_fields(form["scene_name"], "routing"),
-        "building_clearance_target_m": problem.building_clearance_target_m, "objective_names": problem.objective_names, "n_candidates": len(result.routes),
+        "building_clearance_target_m": problem.building_clearance_target_m,
+              "building_clearance_filter_m": problem.building_clearance_filter_m, "objective_names": problem.objective_names, "n_candidates": len(result.routes),
         "n_feasible": sum(value.is_feasible for value in result.evaluations), "n_pareto": len(result.pareto_indices),
         "n_solutions": len(published), "no_feasible_solution": not published, "tower_count_lower": result.lower,
         "initial_tower_upper": result.initial_upper, "final_tower_upper": result.final_upper,
@@ -118,6 +121,14 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
         "stop_reason": result.stop_reason, "elapsed_s": elapsed_s + output_s, "clearance_status": "净空未校核",
         **({"unreachable_endpoints": result.unreachable_endpoints} if result.unreachable_endpoints else {}),
         "execution": "CPU" if result.execution.get("devices", ["cpu"]) == ["cpu"] else "CUDA + CPU exact checks",
+        "requested_devices": result.execution.get("requested_devices"), "devices": result.execution.get("devices"),
+        "requested_cpu_threads": result.execution.get("requested_cpu_threads"),
+        "cpu_threads": result.execution.get("cpu_threads"),
+        "torch_interop_threads": result.execution.get("torch_interop_threads"),
+        "numba_threads": result.execution.get("numba_threads"),
+        "omp_threads": result.execution.get("omp_threads"),
+        "mkl_threads": result.execution.get("mkl_threads"),
+        "openblas_threads": result.execution.get("openblas_threads"),
         "execution_details": result.execution, "git_commit": commit, "python_version": platform.python_version(),
         "numpy_version": np.__version__, "torch_version": torch.__version__, "source_hashes": source_hashes,
         "timings": {**(timings or {}), "output_s": output_s}})

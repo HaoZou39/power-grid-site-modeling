@@ -28,16 +28,17 @@ export function routingHoverText(properties: Record<string, unknown>, state: Rou
   const label = route && state.routeNumbers?.[route.id] ? `线路 ${state.routeNumbers[route.id]}` : "线路";
   const stale = state.resultStale ? "\n线路指标属于修改前的配置" : "";
   if (properties.kind === "route" && route) {
+    if (route.manual_edit_pending_evaluation) return `${label} · 几何已编辑，待重新评价`;
     const o = route.objectives;
     const span = spanIndex !== null ? route.spans[spanIndex] : undefined;
-    const spanParts = span ? [metric("水平", span.horizontal_m, " m"), metric("三维", span.length_3d_m, " m"), metric("跨越", span.crossing_3d_m, " m")].filter(Boolean) : [];
+    const spanParts = span ? [metric("水平长度", span.horizontal_m, " m"), metric("线路长度", span.length_3d_m, " m"), metric("跨越长度", span.crossing_3d_m, " m")].filter(Boolean) : [];
     const detail = spanParts.length ? `\n第 ${spanIndex! + 1} 档：${spanParts.join("，")}` : "";
     const bend = finiteNumber(o.bend_sum_rad);
     const objectives = [
-      `新增塔 ${finiteNumber(o.tower_count) === null ? "不可用" : formatFinite(o.tower_count, 0)} 座`,
-      metric("三维长度", o.length_3d_m, " m") || "三维长度不可用",
-      bend === null ? maxTurnText(route) : `水平曲折 ${formatFinite(bend * 180 / Math.PI)}°`,
-      metric("跨越", o.crossing_3d_m, " m") || "跨越不可用",
+      `新增塔位 ${finiteNumber(o.tower_count) === null ? "不可用" : formatFinite(o.tower_count, 0)} 座`,
+      metric("线路长度", o.length_3d_m, " m") || "线路长度不可用",
+      bend === null ? maxTurnText(route) : `转角总和 ${formatFinite(bend * 180 / Math.PI)}°`,
+      metric("跨越长度", o.crossing_3d_m, " m") || "跨越长度不可用",
       ...(o.building_clearance_deficit_m === undefined ? [] : [metric("建筑退距缺口", o.building_clearance_deficit_m, " m")]),
     ];
     const { existing_line_crossing_length_m: existingLength, existing_line_crossing_count: existingCount } = route;

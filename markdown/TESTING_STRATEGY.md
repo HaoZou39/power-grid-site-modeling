@@ -101,8 +101,7 @@ Switching between site and routing hides the inactive distribution portal and
 preserves range values, rounds and map settings. Grid identity tests accept changed
 revision metadata and JSON key order, while rejecting changed CRS, transform or dimensions.
 It also checks the visible expanded histogram, dark-theme button contrast, stable slider position,
-load order with active filters, and record edit/remove/reorder/
-undo/clear controls at the default and wider panel widths. With Vite running, use
+load order with active filters, and the site recorder’s edit, remove, reorder, undo and clear controls. Routing has undo and clear controls above the table. The two panel widths cover independent corridor filters, stable route numbers and restoration of the active view. With Vite running, use
 `node tests/ranking_browser.mjs "<Chromium executable>" http://127.0.0.1:5176`
 from `frontend/`. Each run uses and removes its own temporary browser profile.
 
@@ -484,7 +483,7 @@ Browser acceptance uses a temporary pinned Playwright installation outside the r
 
 `test_pilot_migration_metrics.py` checks independent geometric-diversity values, paired-seed gates, no-gain and regression rejection, and comparison of saved candidate artifacts. `experiments.compare_pilot_migration` validates engineering inputs, data hashes and evaluation budgets before constructing a joint reference front. Explicit protocols select the primary metric and all thresholds before candidate trials.
 
-`test_routing_config.py`, `test_routing_context.py`, `test_routing_evaluator.py`, `test_routing_initialization.py` and `test_routing_search.py` use synthetic metric grids, analytic lengths and independent polygon intersections. They cover fixed endpoints, full circular footprints, landuse/farmland rules, road-control unions, local turns, tower-range expansion, deterministic seeds and evaluation budgets.
+`test_routing_config.py`, `test_compute_resources.py`, `test_routing_context.py`, `test_routing_evaluator.py`, `test_routing_initialization.py` and `test_routing_search.py` use synthetic metric grids, analytic lengths and independent polygon intersections. `test_compute_resources.py` checks the worker CPU and GPU inventory, the default thread count, rejection of an absent device or an illegal thread count, and that two successive jobs can use different thread pools. They cover fixed endpoints, full circular footprints, landuse/farmland rules, road-control unions, local turns, tower-range expansion, deterministic seeds and evaluation budgets.
 
 `test_routing_navigation.py` checks a legal-tower graph whose edges may cross non-buildable land, including water crossings, detours around barriers wider than a span, forbidden-crossing polygons, fixed endpoints, cancellation and bounded scene traversal. Search tests cover initialization consuming the entire budget and partial final generations in both evolution backends. Real failure replays must preserve the saved connection points, engineering inputs and original evaluation budget before testing larger defaults; increasing the budget alone is not evidence that initialization was fixed.
 
@@ -524,7 +523,7 @@ Explicit benchmarks separate cold context preparation, warm execution, evolution
 
 Benchmark tasks may be existing configuration-path strings or objects with `id` and `config`. Explicit task IDs must be unique directory components; use them to compare different engineering inputs in the same scene without overwriting artifacts.
 
-`test_routing_multi_device.py` requires two real CUDA devices and checks ordered candidate parity, repeated search budgets and cooperative cancellation. The evaluation session must join device threads and release scene tensors on every exit path. Two-device speed is measured independently from correctness and is not assumed to beat compiled CPU evaluation.
+`test_routing_multi_device.py` requires two real CUDA devices and checks ordered candidate parity, repeated search budgets and cooperative cancellation. The same routes must match on one GPU and on both device orders for the four objectives, every constraint violation, feasibility, candidate order, and tower coordinates and counts, including mixed tower counts, uneven shards, duplicate routes, repeated transfers, CTX-QL and tower-bound expansion. A 1536-by-24 generation run on `scenes/cangnan-utm-v2` checks that the formal search stays within the engineering constraints. The evaluation session must join device threads and release scene tensors on every exit path. Two-device speed is measured independently from correctness and is not assumed to beat compiled CPU evaluation.
 
 `test_routing_tower_cache.py` checks bitwise equality with uncached reference results, complete slope reports, bounded eviction and unchanged fixed-seed trajectories. Large-budget reference validation and streamed output both expose batch checkpoints for cooperative cancellation; a cancelled overwrite must retain the previous complete experiment.
 
@@ -532,6 +531,8 @@ The first measured repeat has `reproduced: null` because no comparison exists ye
 
 
 ## Routing corridor grouping
+
+When dragging a tower in a focused corridor, convert the final mouse position to local metres using the map transform before the drag. The edited point must land within 1.5 screen pixels, with no automatic camera motion during the drag. Save the edited selection as an ordinary case, reopen it, and compare the stored and exported tower coordinates and evaluated metrics.
 
 The frontend `npm run test:routing` checks deterministic robust point-to-path corridor grouping, local-detour tolerance, the six-group cap, large-input safety, versioned saved-group validation, overview-only density bands, padded corridor coverage of source towers, and distinct focused and muted map styles after global filtering. `tests/ranking_browser.mjs` checks that the corridor switcher remains visible and changes map focus for current and saved routing results at both widths. `tsc -b` checks the routing UI wiring; grouping runs only after result loading and does not change optimization, A5 output, or the saved route set.
 

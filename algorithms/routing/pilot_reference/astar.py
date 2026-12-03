@@ -2,16 +2,18 @@
 
 import heapq
 import math
+import time
 from functools import lru_cache
 
 import numpy as np
 from numba import njit, types
 from numba.extending import intrinsic
+from numba.typed import Dict, List
 
 from algorithms.common.nsga2 import Individual, select_population
 from modeling.routing.compiled_evaluator import CompiledRouteEvaluator
-from modeling.routing.context import needs_exact_tower
 from modeling.routing.compiled_geometry import _placeable
+from modeling.routing.existing_lines import CENTERLINE_RASTER_SLACK_M
 from modeling.routing.geometry import DISTANCE_TOL_M, sample_dem
 from ..postprocess import prune_reference
 
@@ -45,61 +47,101 @@ def _length2(dx, dy):
 
 
 @njit(cache=True, nogil=True)
+def _segment_meets_bounds(ax, ay, bx, by, bounds):
+    lo0 = ax if ax < bx else bx
+    hi0 = bx if ax < bx else ax
+    lo1 = ay if ay < by else by
+    hi1 = by if ay < by else ay
+    for index in range(bounds.shape[0]):
+        if (hi0 >= bounds[index, 0] and lo0 <= bounds[index, 2]
+                and hi1 >= bounds[index, 1] and lo1 <= bounds[index, 3]):
+            return True
+    return False
+
+
+@njit(cache=True, nogil=True)
 def _astar_kernel(px, py, pz, start, end, hops, corridor, max_span, frame_w, frame_h,
-                  blocked_distance, missing_distance, dem, blocked, radius):
-    """Same heap order (f, g, x, y), neighbour order and relaxation as astar_grid with metric_astar callbacks."""
+                  blocked_distance, missing_distance, dem, blocked, radius,
+                  allowed, costs, visited, prev_x, prev_y, heap, exact_nodes, cross_bounds, edge_cache,
+                  phase, hold_g, stats):
+    """Heap order (f, g, x, y). phase: 0 pop, 1 resume neighbours; 1–4 are x, y, direction, hop."""
     height, width = px.shape
-    allowed = np.full((height, width), -1, np.int8)
-    costs = np.full((height, width), np.inf)
-    visited = np.zeros((height, width), np.bool_)
-    prev_x = np.full((height, width), -1, np.int64)
-    prev_y = np.full((height, width), -1, np.int64)
     sx, sy, ex, ey = start[0], start[1], end[0], end[1]
-    costs[sy, sx] = 0.
-    heap = [(_norm3(px[sy, sx] - px[ey, ex], py[sy, sx] - py[ey, ex], pz[sy, sx] - pz[ey, ex]), 0., sx, sy)]
-    expanded = checks = 0
-    while len(heap):
-        _, current, x, y = heapq.heappop(heap)
-        if visited[y, x]:
-            continue
-        visited[y, x] = True
-        expanded += 1
-        if x == ex and y == ey:
-            path = [(x, y)]
-            while prev_x[y, x] >= 0:
-                x, y = prev_x[y, x], prev_y[y, x]
-                path.append((x, y))
-            return path[::-1], expanded, checks
-        for d in range(8):
-            for hop in range(1, hops + 1):
-                nx, ny = x + _DIRECTIONS[d, 0] * hop, y + _DIRECTIONS[d, 1] * hop
+    if phase[7] == 0:
+        phase[7] = 1
+        costs[sy, sx] = 0.
+        heap.append((_norm3(px[sy, sx] - px[ey, ex], py[sy, sx] - py[ey, ex], pz[sy, sx] - pz[ey, ex]),
+                     0., sx, sy))
+    while True:
+        if phase[0] == 0:
+            if not len(heap):
+                return [(sx, sy)][:0], np.int64(0)
+            _, current, x, y = heapq.heappop(heap)
+            if visited[y, x]:
+                continue
+            visited[y, x] = True
+            stats[0] += 1
+            phase[0], phase[1], phase[2], phase[3], phase[4] = 1, x, y, 0, 1
+            hold_g[0] = current
+            if x == ex and y == ey:
+                path = [(x, y)]
+                while prev_x[y, x] >= 0:
+                    x, y = prev_x[y, x], prev_y[y, x]
+                    path.append((x, y))
+                return path[::-1], np.int64(0)
+            if stats[0] % 64 == 0:
+                return [(sx, sy)][:0], np.int64(1)
+        x, y = phase[1], phase[2]
+        current = hold_g[0]
+        direction, hop = phase[3], phase[4]
+        while direction < 8:
+            while hop <= hops:
+                nx = x + _DIRECTIONS[direction, 0] * hop
+                ny = y + _DIRECTIONS[direction, 1] * hop
                 if not (0 <= nx < width and 0 <= ny < height):
                     break
                 fixed = (nx == sx and ny == sy) or (nx == ex and ny == ey)
                 if not fixed:
                     if allowed[ny, nx] < 0:
-                        checks += 1
+                        if exact_nodes[ny, nx] != 0:
+                            phase[3], phase[4], phase[5], phase[6] = direction, hop, nx, ny
+                            return [(sx, sy)][:0], np.int64(2)
+                        stats[1] += 1
                         allowed[ny, nx] = _placeable(blocked_distance, missing_distance, dem, blocked,
                                                      px[ny, nx], py[ny, nx], radius)
                     if allowed[ny, nx] == 0:
+                        hop += 1
                         continue
                 ax, ay, bx, by = px[y, x], py[y, x], px[ny, nx], py[ny, nx]
                 if corridor:
                     length = _norm2(bx - ax, by - ay)
                     if not (0 < length <= max_span):
+                        hop += 1
                         continue
                 else:
                     inside = (ax >= 0 and ay >= 0 and bx >= 0 and by >= 0
                               and ax <= frame_w and ay <= frame_h and bx <= frame_w and by <= frame_h)
                     length2 = _length2(bx - ax, by - ay)
                     if not (inside and 0 < length2 <= max_span * max_span):
+                        hop += 1
                         continue
+                    if _segment_meets_bounds(ax, ay, bx, by, cross_bounds):
+                        key = (x, y, nx, ny)
+                        if key not in edge_cache:
+                            phase[3], phase[4], phase[5], phase[6] = direction, hop, nx, ny
+                            return [(sx, sy)][:0], np.int64(3)
+                        if edge_cache[key] == 0:
+                            hop += 1
+                            continue
                 tentative = current + _norm3(ax - bx, ay - by, pz[y, x] - pz[ny, nx])
                 if tentative + 1e-12 < costs[ny, nx]:
                     costs[ny, nx], prev_x[ny, nx], prev_y[ny, nx] = tentative, x, y
                     heapq.heappush(heap, (tentative + _norm3(bx - px[ey, ex], by - py[ey, ex], pz[ny, nx] - pz[ey, ex]),
                                           tentative, nx, ny))
-    return [(sx, sy)][:0], expanded, checks
+                hop += 1
+            direction += 1
+            hop = 1
+        phase[0] = 0
 
 
 def _node_points(problem, step, width, height, start, end):
@@ -112,18 +154,107 @@ def _node_points(problem, step, width, height, start, end):
     return np.ascontiguousarray(xy[..., 0]), np.ascontiguousarray(xy[..., 1]), z
 
 
+def _centerline_might_hit(field, xs, ys, radius):
+    """True where the four-cell lower bound does not prove the tower center clears every centerline."""
+    slack = math.sqrt(2) / 2 + 0.05
+    row0 = np.floor(ys - 0.5).astype(np.int64)
+    col0 = np.floor(xs - 0.5).astype(np.int64)
+    height, width = field.shape
+    lower = np.full(xs.shape, -np.inf)
+    found = np.zeros(xs.shape, dtype=bool)
+    for dr in (0, 1):
+        for dc in (0, 1):
+            row, col = row0 + dr, col0 + dc
+            inside = (row >= 0) & (row < height) & (col >= 0) & (col < width)
+            rr = np.clip(row, 0, height - 1)
+            cc = np.clip(col, 0, width - 1)
+            gap = np.hypot(cc + 0.5 - xs, rr + 0.5 - ys)
+            lower = np.where(inside, np.maximum(lower, field[rr, cc] - gap - slack), lower)
+            found |= inside
+    return ~(found & (lower > radius + CENTERLINE_RASTER_SLACK_M))
+
+
+def _nodes_needing_exact(problem, px, py):
+    """Coarse nodes whose disk might meet a no-tower polygon or an existing centerline. No Shapely yet."""
+    mask = np.zeros(px.shape, np.int8)
+    if not problem.no_tower_zones and not problem.existing_lines:
+        return mask
+    radius = float(problem.constraints.tower_radius_m) + DISTANCE_TOL_M
+    xs, ys = px.reshape(-1), py.reshape(-1)
+    unsure = np.zeros(xs.shape, dtype=bool)
+    for zone in problem.no_tower_zones:
+        minx, miny, maxx, maxy = zone.bounds
+        unsure |= (xs + radius >= minx) & (xs - radius <= maxx) & (ys + radius >= miny) & (ys - radius <= maxy)
+    field = problem.existing_line_distance
+    if problem.existing_lines:
+        if getattr(field, "ndim", 0) == 2:
+            unsure |= _centerline_might_hit(field, xs, ys, radius)
+        else:
+            for line in problem.existing_lines:
+                minx, miny, maxx, maxy = line.bounds
+                gap = np.hypot(np.maximum(np.maximum(minx - xs, 0.0), xs - maxx),
+                               np.maximum(np.maximum(miny - ys, 0.0), ys - maxy))
+                unsure |= gap <= radius
+    mask.ravel()[unsure] = 1
+    return mask
+
+
 def _compiled_astar(state, step, width, height, start, end, hops, corridor):
     problem, evaluator = state.problem, state.evaluator
     px, py, pz = _node_points(problem, step, width, height, start, end)
     blocked_distance, missing_distance = evaluator._distance_fields()
+    allowed = np.full(px.shape, -1, np.int8)
+    costs = np.full(px.shape, np.inf)
+    visited = np.zeros(px.shape, np.bool_)
+    prev_x = np.full(px.shape, -1, np.int64)
+    prev_y = np.full(px.shape, -1, np.int64)
+    heap = List.empty_list(types.Tuple((types.float64, types.float64, types.int64, types.int64)))
+    edge_cache = Dict.empty(key_type=types.UniTuple(types.int64, 4), value_type=types.int8)
+    phase = np.zeros(8, np.int64)
+    hold_g = np.zeros(1, np.float64)
+    stats = np.zeros(2, np.int64)
+    exact_nodes = _nodes_needing_exact(problem, px, py)
+    cross_bounds = np.zeros((0, 4), np.float64)
+    if not corridor and problem.no_cross_zones:
+        cross_bounds = np.array([zone.bounds for zone in problem.no_cross_zones], np.float64)
+    profile = getattr(state.adapter, "astar_profile", None)
+    if profile is None:
+        profile = {"kernel_s": 0.0, "exact_tower_s": 0.0, "exact_span_s": 0.0,
+                   "exact_tower": 0, "exact_span": 0, "calls": 0}
+        state.adapter.astar_profile = profile
+    profile["calls"] += 1
     state.checkpoint()
-    path, expanded, checks = _astar_kernel(
-        px, py, pz, np.array(start, np.int64), np.array(end, np.int64), hops, corridor,
-        problem.constraints.max_span_m + DISTANCE_TOL_M, float(problem.frame.width), float(problem.frame.height),
-        blocked_distance, missing_distance, evaluator._dem, evaluator._blocked, float(problem.constraints.tower_radius_m))
+    while True:
+        started = time.perf_counter()
+        path, status = _astar_kernel(
+            px, py, pz, np.array(start, np.int64), np.array(end, np.int64), hops, corridor,
+            problem.constraints.max_span_m + DISTANCE_TOL_M, float(problem.frame.width), float(problem.frame.height),
+            blocked_distance, missing_distance, evaluator._dem, evaluator._blocked, float(problem.constraints.tower_radius_m),
+            allowed, costs, visited, prev_x, prev_y, heap, exact_nodes, cross_bounds,
+            edge_cache, phase, hold_g, stats)
+        profile["kernel_s"] += time.perf_counter() - started
+        if status == 1:
+            state.checkpoint()
+            continue
+        if status == 2:
+            started = time.perf_counter()
+            allowed[phase[6], phase[5]] = state.adapter.tower_allowed(np.array([px[phase[6], phase[5]], py[phase[6], phase[5]]]))
+            profile["exact_tower"] += 1
+            profile["exact_tower_s"] += time.perf_counter() - started
+            continue
+        if status == 3:
+            started = time.perf_counter()
+            ax, ay = px[phase[2], phase[1]], py[phase[2], phase[1]]
+            bx, by = px[phase[6], phase[5]], py[phase[6], phase[5]]
+            edge_cache[(phase[1], phase[2], phase[5], phase[6])] = np.int8(
+                state.evaluator.span_allowed(np.array([ax, ay]), np.array([bx, by])))
+            profile["exact_span"] += 1
+            profile["exact_span_s"] += time.perf_counter() - started
+            continue
+        break
     state.checkpoint()
-    state.adapter.node_checks += checks
-    state.count("astar_expanded_nodes", expanded)
+    state.adapter.node_checks += int(stats[1])
+    state.count("astar_expanded_nodes", int(stats[0]))
     return None if not path else np.array([[px[y, x], py[y, x]] for x, y in path])
 
 
@@ -186,9 +317,8 @@ def metric_astar(state, step, *, corridor=False):
         state.count("astar_failures" if result is None else "astar_successes")
         return result
     hops = min(max(width, height), math.ceil(problem.constraints.max_span_m / step) + 1)
-    # 人工多边形要用 Shapely 精确判断，留在下面的 Python 路径。
-    if (type(state.evaluator) is CompiledRouteEvaluator and not needs_exact_tower(problem)
-            and (corridor or not problem.no_cross_zones)):
+    # 包围盒和中心线下界只决定要不要暂停。精确判断仍是原来的塔基和档距谓词。
+    if type(state.evaluator) is CompiledRouteEvaluator:
         result = _compiled_astar(state, step, width, height, start, end, hops, corridor)
         state.planner_paths[cache_key] = None if result is None else result.copy()
         state.count("astar_failures" if result is None else "astar_successes")

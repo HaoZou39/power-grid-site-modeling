@@ -117,6 +117,9 @@ def _inject(population, bounds, state, select, old_routes, old_survival, fresh_b
     stagnant = (dominated & (survival >= state.core.stagnation_limit)).nonzero().flatten()
     window = state.budget.window("global_search", state.config.pilot.global_budget_factor * state.config.popsize)
     count = max(1, target//2)
+    profile = state.host.adapter.rrt_profile
+    before = {key: profile[key] for key in profile}
+    started = time.perf_counter()
     if fresh_builder is None:
         with _cpu_scoring(state.budget, state.host.evaluator):
             fresh = build_population(state.host, bounds, window, count, include_astar=False, include_rrt=True,
@@ -125,18 +128,23 @@ def _inject(population, bounds, state, select, old_routes, old_survival, fresh_b
         fresh = state.from_candidates(fresh)
     else:
         fresh = fresh_builder(state, bounds, window, count, population)
+    for key, value in before.items():
+        state.host.adapter.global_rrt[key] += profile[key] - value
     additions = [fresh]
     state.count("global_random_submitted", len(fresh))
     pool = front
     if len(pool) < 2:
         feasible = (population.values.violation <= 0).nonzero().flatten()
         pool = feasible if len(feasible) > 1 else torch.arange(len(population), device=state.device)
+    state.host.adapter.global_rrt["seed_s"] = state.host.adapter.global_rrt.get("seed_s", 0.0) + time.perf_counter() - started
     if target > count and window.remaining:
         # Uniform without replacement within each pair; no tournament in this phase.
         pairs = torch.rand((target-count, len(pool)), device=state.device, dtype=torch.float64,
                            generator=state.generator).argsort(dim=1, stable=True)[:, :min(2, len(pool))]
         first, second = pool[pairs[:, 0]], pool[pairs[:, -1]]
+        started = time.perf_counter()
         added = generate(population.take(first), population.take(second), bounds, state, window)
+        state.host.adapter.global_rrt["offspring_s"] += time.perf_counter() - started
         additions.append(added)
         state.count("global_offspring_submitted", len(added))
     added = TensorPopulation.concatenate(additions)
@@ -144,7 +152,9 @@ def _inject(population, bounds, state, select, old_routes, old_survival, fresh_b
     keep = torch.ones(len(population), device=state.device, dtype=torch.bool)
     keep[remove] = False
     state.count("global_stagnant_removed", len(remove))
+    started = time.perf_counter()
     result = select(TensorPopulation.concatenate([population.take(keep), added]))
+    state.host.adapter.global_rrt["select_s"] += time.perf_counter() - started
     known = inherited_survival(population.routes, torch.ones(len(population), device=state.device, dtype=torch.long),
                                result.routes, state.config.gpu_memory_budget_mib)
     state.count("global_new_survivors", (known == 0).sum())
@@ -270,6 +280,7 @@ def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=Non
         state.diagnostics.update(geometry_queries={name: getattr(geometry.geometry, name) for name in
             ("tower_queries", "span_queries", "path_queries", "cpu_rechecks")},
             node_checks=state.host.adapter.node_checks, edge_checks=state.host.adapter.edge_checks)
+        elapsed.update({f"global_{key}": value for key, value in state.host.adapter.global_rrt.items()})
         return expansions, elapsed, generation
     finally:
         geometry.close()

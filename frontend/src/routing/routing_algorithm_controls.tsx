@@ -1,11 +1,11 @@
-import { ROUTING_ALGORITHM_LABELS } from "./routing_edit";
-import type { RoutingEdit } from "./routing_edit";
+import { ROUTING_ALGORITHM_LABELS, defaultCpuThreads, deviceChoices, normalizeDevices } from "./routing_edit";
+import type { ComputeInventory, RoutingEdit } from "./routing_edit";
 
 const FLOW_MODE_LABELS: Record<string, string> = { off: "关闭", auto: "按长度自动", on: "始终启用" };
 
 /** The advanced form edits the same task state as the main routing controls. */
-export function RoutingAlgorithmControls({ edit, update, budget }: {
-  edit: RoutingEdit; update: (edit: RoutingEdit) => void; budget?: string;
+export function RoutingAlgorithmControls({ edit, update, budget, inventory }: {
+  edit: RoutingEdit; update: (edit: RoutingEdit) => void; budget?: string; inventory?: ComputeInventory | null;
 }) {
   const flow = edit.flowMatchingParameters;
   const presets = edit.generationPresets;
@@ -16,7 +16,13 @@ export function RoutingAlgorithmControls({ edit, update, budget }: {
       {budget && <span className="routing-budget" aria-label="选线计算预算">{budget}</span>}
     </summary>
     <div className="routing-algorithm-body">
-      <button type="button" onClick={() => update(edit.resetAlgorithm())}>恢复当前算法默认参数</button>
+      <button type="button" onClick={() => {
+        const next = edit.resetAlgorithm();
+        const configured = Number(next.algorithm.cpu_threads);
+        if (!inventory || !Number.isInteger(configured)) { update(next); return; }
+        const allowed = defaultCpuThreads(configured, inventory.available_cpus);
+        update(allowed === configured ? next : next.algorithmParameter("cpu_threads", allowed));
+      }}>恢复当前算法默认参数</button>
       {presets && <div className="routing-budget-presets" role="group" aria-label="搜索预算">
         {(["quick", "refinement"] as const).map((preset) => <button key={preset} type="button"
           aria-pressed={edit.generationLimit === presets[preset]} onClick={() => update(edit.useGenerationPreset(preset))}>
@@ -70,7 +76,11 @@ export function RoutingAlgorithmControls({ edit, update, budget }: {
             onChange={(event) => update(edit.pilotParameter("rrt_min_step_ratio", Number(event.target.value)))} /></label>
         </>}
       </>}
-      {Object.entries(ROUTING_ALGORITHM_LABELS).filter(([name]) => name in edit.algorithm).map(([name, label]) => <label key={name}>{label}
+      {Object.entries(ROUTING_ALGORITHM_LABELS).filter(([name]) => name in edit.algorithm).map(([name, label]) => name === "devices" ? <DeviceChoice key={name} edit={edit} update={update} inventory={inventory ?? null} />
+        : name === "cpu_threads" ? <label key={name}>{label}<input className="routing-algorithm-control" type="number" min={1}
+          max={inventory?.available_cpus} step={1} aria-label={label} value={String(edit.algorithm.cpu_threads ?? "")}
+          onChange={(event) => update(edit.algorithmParameter(name, event.target.value))} /></label>
+        : <label key={name}>{label}
           {edit.algorithmSchema.properties?.[name]?.enum ? <select className="routing-algorithm-control" value={String(edit.algorithm[name] ?? "")}
             onChange={(event) => update(edit.algorithmParameter(name, event.target.value))}>
             {edit.algorithmSchema.properties[name].enum?.map((option) => <option key={String(option)} value={String(option)}>{name === "search_strategy"
@@ -80,4 +90,14 @@ export function RoutingAlgorithmControls({ edit, update, budget }: {
         </label>)}
     </div>
   </details>;
+}
+
+function DeviceChoice({ edit, update, inventory }: { edit: RoutingEdit; update: (edit: RoutingEdit) => void; inventory: ComputeInventory | null }) {
+  const current = normalizeDevices(edit.algorithm.devices);
+  const gpuAllowed = edit.algorithm.evolution_backend === "tensor" && edit.algorithm.evaluation_backend === "tensor";
+  const choices = inventory ? deviceChoices(inventory, gpuAllowed, current) : [{ value: current.join(","), label: current.join("、") || "CPU" }];
+  return <label>计算设备<select className="routing-algorithm-control" aria-label="计算设备" value={current.join(",")}
+    onChange={(event) => update(edit.algorithmParameter("devices", event.target.value.split(",").filter(Boolean)))}>
+    {choices.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
+  </select></label>;
 }

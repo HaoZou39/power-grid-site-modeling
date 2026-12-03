@@ -11,7 +11,7 @@ export type RoutingSolution = {
   id: string;
   number?: number;
   objectives: RoutingObjectives & { bend_sum_rad?: number; building_clearance_deficit_m?: number };
-  is_feasible: boolean;
+  is_feasible: boolean | null;
   is_pareto: boolean;
   violations: Record<string, number>;
   points: { x: number; y: number; z: number | null; role: "start" | "tower" | "end" }[];
@@ -36,8 +36,9 @@ export type RoutingSolution = {
   existing_line_crossings?: { x: number; y: number }[];
   tortuosity_k?: number | null;
   tortuosity_status?: "ok" | "invalid";
+  manual_edit_pending_evaluation?: boolean;
 };
-export type RoutingBundle = { schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[] };
+export type RoutingBundle = { screened_routes?: RoutingSolution[]; building_clearance_filter_m?: number | null; schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[] };
 
 export type RoutingSortKey = keyof RoutingObjectives | "bend_sum_rad" | "building_clearance_deficit_m" | "tortuosity_k";
 export type RoutingSort = { objective: RoutingSortKey; direction: "ascending" | "descending" };
@@ -66,7 +67,7 @@ export function routingFlowMatchingNotice(summary: Record<string, unknown> | nul
 
 export function retainedRoutingChoices(bundle: RoutingBundle | null, summary: Record<string, unknown> | null): RoutingSolution[] {
   if (summary?.is_case === true || summary?.algorithm === "routing_workspace") return bundle?.routes ?? [];
-  return bundle?.routes.filter((route) => route.is_pareto && route.is_feasible) ?? [];
+  return bundle?.routes.filter((route) => route.manual_edit_pending_evaluation || (route.is_pareto && route.is_feasible)) ?? [];
 }
 
 export function nextRoutingSort(current: RoutingSort | null, objective: RoutingSortKey): RoutingSort {
@@ -101,7 +102,8 @@ export function parseRoutingResult(text: string | RoutingBundle, sceneName: stri
   const numbers = new Set<number>();
   for (const route of result.routes) {
     if (!route || typeof route.id !== "string" || !route.id || ids.has(route.id)
-      || typeof route.is_feasible !== "boolean" || typeof route.is_pareto !== "boolean"
+      || (typeof route.is_feasible !== "boolean" && !(route.is_feasible === null && route.manual_edit_pending_evaluation === true))
+      || typeof route.is_pareto !== "boolean"
       || !Array.isArray(route.points) || route.points.length < 2
       || route.points.some((point) => !point || !Number.isFinite(point.x) || !Number.isFinite(point.y))) throw new Error("线路接点数据无效。");
     ids.add(route.id);
@@ -109,9 +111,9 @@ export function parseRoutingResult(text: string | RoutingBundle, sceneName: stri
       if (!Number.isSafeInteger(route.number) || route.number < 1 || numbers.has(route.number)) throw new Error("线路显示编号无效或重复。");
       numbers.add(route.number);
     }
-    if (route.is_feasible && ["tower_count", "length_3d_m", "crossing_3d_m"].some(
+    if (route.is_feasible && !route.manual_edit_pending_evaluation && ["tower_count", "length_3d_m", "crossing_3d_m"].some(
       (key) => !Number.isFinite(route.objectives?.[key as keyof RoutingObjectives]))) throw new Error("可行线路的目标值无效。");
-    if (route.is_feasible && "bend_sum_rad" in route.objectives && !Number.isFinite(route.objectives.bend_sum_rad)) throw new Error("可行线路的目标值无效。");
+    if (route.is_feasible && !route.manual_edit_pending_evaluation && "bend_sum_rad" in route.objectives && !Number.isFinite(route.objectives.bend_sum_rad)) throw new Error("可行线路的目标值无效。");
     if (route.max_turn_deg !== undefined || route.max_turn_tower !== undefined) {
       const angle = route.max_turn_deg, tower = route.max_turn_tower;
       const count = route.points.length - 2;
@@ -122,18 +124,21 @@ export function parseRoutingResult(text: string | RoutingBundle, sceneName: stri
     }
     const report = route.building_clearance;
     const deficit = route.objectives?.building_clearance_deficit_m;
-    if (report !== undefined || deficit !== undefined) {
-      if (!report || typeof deficit !== "number" || !Number.isFinite(deficit) || deficit < 0
-        || !Number.isFinite(report.target_m) || report.target_m <= 0 || deficit > report.target_m
+    if (!route.manual_edit_pending_evaluation && (report !== undefined || deficit !== undefined)) {
+      if (!report || (result.building_clearance_filter_m != null
+        ? report.target_m !== result.building_clearance_filter_m || deficit !== undefined
+        : typeof deficit !== "number" || !Number.isFinite(deficit) || deficit < 0 || deficit > report.target_m)
+        || !Number.isFinite(report.target_m) || report.target_m <= 0
         || !Array.isArray(report.capped_tower_gaps_m) || report.capped_tower_gaps_m.length !== route.points.length - 2
         || report.capped_tower_gaps_m.some(v => !Number.isFinite(v) || v < 0 || v > report.target_m)
         || !["no_towers", "no_buildings", "met", "below_target"].includes(report.status)
-        || (report.status === "below_target" ? !(deficit > 0 && Number.isInteger(report.nearest_tower)
-          && report.nearest_tower! >= 1 && report.nearest_tower! <= route.points.length - 2) : deficit !== 0 || report.nearest_tower !== null)) {
+        || (report.status === "below_target" ? !(Number.isInteger(report.nearest_tower)
+          && report.nearest_tower! >= 1 && report.nearest_tower! <= route.points.length - 2) : report.nearest_tower !== null)) {
         throw new Error("线路建筑退距报告无效。");
       }
       const minimum = report.capped_tower_gaps_m.reduce((a, b) => Math.min(a, b), report.target_m);
-      if (Math.abs(report.target_m - minimum - deficit) > 1e-8
+      if ((report.status === "below_target") !== (minimum < report.target_m)
+        || (deficit !== undefined && Math.abs(report.target_m - minimum - deficit) > 1e-8)
         || (report.status === "no_towers") !== (route.points.length === 2)
         || (report.nearest_tower !== null && report.capped_tower_gaps_m[report.nearest_tower - 1] !== minimum)) {
         throw new Error("线路建筑退距与逐塔数据不一致。");
@@ -225,11 +230,59 @@ export function finiteEntries(values: readonly unknown[]): { index: number; text
 }
 
 export const SPAN_COLUMNS = [
-  { key: "horizontal_m", label: "水平 m" },
-  { key: "length_3d_m", label: "三维 m" },
-  { key: "crossing_3d_m", label: "跨越 m" },
+  { key: "horizontal_m", label: "水平长度 m" },
+  { key: "length_3d_m", label: "线路长度 m" },
+  { key: "crossing_3d_m", label: "跨越长度 m" },
 ] as const;
 
 export function visibleSpanColumns(spans: readonly { horizontal_m?: unknown; length_3d_m?: unknown; crossing_3d_m?: unknown }[]) {
   return SPAN_COLUMNS.filter((column) => spans.some((span) => finiteNumber(span?.[column.key]) !== null));
+}
+
+export const ROUTING_SAVE_STATUS = "正在保存方案，请稍候…";
+export const ROUTING_REEVALUATE_STATUS = "正在评价并保存方案，请稍候…";
+
+const ROUTING_EVALUATION_FIELDS = ["scene_name", "start", "end", "max_span_m", "tower_radius_m", "max_turn_deg",
+  "road_setback_m", "highway_setback_m", "no_tower_zones", "no_cross_zones", "existing_power_lines",
+  "existing_line_crossing_buffer_m", "building_clearance_target_m", "building_clearance_filter_m"] as const;
+
+function canonicalSaveValue(value: unknown): unknown {
+  if (typeof value === "number") return Object.is(value, -0) ? 0 : Math.round(value * 1e9) / 1e9;
+  if (Array.isArray(value)) return value.map(canonicalSaveValue);
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return Object.fromEntries(Object.keys(record).sort().map((key) => [key, canonicalSaveValue(record[key])]));
+  }
+  return value;
+}
+
+export function routingGeometryPending(routes: readonly { manual_edit_pending_evaluation?: boolean }[]): boolean {
+  return routes.some((route) => route.manual_edit_pending_evaluation === true);
+}
+
+/** Search settings such as population, generations, threads and devices are ignored here. */
+export function routingSaveNeedsReevaluation(
+  task: Record<string, unknown> | null,
+  resultTask: Record<string, unknown> | null,
+  resultVersion: { frame_id?: unknown; scene_revision?: unknown } | null | undefined,
+  sceneVersion: { frame_id?: unknown; scene_revision?: unknown } | null | undefined,
+): boolean {
+  if (!task || !resultTask) return true;
+  const resultRevision = resultVersion?.scene_revision;
+  const resultFrame = resultVersion?.frame_id;
+  const sceneRevision = sceneVersion?.scene_revision;
+  const sceneFrame = sceneVersion?.frame_id;
+  if (typeof resultRevision !== "string" || !resultRevision || typeof resultFrame !== "string" || !resultFrame) return true;
+  if (typeof sceneRevision !== "string" || !sceneRevision || typeof sceneFrame !== "string" || !sceneFrame) return true;
+  if (resultRevision !== sceneRevision || resultFrame !== sceneFrame) return true;
+  return ROUTING_EVALUATION_FIELDS.some((key) => JSON.stringify(canonicalSaveValue(task[key])) !== JSON.stringify(canonicalSaveValue(resultTask[key])));
+}
+
+export function routingOrdinarySaveStatus(
+  task: Record<string, unknown> | null,
+  resultTask: Record<string, unknown> | null,
+  resultVersion: { frame_id?: unknown; scene_revision?: unknown } | null | undefined,
+  sceneVersion: { frame_id?: unknown; scene_revision?: unknown } | null | undefined,
+): string {
+  return routingSaveNeedsReevaluation(task, resultTask, resultVersion, sceneVersion) ? ROUTING_REEVALUATE_STATUS : ROUTING_SAVE_STATUS;
 }

@@ -12,7 +12,7 @@ from modeling.routing.compiled_evaluator import CompiledRouteEvaluator
 from modeling.routing.evaluator import RouteEvaluator
 from modeling.routing.tensor_evaluator import TensorRouteEvaluator
 from modeling.routing.tensor_types import TowerBatch
-from modeling.routing.types import Route
+from modeling.routing.types import OBJECTIVE_NAMES, Route
 from test_routing_context import make_problem
 
 
@@ -192,3 +192,48 @@ def test_endpoints_and_nonbuilding_layers_do_not_contribute_to_the_deficit():
         assert value.is_feasible and value.objectives[-1] == 0
         report = clearance_report(p, route.towers)["building_clearance"]
         assert report["status"] == status and report["nearest_tower"] is None and report["nearest_tower_gap_m"] is None
+
+
+@pytest.mark.parametrize(("threshold", "expected"), [(4.0, [1]), (4.01, [])])
+def test_secondary_screen_uses_all_candidates_and_includes_equality(threshold, expected):
+    from algorithms.routing.types import RoutingResult
+    from experiments.routing_three_mode_output import build_from_result
+    from modeling.routing.types import RoutingConstraints
+
+    land = np.zeros((32, 32), dtype=np.int32)
+    land[10, 15] = 2
+    p = replace(make_problem(landuse=land, constraints=RoutingConstraints(30, 1, 90, 0, 0)),
+                building_clearance_filter_m=threshold)
+    routes = [Route(np.array([[15., y]])) for y in (8., 5.)]
+    evaluator = RouteEvaluator(p)
+    evaluations = [evaluator.evaluate(r) for r in routes]
+    assert all(e.is_feasible for e in evaluations)
+    assert evaluations[0].objectives[1] < evaluations[1].objectives[1]
+    result = RoutingResult(routes, evaluations, [0], 2, 1, 1, 1, [], "done", 1, 0)
+    geometries, portfolio, screened = build_from_result(p, result, {"algorithm": {"evaluation_batch_size": 1}},
+                                                        None, {}, evaluator)
+    assert [r["id"] for r in geometries] == ["route-000001"]
+    assert portfolio["clearance_screen"]["qualified"] == len(expected)
+    assert portfolio["filtered_route_ids"] == [f"route-{i+1:06}" for i in expected]
+    for row in screened:
+        refined = row["terrain_variant"]
+        assert refined["building_clearance"]["status"] == "met"
+        assert list(refined["objectives"]) == list(OBJECTIVE_NAMES)
+        assert refined["number"] == 2
+
+
+@pytest.mark.parametrize("scheduler", ["cd_rl", "cd_ql"])
+def test_scheduler_uses_the_requested_fourth_objective_scale(scheduler):
+    from algorithms.routing.pilot_reference.cd_lookahead import CorridorDimensionLookahead
+    from algorithms.routing.search import routing_search
+    from test_pilot_tensor_driver import full_config, routed_problem
+
+    p = replace(routed_problem(), building_clearance_target_m=50.)
+    values = torch.tensor([[1., 30., 5., 10.], [1., 40., 4., 20.]])
+    _, scale = CorridorDimensionLookahead._ideal_and_scale(values, torch.arange(2), p)
+    assert scale[-1] == 50.
+    config = full_config(["cpu"], generations=1)
+    result = routing_search(p, replace(config, pilot=replace(config.pilot,
+        enabled_mechanisms=[*config.pilot.enabled_mechanisms, scheduler])))
+    assert result.generation_count == 1 and result.pareto_indices
+    assert all(len(e.objectives) == 4 for e in result.evaluations)

@@ -7,6 +7,9 @@ import os
 from pathlib import Path
 
 os.environ.setdefault("MKL_THREADING_LAYER", "SEQUENTIAL")
+from experiments.compute_resources import install_default_thread_env
+
+install_default_thread_env()
 
 from backend.app.application.registry import build_registry
 from backend.app.application.service import JobService

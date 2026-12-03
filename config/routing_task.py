@@ -43,6 +43,8 @@ def _migrate_saved_parameters(cls, value):
     if ("devices" not in value and value.get("evolution_backend") == "numpy"
             and value.get("evaluation_backend") in ("reference", "compiled_cpu")):
         value = {**value, "devices": ["cpu"]}
+    if "cpu_threads" not in value:
+        value = {**value, "cpu_threads": _DEFAULTS.routing.cpu_threads}
     if value.get("search_strategy") == "standard" and "pilot" not in value:
         value = {**value, "pilot": {**asdict(_DEFAULTS.routing.pilot),
                                    "enabled_mechanisms": [], "initialization_mode": "legacy"}}
@@ -73,6 +75,22 @@ RoutingParameters = create_model("RoutingParameters", __config__=ConfigDict(extr
     field.name: (_TYPES[field.name], Field(default=getattr(_DEFAULTS.routing, field.name)))
     for field in fields(RoutingConfig)
 })
+
+
+def new_routing_task(config: dict, inventory: dict) -> dict:
+    """Resolve omitted resources once, when creating a new task on this worker."""
+    algorithm = config.get("algorithm", {})
+    if not isinstance(algorithm, dict):
+        raise ValueError("选线算法配置须为对象。")
+    parsed = RoutingParameters.model_validate({"devices": ["cpu"], **algorithm})
+    resources = {}
+    if "devices" not in algorithm:
+        gpus = inventory["gpus"] if inventory["cuda"] else []
+        tensor = parsed.evolution_backend == "tensor" and parsed.evaluation_backend == "tensor"
+        resources["devices"] = [f"cuda:{gpus[0]['index']}" if tensor and gpus else "cpu"]
+    if "cpu_threads" not in algorithm:
+        resources["cpu_threads"] = min(parsed.cpu_threads, inventory["available_cpus"])
+    return {**config, "algorithm": {**algorithm, **resources}}
 
 
 class ConnectionPoint(BaseModel):
@@ -109,6 +127,8 @@ class RoutingRunConfig(BaseModel):
     max_turn_deg: float = Field(ge=0, le=180, strict=True, title="最大允许转角（°）")
     building_clearance_target_m: float | None = Field(default=_DEFAULTS.routing_building_clearance_target_m,
         gt=0, strict=True, title="建筑期望退距（m）")
+    building_clearance_filter_m: float | None = Field(default=_DEFAULTS.routing_building_clearance_filter_m,
+        gt=0, strict=True, title="搜索后的建筑净距门槛（m）")
     road_setback_m: float = Field(default=_DEFAULTS.modeling.road_setback_m, ge=0, title="普通道路控制距离（m）")
     highway_setback_m: float = Field(default=_DEFAULTS.modeling.highway_setback_m, ge=0, title="高速及匝道控制距离（m）")
     algorithm: RoutingParameters = Field(default_factory=RoutingParameters, title="算法配置")
@@ -124,6 +144,8 @@ class RoutingRunConfig(BaseModel):
         for value in (self.scene_name, self.experiment_name):
             if value.strip() in {"", ".", ".."} or "/" in value or "\\" in value:
                 raise ValueError("scene and experiment names must be single directory names")
+        if self.building_clearance_target_m is not None and self.building_clearance_filter_m is not None:
+            raise ValueError("建筑净距只能选择搜索目标或搜索后筛选中的一项。")
         if self.start == self.end:
             raise ValueError("start and end must be different connection points")
         from shapely.geometry import Polygon

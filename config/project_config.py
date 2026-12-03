@@ -370,6 +370,7 @@ class RoutingConfig:
     evolution_backend: Literal["numpy", "tensor"]
     evaluation_backend: Literal["reference", "compiled_cpu", "tensor"]
     devices: list[str]
+    cpu_threads: int
     evaluation_batch_size: int
     gpu_memory_budget_mib: int
     context_cache_mib: int
@@ -441,7 +442,7 @@ class RoutingConfig:
             raise ValueError("routing.devices requires cpu alone or distinct cuda device names")
         for name in ("seed", "popsize", "max_generations", "max_evaluations", "reference_count", "expansion_interval",
                      "expansion_step", "repair_attempts", "navigation_step_m", "evaluation_batch_size",
-                     "gpu_memory_budget_mib", "context_cache_mib"):
+                     "gpu_memory_budget_mib", "context_cache_mib", "cpu_threads"):
             value = getattr(self, name)
             minimum = 0 if name in {"seed", "context_cache_mib"} else 1
             if type(value) is not int or value < minimum:
@@ -574,6 +575,7 @@ class ProjectConfig:
     guided_search: GuidedSearchConfig
     routing: RoutingConfig
     routing_building_clearance_target_m: float | None
+    routing_building_clearance_filter_m: float | None
     routing_result: RoutingResultConfig
     multistart_adam: MultiStartAdamConfig
     vae_like_multihead: VAELikeMultiheadConfig
@@ -625,9 +627,12 @@ def load_project_config(path: str | Path) -> ProjectConfig:
         raise ValueError(f"modeling.device must be cuda or cuda:<index>, got {modeling.device!r}")
     if raw["routing"].get("flow_matching") is None:
         raise ValueError("project routing.flow_matching requires a policy profile")
-    target = raw["routing_building_clearance_target_m"]
-    if target is not None and (type(target) not in (int, float) or not math.isfinite(target) or target <= 0):
-        raise ValueError("routing_building_clearance_target_m must be null or a finite positive number")
+    for field in ("routing_building_clearance_target_m", "routing_building_clearance_filter_m"):
+        value = raw[field]
+        if value is not None and (type(value) not in (int, float) or not math.isfinite(value) or value <= 0):
+            raise ValueError(f"{field} must be null or a finite positive number")
+    if raw["routing_building_clearance_target_m"] is not None and raw["routing_building_clearance_filter_m"] is not None:
+        raise ValueError("routing building clearance modes are mutually exclusive")
     quick = raw["routing_quick_generations"]
     if type(quick) is not int or not 1 <= quick < raw["routing"]["max_generations"]:
         raise ValueError("routing_quick_generations must be positive and below the default generation count")
@@ -640,7 +645,8 @@ def load_project_config(path: str | Path) -> ProjectConfig:
         cma_es=CMAESConfig(**raw["cma_es"]),
         guided_search=GuidedSearchConfig(**raw["guided_search"]),
         routing=RoutingConfig(**raw["routing"]),
-        routing_building_clearance_target_m=target,
+        routing_building_clearance_target_m=raw["routing_building_clearance_target_m"],
+        routing_building_clearance_filter_m=raw["routing_building_clearance_filter_m"],
         routing_result=RoutingResultConfig(**raw["routing_result"]),
         multistart_adam=MultiStartAdamConfig(**raw["multistart_adam"]),
         vae_like_multihead=VAELikeMultiheadConfig(**vae_raw),

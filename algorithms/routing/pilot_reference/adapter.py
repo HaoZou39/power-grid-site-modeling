@@ -19,6 +19,13 @@ class PilotAdapter:
         self.python_rng = random.Random(seed)
         self.numpy_rng = np.random.RandomState(seed)
         self.node_checks = self.edge_checks = 0
+        self.rrt_profile = {"kernel_s": 0.0, "exact_tower_s": 0.0, "exact_extension_s": 0.0,
+                            "backtrack_s": 0.0, "resample_s": 0.0, "evaluate_s": 0.0,
+                            "exact_tower": 0, "exact_extension": 0, "calls": 0, "cache_hits": 0}
+        self.global_rrt = {"kernel_s": 0.0, "exact_tower_s": 0.0, "exact_extension_s": 0.0,
+                           "backtrack_s": 0.0, "resample_s": 0.0, "evaluate_s": 0.0,
+                           "exact_tower": 0, "exact_extension": 0, "calls": 0, "cache_hits": 0,
+                           "offspring_s": 0.0, "select_s": 0.0}
 
     def path(self, route):
         return route.points(self.problem.start, self.problem.end)

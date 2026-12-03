@@ -235,6 +235,7 @@ API 层不读取算法代码，Worker 不处理 HTTP，插件不读取数据库�
 
 - `GET /api/v1/health`
 - `GET /api/v1/plugins`
+- `GET /api/v1/compute-inventory`：只读返回实际执行任务的 Worker 的逻辑核、可用核与配额、CUDA 及每块 GPU 的编号、型号和总显存。本地 Worker 与 API 同进程时现场读取并缓存；独立 Worker 启动时把同一份结果写到 `outputs/user-state/worker-compute.json`，API 只读该文件。
 - `GET /api/v1/experiments`
 - `POST /api/v1/experiments`
 - `GET /api/v1/experiments/{experiment_id}`

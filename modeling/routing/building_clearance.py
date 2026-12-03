@@ -110,7 +110,7 @@ class BuildingIndex:
 
 
 def clearance_report(problem, towers):
-    target = problem.building_clearance_target_m
+    target = problem.clearance_distance
     if target is None:
         return {}
     gaps = problem.building_index.gaps(towers, problem.constraints.tower_radius_m, target)

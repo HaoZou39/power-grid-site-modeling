@@ -163,3 +163,17 @@ def test_queued_routing_job_blocks_scene_import_changes(tmp_path, monkeypatch):
     response = client.post("/api/v1/jobs", json={"plugin_id": "routing.nsga2", "config": task.model_dump()})
     assert response.status_code == 202
     assert client.delete(f"/api/v1/scenes/{task.scene_name}/protected-farmland").status_code == 409
+
+
+@pytest.mark.parametrize(("gpus", "device"), [([], "cpu"), ([{"index": 2}], "cuda:2")])
+def test_jobs_freezes_worker_defaults_before_queueing(tmp_path, monkeypatch, gpus, device):
+    from fastapi.testclient import TestClient
+    from backend.app.main import create_app
+    task, _ = routing_task(tmp_path, monkeypatch)
+    inventory = {"cuda": bool(gpus), "gpus": gpus, "available_cpus": 2}
+    monkeypatch.setattr("experiments.compute_resources.compute_inventory", lambda: inventory)
+    client = TestClient(create_app("sqlite://:memory:", ""))
+    body = {**task.model_dump(), "algorithm": {}}
+    response = client.post("/api/v1/jobs", json={"plugin_id": "routing.nsga2", "config": body})
+    assert response.status_code == 202, response.text
+    assert response.json()["config"]["algorithm"] == {"devices": [device], "cpu_threads": 2}

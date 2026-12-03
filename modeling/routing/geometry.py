@@ -6,6 +6,55 @@ import math
 import numpy as np
 
 DISTANCE_TOL_M = 1e-9
+# Two cell centers that a point and one of its search candidates can occupy differ by at most √2,
+# and the float32 distance field can sit 0.05 below the true center distance.
+FIELD_BASE_SLACK_M = math.sqrt(2) + 0.05
+
+
+def box_gap(x, y, bounds) -> float:
+    minx, miny, maxx, maxy = bounds
+    return math.hypot(max(minx - x, 0.0, x - maxx), max(miny - y, 0.0, y - maxy))
+
+
+def search_squares_meet(origins, reach, radius, edge, geometries, base_clearance=None) -> np.ndarray:
+    """Row-wise ``search_square_meets``. A box gap is still only a lower bound."""
+    from shapely import distance as shapely_distance
+    from shapely import points as shapely_points
+
+    origins = np.asarray(origins, dtype=float)
+    reach = np.asarray(reach, dtype=float)
+    edge = np.asarray(edge, dtype=float)
+    if base_clearance is None:
+        base = edge
+    else:
+        clearance = np.asarray(base_clearance, dtype=float)
+        base = np.where(np.isfinite(clearance), np.minimum(edge, clearance), edge)
+    diagonal = math.sqrt(2)
+    limit = np.maximum(radius + DISTANCE_TOL_M + reach * diagonal, base + reach * (1 + diagonal))
+    finite = np.isfinite(origins).all(axis=1)
+    affected = ~finite
+    x, y = origins[:, 0], origins[:, 1]
+    for geometry in geometries:
+        minx, miny, maxx, maxy = geometry.bounds
+        gap = np.hypot(np.maximum(np.maximum(minx - x, 0), x - maxx),
+                       np.maximum(np.maximum(miny - y, 0), y - maxy))
+        close = finite & ~affected & (gap <= limit)
+        if not close.any():
+            continue
+        affected[close] = shapely_distance(shapely_points(x[close], y[close]), geometry) <= limit[close]
+    return affected
+
+
+def search_square_meets(origin, reach, radius, edge, geometries, *, base_clearance=None):
+    """True when a polygon or centerline can change legality or clearance inside the chebyshev search square.
+
+    ``reach`` is the square's half-width in metres. A gap to the geometry's box is only a lower bound,
+    so a closer exact distance is required before the square is treated as clear.
+    ``base_clearance`` is an upper bound on the raster clearance at the origin, in the same role as the
+    border distance ``edge``. The border term stays; the bound only replaces it when it is smaller.
+    """
+    clearance = None if base_clearance is None else [base_clearance]
+    return bool(search_squares_meet([origin], [reach], radius, [edge], geometries, clearance)[0])
 
 
 def circle_cells(point: np.ndarray, radius: float, shape: tuple[int, int]) -> tuple[np.ndarray, np.ndarray]:

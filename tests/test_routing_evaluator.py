@@ -61,6 +61,36 @@ def test_circle_touches_closed_cell_but_center_is_outside():
     assert evaluator.evaluate(Route(np.array([[9.59, 8.5]]))).is_feasible
 
 
+def test_compact_batch_keeps_polygon_edge_tangency_and_existing_line_hits():
+    from modeling.routing.compiled_evaluator import CompiledRouteEvaluator
+    from modeling.routing.existing_lines import overlay_existing_lines
+
+    polygon = [[[14, 5], [17, 5], [17, 11], [14, 11]]]
+    problem = overlay_existing_lines(
+        make_problem(no_tower_zones=polygon, no_cross_zones=polygon),
+        [{"id": "line-a", "points": [[8.0, 20.0], [24.0, 20.0]]}], 0)
+    routes = [
+        Route(np.empty((0, 2))),
+        Route(np.array([[15.5, 8.0]])),
+        Route(np.array([[14.0, 8.0]])),
+        Route(np.array([[13.5, 8.0]])),
+        Route(np.array([[8.0, 8.0], [14.0, 8.0]])),
+        Route(np.array([[8.0, 20.0]])),
+        Route(np.array([[8.0, 22.0]])),
+    ]
+    compiled = CompiledRouteEvaluator(problem)
+    reference = RouteEvaluator(problem)
+    batched = compiled.evaluate_many(routes, details=False)
+    assert len(routes) >= 4
+    for route, actual in zip(routes, batched):
+        expected = reference.evaluate(route)
+        assert actual.is_feasible == expected.is_feasible
+        np.testing.assert_allclose(actual.objectives, expected.objectives, atol=1e-8, rtol=0)
+        np.testing.assert_allclose(list(actual.violations.values()), list(expected.violations.values()), atol=1e-8, rtol=0)
+    report = reference.evaluate(routes[0], report=True)
+    assert report.violations["forbidden_crossing_count"] == batched[0].violations["forbidden_crossing_count"]
+
+
 def test_farmland_and_two_region_types_differ():
     farmland = np.zeros((32, 32), dtype=bool)
     farmland[:, 15] = True

@@ -90,6 +90,8 @@ def save_routing_case(
     name: str,
     task_config: dict[str, Any],
     source_id: str,
+    edited_towers: dict[str, list[tuple[float, float]]] | None = None,
+    retained_route_ids: list[str] | None = None,
 ) -> tuple[str, int]:
     from config.routing_task import RoutingRunConfig
     from experiments.save_routing_workspace import save_routing_workspace
@@ -99,7 +101,6 @@ def save_routing_case(
     require_idle_scene(repository, task.scene_name)
     with pin_auto_result(catalog.root, source_id):
         record = catalog.get_experiment(source_id)
-        has_snapshot = any(item.name == "filter_snapshot.json" for item in record.artifacts)
-        source_name = "filter_snapshot.json" if has_snapshot or record.summary.get("case_kind") == "filter_result" else "routes.json"
+        source_name = "filter_snapshot.json" if record.summary.get("case_kind") == "filter_result" else "routes.json"
         source, _ = catalog.resolve_artifact(source_id, source_name)
-        return save_routing_workspace(catalog.root, name, task, source)
+        return save_routing_workspace(catalog.root, name, task, source, edited_towers, retained_route_ids)

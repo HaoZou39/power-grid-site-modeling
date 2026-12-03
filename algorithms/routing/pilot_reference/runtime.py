@@ -8,8 +8,8 @@ from shapely.geometry import Point
 
 from modeling.routing.compiled_evaluator import CompiledRouteEvaluator
 from modeling.routing.compiled_geometry import project_clearance_points
-from modeling.routing.context import needs_exact_tower, tower_clearance
-from modeling.routing.geometry import DISTANCE_TOL_M
+from modeling.routing.context import tower_clearance
+from modeling.routing.geometry import DISTANCE_TOL_M, FIELD_BASE_SLACK_M, box_gap, search_squares_meet
 from modeling.routing.types import Route
 from .adapter import PilotAdapter
 
@@ -126,10 +126,13 @@ class RunState:
             row = int(np.clip(math.floor(y), 0, self.problem.frame.height - 1))
             col = int(np.clip(math.floor(x), 0, self.problem.frame.width - 1))
             margin = min(margin, float(self._clearance[row, col]) - radius)
+        x, y = float(x), float(y)
         for zone in self.problem.no_tower_zones:
-            margin = min(margin, Point(point).distance(zone) - radius)
+            if box_gap(x, y, zone.bounds) - radius < margin:
+                margin = min(margin, Point((x, y)).distance(zone) - radius)
         for line in self.problem.existing_lines:
-            margin = min(margin, Point(point).distance(line) - radius)
+            if box_gap(x, y, line.bounds) - radius < margin:
+                margin = min(margin, Point((x, y)).distance(line) - radius)
         return max(0., margin)
 
     def neighborhood_radius(self, path, index):
@@ -143,12 +146,43 @@ class RunState:
         return self.project_many(np.asarray(point, dtype=float).reshape(1, 2), radius,
                                  prefer_clearance=prefer_clearance)[0]
 
+    def _needs_exact_projection(self, points, radius):
+        problem = self.problem
+        geometries = (*problem.no_tower_zones, *problem.existing_lines)
+        if not geometries:
+            return np.zeros(len(points), dtype=bool)
+        reach = max(1, math.ceil(radius / self.scale)) * self.scale
+        width, height = float(problem.frame.width), float(problem.frame.height)
+        if self._clearance is None:
+            field = tower_clearance(problem)
+            self._clearance = False if field is None else field
+        field = None if self._clearance is False else self._clearance
+        edge = np.minimum(np.minimum(points[:, 0], points[:, 1]),
+                          np.minimum(width - points[:, 0], height - points[:, 1]))
+        clearance = None
+        if field is not None:
+            rows = np.clip(np.floor(points[:, 1]).astype(np.int64), 0, field.shape[0] - 1)
+            cols = np.clip(np.floor(points[:, 0]).astype(np.int64), 0, field.shape[1] - 1)
+            clearance = field[rows, cols].astype(np.float64) + FIELD_BASE_SLACK_M
+        return search_squares_meet(points, np.full(len(points), reach), problem.constraints.tower_radius_m,
+                                   edge, geometries, clearance)
+
     def project_many(self, points, radius, *, prefer_clearance=0.):
-        """project() of every row in [N, 2]; compiled unless Shapely no-tower polygons are present."""
+        """project() of every row in [N, 2]. Exact ring walks stay on squares a zone or line can change."""
         points = np.asarray(points, dtype=float).reshape(-1, 2)
         evaluator = self.evaluator
-        if type(evaluator) is not CompiledRouteEvaluator or needs_exact_tower(self.problem):
+        if type(evaluator) is not CompiledRouteEvaluator:
             return np.array([self._project(p, radius, prefer_clearance) for p in points]).reshape(-1, 2)
+        affected = self._needs_exact_projection(points, radius)
+        result = np.empty_like(points)
+        if not affected.all():
+            result[~affected] = self._project_compiled(points[~affected], radius, prefer_clearance=prefer_clearance)
+        if affected.any():
+            result[affected] = np.array([self._project(point, radius, prefer_clearance) for point in points[affected]])
+        return result
+
+    def _project_compiled(self, points, radius, *, prefer_clearance=0.):
+        evaluator = self.evaluator
         if self._clearance is None:
             field = tower_clearance(self.problem)
             self._clearance = False if field is None else field
@@ -160,9 +194,9 @@ class RunState:
             np.zeros(1) if self._clearance is False else self._clearance, float(self.scale),
             float(self.problem.constraints.tower_radius_m), float(prefer_clearance),
             float(self.problem.frame.width), float(self.problem.frame.height))
-        # _project 先查原点，再把第 1..k 环的整个 (2r+1)² 方块逐格查一遍，k 为胜出环或最大环。
+        # _project checks the origin, then only the new cells of rings 1..k.
         walked = np.minimum(found, ring)
-        self.adapter.node_checks += int(len(points) + ((walked + 1) * (2 * walked + 1) * (2 * walked + 3) // 3 - 1).sum())
+        self.adapter.node_checks += int(len(points) + (4 * walked * (walked + 1)).sum())
         return np.column_stack([xs, ys])
 
     def _project(self, point, radius, prefer_clearance):
@@ -173,7 +207,8 @@ class RunState:
         for ring in range(1, max(1, math.ceil(radius / self.scale)) + 1):
             self.checkpoint()
             for dy in range(-ring, ring + 1):
-                for dx in range(-ring, ring + 1):
+                dx_values = range(-ring, ring + 1) if abs(dy) == ring else (-ring, ring)
+                for dx in dx_values:
                     candidate = point + self.scale * np.array([dx, dy])
                     if not self.adapter.tower_allowed(candidate):
                         continue

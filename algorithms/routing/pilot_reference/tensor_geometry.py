@@ -2,13 +2,23 @@
 
 import numpy as np
 import torch
-from shapely.geometry import Point
+from shapely import distance as shapely_distance
+from shapely import points as shapely_points
 
 from modeling.routing.compiled_geometry import project_clearance_points
 from modeling.routing.context import tower_clearance
 from modeling.routing.device_memory import require_workspace
-from modeling.routing.geometry import DISTANCE_TOL_M
+from modeling.routing.geometry import DISTANCE_TOL_M, FIELD_BASE_SLACK_M, search_squares_meet
 from modeling.routing.tensor_types import TowerBatch, connected_points
+
+
+def _ring_offsets(ring, device, dtype):
+    """Chebyshev ring in the same dy-major order as the full search square."""
+    if ring == 0:
+        return torch.zeros((1, 2), device=device, dtype=dtype)
+    cells = [(dx, dy) for dy in range(-ring, ring + 1) for dx in range(-ring, ring + 1)
+             if max(abs(dx), abs(dy)) == ring]
+    return torch.tensor(cells, device=device, dtype=dtype)
 
 
 class PilotTensorGeometry:
@@ -16,6 +26,7 @@ class PilotTensorGeometry:
         self.geometry, self.config = geometry, config
         self.core = config.pilot.core
         self.problem = geometry.problem
+        self.tower_geometries = (*self.problem.no_tower_zones, *self.problem.existing_lines)
         self.device = geometry.evaluator.device
         self.scale = self.problem.constraints.max_span_m / self.core.reference_max_step
         self._clearance = None
@@ -37,10 +48,22 @@ class PilotTensorGeometry:
             rows = y.floor().long().clamp(0, self.problem.frame.height - 1)
             for field in self._clearance:
                 margin = margin.minimum(field[rows, columns].double() - radius)
-        if self.problem.no_tower_zones:
-            values = [min(Point(point).distance(zone) for zone in self.problem.no_tower_zones) - radius
-                      for point in points.detach().cpu().numpy()]
-            margin = margin.minimum(points.new_tensor(values))
+        if self.tower_geometries and len(points):
+            xy = points.detach().cpu().numpy()
+            base = margin.detach().cpu().numpy()
+            zone_margin = np.full(len(xy), np.inf)
+            x, y = xy[:, 0], xy[:, 1]
+            for zone in self.tower_geometries:
+                minx, miny, maxx, maxy = zone.bounds
+                gap = np.hypot(np.maximum(np.maximum(minx - x, 0), x - maxx),
+                               np.maximum(np.maximum(miny - y, 0), y - maxy))
+                # A box gap above the current margin cannot reduce it. The distance itself stays exact.
+                pending = gap - radius < np.minimum(base, zone_margin)
+                if not pending.any():
+                    continue
+                zone_margin[pending] = np.minimum(
+                    zone_margin[pending], shapely_distance(shapely_points(x[pending], y[pending]), zone) - radius)
+            margin = margin.minimum(points.new_tensor(zone_margin))
         return margin.clamp_min(0)
 
     def radii(self, points):
@@ -63,11 +86,42 @@ class PilotTensorGeometry:
             self._score_distance_values = np.zeros(1, np.float32) if field is None else np.ascontiguousarray(field)
         return self._score_distance_values
 
+    def _search_reach(self, points, radii):
+        radii_t = torch.as_tensor(radii, device=points.device, dtype=points.dtype).expand(len(points))
+        reach = (radii_t / self.scale).ceil().clamp_min(1) * self.scale
+        return radii_t, reach
+
+    def _zone_can_change_projection(self, points, reach):
+        """A zone matters inside the chebyshev search square, not only at the original point."""
+        xy = points.detach().cpu().numpy()
+        reach_m = reach.detach().cpu().numpy()
+        radius = self.problem.constraints.tower_radius_m
+        width, height = float(self.problem.frame.width), float(self.problem.frame.height)
+        edge = np.minimum(np.minimum(xy[:, 0], xy[:, 1]), np.minimum(width - xy[:, 0], height - xy[:, 1]))
+        field = self._score_distance()
+        clearance = None
+        if field.ndim == 2:
+            rows = np.clip(np.floor(xy[:, 1]).astype(np.int64), 0, field.shape[0] - 1)
+            cols = np.clip(np.floor(xy[:, 0]).astype(np.int64), 0, field.shape[1] - 1)
+            clearance = field[rows, cols].astype(np.float64) + FIELD_BASE_SLACK_M
+        affected = search_squares_meet(xy, reach_m, radius, edge, self.tower_geometries, clearance)
+        return torch.tensor(affected, device=points.device)
+
     @torch.no_grad()
     def project(self, points, radii, *, prefer_clearance=0.):
-        if self.problem.no_tower_zones:
-            return self._project_reference(points, radii, prefer_clearance=prefer_clearance)
-        return self._project_table(points, radii, prefer_clearance=prefer_clearance)
+        if not len(points) or not self.tower_geometries:
+            return self._project_table(points, radii, prefer_clearance=prefer_clearance)
+        radii_t, reach = self._search_reach(points, radii)
+        affected = self._zone_can_change_projection(points, reach)
+        if not bool(affected.any()):
+            return self._project_table(points, radii_t, prefer_clearance=prefer_clearance)
+        if bool(affected.all()):
+            return self._project_reference(points, radii_t, prefer_clearance=prefer_clearance)
+        result = points.clone()
+        keep = ~affected
+        result[keep] = self._project_table(points[keep], radii_t[keep], prefer_clearance=prefer_clearance)
+        result[affected] = self._project_reference(points[affected], radii_t[affected], prefer_clearance=prefer_clearance)
+        return result
 
     @torch.no_grad()
     def _project_table(self, points, radii, *, prefer_clearance=0.):
@@ -99,35 +153,44 @@ class PilotTensorGeometry:
         chosen = active.nonzero().flatten()
         if not len(chosen):
             return result
-        # One square per point. The winner is still the first ring that contains a legal cell,
-        # then the same (score, squared distance, clearance) order as the ring walk.
+        # Stop at the first ring with a legal cell. Outer rings cannot win, and clearance
+        # is only needed for the legal cells of that ring. Order and the score key are unchanged.
         limit = int(rings[chosen].max())
-        axis = torch.arange(-limit, limit + 1, device=points.device, dtype=points.dtype)
-        dy, dx = torch.meshgrid(axis, axis, indexing="ij")
-        offsets = torch.stack((dx.flatten(), dy.flatten()), -1)
-        chebyshev = offsets.abs().amax(-1)
-        distance2 = offsets.square().sum(-1)
-        tile = max(1, self.geometry.workspace_bytes // len(offsets) // 128)
-        rows = torch.arange(tile, device=points.device)
-        for begin in range(0, len(chosen), tile):
-            selected = chosen[begin:begin + tile]
-            require_workspace(points.device, len(selected) * len(offsets) * 128,
-                              self.geometry.evaluator.config.gpu_memory_budget_mib)
-            candidates = points[selected, None] + self.scale * offsets
-            allowed = self.geometry.towers(candidates.reshape(-1, 2)).reshape(candidates.shape[:2])
-            allowed &= chebyshev <= rings[selected][:, None]
-            clearance = self.clearance(candidates.reshape(-1, 2)).reshape(allowed.shape) / self.scale
-            ring_id = torch.where(allowed, chebyshev, torch.inf)
-            nearest = ring_id.amin(1)
-            found = torch.isfinite(nearest)
-            square = allowed & (chebyshev <= nearest[:, None])
-            score = (1 - prefer_clearance) * distance2 - prefer_clearance * 2 * clearance
-            best = square & (score == torch.where(square, score, torch.inf).amin(1)[:, None])
-            best &= distance2 == torch.where(best, distance2, torch.inf).amin(1)[:, None]
-            best &= clearance == torch.where(best, clearance, -torch.inf).amax(1)[:, None]
-            positions = best.long().argmax(1)
-            take = selected[found]
-            result[take] = candidates[rows[:len(selected)][found], positions[found]]
+        pending = torch.ones(len(chosen), device=points.device, dtype=torch.bool)
+        point_rings = rings[chosen]
+        for ring in range(limit + 1):
+            live = pending & (point_rings >= ring)
+            if not bool(live.any()):
+                continue
+            offsets = _ring_offsets(ring, points.device, points.dtype)
+            distance2 = offsets.square().sum(-1)
+            tile = max(1, self.geometry.workspace_bytes // max(len(offsets), 1) // 128)
+            for begin in range(0, int(live.sum()), tile):
+                selected = live.nonzero().flatten()[begin:begin + tile]
+                require_workspace(points.device, len(selected) * len(offsets) * 128,
+                                  self.geometry.evaluator.config.gpu_memory_budget_mib)
+                candidates = points[chosen[selected], None] + self.scale * offsets
+                allowed = self.geometry.towers(candidates.reshape(-1, 2)).reshape(candidates.shape[:2])
+                hit = allowed.any(1)
+                if not bool(hit.any()):
+                    continue
+                flat = candidates[hit].reshape(-1, 2)
+                mask = allowed[hit].reshape(-1)
+                values = flat.new_zeros(len(flat))
+                if bool(mask.any()):
+                    values[mask] = self.clearance(flat[mask])
+                clearance = values.reshape(int(hit.sum()), len(offsets)) / self.scale
+                score = (1 - prefer_clearance) * distance2 - prefer_clearance * 2 * clearance
+                score = torch.where(allowed[hit], score, torch.inf)
+                best = score == score.amin(1, keepdim=True)
+                best &= distance2 == torch.where(best, distance2, torch.inf).amin(1, keepdim=True)
+                best &= clearance == torch.where(best, clearance, -torch.inf).amax(1, keepdim=True)
+                positions = best.long().argmax(1)
+                take = chosen[selected[hit]]
+                result[take] = candidates[hit][torch.arange(len(positions), device=points.device), positions]
+                pending[selected[hit]] = False
+            if not bool(pending.any()):
+                break
         return result
 
     @torch.no_grad()

@@ -8,7 +8,7 @@ from shapely.geometry import LineString, Point
 from .compiled_geometry import clearance_tower_flags, evaluate_route, evaluate_routes_compact
 from .evaluator import RouteEvaluator
 from .existing_lines import tower_hits_existing_line
-from .geometry import DISTANCE_TOL_M
+from .geometry import DISTANCE_TOL_M, box_gap
 from .types import RouteEvaluation
 
 VIOLATION_NAMES = ("invalid_geometry", "outside_tower_count", "blocked_tower_count", "invalid_dem_count",
@@ -54,7 +54,9 @@ class CompiledRouteEvaluator(RouteEvaluator):
             return False
         if tower_hits_existing_line((x, y), p):
             return False
-        return not any(Point((x, y)).distance(zone) <= radius + DISTANCE_TOL_M for zone in p.no_tower_zones)
+        limit = radius + DISTANCE_TOL_M
+        return not any(box_gap(x, y, zone.bounds) <= limit and Point((x, y)).distance(zone) <= limit
+                       for zone in p.no_tower_zones)
 
     def evaluate(self, route, *, report=False, details=True):
         if report:
@@ -69,7 +71,10 @@ class CompiledRouteEvaluator(RouteEvaluator):
             for i, point in enumerate(route.towers):
                 if hits[i]:
                     continue
-                zone_hit = any(Point(point).distance(zone) <= c.tower_radius_m + DISTANCE_TOL_M for zone in p.no_tower_zones)
+                limit = c.tower_radius_m + DISTANCE_TOL_M
+                x, y = float(point[0]), float(point[1])
+                zone_hit = any(box_gap(x, y, zone.bounds) <= limit and Point((x, y)).distance(zone) <= limit
+                               for zone in p.no_tower_zones)
                 if zone_hit or tower_hits_existing_line(point, p):
                     values[2] += 1
         if p.no_cross_zones:
@@ -82,10 +87,58 @@ class CompiledRouteEvaluator(RouteEvaluator):
             [dict(zip(("horizontal_m", "length_3d_m", "crossing_3d_m"), row)) for row in spans] if details else [], [])
 
     def evaluate_many(self, routes, *, details=True):
-        if (not details and len(routes) >= 4 and not self.problem.no_tower_zones
-                and not self.problem.no_cross_zones and not self.problem.existing_lines):
-            return self._evaluate_many_compact(routes)
-        return [self.evaluate(route, details=details) for route in routes]
+        vector = self.problem.no_tower_zones or self.problem.no_cross_zones or self.problem.existing_lines
+        if details or len(routes) < 4:
+            return [self.evaluate(route, details=details) for route in routes]
+        evaluations = self._evaluate_many_compact(routes)
+        if not vector:
+            return evaluations
+        return [self._add_vector_constraints(route, evaluation) for route, evaluation in zip(routes, evaluations)]
+
+    def _disk_meets(self, point, bounds, radius):
+        x, y = float(point[0]), float(point[1])
+        return x + radius >= bounds[0] and x - radius <= bounds[2] and y + radius >= bounds[1] and y - radius <= bounds[3]
+
+    def _segment_meets(self, start, end, bounds):
+        lo = np.minimum(start, end)
+        hi = np.maximum(start, end)
+        return hi[0] >= bounds[0] and lo[0] <= bounds[2] and hi[1] >= bounds[1] and lo[1] <= bounds[3]
+
+    def _add_vector_constraints(self, route, evaluation):
+        """Raster totals stay from the compact kernel. Polygons and centerlines are exact and only where a box can meet them."""
+        from .compiled_geometry import tower_flags
+
+        p, c = self.problem, self.problem.constraints
+        values = np.array([evaluation.violations[name] for name in VIOLATION_NAMES], dtype=np.float64)
+        radius = c.tower_radius_m + DISTANCE_TOL_M
+        if p.no_tower_zones or p.existing_lines:
+            dem, blocked = np.asarray(p.dem), np.asarray(p.tower_blocked, dtype=bool)
+            zone_bounds = [zone.bounds for zone in p.no_tower_zones]
+            line_bounds = [line.bounds for line in p.existing_lines]
+            for point in route.towers:
+                if not any(self._disk_meets(point, bounds, radius) for bounds in (*zone_bounds, *line_bounds)):
+                    continue
+                _, hit, _ = tower_flags(dem, blocked, float(point[0]), float(point[1]), c.tower_radius_m)
+                if hit:
+                    continue
+                x, y = float(point[0]), float(point[1])
+                zone_hit = any(box_gap(x, y, bounds) <= radius and Point((x, y)).distance(zone) <= radius
+                               for zone, bounds in zip(p.no_tower_zones, zone_bounds))
+                if zone_hit or tower_hits_existing_line(point, p):
+                    values[2] += 1
+        if p.no_cross_zones:
+            points = route.points(p.start, p.end)
+            zone_bounds = [zone.bounds for zone in p.no_cross_zones]
+            limit = np.array([p.frame.width, p.frame.height], dtype=float)
+            for start, end in zip(points[:-1], points[1:]):
+                if not any(self._segment_meets(start, end, bounds) for bounds in zone_bounds):
+                    continue
+                if (np.linalg.norm(end - start) > 0 and (start >= 0).all() and (end >= 0).all()
+                        and (start <= limit).all() and (end <= limit).all()
+                        and any(LineString([start, end]).intersects(zone) for zone in p.no_cross_zones)):
+                    values[7] += 1
+        return RouteEvaluation(evaluation.objectives, dict(zip(VIOLATION_NAMES, values)),
+                               total_violation(values, c.tower_radius_m, c.max_span_m), np.empty(0), [], [])
 
     def _evaluate_many_compact(self, routes):
         capacity = max((len(route.towers) for route in routes), default=0)
