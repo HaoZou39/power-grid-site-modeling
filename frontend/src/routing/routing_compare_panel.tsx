@@ -32,7 +32,7 @@ export function RoutingComparePanel({ routes, routeNumbers, compared, existingLi
       {series.length < 2 && <p className="hud-note">再加入一条线路，即可叠加比较。</p>}
       {series.length < compared.length && <p className="hud-note">目标不完整的线路没有画入折线。</p>}
       <svg className="compare-chart" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="xMidYMid meet"
-        role="img" aria-label="线路目标折线对比">
+        role="img" aria-label="线路指标折线对比">
         {axes.map(({ label }, index) => <g key={label}>
           <line x1={xAt(index)} y1={top} x2={xAt(index)} y2={height - bottom} stroke="currentColor" opacity="0.28" />
           <text x={xAt(index)} y={height - 16} textAnchor="middle" fill="currentColor" fontSize="18">{label}</text>

@@ -1,6 +1,6 @@
 import type { LocalPoint, SiteFrame } from "../map/site_frame.js";
 import type { RoutingMapState } from "./routing_layer.js";
-import { lineCrossingText, finiteNumber, formatFinite, maxTurnText } from "./routing_result.js";
+import { lineCrossingText, finiteNumber, formatFinite, routeTortuosity } from "./routing_result.js";
 import type { RoutingSolution } from "./routing_result.js";
 
 type ScreenPoint = { x: number; y: number };
@@ -33,11 +33,11 @@ export function routingHoverText(properties: Record<string, unknown>, state: Rou
     const span = spanIndex !== null ? route.spans[spanIndex] : undefined;
     const spanParts = span ? [metric("水平长度", span.horizontal_m, " m"), metric("线路长度", span.length_3d_m, " m"), metric("跨越长度", span.crossing_3d_m, " m")].filter(Boolean) : [];
     const detail = spanParts.length ? `\n第 ${spanIndex! + 1} 档：${spanParts.join("，")}` : "";
-    const bend = finiteNumber(o.bend_sum_rad);
+    const tortuosity = routeTortuosity(route);
     const objectives = [
+      `绕行系数 K ${tortuosity.status === "ok" && tortuosity.k !== null ? formatFinite(tortuosity.k, 3) : "不可用"}`,
       `新增塔位 ${finiteNumber(o.tower_count) === null ? "不可用" : formatFinite(o.tower_count, 0)} 座`,
       metric("线路长度", o.length_3d_m, " m") || "线路长度不可用",
-      bend === null ? maxTurnText(route) : `转角总和 ${formatFinite(bend * 180 / Math.PI)}°`,
       metric("跨越长度", o.crossing_3d_m, " m") || "跨越长度不可用",
       ...(o.building_clearance_deficit_m === undefined ? [] : [metric("建筑退距缺口", o.building_clearance_deficit_m, " m")]),
     ];

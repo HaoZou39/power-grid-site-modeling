@@ -44,6 +44,14 @@ export type RoutingBundle = { objective_names?: string[]; screened_routes?: Rout
 export type RoutingSortKey = keyof RoutingObjectives | "bend_sum_rad" | "building_clearance_deficit_m" | "tortuosity_k" | "min_building_clearance_m" | "existing_line_crossing_count";
 export type RoutingSort = { objective: RoutingSortKey; direction: "ascending" | "descending" };
 
+// Display order is shared by the table and comparison; optimizer objectives stay unchanged.
+export const ROUTING_DISPLAY_FIELDS: readonly { key: Exclude<RoutingSortKey, "bend_sum_rad">; label: string }[] = [
+  { key: "tortuosity_k", label: "绕行系数 K" },
+  { key: "tower_count", label: "新增塔位" },
+  { key: "length_3d_m", label: "线路长度 m" },
+  { key: "crossing_3d_m", label: "跨越长度 m" },
+];
+
 export function routingEndpointNotice(summary: Record<string, unknown> | null): string {
   const names = summary?.unreachable_endpoints;
   if (summary?.stop_reason !== "endpoint_unreachable" || !Array.isArray(names)) return "";
