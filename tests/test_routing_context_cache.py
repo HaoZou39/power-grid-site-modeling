@@ -1,9 +1,13 @@
 import shutil
+import threading
 
 import numpy as np
 import pytest
+from modeling.routing.evaluator import RouteEvaluator
+from modeling.routing.types import Route
 from experiments.launch_routing_run import problem_from_snapshot, snapshot_routing_scene
 from experiments.routing_context_cache import RoutingRasterCache
+from experiments.scene_lock import file_lock
 from test_routing_context import make_problem
 from test_routing_output import routing_task
 
@@ -80,3 +84,199 @@ def test_snapshot_can_be_published_and_deleted_with_live_contexts(tmp_path, monk
             while isinstance(array, np.ndarray):
                 assert not isinstance(array, np.memmap), f"{name} still pins a snapshot file"
                 array = array.base
+
+
+def _fresh(monkeypatch):
+    import experiments.routing_context_cache as context_cache
+    monkeypatch.setattr(context_cache, "RASTER_CACHE", RoutingRasterCache())
+
+
+def _same_route(left, right):
+    route = Route(np.array([[15.0, 8.0]]))
+    for problem in (left, right):
+        assert not problem.dem.flags.writeable
+    first, second = (RouteEvaluator(problem).evaluate(route) for problem in (left, right))
+    assert first.is_feasible == second.is_feasible
+    np.testing.assert_array_equal(first.objectives, second.objectives)
+    assert first.violations == second.violations
+
+
+def test_disk_cache_survives_restart_and_ignores_task_geometry(tmp_path, monkeypatch):
+    _fresh(monkeypatch)
+    task, scene = routing_task(tmp_path, monkeypatch)
+    landuse = np.zeros((32, 32), dtype=np.int32)
+    landuse[8, 10] = 2
+    np.save(scene / "landuse_1m.npy", landuse)
+    snapshot = tmp_path / "snapshot"
+    metadata = snapshot_routing_scene(task.scene_name, snapshot)
+    first_info = {}
+    first = problem_from_snapshot(snapshot, task, metadata, cache_report=first_info)
+    assert first_info["level"] == "build"
+    assert (scene / ".routing_cache").is_dir() and not (snapshot / ".routing_cache").exists()
+    _fresh(monkeypatch)
+    span = task.model_copy(update={"max_span_m": task.max_span_m + 5, "tower_radius_m": task.tower_radius_m + 0.2,
+        "max_turn_deg": 45})
+    end = first.frame.to_wgs84([20, 12])
+    moved = span.model_copy(update={"end": task.end.model_copy(update={"lng": end[0], "lat": end[1]})})
+    info = {}
+    second = problem_from_snapshot(snapshot, moved, metadata, cache_report=info)
+    assert info["level"] == "disk" and info["hit"]
+    assert second.tower_blocked is not first.tower_blocked
+    np.testing.assert_array_equal(second.tower_blocked, first.tower_blocked)
+    np.testing.assert_array_equal(second.blocked_distance, first.blocked_distance)
+    np.testing.assert_array_equal(second.crossing_mask, first.crossing_mask)
+    _fresh(monkeypatch)
+    reloaded = problem_from_snapshot(snapshot, task, metadata, cache_report={})
+    _same_route(first, reloaded)
+    lines = task.model_copy(update={"existing_power_lines": [{"id": "line-1", "points": [[15, 0], [15, 32]]}],
+        "no_tower_zones": [[(4., 4.), (8., 4.), (8., 8.)]], "no_cross_zones": [[(20., 4.), (24., 4.), (24., 8.)]]})
+    overlaid = problem_from_snapshot(snapshot, lines, metadata, cache_report={})
+    assert overlaid.tower_blocked is reloaded.tower_blocked
+    assert overlaid.existing_lines and overlaid.no_tower_zones and overlaid.no_cross_zones
+    shutil.rmtree(scene)
+    assert not (scene / ".routing_cache").exists()
+
+
+def test_corrupt_disk_cache_is_rebuilt(tmp_path, monkeypatch):
+    _fresh(monkeypatch)
+    task, scene = routing_task(tmp_path, monkeypatch)
+    snapshot = tmp_path / "snapshot"
+    metadata = snapshot_routing_scene(task.scene_name, snapshot)
+    first = problem_from_snapshot(snapshot, task, metadata)
+    stored = next((scene / ".routing_cache").glob("*/road_control.npy"))
+    blob = stored.read_bytes()
+    stored.write_bytes(blob[:80] + bytes([blob[80] ^ 1]) + blob[81:])
+    _fresh(monkeypatch)
+    info = {}
+    second = problem_from_snapshot(snapshot, task, metadata, cache_report=info)
+    assert info["level"] == "build"
+    np.testing.assert_array_equal(second.road_control, first.road_control)
+    _fresh(monkeypatch)
+    again = {}
+    problem_from_snapshot(snapshot, task, metadata, cache_report=again)
+    assert again["level"] == "disk"
+
+
+def test_small_memory_budget_still_reads_disk_and_tight_disk_budget_still_builds(tmp_path, monkeypatch):
+    import experiments.routing_disk_cache as disk_cache
+    _fresh(monkeypatch)
+    task, scene = routing_task(tmp_path, monkeypatch)
+    shape = (400, 400)
+    landuse = np.zeros(shape, dtype=np.int32)
+    landuse[10, 10] = 2
+    np.save(scene / "dem_1m.npy", np.zeros(shape))
+    np.save(scene / "landuse_1m.npy", landuse)
+    metadata_path = scene / "data_metadata.json"
+    import json
+    record = json.loads(metadata_path.read_text(encoding="utf-8"))
+    record["dem"]["shape"] = [400, 400]
+    metadata_path.write_text(json.dumps(record), encoding="utf-8")
+    small = task.model_copy(update={"algorithm": task.algorithm.model_copy(update={"context_cache_mib": 1})})
+    snapshot = tmp_path / "snapshot"
+    metadata = snapshot_routing_scene(small.scene_name, snapshot)
+    first_info = {}
+    first = problem_from_snapshot(snapshot, small, metadata, cache_report=first_info)
+    assert first_info["level"] == "build" and first_info["raster_bytes"] > 1024**2
+    _fresh(monkeypatch)
+    info = {}
+    second = problem_from_snapshot(snapshot, small, metadata, cache_report=info)
+    assert info["level"] == "disk" and info["hit"]
+    assert second.blocked_distance is not first.blocked_distance
+    np.testing.assert_array_equal(second.blocked_distance, first.blocked_distance)
+    monkeypatch.setattr(disk_cache, "DISK_BUDGET_BYTES", 1)
+    _fresh(monkeypatch)
+    changed = small.model_copy(update={"road_setback_m": 1.0})
+    tight = {}
+    problem_from_snapshot(snapshot, changed, metadata, cache_report=tight)
+    assert tight["level"] == "build"
+    assert list((scene / ".routing_cache").glob("*/manifest.json"))
+    _fresh(monkeypatch)
+    repeated = {}
+    problem_from_snapshot(snapshot, changed, metadata, cache_report=repeated)
+    assert repeated["level"] == "build"
+
+
+def test_low_free_space_skips_disk_without_failing_the_build(tmp_path, monkeypatch):
+    import experiments.routing_disk_cache as disk_cache
+    _fresh(monkeypatch)
+    task, scene = routing_task(tmp_path, monkeypatch)
+    snapshot = tmp_path / "snapshot"
+    metadata = snapshot_routing_scene(task.scene_name, snapshot)
+    usage = shutil.disk_usage(scene)
+    monkeypatch.setattr(disk_cache.shutil, "disk_usage", lambda path: usage._replace(free=0))
+    info = {}
+    problem_from_snapshot(snapshot, task, metadata, cache_report=info)
+    assert info["level"] == "build"
+    assert not list((scene / ".routing_cache").glob("*/manifest.json"))
+
+
+def test_locked_disk_entry_is_not_evicted(tmp_path, monkeypatch):
+    import experiments.routing_disk_cache as disk_cache
+    _fresh(monkeypatch)
+    task, scene = routing_task(tmp_path, monkeypatch)
+    snapshot = tmp_path / "snapshot"
+    metadata = snapshot_routing_scene(task.scene_name, snapshot)
+    problem_from_snapshot(snapshot, task, metadata)
+    entry = next(path for path in (scene / ".routing_cache").iterdir() if (path / "manifest.json").is_file())
+    monkeypatch.setattr(disk_cache, "DISK_BUDGET_BYTES", sum(path.stat().st_size for path in entry.rglob("*") if path.is_file()))
+    started, release = threading.Event(), threading.Event()
+
+    def hold():
+        with file_lock(scene / ".routing_cache" / ".locks" / f"{entry.name}.lock", blocking=True, timeout=None):
+            started.set()
+            release.wait()
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    started.wait()
+    try:
+        info = {}
+        problem_from_snapshot(snapshot, task.model_copy(update={"highway_setback_m": 3.0}), metadata, cache_report=info)
+        assert info["level"] == "build"
+        assert (entry / "manifest.json").is_file()
+    finally:
+        release.set()
+        holder.join()
+
+
+def test_concurrent_builds_share_one_disk_entry(tmp_path, monkeypatch):
+    import experiments.launch_routing_run as launch
+    _fresh(monkeypatch)
+    task, _ = routing_task(tmp_path, monkeypatch)
+    snapshot = tmp_path / "snapshot"
+    metadata = snapshot_routing_scene(task.scene_name, snapshot)
+    calls, results, errors = [], [], []
+    real = launch.build_routing_problem
+    def count(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+    monkeypatch.setattr(launch, "build_routing_problem", count)
+    barrier = threading.Barrier(2)
+
+    def run():
+        try:
+            barrier.wait()
+            results.append(problem_from_snapshot(snapshot, task, metadata, cache_report={}))
+        except Exception as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run), threading.Thread(target=run)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert not errors
+    assert len(calls) == 1 and len(results) == 2
+    np.testing.assert_array_equal(results[0].blocked_distance, results[1].blocked_distance)
+
+
+def test_disabled_cache_does_not_write_or_read_disk(tmp_path, monkeypatch):
+    _fresh(monkeypatch)
+    task, scene = routing_task(tmp_path, monkeypatch)
+    task = task.model_copy(update={"algorithm": task.algorithm.model_copy(update={"context_cache_mib": 0})})
+    snapshot = tmp_path / "snapshot"
+    metadata = snapshot_routing_scene(task.scene_name, snapshot)
+    info = {}
+    problem_from_snapshot(snapshot, task, metadata, cache_report=info)
+    assert info["level"] == "build" and not info["hit"]
+    assert not (scene / ".routing_cache").exists()

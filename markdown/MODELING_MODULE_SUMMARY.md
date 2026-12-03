@@ -855,9 +855,9 @@ d_i = \sqrt{(x_{i+1}-x_i)^2 + (y_{i+1}-y_i)^2} \leq D_{\max}
 
 `tensor_types.py` 是建模与算法共用的带有效数量塔位表示，依赖方向不从建模指向算法。`tensor_geometry.py` 在 float64 中分块计算圆形塔基和精确穿格，`TensorRouteEvaluator` 真正批量计算四目标及八项违规。接近舍入阈值或带人工多边形的候选使用参考检查后再选择；来源和回算次数记录在执行摘要。CPU 编译评价与 GPU 评价分别计时，GPU 不因存在设备就被认定更快。
 
-净距表只在 `build_routing_problem` 里算一次，存进 `RoutingProblem`：`blocked_distance` 是像元中心到最近不可立塔像元中心的距离，`missing_distance` 是到最近缺高程像元的距离，单位为格，float32，对应掩膜为空时为 `None`。CPU 编译评价器、张量评价器和 PILOT 都从这里读取，不再各自重算整幅距离变换。PILOT 需要的「不可立塔或缺高程」净距由 `tower_clearance` 对两张表逐格取小得到，与直接对并集做距离变换逐位相同。禁立塔多边形的净距表随任务变化，仍由张量评价器自建。
+净距表只在 `build_routing_problem` 里算一次，存进 `RoutingProblem`：`blocked_distance` 是像元中心到最近不可立塔像元中心的距离，`missing_distance` 是到最近缺高程像元的距离，单位为格，float32，对应掩膜为空时为 `None`。距离是 Felzenszwalb 分离式平方距离变换的 float64 平方根再存成 float32，与原先 `distance_transform_edt` 的 float32 结果逐格相同；掩膜里没有 True 时不走这张表，仍返回整幅正无穷。CPU 编译评价器、张量评价器和 PILOT 都从这里读取，不再各自重算整幅距离变换。PILOT 需要的「不可立塔或缺高程」净距由 `tower_clearance` 对两张表逐格取小得到，与直接对并集做距离变换逐位相同。禁立塔多边形的净距表随任务变化，仍由张量评价器自建。
 
-`experiments/routing_context_cache.py` 仅保留一份只读基础栅格（含上述两张净距表），按输入内容哈希、网格和两种道路退距匹配，超过 `context_cache_mib` 时不保留，设置为零明确关闭。端点、塔基半径、档距、转角和人工多边形不缓存，每次重新装配。每次正式任务仍独立复制并核对输入，缓存只复用已稳定的数组，不硬链接可变场景。摘要记录 hit 与基础栅格字节数。
+基础栅格有两级缓存，只复用派生结果，不代替场景输入。内存级仍是 `experiments/routing_context_cache.py` 的一份只读条目，容量是 `context_cache_mib`；放不下就不保留，设为 0 时内存和磁盘两级都关闭。这个容量继续参与搜索期几何查询预算，磁盘缓存不改变该预算。磁盘级在场景目录 `.routing_cache/<键摘要>/`，只保存 `road_control`、`tower_blocked`、`crossing_mask`、`blocked_distance` 和存在时的 `missing_distance`。DEM、土地利用、道路、永农、起终点、手绘禁区和既有线路不写入该目录；命中磁盘时 DEM 和土地利用仍从本次任务快照读取。键包含输入哈希、网格、两种道路退距、距离算法版本和缓存格式。端点、塔基半径、档距、转角、设备、人工多边形和既有线路不改变键。条目先写入临时目录，校验清单、shape、dtype 和 sha256 后再改名；读入使用完整 `np.load`，不把文件映射保持到删除之后。磁盘预算 32 GB，并保留 20 GB 空闲空间。超预算时按修改时间淘汰未被占用的条目，写入失败只记日志，任务继续用刚算好的数组。场景目录删除时，其中的 `.routing_cache` 一并删除。摘要记录 hit、level（memory、disk 或 build）和基础栅格字节数。
 
 大预算时原 CPU 塔基检查可使用评价器私有的精确坐标 LRU：输入是同一只读问题中的完整 float64 坐标，不量化、不跨问题复用，只缓存既有检查函数的结果。条目数按圆形窗口上界和对象开销估算，以基础栅格之外剩余上下文预算的一半为限，且单评价器不超过固定工作缓存上限；零预算关闭。检查返回的索引只读，数据或工程问题变化建立新评价器。启用前后目标、违规、报告及固定 seed 轨迹须逐位一致。
 
