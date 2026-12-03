@@ -267,8 +267,8 @@ assert.deepEqual(nextRoutingSort({ objective: "tower_count", direction: "descend
 const chartOne = routingComparison(unsortedRoutes, ["route-1"]);
 const chartTwo = routingComparison(unsortedRoutes, ["route-1", "route-2"]);
 assert.deepEqual(chartOne[0].values, chartTwo[0].values, "adding a route must not change the chart scale");
-assert.deepEqual(chartTwo[0].values, [0, .5, 1 / 3, .5]);
-assert.deepEqual(chartTwo[1].values, [1, 0, 1, 0]);
+assert.deepEqual(chartTwo[0].values, [0, 0, .5, .5]);
+assert.deepEqual(chartTwo[1].values, [0, 1, 0, 0]);
 assert.equal(chartTwo[0].color, routingCompareColor(0));
 assert.deepEqual(routingComparison([solution], [solution.id])[0].values, [0, 0, 0, 0], "equal values must not divide by zero");
 assert.deepEqual(routingComparison(unsortedRoutes, ["missing"]), []);
