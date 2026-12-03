@@ -28,7 +28,7 @@ export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: Routing
       positionRef={props.positionRef} obstacles={props.obstacles} projection={props.projection} workspaceBounds={props.workspaceBounds}
       route={state.selected} target={state.inspection} state={state.layer} frame={props.frame}
       selectionKey={`routing:${state.selected.id}:${state.inspectionToken}`}
-      towerEdit={state.towerEditRouteId === state.selected.id} addingTower={state.addingTowerRouteId === state.selected.id}
+      busy={state.busy} towerEdit={state.towerEditRouteId === state.selected.id} addingTower={state.addingTowerRouteId === state.selected.id}
       onToggleTowerEdit={() => { state.towerEditRouteId === state.selected!.id ? state.finishTowerEdit() : state.beginTowerEdit(state.selected!.id); }}
       onAddTower={() => { state.beginTowerEdit(state.selected!.id); state.setAddingTowerRouteId(state.addingTowerRouteId === state.selected!.id ? null : state.selected!.id); }}
       onRetry={() => void state.reviewRoutes([state.selected!])}
