@@ -5,6 +5,7 @@ import math
 import numpy as np
 from shapely.geometry import LineString, Point
 
+from .line_crossings import reference_crossings
 from .clearance import center_distance, zone_mask
 from .geometry import DISTANCE_TOL_M, box_gap, mask_intersection_length
 
@@ -120,21 +121,6 @@ def readonly_distance(mask):
     return field
 
 
-def _marks(geometry, found):
-    if geometry.is_empty:
-        return
-    kind = geometry.geom_type
-    if kind == "Point":
-        found.append({"x": float(geometry.x), "y": float(geometry.y)})
-    elif kind == "LineString":
-        # One collinear overlap is one crossing, marked at its midpoint.
-        middle = geometry.interpolate(0.5, normalized=True)
-        found.append({"x": float(middle.x), "y": float(middle.y)})
-    elif kind in {"MultiPoint", "MultiLineString", "GeometryCollection"}:
-        for part in geometry.geoms:
-            _marks(part, found)
-
-
 def existing_line_report(problem, points, elevations) -> dict:
     """Report-only buffer length and deduplicated planar crossings. Both are 0 without lines."""
     points = np.asarray(points, dtype=float)
@@ -154,9 +140,6 @@ def existing_line_report(problem, points, elevations) -> dict:
                 continue
             planar = mask_intersection_length(start, end, mask)
             length += math.hypot(horizontal, float(z1 - z0)) * planar / horizontal
-    found = []
-    route = LineString(points)
-    for line in problem.existing_lines:
-        _marks(route.intersection(line), found)
+    found = reference_crossings(points, problem.existing_lines, markers=True)
     return {"existing_line_crossing_length_m": float(length), "existing_line_crossing_count": len(found),
             "existing_line_crossings": found}

@@ -1,8 +1,8 @@
-"""Select a clearance-qualified front from the full three-objective search archive."""
+"""Select a clearance-qualified front from the full search archive."""
 
 import numpy as np
 
-from algorithms.common.pareto import feasible_front_indices
+from algorithms.routing.pareto import routing_front_indices
 
 
 def clearance_front(result, evaluator, batch_size):
@@ -24,7 +24,7 @@ def clearance_front(result, evaluator, batch_size):
     objectives = np.array([e.objectives for e in result.evaluations])
     checked = {}
     while True:
-        front = feasible_front_indices(objectives, feasible)
+        front = routing_front_indices(objectives, feasible)
         pending = [i for i in front if i not in checked]
         if not pending:
             return front, checked, int(feasible.sum())

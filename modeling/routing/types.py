@@ -15,6 +15,16 @@ from data_tools.scene_coordinates import local_to_lonlat, lonlat_to_local
 OBJECTIVE_NAMES = ("tower_count", "length_3d_m", "crossing_3d_m")
 
 BUILDING_DEFICIT = "building_clearance_deficit_m"
+EXISTING_LINE_CROSSINGS = "existing_line_crossing_count"
+
+
+def routing_objective_names(building_target_m, existing_lines):
+    names = OBJECTIVE_NAMES
+    if building_target_m is not None:
+        names += (BUILDING_DEFICIT,)
+    if existing_lines:
+        names += (EXISTING_LINE_CROSSINGS,)
+    return names
 
 
 @dataclass(frozen=True)

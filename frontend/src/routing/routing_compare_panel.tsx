@@ -3,7 +3,8 @@ import { useDraggablePanel } from "../map/use_draggable_panel";
 import { routingCompareAxes, routingComparison } from "./routing_compare";
 import type { RoutingSolution } from "./routing_result";
 
-export function RoutingComparePanel({ routes, routeNumbers, compared, stale, onClear, onSelect, zIndex, onBringToFront }: {
+export function RoutingComparePanel({ routes, routeNumbers, compared, existingLines, stale, onClear, onSelect, zIndex, onBringToFront }: {
+  existingLines?: unknown;
   routeNumbers: Readonly<Record<string, number>>;
   routes: readonly RoutingSolution[]; compared: readonly string[]; stale: boolean;
   onClear: () => void; onSelect: (id: string) => void; zIndex: number; onBringToFront: () => void;
@@ -13,8 +14,8 @@ export function RoutingComparePanel({ routes, routeNumbers, compared, stale, onC
     defaultSize: { width: 680, height: 400 }, minSize: { width: 420, height: 260 }, topInset: 148,
     initialPosition: (bounds, size) => ({ x: Math.max(18, (bounds.width - size.width) / 2), y: bounds.height - size.height - 18 }),
   });
-  const axes = routingCompareAxes(routes);
-  const series = routingComparison(routes, compared);
+  const axes = routingCompareAxes(routes, existingLines);
+  const series = routingComparison(routes, compared, axes);
   const width = 680, height = 240, left = 70, right = 70, top = 15, bottom = 48;
   const xAt = (index: number) => left + index * (width - left - right) / (axes.length - 1);
   const yAt = (value: number) => height - bottom - value * (height - top - bottom);

@@ -6,9 +6,9 @@ import type { RankingDisplaySort, RankingField } from "./ranking_controls.js";
 import { valueDistribution, valueExtent } from "./ranking_pipeline.js";
 import type { RankingWorkflow } from "./use_ranking_pipeline.js";
 
-export function RankingRangeHeader<T, Key extends string>({ field, fields, valueOf, workflow, sort, expanded, onExpandedChange, numericMin }: {
+export function RankingRangeHeader<T, Key extends string>({ field, fields, valueOf, workflow, sort, expanded, onExpandedChange, numericUnit }: {
   field: Key;
-  numericMin?: number;
+  numericUnit?: "m" | "次";
   fields: readonly RankingField<Key>[];
   valueOf: (item: T, key: Key) => number | null;
   workflow: RankingWorkflow<T, Key>;
@@ -46,7 +46,7 @@ export function RankingRangeHeader<T, Key extends string>({ field, fields, value
   return <><div ref={anchorRef} className="ranking-range-header" aria-label={`${label} 区间筛选`}>
     <div className="ranking-range-slider" style={rangeStyle} onPointerDownCapture={inspect} onFocusCapture={inspect}>
       <input aria-label={`${label} 区间下界`} type="range" min={extent?.min ?? 0} max={extent?.max ?? 0}
-        step={extent ? Math.max((extent.max - extent.min) / 1000, Number.EPSILON) : 1}
+        step={numericUnit === "次" || !extent ? 1 : Math.max((extent.max - extent.min) / 1000, Number.EPSILON)}
         disabled={!extent || extent.min === extent.max} value={lower}
         onChange={(event) => {
           inspect();
@@ -54,7 +54,7 @@ export function RankingRangeHeader<T, Key extends string>({ field, fields, value
           workflow.updateDraft({ lower: value, lowerText: String(value) });
         }} />
       <input aria-label={`${label} 区间上界`} type="range" min={extent?.min ?? 0} max={extent?.max ?? 0}
-        step={extent ? Math.max((extent.max - extent.min) / 1000, Number.EPSILON) : 1}
+        step={numericUnit === "次" || !extent ? 1 : Math.max((extent.max - extent.min) / 1000, Number.EPSILON)}
         disabled={!extent || extent.min === extent.max} value={upper}
         onChange={(event) => {
           inspect();
@@ -62,13 +62,13 @@ export function RankingRangeHeader<T, Key extends string>({ field, fields, value
           workflow.updateDraft({ upper: value, upperText: String(value) });
         }} />
     </div>
-    {numericMin !== undefined && extent && <button type="button" className="ranking-enter-range" onClick={inspect}>输入米数</button>}
+    {numericUnit !== undefined && extent && <button type="button" className="ranking-enter-range" onClick={inspect}>{numericUnit === "次" ? "输入次数" : "输入米数"}</button>}
     <span className="ranking-range-summary">{extent ? `${formatValue(lower)}–${formatValue(upper)}` : "无有效数值"}</span>
   </div>
     {expanded && <RankingRangeDetail anchorRef={anchorRef} label={label} direction={directionLabel(direction)}
       extent={extent} lower={lower} upper={upper} bins={bins} retainedBins={retainedBins}
       retainedCount={retained.length} rangeStyle={rangeStyle} onExpandedChange={onExpandedChange}>
-      {numericMin !== undefined && extent && <NumericRange key={`${field}/${lower}/${upper}`} minimum={numericMin}
+      {numericUnit !== undefined && extent && <NumericRange key={`${field}/${lower}/${upper}`} unit={numericUnit}
         initialLower={lower === extent.min ? "" : String(lower)} initialUpper={upper === extent.max || (upper === lower && lower > extent.max) ? "" : String(upper)}
         onApply={(low, high) => {
           const all = workflow.result.rows;
@@ -79,21 +79,21 @@ export function RankingRangeHeader<T, Key extends string>({ field, fields, value
   </>;
 }
 
-function NumericRange({ minimum, initialLower, initialUpper, onApply }: {
-  minimum: number; initialLower: string; initialUpper: string;
+function NumericRange({ unit, initialLower, initialUpper, onApply }: {
+  unit: "m" | "次"; initialLower: string; initialUpper: string;
   onApply: (lower: number, upper: number | null) => void;
 }) {
   const [lower, setLower] = useState(initialLower);
   const [upper, setUpper] = useState(initialUpper);
-  const low = lower === "" ? minimum : Number(lower);
+  const low = lower === "" ? 0 : Number(lower);
   const high = upper === "" ? null : Number(upper);
   const reversed = high !== null && high < low;
   return <form className="ranking-numeric-range" onSubmit={event => {
     event.preventDefault();
     if (!reversed) onApply(low, high);
   }}>
-    <label>下限（m）<input type="number" min={minimum} step="any" placeholder="不限" value={lower} onChange={e => setLower(e.target.value)} /></label>
-    <label>上限（m）<input type="number" min={minimum} step="any" placeholder="不限" value={upper} onChange={e => setUpper(e.target.value)} /></label>
+    <label>下限（{unit}）<input type="number" min={0} step={unit === "次" ? 1 : "any"} placeholder="不限" value={lower} onChange={e => setLower(e.target.value)} /></label>
+    <label>上限（{unit}）<input type="number" min={0} step={unit === "次" ? 1 : "any"} placeholder="不限" value={upper} onChange={e => setUpper(e.target.value)} /></label>
     <button type="submit" disabled={reversed}>应用区间</button>
     {reversed && <span role="status">上限须大于或等于下限</span>}
   </form>;

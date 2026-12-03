@@ -55,7 +55,8 @@ def test_run_roundtrip_and_independent_input_snapshot(tmp_path, monkeypatch):
     assert 0 < summary["initialization_evaluations"] < summary["evaluation_count"]
     assert routes["routes"][0]["points"][0]["role"] == "start"
     straight = next(route for route in routes["routes"] if route["objectives"]["tower_count"] == 0)
-    assert straight["existing_line_crossing_count"] == 1
+    assert routes["objective_names"] == summary["objective_names"] == ["tower_count", "length_3d_m", "crossing_3d_m", "existing_line_crossing_count"]
+    assert straight["existing_line_crossing_count"] == straight["objectives"]["existing_line_crossing_count"] == 1
     assert straight["existing_line_crossings"][0] == pytest.approx({"x": 15, "y": 8})
     assert straight["existing_line_crossing_length_m"] == pytest.approx(4)
     assert len(routes["routes"]) == summary["n_solutions"]

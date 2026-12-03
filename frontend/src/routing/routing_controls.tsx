@@ -49,7 +49,7 @@ export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, ch
             <select value={edit.clearanceMode} onChange={event => update(edit.copy({
               buildingClearanceMode: event.target.value as "off" | "objective" | "filter",
             }))}>
-              <option value="off">关闭</option><option value="objective">作为第四目标</option><option value="filter">三目标搜索后筛选</option>
+              <option value="off">关闭</option><option value="objective">作为第四目标</option><option value="filter">搜索后筛选</option>
             </select>
           </label>
           {edit.clearanceMode !== "off" && <label>{edit.clearanceMode === "filter" ? "逐塔净距门槛（m）" : "建筑期望退距（m）"}
@@ -62,7 +62,7 @@ export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, ch
             <input aria-label="既有线路跨越影响距离（m）" value={edit.existingLineBuffer}
               onChange={(event) => update(edit.copy({ existingLineBuffer: event.target.value }))} />
           </label>
-          <p className="hud-note">该距离是既有线路中心线两侧的跨越影响带，计入跨越长度。0 m 时不增加这段长度，也不把影响带当成禁落塔区。</p>
+          <p className="hud-note">该距离控制中心线两侧计入跨越长度的范围。绘有既有线路时，搜索也尽量减少与中心线的平面交叉次数，影响距离为 0 m 时仍计次。</p>
         </section>
         <div className="routing-adjust">
           <div className="hud-actions"><button type="button" disabled={endpointsLocked} aria-pressed={pick === "adjust-endpoints"} onClick={() => beginPick("adjust-endpoints")}>调整起终点</button></div>

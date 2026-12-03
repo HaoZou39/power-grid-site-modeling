@@ -363,3 +363,24 @@ def test_disk_budget_counts_complete_entries_across_concurrent_keys(tmp_path, mo
     entries = list(root.glob("*/manifest.json"))
     assert len(entries) == 1
     assert sum(p.stat().st_size for p in entries[0].parent.iterdir()) <= budget
+
+
+def test_cache_eviction_only_removes_published_entries(tmp_path, monkeypatch):
+    import os
+    import experiments.routing_disk_cache as disk
+
+    mask = np.zeros((128, 256), dtype=bool)
+    rasters = {key: mask for key in ("road_control", "tower_blocked", "crossing_mask")}
+    monkeypatch.setattr(disk, "DISK_BUDGET_BYTES", 3 * mask.nbytes + 8192)
+    disk.save_derived(tmp_path, "first", rasters)
+    sync = disk._fsync_dir
+
+    def oldest_partial(directory):
+        sync(directory)
+        if directory.name.startswith(".partial-"):
+            os.utime(directory, (1, 1))
+
+    monkeypatch.setattr(disk, "_fsync_dir", oldest_partial)
+    disk.save_derived(tmp_path, "second", rasters)
+    assert disk.load_derived(tmp_path, "second") is not None
+    assert disk.load_derived(tmp_path, "first") is None

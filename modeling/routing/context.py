@@ -13,7 +13,8 @@ from shapely.geometry import Polygon
 from modeling.road_control import highway_building_buffer, rasterize_osm_centerlines, road_building_buffer
 from .building_clearance import BuildingIndex
 from .clearance import center_distance
-from .types import BUILDING_DEFICIT, OBJECTIVE_NAMES, RoutingConstraints, RoutingFrame
+from .line_crossings import LineCrossingIndex
+from .types import RoutingConstraints, RoutingFrame, routing_objective_names
 
 
 def readonly(array: np.ndarray) -> np.ndarray:
@@ -82,7 +83,11 @@ class RoutingProblem:
 
     @property
     def objective_names(self):
-        return OBJECTIVE_NAMES if self.building_clearance_target_m is None else (*OBJECTIVE_NAMES, BUILDING_DEFICIT)
+        return routing_objective_names(self.building_clearance_target_m, self.existing_lines)
+
+    @cached_property
+    def line_crossings(self):
+        return LineCrossingIndex(self.existing_lines) if self.existing_lines else None
 
     @property
     def building_index(self):

@@ -3,7 +3,7 @@ import { captureFilterSnapshot } from "../results/filter_snapshot.js";
 import type { RankingStage } from "../results/ranking_pipeline.js";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useDraggablePanel } from "../map/use_draggable_panel";
-import { buildingClearanceText, finiteEntries, routeRankingValue, maxTurnText, formatFinite, routeTortuosity, routingFlowMatchingNotice, visibleSpanColumns } from "./routing_result";
+import { buildingClearanceText, lineCrossingText, showLineCrossings, finiteEntries, routeRankingValue, maxTurnText, formatFinite, routeTortuosity, routingFlowMatchingNotice, visibleSpanColumns } from "./routing_result";
 import type { RoutingSolution, RoutingSortKey } from "./routing_result";
 import { FILTERED_EMPTY_MESSAGE, HISTORICAL_FILTER_MESSAGE, LEGACY_PORTFOLIO_MESSAGE, ROUTING_MODES, ROUTING_PAGE_SIZE, routingModeContent } from "./routing_portfolio";
 import type { RoutingDisplayMode, RoutingPortfolio } from "./routing_portfolio";
@@ -49,8 +49,13 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
   const sourceRoutes = content?.allRoutes ?? (state.filterSnapshot ? state.catalog : front);
   const legacy = sourceRoutes.some(route => route.objectives && "bend_sum_rad" in route.objectives);
   const building = sourceRoutes.some(route => route.objectives?.building_clearance_deficit_m !== undefined);
+  const hasCrossings = showLineCrossings(sourceRoutes, state.resultTask?.existing_power_lines, state.bundle?.objective_names);
+  const crossingObjective = state.bundle?.objective_names?.includes("existing_line_crossing_count")
+    || sourceRoutes.some(route => route.objectives && "existing_line_crossing_count" in route.objectives);
+  const defaultMetric = crossingObjective ? "existing_line_crossing_count" : "tortuosity_k";
   const fields: RankingField<RoutingSortKey>[] = [...(legacy ? LEGACY_FIELDS : ENGINEERING_FIELDS)];
   if (building) fields.push({ key: "building_clearance_deficit_m", label: "建筑退距缺口 m" });
+  if (hasCrossings) fields.push({ key: "existing_line_crossing_count", label: "既有线路交叉次数" });
   fields.push({ key: "min_building_clearance_m", label: "最小建筑净距（m）" });
   const groupable = state.displayMode === "filtered" && sourceRoutes.length > 0;
   const corridorResult = useMemo(() => {
@@ -74,8 +79,8 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
     displaySort: RankingDisplaySort<RoutingSortKey>; activeMetric: RoutingSortKey; rangeExpanded: boolean;
   }>(resultKey,
     `${state.displayMode}:${focusGroupId ?? "all"}`, {
-      displaySort: state.filterSnapshot?.display_sort as RankingDisplaySort<RoutingSortKey> ?? { key: "tortuosity_k", direction: "ascending" },
-      activeMetric: fields.some(({ key }) => key === initialMetric) ? initialMetric as RoutingSortKey : "tortuosity_k",
+      displaySort: state.filterSnapshot ? state.filterSnapshot.display_sort as RankingDisplaySort<RoutingSortKey> : { key: defaultMetric, direction: "ascending" },
+      activeMetric: fields.some(({ key }) => key === initialMetric) ? initialMetric as RoutingSortKey : defaultMetric,
       rangeExpanded: false,
     });
   const focusedGroup = groups.find((group) => group.id === focusGroupId)
@@ -104,7 +109,8 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
     scene_version: state.filterSnapshot?.scene_version ?? state.bundle!.data_version ?? {},
     scope: { ...(state.filterSnapshot?.scope ?? { display_mode: state.displayMode, query: state.routeQuery }),
       ...(activeFocusGroupId ? { corridor_id: activeFocusGroupId } : {}) },
-    context: { frame: state.bundle!.frame, task: state.resultTask, metric_units: { min_building_clearance_m: "m",
+    context: { frame: state.bundle!.frame, task: state.resultTask, objective_names: state.bundle!.objective_names, metric_units: { min_building_clearance_m: "m",
+      ...(hasCrossings ? { existing_line_crossing_count: "次" } : {}),
       ...(legacy ? { bend_sum_rad: "degree", bend_sum_rad_raw: "radian" } : { max_turn_deg: "degree" }) },
       ...(corridorResult.snapshot ? { corridor_grouping: corridorResult.snapshot } : {}) },
   }, rankingRoutes.map((route) => ({ id: route.id, original_number: state.routeNumbers[route.id], data: { ...route, number: state.routeNumbers[route.id] },
@@ -347,7 +353,7 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
         {fields.map(({ key, label }) => <th key={key} scope="col"><div className="ranking-header-stack">
           <RankingColumnHeader label={label} field={key} sort={displaySort} workflow={ranking}
             onSort={changeColumnSort} />
-          {activeMetric === key && <RankingRangeHeader field={key} fields={fields} numericMin={key === "min_building_clearance_m" ? 0 : undefined}
+          {activeMetric === key && <RankingRangeHeader field={key} fields={fields} numericUnit={key === "min_building_clearance_m" ? "m" : key === "existing_line_crossing_count" ? "次" : undefined}
             valueOf={routeRankingValue} workflow={ranking} sort={displaySort}
             expanded={active && rangeExpanded} onExpandedChange={setRangeExpanded} />}
         </div></th>)}
@@ -365,6 +371,7 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
             <td>{objectiveText(route.objectives.tower_count, 0)}</td><td>{route.manual_edit_pending_evaluation ? "待评价" : objectiveText(route.objectives.length_3d_m)}</td>
             {legacy && <td>{route.manual_edit_pending_evaluation ? "待评价" : objectiveText(typeof route.objectives.bend_sum_rad === "number" ? route.objectives.bend_sum_rad * 180 / Math.PI : null)}</td>}<td>{route.manual_edit_pending_evaluation ? "待评价" : objectiveText(route.objectives.crossing_3d_m)}</td>
             {building && <td>{route.manual_edit_pending_evaluation ? "待评价" : objectiveText(route.objectives.building_clearance_deficit_m)}</td>}
+            {hasCrossings && <td>{lineCrossingText(route)}</td>}
             <td>{buildingClearanceText(route)}</td>
           </tr>;
         })}

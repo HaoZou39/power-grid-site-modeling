@@ -21,7 +21,7 @@ export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: Routing
       sceneName={props.scene?.title ?? "当前场景"} frame={props.scene?.frame ?? null}
       onDisplayedRoutesChange={props.onDisplayedRoutesChange} onCorridorViewChange={props.onCorridorViewChange}
       onFilterSourceChange={props.onFilterSourceChange} />}
-    {props.active && state.compared.length > 0 && <RoutingComparePanel routes={state.catalog} routeNumbers={state.routeNumbers} compared={state.compared}
+    {props.active && state.compared.length > 0 && <RoutingComparePanel routes={state.catalog} existingLines={state.resultTask?.existing_power_lines} routeNumbers={state.routeNumbers} compared={state.compared}
       stale={state.resultStale} onClear={state.clearCompared} onSelect={state.selectRoute}
       zIndex={props.compareZIndex} onBringToFront={props.onCompareBringToFront} />}
     {props.active && props.frame && state.selected && state.inspection && state.layer && <RoutingDetailCard

@@ -60,6 +60,10 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
             words = problem.building_index.words
             tiles = problem.building_index.tile_distance
             estimated += words.nbytes + tiles.nbytes
+        self.device_crossings = None
+        if self.device.type == "cuda" and problem.existing_lines:
+            index = problem.line_crossings
+            estimated += index.segments.nbytes + index.blocks.nbytes
         if problem.existing_line_distance is not None:
             estimated += problem.existing_line_distance.nbytes
         if self.device.type == "cuda":
@@ -69,6 +73,9 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
             allocated = torch.cuda.memory_allocated(self.device)
             if estimated + 4 * self.workspace_bytes > min(budget - allocated, free):
                 raise MemoryError("routing scene and workspace exceed configured GPU memory budget")
+        if self.device.type == "cuda" and problem.existing_lines:
+            from .line_crossings_cuda import DeviceLineCrossings
+            self.device_crossings = DeviceLineCrossings(problem.line_crossings, self.device)
         self.building_words = torch.as_tensor(words, device=self.device) if words is not None else None
         self.building_tiles = torch.as_tensor(tiles, device=self.device) if tiles is not None else None
         dem = np.array(problem.dem)
@@ -103,7 +110,7 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         return torch.tensor(field, device=self.device)
 
     def close(self):
-        self._span_cache = None
+        self._span_cache = self.device_crossings = None
         self.dem = self.blocked = self.crossing = self.building_words = self.building_tiles = None
         self.blocked_distance = self.missing_distance = self.tower_zone_distance = self.nocross_mask = None
         self.no_tower_bounds = self.no_cross_bounds = self.existing_line_distance = None
@@ -255,6 +262,12 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
             else:
                 deficits = xy.new_tensor([self.building_deficit(row[:n]) for row, n in zip(xy.numpy(), counts.numpy())])
             objectives = torch.column_stack((objectives, deficits))
+        if p.existing_lines:
+            if self.device_crossings is None:
+                counts_per_route = torch.from_numpy(p.line_crossings.counts(active_points.numpy(), counts.numpy()))
+            else:
+                counts_per_route = self.device_crossings.counts(active_points, counts)
+            objectives = torch.column_stack((objectives, counts_per_route))
         objectives = torch.where(torch.isfinite(objectives), objectives, torch.inf)
         if not with_details:
             return objectives, values, near

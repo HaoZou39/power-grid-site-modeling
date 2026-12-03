@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from modeling.routing.types import BUILDING_DEFICIT, OBJECTIVE_NAMES
+from modeling.routing.types import BUILDING_DEFICIT, EXISTING_LINE_CROSSINGS, OBJECTIVE_NAMES
 from experiments.case_artifacts import write_routing_case, write_site_case
 
 SITE_METRICS = {
@@ -38,6 +38,8 @@ def write_filter_artifacts(directory: Path, snapshot: dict, summary: dict) -> No
             names.insert(2, "bend_sum_rad")
         elif BUILDING_DEFICIT in sample or (not sample and context["task"].get("building_clearance_target_m") is not None):
             names.append(BUILDING_DEFICIT)
+        if EXISTING_LINE_CROSSINGS in sample or EXISTING_LINE_CROSSINGS in (context.get("objective_names") or ()):
+            names.append(EXISTING_LINE_CROSSINGS)
         evaluated = [route for route in routes if not route.get("manual_edit_pending_evaluation")]
         summary.update(algorithm="routing_workspace", schema_version=1,
                        n_feasible=sum(route["is_feasible"] is True for route in evaluated),

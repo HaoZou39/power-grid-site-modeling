@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from algorithms.common.pareto import feasible_front_indices
+from algorithms.routing.pareto import routing_front_indices
 from modeling.routing.types import OBJECTIVE_NAMES
 
 
@@ -13,7 +13,7 @@ def reference_front(fronts):
     if not fronts:
         return np.empty((0, width))
     values = np.concatenate(fronts, axis=0)
-    return np.unique(values[feasible_front_indices(values, np.ones(len(values), dtype=bool))], axis=0)
+    return np.unique(values[routing_front_indices(values, np.ones(len(values), dtype=bool))], axis=0)
 
 
 def compare_front(approximation, reference, minimum, scale):

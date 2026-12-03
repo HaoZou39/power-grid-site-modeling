@@ -30,6 +30,7 @@ function edited(route: RoutingSolution, points: RoutingSolution["points"]): Rout
   return { ...route, points, spans, objectives: { ...route.objectives,
     length_3d_m: NaN, crossing_3d_m: NaN,
     ...("bend_sum_rad" in route.objectives ? { bend_sum_rad: NaN } : {}),
+    ...("existing_line_crossing_count" in route.objectives ? { existing_line_crossing_count: NaN } : {}),
     ...("building_clearance_deficit_m" in route.objectives ? { building_clearance_deficit_m: NaN } : {}),
     tower_count: points.filter((item) => item.role === "tower").length },
     is_feasible: null, is_pareto: false, violations: {}, min_building_clearance_m: undefined, building_clearance: undefined, terrain_refinement: undefined,

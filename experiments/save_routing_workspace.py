@@ -18,7 +18,7 @@ from uuid import uuid4
 
 import numpy as np
 
-from algorithms.common.pareto import feasible_front_indices
+from algorithms.routing.pareto import routing_front_indices
 from data_tools.metric_grid import frame_id
 from experiments.case_artifacts import number_routing_routes, write_routing_case
 from experiments.launch_routing_run import INPUT_FILES, problem_from_snapshot
@@ -31,7 +31,7 @@ from experiments.scene_store import ensure_scene_readable, scene_directory, scen
 from experiments.scene_version import scene_data_version
 from modeling.routing.compiled_evaluator import VIOLATION_NAMES
 from modeling.routing.evaluator import RouteEvaluator
-from modeling.routing.types import BUILDING_DEFICIT, OBJECTIVE_NAMES, Route, RoutingFrame
+from modeling.routing.types import BUILDING_DEFICIT, EXISTING_LINE_CROSSINGS, Route, RoutingFrame, routing_objective_names
 
 logger = logging.getLogger("site-modeling.routing-save")
 
@@ -135,9 +135,9 @@ def save_routing_workspace(output_root: Path, name: str, task, source: Path, edi
                 path = "fast_save"
                 fill_missing_clearances(routes, task.tower_radius_m, lambda: np.load(scene / "landuse_1m.npy", allow_pickle=False))
                 if subset_changed:
-                    keys = list(OBJECTIVE_NAMES) + ([BUILDING_DEFICIT] if task.building_clearance_target_m is not None else [])
+                    keys = routing_objective_names(task.building_clearance_target_m, task.existing_power_lines)
                     values = np.asarray([[row["objectives"][key] for key in keys] for row in routes])
-                    front = set(feasible_front_indices(values, np.asarray([row["is_feasible"] for row in routes])))
+                    front = set(routing_front_indices(values, np.asarray([row["is_feasible"] for row in routes])))
                     for index, row in enumerate(routes):
                         row["is_pareto"] = index in front
                 write_started = time.perf_counter()
@@ -209,7 +209,7 @@ def _reuse_block_reason(metadata: dict, task, original: dict, source: Path) -> s
     saved = _read_json(config_path)
     if not _same_evaluation(saved, task):
         return "evaluation_parameters_changed"
-    names = (*OBJECTIVE_NAMES, BUILDING_DEFICIT) if task.building_clearance_target_m is not None else OBJECTIVE_NAMES
+    names = routing_objective_names(task.building_clearance_target_m, task.existing_power_lines)
     if "objective_names" in original and tuple(original["objective_names"]) != names:
         return "objective_names_changed"
     distance = task.building_clearance_target_m or task.building_clearance_filter_m
@@ -295,7 +295,10 @@ def _complete_route(route: dict, names, distance) -> bool:
         return False
     if not _finite(route.get("existing_line_crossing_length_m")) or type(route.get("existing_line_crossing_count")) is not int:
         return False
-    if not isinstance(route.get("existing_line_crossings"), list):
+    crossing_count = route["existing_line_crossing_count"]
+    if (crossing_count < 0 or not isinstance(route.get("existing_line_crossings"), list)
+            or len(route["existing_line_crossings"]) != crossing_count
+            or (EXISTING_LINE_CROSSINGS in names and objectives[EXISTING_LINE_CROSSINGS] != crossing_count)):
         return False
     status = route.get("tortuosity_status")
     if status == "ok":
@@ -344,7 +347,7 @@ def _reevaluate(scene, task, routes, metadata, source) -> tuple[list[dict], dict
         if "terrain_refinement" in item and not item.get("manual_edit_pending_evaluation"):
             record["terrain_refinement"] = item["terrain_refinement"]
         saved.append(record)
-    front = feasible_front_indices(np.asarray([item.objectives for item in evaluations]), np.asarray([item.is_feasible for item in evaluations]))
+    front = routing_front_indices(np.asarray([item.objectives for item in evaluations]), np.asarray([item.is_feasible for item in evaluations]))
     for index in front:
         saved[index]["is_pareto"] = True
     summary = _summary("", task, source, metadata["data_version"], saved, "reevaluation")

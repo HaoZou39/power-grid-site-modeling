@@ -63,12 +63,15 @@ class TowerTerrainRefiner:
         count = len(neighborhoods)
         current = np.zeros(count, dtype=int)
         before = np.array([scores[0, :2] for _, scores, _ in neighborhoods]).reshape(count, 2)
+        crossings = problem.line_crossings
+        current_count = crossings.count(points) if crossings is not None else 0
         for end in self.stage_ends:
             for _ in range(self.config.terrain_passes):
                 changed = False
                 slopes = [scores[current[i], 0] for i, (_, scores, _) in enumerate(neighborhoods)]
                 for i in np.argsort(-np.asarray(slopes), kind="stable"):
-                    changed |= self._visit(int(i), neighborhoods, current, points, end)
+                    moved, current_count = self._visit(int(i), neighborhoods, current, points, end, crossings, current_count)
+                    changed |= moved
                 if not changed:
                     break
         after = np.array([scores[current[i], :2] for i, (_, scores, _) in enumerate(neighborhoods)]).reshape(count, 2)
@@ -82,11 +85,11 @@ class TowerTerrainRefiner:
             "tower_ranges_after_m": after[:, 1].tolist(),
         }
 
-    def _visit(self, i, neighborhoods, current, points, end):
+    def _visit(self, i, neighborhoods, current, points, end, crossings, current_count):
         _, scores, order = neighborhoods[i]
         old = scores[current[i]]
         if not np.isfinite(old).all() or (old[:2] == 0).all():
-            return False
+            return False, current_count
         neighbors = [j for j in (i - 1, i + 1) if 0 <= j < len(current)]
         groups = [[i], *[sorted((i, j)) for j in neighbors]]
         if len(neighbors) == 2:
@@ -100,7 +103,14 @@ class TowerTerrainRefiner:
                 previous = points[indices].copy()
                 points[indices] = [neighborhoods[j][0][offset] for j in group]
                 if self._can_move(points, indices):
-                    current[group] = offset
-                    return True
+                    count = current_count
+                    if crossings is not None:
+                        # Include both fixed neighbours. The swept box encloses old and new spans.
+                        local = points[indices[0] - 1:indices[-1] + 2]
+                        if crossings.may_touch(np.vstack((local, previous))):
+                            count = crossings.count(points)
+                    if count <= current_count:
+                        current[group] = offset
+                        return True, count
                 points[indices] = previous
-        return False
+        return False, current_count

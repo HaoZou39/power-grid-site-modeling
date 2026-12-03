@@ -1996,7 +1996,7 @@ export function MapWorkspace({ health }: { health: string }) {
   function downloadRouting(format: "csv" | "json") {
     if (!routing.bundle || !routing.resultTask || routing.fileRoutes.length === 0) return;
     const bundle = { ...routing.bundle, routes: routing.fileRoutes };
-    const content = format === "csv" ? routingCsv(bundle) : routingJson(bundle, routing.resultTask);
+    const content = format === "csv" ? routingCsv(bundle, routing.resultTask) : routingJson(bundle, routing.resultTask);
     const blob = new Blob([content], { type: format === "csv" ? "text/csv;charset=utf-8" : "application/json;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");

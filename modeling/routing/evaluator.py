@@ -10,6 +10,7 @@ from shapely.geometry import LineString, Point
 
 from .context import RoutingProblem
 from .existing_lines import tower_hits_existing_line
+from .line_crossings import reference_crossings
 from .geometry import DISTANCE_TOL_M, circle_cells, footprint_slope, mask_intersection_length, sample_dem, turn_angles
 from .building_clearance import reference_gaps
 from .types import Route, RouteEvaluation
@@ -188,6 +189,8 @@ class RouteEvaluator:
         if target is not None:
             gaps = reference_gaps(problem.landuse, towers, radius, target)
             objectives = np.append(objectives, target - gaps.min(initial=target))
+        if problem.existing_lines:
+            objectives = np.append(objectives, reference_crossings(points, problem.existing_lines))
         objectives[~np.isfinite(objectives)] = math.inf
         return RouteEvaluation(objectives, violations, float(violation), elevations, spans, slopes)
 

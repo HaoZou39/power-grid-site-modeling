@@ -1,6 +1,6 @@
 import type { LocalPoint, SiteFrame } from "../map/site_frame.js";
 import type { RoutingMapState } from "./routing_layer.js";
-import { finiteNumber, formatFinite, maxTurnText } from "./routing_result.js";
+import { lineCrossingText, finiteNumber, formatFinite, maxTurnText } from "./routing_result.js";
 import type { RoutingSolution } from "./routing_result.js";
 
 type ScreenPoint = { x: number; y: number };
@@ -43,7 +43,7 @@ export function routingHoverText(properties: Record<string, unknown>, state: Rou
     ];
     const { existing_line_crossing_length_m: existingLength, existing_line_crossing_count: existingCount } = route;
     const existing = state.existingLines?.length || existingLength || existingCount
-      ? [metric("既有线路影响带", existingLength, " m"), existingCount == null ? "" : `既有线路平面交叉 ${existingCount} 次`]
+      ? [metric("既有线路影响带", existingLength, " m"), existingCount == null ? `既有线路平面交叉 ${lineCrossingText(route)}` : `既有线路平面交叉 ${existingCount} 次`]
         .filter(Boolean).join(" · ")
       : "";
     return `${label}${route.is_feasible ? "" : " · 不可行"}\n${objectives[0]} · ${objectives[1]}\n${objectives.slice(2).filter(Boolean).join(" · ")}${existing ? `\n${existing}` : ""}${detail}${stale}`;

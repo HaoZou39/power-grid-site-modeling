@@ -266,7 +266,7 @@ export function AgentPanel({
         </div>
       )}
       {!frame.minimized && problemType === "site" && page === "preference" && <PreferencePage />}
-      {!frame.minimized && problemType === "routing" && page === "preference" && <RoutingPreferencePage building={routeContext?.building_clearance_target_m != null} preference={routingPreference} onSave={setRoutingPreference} />}
+      {!frame.minimized && problemType === "routing" && page === "preference" && <RoutingPreferencePage crossings={(routeContext?.existing_line_count ?? 0) > 0} building={routeContext?.building_clearance_target_m != null} preference={routingPreference} onSave={setRoutingPreference} />}
       {!frame.minimized && page === "chat" && <div className="agent-log" ref={logRef}>
         {messages.length === 0 && <MessageRow message={{ role: "assistant", content: problemType === "routing"
           ? "可以询问当前选线配置、禁落塔与禁跨越区域，以及已选线路的指标。接入点、区域和运行操作请在选线面板完成。"
@@ -520,8 +520,8 @@ function appliedNote(proposal: PendingProposal): string {
   return `已确认，${done.join("，")}。`;
 }
 
-function RoutingPreferencePage({ preference, onSave, building }: {
-  building: boolean;
+function RoutingPreferencePage({ preference, onSave, building, crossings }: {
+  building: boolean; crossings: boolean;
   preference: RoutingPreference | null; onSave: (preference: RoutingPreference) => void;
 }) {
   const [importance, setImportance] = useState(() => preference ?? defaultRoutingPreference());
@@ -529,7 +529,7 @@ function RoutingPreferencePage({ preference, onSave, building }: {
 
   function save() {
     try {
-      const saved = building ? { ...importance, building_clearance_deficit_m: importance.building_clearance_deficit_m ?? 1 } : importance;
+      const saved = Object.fromEntries(routingPreferenceObjectives(building, crossings).map(({ key }) => [key, importance[key] ?? 1])) as RoutingPreference;
       writeRoutingPreference(window.localStorage, saved);
       onSave(saved);
       setNote("已保存在当前浏览器，之后的选线对话会附带这组偏好。");
@@ -541,7 +541,7 @@ function RoutingPreferencePage({ preference, onSave, building }: {
   return <div className="agent-log agent-memory">
     <p className="hud-note">设置当前选线目标的重要程度：0 表示不关注，5 表示最看重。助手会在对话中参考已保存的偏好；它不会改变选线搜索或自动排序。</p>
     <p className="hud-note">{preference ? "已设定选线偏好" : "还没设定，目前各目标同样重要"}</p>
-    {routingPreferenceObjectives(building).map(({ key, label }) => <label className="agent-preference-row" key={key}>
+    {routingPreferenceObjectives(building, crossings).map(({ key, label }) => <label className="agent-preference-row" key={key}>
       <span>{label}</span>
       <input type="range" min={0} max={IMPORTANCE_MAX} step={1} value={importance[key] ?? 1}
         onChange={(event) => setImportance((current) => ({ ...current, [key]: Number(event.target.value) }))} />

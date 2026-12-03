@@ -10,7 +10,7 @@ export function routingRouteNumbers(routes: readonly { id: string; number?: numb
 export type RoutingSolution = {
   id: string;
   number?: number;
-  objectives: RoutingObjectives & { bend_sum_rad?: number; building_clearance_deficit_m?: number };
+  objectives: RoutingObjectives & { bend_sum_rad?: number; building_clearance_deficit_m?: number; existing_line_crossing_count?: number };
   is_feasible: boolean | null;
   is_pareto: boolean;
   violations: Record<string, number>;
@@ -39,9 +39,9 @@ export type RoutingSolution = {
   tortuosity_status?: "ok" | "invalid";
   manual_edit_pending_evaluation?: boolean;
 };
-export type RoutingBundle = { screened_routes?: RoutingSolution[]; building_clearance_filter_m?: number | null; schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[] };
+export type RoutingBundle = { objective_names?: string[]; screened_routes?: RoutingSolution[]; building_clearance_filter_m?: number | null; schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[] };
 
-export type RoutingSortKey = keyof RoutingObjectives | "bend_sum_rad" | "building_clearance_deficit_m" | "tortuosity_k" | "min_building_clearance_m";
+export type RoutingSortKey = keyof RoutingObjectives | "bend_sum_rad" | "building_clearance_deficit_m" | "tortuosity_k" | "min_building_clearance_m" | "existing_line_crossing_count";
 export type RoutingSort = { objective: RoutingSortKey; direction: "ascending" | "descending" };
 
 export function routingEndpointNotice(summary: Record<string, unknown> | null): string {
@@ -91,8 +91,20 @@ export function routeRankingValue(route: RoutingSolution, key: RoutingSortKey): 
   if (key === "tortuosity_k") return routeTortuosity(route).k;
   if (route.manual_edit_pending_evaluation && key !== "tower_count") return null;
   if (key === "min_building_clearance_m") return finiteNumber(route.min_building_clearance_m);
+  if (key === "existing_line_crossing_count") return finiteNumber(route.objectives?.existing_line_crossing_count ?? route.existing_line_crossing_count);
   const value = finiteNumber(route.objectives[key]);
   return key === "bend_sum_rad" && value !== null ? value * 180 / Math.PI : value;
+}
+
+export function showLineCrossings(routes: readonly RoutingSolution[], lines?: unknown, names?: readonly string[]) {
+  if (names?.includes("existing_line_crossing_count") || routes.some(r => r.objectives && "existing_line_crossing_count" in r.objectives)) return true;
+  if (Array.isArray(lines)) return lines.length > 0;
+  return routes.some(r => r.existing_line_crossing_count !== undefined);
+}
+
+export function lineCrossingText(route: RoutingSolution): string {
+  if (route.manual_edit_pending_evaluation) return "待评价";
+  return String(routeRankingValue(route, "existing_line_crossing_count") ?? "未评价");
 }
 
 export function buildingClearanceText(route: RoutingSolution): string {
@@ -179,6 +191,11 @@ export function parseRoutingResult(text: string | RoutingBundle, sceneName: stri
     }
     if (route.existing_line_crossing_count != null && (!Number.isSafeInteger(route.existing_line_crossing_count) || route.existing_line_crossing_count < 0)) {
       throw new Error("既有线路交叉次数无效。");
+    }
+    const count = route.objectives?.existing_line_crossing_count;
+    if (!route.manual_edit_pending_evaluation && (count !== undefined || result.objective_names?.includes("existing_line_crossing_count"))
+      && (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0 || count !== route.existing_line_crossing_count)) {
+      throw new Error("既有线路交叉次数与目标值不一致。");
     }
     if (route.existing_line_crossings != null && (!Array.isArray(route.existing_line_crossings)
       || route.existing_line_crossings.some((point) => !point || !Number.isFinite(point.x) || !Number.isFinite(point.y)))) {

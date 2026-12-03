@@ -300,7 +300,7 @@ def forbid_reevaluation(monkeypatch):
     monkeypatch.setattr("experiments.save_routing_workspace.RouteEvaluator", rejected)
     monkeypatch.setattr("experiments.save_routing_workspace.problem_from_snapshot", rejected)
     monkeypatch.setattr("experiments.save_routing_workspace.hashlib.file_digest", rejected)
-    monkeypatch.setattr("experiments.save_routing_workspace.feasible_front_indices", rejected)
+    monkeypatch.setattr("experiments.save_routing_workspace.routing_front_indices", rejected)
 
 
 def test_fast_save_reuses_filtered_evaluations(routing_workspace, monkeypatch):
@@ -482,6 +482,25 @@ def test_save_uses_submitted_edits_and_rechecks_objective_identity(routing_works
     install_trusted(scene, source, task, [original])
     result, info = save_edits({}, task)
     assert info["evaluation_path"] == "reevaluation" and "bend_sum_rad" not in result["routes"][0]["objectives"]
+
+
+@pytest.mark.parametrize("stored_count", [None, 3])
+def test_save_rechecks_legacy_and_inconsistent_crossing_objectives(routing_workspace, stored_count):
+    client, root, scene, source, task = routing_workspace
+    task.update(existing_power_lines=[{"id": "line", "points": [[14, 7], [14, 9]]}], existing_line_crossing_buffer_m=0)
+    route = complete_route("r", 7)
+    if stored_count is not None:
+        route["objectives"]["existing_line_crossing_count"] = stored_count
+    install_trusted(scene, source, task, [route])
+    response = save(client, source.name, task)
+    assert response.status_code == 201, response.text
+    case = root / response.json()["id"]
+    summary = json.loads((case / "run_summary.json").read_text())
+    row = json.loads((case / "routes.json").read_text())["routes"][0]
+    assert summary["evaluation_path"] == "reevaluation"
+    assert summary["objective_names"][-1] == "existing_line_crossing_count"
+    assert row["number"] == 7 and row["existing_line_crossing_count"] == row["objectives"]["existing_line_crossing_count"] == 1
+    assert row["existing_line_crossing_length_m"] == 0
 
 
 def test_workspace_save_excludes_erased_routes_and_checks_requested_ids(routing_workspace):

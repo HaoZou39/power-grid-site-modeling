@@ -187,7 +187,8 @@ def _read_entry(entry: Path, key: str) -> dict[str, np.ndarray | None] | None:
 
 
 def _evict(root: Path, needed: int) -> None:
-    entries = [path for path in root.iterdir() if path.is_dir() and (path / "manifest.json").is_file()]
+    entries = [path for path in root.iterdir()
+               if not path.name.startswith(".") and path.is_dir() and (path / "manifest.json").is_file()]
     entries.sort(key=lambda path: path.stat().st_mtime)
     for entry in entries:
         if _usage(root) + needed <= DISK_BUDGET_BYTES:

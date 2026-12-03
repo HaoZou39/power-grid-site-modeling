@@ -217,7 +217,8 @@ def test_endpoints_and_nonbuilding_layers_do_not_contribute_to_the_deficit():
 
 
 @pytest.mark.parametrize(("threshold", "expected"), [(4.0, [1]), (4.01, [])])
-def test_secondary_screen_uses_all_candidates_and_includes_equality(threshold, expected):
+@pytest.mark.parametrize("with_lines", [False, True])
+def test_secondary_screen_uses_all_candidates_and_includes_equality(threshold, expected, with_lines):
     from algorithms.routing.types import RoutingResult
     from experiments.routing_three_mode_output import build_from_result
     from modeling.routing.types import RoutingConstraints
@@ -226,6 +227,9 @@ def test_secondary_screen_uses_all_candidates_and_includes_equality(threshold, e
     land[10, 15] = 2
     p = replace(make_problem(landuse=land, constraints=RoutingConstraints(30, 1, 90, 0, 0)),
                 building_clearance_filter_m=threshold)
+    if with_lines:
+        from modeling.routing.existing_lines import overlay_existing_lines
+        p = overlay_existing_lines(p, [{"id": "span", "points": [[7, 1], [7, 30]]}], 0)
     routes = [Route(np.array([[15., y]])) for y in (8., 5.)]
     evaluator = RouteEvaluator(p)
     evaluations = [evaluator.evaluate(r) for r in routes]
@@ -240,22 +244,31 @@ def test_secondary_screen_uses_all_candidates_and_includes_equality(threshold, e
     for row in screened:
         refined = row["terrain_variant"]
         assert refined["building_clearance"]["status"] == "met"
-        assert list(refined["objectives"]) == list(OBJECTIVE_NAMES)
+        assert list(refined["objectives"]) == list(p.objective_names)
+        if with_lines:
+            assert refined["objectives"]["existing_line_crossing_count"] == refined["existing_line_crossing_count"] == 1
         assert refined["number"] == 2
 
 
 @pytest.mark.parametrize("scheduler", ["cd_rl", "cd_ql"])
-def test_scheduler_uses_the_requested_fourth_objective_scale(scheduler):
+@pytest.mark.parametrize("with_lines", [False, True])
+def test_scheduler_uses_the_requested_objective_scales(scheduler, with_lines):
     from algorithms.routing.pilot_reference.cd_lookahead import CorridorDimensionLookahead
     from algorithms.routing.search import routing_search
     from test_pilot_tensor_driver import full_config, routed_problem
 
     p = replace(routed_problem(), building_clearance_target_m=50.)
     values = torch.tensor([[1., 30., 5., 10.], [1., 40., 4., 20.]])
+    if with_lines:
+        from modeling.routing.existing_lines import overlay_existing_lines
+        p = overlay_existing_lines(p, [{"id": "span", "points": [[7, 2], [7, 15]]}], 0)
+        values = torch.column_stack((values, torch.ones(2)))
     _, scale = CorridorDimensionLookahead._ideal_and_scale(values, torch.arange(2), p)
-    assert scale[-1] == 50.
+    assert scale[3] == 50.
+    if with_lines:
+        assert scale[4] == 1.
     config = full_config(["cpu"], generations=1)
     result = routing_search(p, replace(config, pilot=replace(config.pilot,
         enabled_mechanisms=[*config.pilot.enabled_mechanisms, scheduler])))
     assert result.generation_count == 1 and result.pareto_indices
-    assert all(len(e.objectives) == 4 for e in result.evaluations)
+    assert all(len(e.objectives) == len(p.objective_names) for e in result.evaluations)

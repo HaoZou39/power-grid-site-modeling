@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from algorithms.common.pareto import feasible_front_indices
+from algorithms.routing.pareto import routing_front_indices
 from algorithms.routing.clearance_screen import clearance_front
 from algorithms.routing.terrain_refinement import TowerTerrainRefiner
 from algorithms.routing.three_mode import (
@@ -26,7 +26,7 @@ from experiments.routing_output import build_route_report, evaluated_route_repor
 from modeling.routing.building_clearance import reference_gaps
 from modeling.routing.context import RoutingProblem
 from modeling.routing.evaluator import RouteEvaluator, tower_cache_budget
-from modeling.routing.types import Route
+from modeling.routing.types import EXISTING_LINE_CROSSINGS, Route
 
 logger = logging.getLogger("site-modeling.routing-three-mode")
 ALL_PARETO_NAME = "routes_all_pareto.json"
@@ -89,13 +89,14 @@ def write_three_mode_documents(directory: Path, header: dict, geometries: list[d
     building_rule = ""
     if portfolio.get("building_clearance_merge_tolerance_m") is not None:
         building_rule = f'-building-status-and-gap{portfolio["building_clearance_merge_tolerance_m"]:g}'
+    count_rule = "-equal-line-count" if EXISTING_LINE_CROSSINGS in header.get("objective_names", ()) else ""
     write_routing_json(directory / MANIFEST_NAME, {
         "schema_version": SCHEMA_VERSION,
         "status": "complete",
         "scene_id": header.get("scene_name"),
         "experiment_id": experiment_id,
         "data_version": header.get("data_version"),
-        "algorithm_version": f"A5-hausdorff20-tower0-length30-{legacy_bend}crossing10{building_rule}+tortuosity<={limit:g}-before-a5",
+        "algorithm_version": f"A5-hausdorff20-tower0-length30-{legacy_bend}crossing10{building_rule}{count_rule}+tortuosity<={limit:g}-before-a5",
         "source_revision": provenance.get("source_revision"),
         "all_pareto_count": len(geometries),
         **({"clearance_screen": portfolio["clearance_screen"]} if screened is not None else {}),
@@ -281,7 +282,7 @@ def _screened_refined_front(problem, candidates, originals):
         gaps = reference_gaps(problem.landuse, towers, problem.constraints.tower_radius_m, threshold)
         if np.any(gaps < threshold):
             raise RuntimeError(f"精修后的路线未达到建筑净距门槛：{variant['id']}")
-    indices = feasible_front_indices(_values(variants, problem.objective_names), np.ones(len(variants), dtype=bool))
+    indices = routing_front_indices(_values(variants, problem.objective_names), np.ones(len(variants), dtype=bool))
     screened = [refined[i] for i in indices]
     # Shared IDs keep their original display numbers. Additional IDs continue the sequence.
     numbers = {row["id"]: number for number, row in enumerate(originals, 1)}
@@ -299,7 +300,7 @@ def _values(rows, names):
 def _portfolio(rows, names, limit, tolerance=None):
     lines = [np.array([[p["x"], p["y"]] for p in row["points"]]) for row in rows]
     return build_filtered_portfolio([row["id"] for row in rows], _values(rows, names), lines,
-                                    max_tortuosity=limit, building_tolerance=tolerance)
+                                    max_tortuosity=limit, building_tolerance=tolerance, objective_names=names)
 
 
 def refine_display_routes(geometries, filtered_ids, evaluator, config, reporter=None):
@@ -322,6 +323,8 @@ def refine_display_routes(geometries, filtered_ids, evaluator, config, reporter=
             variant = evaluated_route_report(evaluator.problem, improved, checked, route_id, is_pareto=False)
         else:
             variant = dict(source)
+        if evaluator.problem.existing_lines and variant["existing_line_crossing_count"] > source["existing_line_crossing_count"]:
+            raise RuntimeError(f"塔位微调增加了既有线路交叉次数：{route_id}")
         points = improved.points(evaluator.problem.start, evaluator.problem.end)
         k = horizontal_tortuosity(points)
         if k is None or k > config.max_tortuosity:
@@ -335,7 +338,7 @@ def refine_display_routes(geometries, filtered_ids, evaluator, config, reporter=
     pool = geometries + variants
     if variants:
         objectives = np.array([[r["objectives"][key] for key in evaluator.problem.objective_names] for r in pool])
-        front = set(feasible_front_indices(objectives, np.ones(len(pool), dtype=bool)))
+        front = set(routing_front_indices(objectives, np.ones(len(pool), dtype=bool)))
         for i, variant in enumerate(variants, len(geometries)):
             variant["is_pareto"] = i in front
     return reevaluated

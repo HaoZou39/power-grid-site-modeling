@@ -28,9 +28,11 @@ import { MapToolbar } from "../src/map/map_toolbar.js";
 import { filteredExperimentName, siteExperimentName, routingExperimentName } from "../src/experiment_name.js";
 import { saveFilterCase } from "../src/api.js";
 const caseFrame = { crs: "EPSG:32651", transform: [1, 0, 221000, 0, -1, 3046000] as [number, number, number, number, number, number], width: 100, height: 100 };
+const crossingFixture = new URLSearchParams(location.search).has("crossings");
 const routes: RoutingSolution[] = Array.from({ length: 60 }, (_, index) => ({
   id: `route-${index + 1}`, is_feasible: true, is_pareto: true, violations: {},
-  objectives: { length_3d_m: index + 1, tower_count: index + 1, bend_sum_rad: index / 10, crossing_3d_m: index + 1 },
+  objectives: { ...(crossingFixture ? { existing_line_crossing_count: (index + 2) % 3 } : { bend_sum_rad: index / 10 }), length_3d_m: index + 1, tower_count: index + 1, crossing_3d_m: index + 1 },
+  ...(crossingFixture ? { existing_line_crossing_count: (index + 2) % 3 } : {}),
   points: [{ x: 0, y: 0, z: 0, role: "start" }, { x: 7, y: Math.floor(index / 10) * 140 + 1, z: 0, role: "tower" }, { x: 14, y: 0, z: 0, role: "end" }],
   min_building_clearance_m: index === 59 ? null : index === 0 ? 20.24999 : index + .25,
   spans: [], turns_deg: [], tower_slopes_deg: [], tortuosity_k: 1 + index / 10, tortuosity_status: "ok",
@@ -137,6 +139,26 @@ async function change(input: HTMLInputElement, value: number) {
 async function verifyRouting() {
   const groups = () => [...document.querySelectorAll<HTMLButtonElement>(".corridor-group-button")];
   const back = () => document.querySelector<HTMLButtonElement>('button[aria-label="返回走廊列表"]')!;
+  if (crossingFixture) {
+    check(rowNumbers()[0] === 2, "New routing table did not sort by crossing count");
+    button("输入次数").click(); await settle();
+    const upper = document.querySelector<HTMLInputElement>('.ranking-numeric-range label:nth-child(2) input')!;
+    check(upper.step === "1", "Crossing count needs an integer input");
+    await change(upper, 1); button("应用区间").click(); await settle();
+    check(displayed.ids.length === 40, "One-crossing upper bound was not inclusive");
+    await change(document.querySelector<HTMLInputElement>('.ranking-numeric-range label:nth-child(2) input')!, 0);
+    button("应用区间").click(); await settle();
+    check(displayed.ids.length === 20 && displayed.ids.every(id => routes.find(r => r.id === id)?.existing_line_crossing_count === 0), "Zero-crossing filter retained crossings");
+    button("关闭", document.querySelector(".ranking-range-detail")!).click();
+    button("文件").click(); await settle(); button("另存筛选版…").click(); await settle();
+    button("保存实验").click(); await settle();
+    check(saved?.retained_ids.length === 20 && saved.display_sort?.key === "existing_line_crossing_count", "Crossing filter snapshot lost its order");
+    const csv = exportFilterResult(saved, "csv");
+    check(csv.includes("既有线路交叉次数") && csv.trim().split("\r\n").length === 21, "Crossing CSV was incomplete");
+    restore(saved); await settle(); await settle();
+    check(displayed.ids.join() === saved.retained_ids.join(), "Reloading changed the zero-crossing filter");
+    return;
+  }
   if (groupedFixture) {
     check(groups().length >= 2 && corridorView?.bands.length === groups().length, "Saved routes lost their corridor overview");
     const index = 1, band = corridorView.bands[index];

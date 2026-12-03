@@ -16,6 +16,7 @@ import torch
 from algorithms.routing.types import RoutingResult
 from experiments.auto_result_retention import auto_marker_fields
 from experiments.output_writer import write_csv
+from modeling.routing.types import EXISTING_LINE_CROSSINGS
 from modeling.routing.context import RoutingProblem
 from modeling.routing.evaluator import RouteEvaluator, tower_cache_budget
 from modeling.routing.existing_lines import existing_line_report
@@ -52,10 +53,16 @@ def build_route_report(problem: RoutingProblem, result: RoutingResult, index: in
 def evaluated_route_report(problem, route, evaluation, route_id, *, is_pareto, saved=None):
     saved = evaluation if saved is None else saved
     points = route.points(problem.start, problem.end)
-    return json_safe({"id": route_id, "objectives": dict(zip(problem.objective_names, saved.objectives, strict=True)),
+    objectives = dict(zip(problem.objective_names, saved.objectives, strict=True))
+    lines = existing_line_report(problem, points, evaluation.elevations)
+    if EXISTING_LINE_CROSSINGS in objectives:
+        if objectives[EXISTING_LINE_CROSSINGS] != lines[EXISTING_LINE_CROSSINGS]:
+            raise RuntimeError("existing-line objective disagrees with reported geometry")
+        objectives[EXISTING_LINE_CROSSINGS] = lines[EXISTING_LINE_CROSSINGS]
+    return json_safe({"id": route_id, "objectives": objectives,
         "is_feasible": saved.is_feasible, "is_pareto": is_pareto, "violations": saved.violations,
         **clearance_report(problem, route.towers),
-        **existing_line_report(problem, points, evaluation.elevations),
+        **lines,
         "points": [{"x": point[0], "y": point[1], "z": z,
             "role": "start" if i == 0 else "end" if i == len(points) - 1 else "tower"}
             for i, (point, z) in enumerate(zip(points, evaluation.elevations))],
@@ -70,7 +77,7 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
 
     def solution_record(index):
         evaluation = result.evaluations[index]
-        return json_safe({"route_id": f"route-{index + 1:06d}", **dict(zip(problem.objective_names, evaluation.objectives, strict=True)),
+        return json_safe({"route_id": f"route-{index + 1:06d}", **reports[index]["objectives"],
             "min_building_clearance_m": reports[index]["min_building_clearance_m"], "is_feasible": evaluation.is_feasible, "is_pareto": True, **evaluation.violations})
 
     header = {"schema_version": 1, "problem_type": "routing", "scene_name": form["scene_name"],

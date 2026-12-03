@@ -67,6 +67,8 @@ class CompiledRouteEvaluator(RouteEvaluator):
             p.crossing_mask, c.tower_radius_m, c.max_span_m, math.radians(c.max_turn_deg))
         if p.building_clearance_target_m is not None:
             objectives = np.append(objectives, self.building_deficit(route.towers))
+        if p.existing_lines:
+            objectives = np.append(objectives, p.line_crossings.count(points))
         if p.no_tower_zones or p.existing_lines:
             for i, point in enumerate(route.towers):
                 if hits[i]:
@@ -154,6 +156,12 @@ class CompiledRouteEvaluator(RouteEvaluator):
             self.problem.constraints.max_span_m, math.radians(self.problem.constraints.max_turn_deg))
         if self.problem.building_clearance_target_m is not None:
             objectives = np.column_stack((objectives, [self.building_deficit(route.towers) for route in routes]))
+        if self.problem.existing_lines:
+            points = np.empty((len(routes), capacity + 2, 2))
+            points[:, 0] = self.problem.start
+            points[:, 1:-1] = towers
+            points[np.arange(len(routes)), counts + 1] = self.problem.end
+            objectives = np.column_stack((objectives, self.problem.line_crossings.counts(points, counts)))
         names = VIOLATION_NAMES
         radius, max_span = self.problem.constraints.tower_radius_m, self.problem.constraints.max_span_m
         return [RouteEvaluation(objectives[index], dict(zip(names, values[index])),

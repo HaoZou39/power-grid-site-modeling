@@ -281,7 +281,7 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 
 `modeling/routing/context.py` 组合只读选线上下文；站址与选线共用的道路占地/退距在 `modeling/road_control.py`，不通过站址上下文模块调用；`tests/test_routing_context.py` 检查土地、永农、地表道路/隧道、退距与输入保全。
 
-`modeling/routing/existing_lines.py` 按任务叠加既有线路的中心线避让和跨越影响带，不改场景缓存。`modeling/routing/geometry.py` 与 `evaluator.py` 分别负责栅格几何和统一四目标/硬约束；`tests/test_routing_evaluator.py` 用 3-4-12 三维长度、5.2 m 跨越手算、独立 Shapely 并集、相切与批量补齐回归验证。
+`modeling/routing/existing_lines.py` 按任务叠加既有线路的中心线避让和跨越影响带，不改场景缓存。`modeling/routing/line_crossings.py` 管理线段索引、批量计数与交点报告，`modeling/routing/line_crossings_cuda.py` 在设备上筛查批量档段。`modeling/routing/geometry.py` 与 `evaluator.py` 分别负责栅格几何和统一四目标/硬约束；`tests/test_routing_evaluator.py` 用 3-4-12 三维长度、5.2 m 跨越手算、独立 Shapely 并集、相切与批量补齐回归验证。
 
 `algorithms/routing/initial_population.py` 编排初代并隔离填充依赖；`initialization.py` 生成参考线路并按水平档距布塔，`repair.py` 修复塔基/档段，`postprocess.py` 做带预算删塔，`ranges.py` 维护下界/扩展状态；`tests/test_routing_initialization.py` 保护可跨水体、人工禁跨区、冗余塔取舍、失败修复和固定 seed。
 
@@ -307,7 +307,7 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 
 `algorithms/common/tensor_nsga2.py` 是站址与选线共享的分块张量排序；`algorithms/routing/tensor_operators.py` 管理带数量的变长塔位，`tensor_search.py` 调用外部评价器完成全局演化。`tests/test_routing_tensor.py` 对照四目标排序、受控算子与 CPU/CUDA 重复搜索。
 
-`modeling/routing/compiled_geometry.py`、`compiled_evaluator.py` 与 `tensor_geometry.py`、`tensor_evaluator.py` 是同一精确口径的加速实现。CPU 初始化的立塔判断查净距表，贴边时退回逐格圆检查；`tensor_types.py` 属于建模层共用数据表示。`experiments/routing_context_cache.py` 在内存中保留一份基础栅格和两张净距表；放不下时由 `experiments/routing_disk_cache.py` 把派生栅格写在场景目录 `.routing_cache/`，DEM 和土地利用仍从任务快照读取。`algorithms/common/four_objective_front.py` 提供精确四目标扫描；`experiments/benchmark_routing.py` 与 `routing_metrics.py` 分别负责显式实验矩阵和报告指标。`experiments/tune_routing.py` 按 `experiments/manifests/routing_tuning.json` 并行跑等搜索时间的默认参数校准，只覆盖默认 JSON 字段。
+`modeling/routing/compiled_geometry.py`、`compiled_evaluator.py` 与 `tensor_geometry.py`、`tensor_evaluator.py` 是同一精确口径的加速实现。CPU 初始化的立塔判断查净距表，贴边时退回逐格圆检查；`tensor_types.py` 属于建模层共用数据表示。`experiments/routing_context_cache.py` 在内存中保留一份基础栅格和两张净距表；放不下时由 `experiments/routing_disk_cache.py` 把派生栅格写在场景目录 `.routing_cache/`，DEM 和土地利用仍从任务快照读取。`algorithms/common/four_objective_front.py` 提供精确四目标扫描，`algorithms/routing/pareto.py` 复用该扫描提取含交叉次数的五目标前沿；`experiments/benchmark_routing.py` 与 `routing_metrics.py` 分别负责显式实验矩阵和报告指标。`experiments/tune_routing.py` 按 `experiments/manifests/routing_tuning.json` 并行跑等搜索时间的默认参数校准，只覆盖默认 JSON 字段。
 
 `algorithms/routing/pilot_reference/driver.py` 是独立 CPU 搜索循环；`runtime.py` 维护本次几何/随机流/评价身份及观测摘要；`astar.py` 和 `hybrid.py` 分别负责三维 A* 与原顺序混合填充；`astar.py` 同时含逐位等价的 numba 搜索，`rrt.py` 含逐位等价的 numba RRT（复现两条 MT19937 随机流），`runtime.py` 的塔位投影复用编译投影，无人工多边形时使用。`population.py` 只适配中性父代/精确去重并复用公共排序；`variation.py` 组合邻近交叉和编码，`mutation.py` 做多次试探，`refinement.py` 提供删塔/平滑/VNS，`local_search.py`、`global_search.py` 编排阶段。组件之间传递当前 Route 和已评价候选，不读取原场景、不依赖测试源码。`tests/test_pilot_components.py`、`test_pilot_local_search.py`、`test_pilot_global_search.py` 覆盖原函数对照和预算接入；`experiments/validate_pilot_components.py` 是不计算质量的真实工况与隔离 Jobs 验收入口。全部来源映射、米制差异、开关与诊断协议只在 `markdown/PILOT_ROUTING_MIGRATION.md` 维护。
 
