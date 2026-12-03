@@ -46,7 +46,7 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
     <div className="scheme-card-content">
       <p className="hud-kicker">{target.kind === "tower" ? "塔位信息" : target.kind === "endpoint" ? "接入点信息" : "线路信息"}</p>
       {detail && <p className="routing-inspection-text">{detail}</p>}
-      {routeSummary && <><p className="hud-kicker">线路指标</p><p className="routing-inspection-text">{routeSummary}</p></>}
+      {routeSummary && <><p className="hud-kicker">线路目标</p><p className="routing-inspection-text">{routeSummary}</p></>}
       {route.manual_edit_pending_evaluation && <p role="status">几何已编辑，高程、跨越和工程指标待重新评价。</p>}
       <div className="hud-actions">
         <button type="button" disabled={!route.is_feasible} onClick={onToggleCompare}>{compared ? "移出对比" : "加入对比"}</button>
