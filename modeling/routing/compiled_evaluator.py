@@ -8,7 +8,7 @@ from shapely.geometry import LineString, Point
 from .compiled_geometry import clearance_tower_flags, evaluate_route, evaluate_routes_compact
 from .evaluator import RouteEvaluator
 from .existing_lines import tower_hits_existing_line
-from .geometry import DISTANCE_TOL_M
+from .geometry import DISTANCE_TOL_M, box_gap
 from .types import RouteEvaluation
 
 VIOLATION_NAMES = ("invalid_geometry", "outside_tower_count", "blocked_tower_count", "invalid_dem_count",
@@ -48,7 +48,9 @@ class CompiledRouteEvaluator(RouteEvaluator):
             return False
         if tower_hits_existing_line((x, y), p):
             return False
-        return not any(Point((x, y)).distance(zone) <= radius + DISTANCE_TOL_M for zone in p.no_tower_zones)
+        limit = radius + DISTANCE_TOL_M
+        return not any(box_gap(x, y, zone.bounds) <= limit and Point((x, y)).distance(zone) <= limit
+                       for zone in p.no_tower_zones)
 
     def evaluate(self, route, *, report=False, details=True):
         if report:
@@ -61,7 +63,10 @@ class CompiledRouteEvaluator(RouteEvaluator):
             for i, point in enumerate(route.towers):
                 if hits[i]:
                     continue
-                zone_hit = any(Point(point).distance(zone) <= c.tower_radius_m + DISTANCE_TOL_M for zone in p.no_tower_zones)
+                limit = c.tower_radius_m + DISTANCE_TOL_M
+                x, y = float(point[0]), float(point[1])
+                zone_hit = any(box_gap(x, y, zone.bounds) <= limit and Point((x, y)).distance(zone) <= limit
+                               for zone in p.no_tower_zones)
                 if zone_hit or tower_hits_existing_line(point, p):
                     values[2] += 1
         if p.no_cross_zones:
@@ -108,7 +113,9 @@ class CompiledRouteEvaluator(RouteEvaluator):
                 _, hit, _ = tower_flags(dem, blocked, float(point[0]), float(point[1]), c.tower_radius_m)
                 if hit:
                     continue
-                zone_hit = any(Point(point).distance(zone) <= radius for zone in p.no_tower_zones)
+                x, y = float(point[0]), float(point[1])
+                zone_hit = any(box_gap(x, y, bounds) <= radius and Point((x, y)).distance(zone) <= radius
+                               for zone, bounds in zip(p.no_tower_zones, zone_bounds))
                 if zone_hit or tower_hits_existing_line(point, p):
                     values[2] += 1
         if p.no_cross_zones:

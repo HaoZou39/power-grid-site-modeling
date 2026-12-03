@@ -6,7 +6,7 @@ import numpy as np
 from shapely.geometry import LineString, Point
 
 from .clearance import center_distance, zone_mask
-from .geometry import DISTANCE_TOL_M, mask_intersection_length
+from .geometry import DISTANCE_TOL_M, box_gap, mask_intersection_length
 
 # A 1 m cell that the centerline touches can put the true line this far from that cell center.
 CENTERLINE_RASTER_SLACK_M = math.sqrt(2) / 2
@@ -46,13 +46,35 @@ def existing_lines(records, frame) -> tuple[LineString, ...]:
     return tuple(lines)
 
 
+def _centerline_lower_bound(field, x, y):
+    """Same four-cell lower bound as the tensor distance field, or -inf when the point has no cell."""
+    slack = math.sqrt(2) / 2 + 0.05
+    row0, col0 = math.floor(y - 0.5), math.floor(x - 0.5)
+    lower, found = -math.inf, False
+    height, width = field.shape
+    for dr in (0, 1):
+        for dc in (0, 1):
+            row, col = row0 + dr, col0 + dc
+            if 0 <= row < height and 0 <= col < width:
+                gap = math.hypot(col + 0.5 - x, row + 0.5 - y)
+                lower = max(lower, float(field[row, col]) - gap - slack)
+                found = True
+    return lower if found else -math.inf
+
+
 def tower_hits_existing_line(point, problem) -> bool:
     """True when the tower center is within the task tower radius of a centerline."""
     if not problem.existing_lines:
         return False
     radius = problem.constraints.tower_radius_m + DISTANCE_TOL_M
-    location = Point(np.asarray(point, dtype=float))
-    return any(location.distance(line) <= radius for line in problem.existing_lines)
+    x, y = float(np.asarray(point, dtype=float)[0]), float(np.asarray(point, dtype=float)[1])
+    field = problem.existing_line_distance
+    if field is not None and getattr(field, "ndim", 0) == 2:
+        if _centerline_lower_bound(field, x, y) > radius + CENTERLINE_RASTER_SLACK_M:
+            return False
+    location = Point((x, y))
+    return any(box_gap(x, y, line.bounds) <= radius and location.distance(line) <= radius
+               for line in problem.existing_lines)
 
 
 def overlay_existing_lines(problem, records, buffer_m):

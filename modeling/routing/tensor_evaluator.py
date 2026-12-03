@@ -12,7 +12,7 @@ from .geometry import DISTANCE_TOL_M
 from .device_memory import require_workspace
 from .clearance import zone_mask
 from .context import mask_distance
-from .existing_lines import CENTERLINE_RASTER_SLACK_M
+from .existing_lines import CENTERLINE_RASTER_SLACK_M, tower_hits_existing_line
 from .tensor_crossing_cache import CrossingSpanCache
 from .tensor_geometry import _distance_bounds, clearance_miss, crossing_lengths, crossing_lengths_reusing_spans, sample_dem, tower_flags
 from .types import RouteEvaluation
@@ -154,12 +154,20 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         work = torch.zeros_like(tower_valid); work[tower_valid] = critical
         near |= work.any(1)
         if self.existing_line_distance.ndim == 2 and bool(tower_valid.any()):
+            # The raster total already counted landuse hits. A centerline can add a hit
+            # only where its distance bound reaches the tower radius; the rest of the route stays.
             lower, _, known = _distance_bounds(self.existing_line_distance, xy[tower_valid])
             margin = c.tower_radius_m + DISTANCE_TOL_M + CENTERLINE_RASTER_SLACK_M
             unsure = (~known) | (lower <= margin)
-            work = torch.zeros_like(tower_valid)
-            work[tower_valid] = unsure
-            near |= work.any(1)
+            if bool(unsure.any()):
+                candidates = xy[tower_valid][unsure].detach().cpu().numpy()
+                already = hit[unsure].detach().cpu().numpy()
+                extra = torch.zeros(int(tower_valid.sum()), device=xy.device, dtype=xy.dtype)
+                hits = [not already[i] and tower_hits_existing_line(point, p) for i, point in enumerate(candidates)]
+                extra[unsure] = extra.new_tensor([float(item) for item in hits])
+                added = torch.zeros_like(tower_valid, dtype=xy.dtype)
+                added[tower_valid] = extra
+                values[:, 2] += added.sum(1)
         pair_step = max(1, self.workspace_bytes // max(1, len(xy) * max(1, k)) // 64)
         for begin in range(0, active_width, pair_step):
             stop = min(begin + pair_step, k)
