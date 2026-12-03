@@ -361,8 +361,8 @@ assert.deepEqual(JSON.parse(routingJson(bundle, task)).task, task);
 assert.match(routingCsv(bundle), /^\ufeff"线路编号"/);
 assert.doesNotMatch(routingCsv(bundle), /route-1/);
 assert.equal(JSON.parse(routingJson(bundle, task)).routes[0].number, 1);
-assert.equal(JSON.parse(routingJson(bundle, task)).routes[0].points[0].x, solution.points[0].x);
-assert.equal(JSON.parse(routingJson(bundle, task)).routes[0].points[0].longitude_deg, undefined);
+assert.deepEqual(JSON.parse(routingJson(bundle, task)).routes[0].points, expectedGeographic(info, solution.points));
+assert.equal(JSON.parse(routingJson(bundle, task)).routes[0].points[0].x, undefined);
 assert.match(routingCsv(bundle), /""role"":""tower""/);
 function csvRows(csv) {
   const text = csv.replace(/^\ufeff/, "").trim();
@@ -427,11 +427,13 @@ assert.match(filteredCsv.split("\r\n")[1], /^"1",/);
 assert.deepEqual(csvGeographicPoints(filteredCsv), expectedGeographic(info, solution.points));
 const filteredJson = JSON.parse(exportFilterResult(multiFilter, "json"));
 assert.equal(filteredJson.routes.length, 1);
-assert.equal(filteredJson.routes[0].points[0].x, solution.points[0].x);
+assert.deepEqual(filteredJson.routes[0].points, expectedGeographic(info, solution.points));
+assert.equal(filteredJson.filter_snapshot.candidates[0].data.points[0].x, solution.points[0].x);
 assert.equal(filteredJson.filter_snapshot.retained_ids[0], "route-keep");
 for (const broken of [null, { crs: "EPSG:4326", transform: info.transform, width: 32, height: 32 },
   { ...info, transform: [0, 1, 0, 1, 0, 0] }, { ...info, crs: "" }]) {
   assert.throws(() => routingCsv({ ...bundle, frame: broken }), /无法导出地理坐标/, JSON.stringify(broken?.crs ?? broken));
+  assert.throws(() => routingJson({ ...bundle, frame: broken }, task), /无法导出地理坐标/, JSON.stringify(broken?.crs ?? broken));
   assert.throws(() => routingCsv({ ...bundle, frame: broken }), (error) => !String(error.message).includes("局部米"), JSON.stringify(broken?.crs ?? broken));
 }
 const juxiRoot = new URL("../../../outputs/莒溪镇_起点120.076372,27.551803_终点120.199933,27.490414_1796284618103/", import.meta.url);
@@ -452,6 +454,13 @@ if (existsSync(juxiRoot)) {
     assert.deepEqual([points.at(-1).longitude_deg, points.at(-1).latitude_deg], [120.199933, 27.490414]);
     assert.equal(points[0].role, "start");
     assert.equal(points.at(-1).role, "end");
+  });
+  const juxiJson = JSON.parse(routingJson({ ...pareto, routes }, {}));
+  routes.forEach((route, index) => {
+    assert.deepEqual(route.points, frozen[index]);
+    const points = juxiJson.routes[index].points;
+    assert.deepEqual(points, expectedGeographic(pareto.frame, route.points));
+    assert.equal(points[0].x, undefined);
   });
 }
 let picked = "";
@@ -801,8 +810,10 @@ assert.deepEqual(fileJson.routes.map((route) => route.number), fileRoutes.map((r
 assert.deepEqual(routingCsv(fileBundle).trim().split("\r\n").slice(1).map((row) => Number(row.split(",")[0].replaceAll('"', ''))), fileRoutes.map((route) => numbers[route.id]));
 assert.deepEqual(routingRouteNumbers(fileJson.routes), Object.fromEntries(fileRoutes.map((route) => [route.id, route.number])));
 const numberedBundle = { ...bundle, routes: [{ ...bundle.routes[0], number: 38 }] };
-assert.equal(JSON.parse(routingJson(numberedBundle, task)).routes[0].number, 38);
-assert.equal(routingRouteNumbers(parseRoutingResult(routingJson(numberedBundle, task), bundle.scene_name, info).routes)[numberedBundle.routes[0].id], 38);
+const numberedJson = JSON.parse(routingJson(numberedBundle, task));
+assert.equal(numberedJson.routes[0].number, 38);
+assert.deepEqual(numberedJson.routes[0].points, expectedGeographic(info, numberedBundle.routes[0].points));
+assert.equal(JSON.stringify(numberedBundle.routes[0].points), JSON.stringify(bundle.routes[0].points));
 assert.match(routingCsv(numberedBundle).split("\r\n")[1], /^"38",/);
 assert.deepEqual(routingRouteNumbers([portfolio.routes[2]], [{ id: portfolio.routes[2].id, original_number: 42 }]), { [portfolio.routes[2].id]: 42 });
 assert.deepEqual(routingModeContent(portfolio, "all", { query: "线路 2", page: 0, sort: null, pinnedIds: [] }).allRoutes.map((route) => route.id), [portfolio.routes[1].id]);

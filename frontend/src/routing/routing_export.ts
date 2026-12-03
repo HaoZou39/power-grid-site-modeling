@@ -3,10 +3,22 @@ import type { SceneFrameInfo } from "../map/site_frame.js";
 import type { RoutingBundle, RoutingSolution } from "./routing_result.js";
 import { routingRouteNumbers } from "./routing_result.js";
 
-/** Preserve the saved geometry and task alongside the reported objectives. */
+const GEOGRAPHIC_CRS = "EPSG:4490 CGCS2000 (WGS84 values used without datum shift)";
+
+/** Exported line points use the result frame. Stored routes keep local metres. */
 export function routingJson(bundle: RoutingBundle, task: Record<string, unknown>): string {
+  const frame = routingExportFrame(bundle?.frame);
   const numbers = routingRouteNumbers(bundle.routes);
-  return JSON.stringify({ ...bundle, routes: bundle.routes.map((route) => ({ number: numbers[route.id], ...route })), task }, null, 2);
+  return JSON.stringify({
+    ...bundle,
+    geographic_crs: GEOGRAPHIC_CRS,
+    routes: bundle.routes.map((route) => ({
+      number: numbers[route.id],
+      ...route,
+      points: route.points.map((point) => geographicPoint(frame, point)),
+    })),
+    task,
+  }, null, 2);
 }
 
 function routingExportFrame(frame: SceneFrameInfo | null | undefined) {
