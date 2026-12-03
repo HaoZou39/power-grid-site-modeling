@@ -19,7 +19,7 @@ import { SiteResults } from "./site_results";
 import { readFilterSnapshot, type FilterSnapshot } from "../results/filter_snapshot";
 import type { FilterCaseSource } from "../results/use_filter_case_source";
 import { exportFilterResult, retainedFilterData } from "../results/filter_export";
-import type { RoutingSolution } from "../routing/routing_result";
+import { routingGeometryPending, routingOrdinarySaveStatus, type RoutingSolution } from "../routing/routing_result";
 import { WorldMap } from "./world_map";
 import type { WorldMapCapture } from "./world_map";
 import { BuildingFootprint } from "./building_footprint";
@@ -1872,6 +1872,16 @@ export function MapWorkspace({ health }: { health: string }) {
     }
   }
 
+  function routingSaveStatusText(): string | undefined {
+    if (!saveExperimentOpen || problemType !== "routing" || filterSave || !scene || !sceneFrame) return undefined;
+    try {
+      return routingOrdinarySaveStatus(routing.edit.task(scene.id, "routing-workspace", sceneFrame),
+        routing.resultTask, routing.bundle?.data_version, dataVersion);
+    } catch {
+      return routingOrdinarySaveStatus(null, null, null, null);
+    }
+  }
+
   async function saveCurrentExperiment(name: string) {
     if (publicationPending.current) { setSaveExperimentError("场景版本尚未确认，请等待或重试刷新。"); return; }
     if (savingExperimentRef.current) return;
@@ -1889,6 +1899,7 @@ export function MapWorkspace({ health }: { health: string }) {
       if (problemType === "routing") {
         if (routing.busy || !routing.loadedExperimentId || routing.saveCount === 0 || !sceneFrame) throw new Error("暂无可保存的线路。");
         if (routingProps.landuseBlocked) throw new Error("请先保存或放弃土地类型修改。");
+        if (routingGeometryPending(routing.fileRoutes)) throw new Error("杆塔位置已手动修改。当前另存不能保存这些新坐标。请重新选线，或放弃这次编辑后再保存。");
         const task = routing.edit.task(scene.id, name, sceneFrame);
         savingExperimentRef.current = true; setSavingExperiment(true); setSaveExperimentError("");
         const saved = await saveRoutingExperiment({ name, source_experiment_id: routing.loadedExperimentId, task });
@@ -3575,6 +3586,7 @@ export function MapWorkspace({ health }: { health: string }) {
         filtered={filterSave !== null}
         routingFiltered={routing.portfolio?.status === "complete"}
         routing={problemType === "routing"}
+        statusText={routingSaveStatusText()}
         defaultName={filterSave?.name ?? defaultExperimentName}
         busy={savingExperiment}
         error={saveExperimentError}

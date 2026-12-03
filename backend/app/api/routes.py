@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from backend.app.application.service import JobService, release_cuda_cache
 from backend.app.application.experiment_save import (
-    ActiveSceneJobs, InvalidSaveScene, require_idle_scene, save_site_case,
+    ActiveSceneJobs, InvalidSaveScene, require_idle_scene, save_routing_case, save_site_case,
 )
 from backend.app.infrastructure.filter_cases import SaveFilterCaseRequest
 from experiments.scene_lock import SceneBusyError
@@ -1112,18 +1112,10 @@ def router() -> APIRouter:
     @api.post("/routing-experiments", status_code=201)
     async def save_routing_experiment(payload: SaveRoutingExperimentRequest, request: Request) -> dict[str, Any]:
         try:
-            from config.routing_task import RoutingRunConfig
-            from experiments.auto_result_retention import pin_auto_result
-            from experiments.save_routing_workspace import save_routing_workspace
-            # Display names can contain characters that are invalid for task directory names.
-            task = RoutingRunConfig.model_validate({**payload.task, "experiment_name": "routing-workspace"})
-            require_idle_scene(service(request).repository, task.scene_name)
             catalog = experiments(request)
-            record = catalog.get_experiment(payload.source_experiment_id)
-            artifact = "filter_snapshot.json" if record.summary.get("case_kind") == "filter_result" else "routes.json"
-            source, _ = catalog.resolve_artifact(payload.source_experiment_id, artifact)
-            with pin_auto_result(catalog.root, payload.source_experiment_id):
-                experiment_id, count = await asyncio.to_thread(save_routing_workspace, catalog.root, payload.name, task, source)
+            experiment_id, count = await asyncio.to_thread(
+                save_routing_case, catalog, service(request).repository, payload.name, payload.task,
+                payload.source_experiment_id)
         except ActiveSceneJobs as exc:
             raise _active_scene_jobs_error(exc) from exc
         except (FileNotFoundError, ValueError) as exc:

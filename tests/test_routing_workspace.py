@@ -8,6 +8,8 @@ from fastapi.testclient import TestClient
 
 from backend.app.main import create_app
 from config.routing_task import RoutingRunConfig
+from data_tools.metric_grid import frame_id
+from modeling.routing.compiled_evaluator import VIOLATION_NAMES
 from modeling.routing.types import RoutingFrame
 
 
@@ -205,6 +207,168 @@ def test_zero_tower_route_is_valid(routing_workspace):
     assert result.status_code == 201, result.text
     route = json.loads((root / result.json()["id"] / "routes.json").read_text(encoding="utf-8"))["routes"][0]
     assert route["is_feasible"] and route["objectives"]["tower_count"] == 0
+
+
+def complete_route(route_id, number, *, pareto=False):
+    points = [(2, 8), (10, 8), (28, 8)]
+    return {"id": route_id, "number": number, "objectives": {"tower_count": 1.0, "length_3d_m": 12345.6,
+        "bend_sum_rad": 0.2, "crossing_3d_m": 3.5}, "is_feasible": True, "is_pareto": pareto,
+        "violations": {name: 0.0 for name in VIOLATION_NAMES}, "existing_line_crossing_length_m": 1.5,
+        "existing_line_crossing_count": 0, "existing_line_crossings": [],
+        "points": [{"x": x, "y": y, "z": 4.0, "role": role} for (x, y), role in zip(points, ("start", "tower", "end"))],
+        "spans": [{"horizontal_m": 8.0, "length_3d_m": 8.0, "crossing_3d_m": 0.0},
+                  {"horizontal_m": 18.0, "length_3d_m": 18.0, "crossing_3d_m": 0.0}],
+        "turns_deg": [0.0], "tower_slopes_deg": [1.0], "tortuosity_k": 1.25, "tortuosity_status": "ok"}
+
+
+def install_trusted(scene, source, task, routes, *, manifest=True):
+    path = scene / "data_metadata.json"
+    metadata = json.loads(path.read_text(encoding="utf-8"))
+    metadata["scene_revision"] = "rev-fast"
+    path.write_text(json.dumps(metadata), encoding="utf-8")
+    metadata = json.loads(path.read_text(encoding="utf-8"))
+    dem = metadata["dem"]
+    version = {"frame_id": frame_id({"crs": dem["reference_crs"], "transform": dem["target_transform"],
+        "height": dem["shape"][0], "width": dem["shape"][1]}), "scene_revision": "rev-fast"}
+    document = {"schema_version": 1, "problem_type": "routing", "scene_name": scene.name,
+        "frame": json.loads(json.dumps(asdict(RoutingFrame.from_metadata(metadata)))),
+        "data_version": version, "routes": routes}
+    (source / "routes.json").write_text(json.dumps(document), encoding="utf-8")
+    (source / "resolved_config.json").write_text(json.dumps(task), encoding="utf-8")
+    if manifest:
+        (source / "routes_all_pareto.json").write_text(json.dumps(document), encoding="utf-8")
+        ids = [route["id"] for route in reversed(routes)]
+        (source / "routing_portfolio_manifest.json").write_text(json.dumps({
+            "status": "complete", "filtered_count": len(ids), "filtered_route_ids": ids}), encoding="utf-8")
+    return version
+
+
+def forbid_reevaluation(monkeypatch):
+    def rejected(*_args, **_kwargs):
+        raise AssertionError("fast save must not rebuild or re-evaluate")
+
+    monkeypatch.setattr("experiments.save_routing_workspace.RouteEvaluator", rejected)
+    monkeypatch.setattr("experiments.save_routing_workspace.problem_from_snapshot", rejected)
+    monkeypatch.setattr("experiments.save_routing_workspace.hashlib.file_digest", rejected)
+    monkeypatch.setattr("experiments.save_routing_workspace.feasible_front_indices", rejected)
+
+
+def test_fast_save_reuses_filtered_evaluations(routing_workspace, monkeypatch):
+    client, root, scene, source, task = routing_workspace
+    routes = [complete_route(f"route-{index + 1:06d}", index + 1, pareto=index == 0) for index in range(290)]
+    version = install_trusted(scene, source, task, routes)
+    forbid_reevaluation(monkeypatch)
+    changed = json.loads(json.dumps(task))
+    changed["algorithm"]["popsize"] = 32
+    changed["algorithm"]["max_generations"] = 3
+    changed["algorithm"]["cpu_threads"] = 4
+    changed["algorithm"]["devices"] = ["cpu"]
+    first = save(client, source.name, changed, "吕溪方案")
+    assert first.status_code == 201, first.text
+    assert first.json()["solution_count"] == 290
+    case = root / first.json()["id"]
+    saved = json.loads((case / "routes.json").read_text(encoding="utf-8"))
+    assert [route["id"] for route in saved["routes"]] == [route["id"] for route in reversed(routes)]
+    assert [route["number"] for route in saved["routes"]] == list(range(290, 0, -1))
+    assert saved["routes"][-1]["is_pareto"] is True
+    assert saved["routes"][0]["is_pareto"] is False
+    assert saved["routes"][0]["objectives"]["length_3d_m"] == 12345.6
+    assert saved["routes"][0]["tortuosity_k"] == 1.25
+    assert saved["routes"][0]["points"][1] == {"x": 10, "y": 8, "z": 4.0, "role": "tower"}
+    assert saved["data_version"] == version
+    summary = json.loads((case / "run_summary.json").read_text(encoding="utf-8"))
+    assert summary["evaluation_path"] == "fast_save"
+    assert summary["data_version"] == version
+    assert summary["n_solutions"] == 290 and summary["n_pareto"] == 1
+    metadata = json.loads((case / "data_metadata.json").read_text(encoding="utf-8"))
+    assert metadata["data_version"] == version
+    assert metadata["input_hashes"]["dem_1m.npy"] == "old-source-hash"
+    assert not (case / "scene_snapshot").exists()
+    assert not list(case.glob("*.npy"))
+    duplicate = save(client, source.name, changed, "吕溪方案")
+    assert duplicate.status_code == 201 and duplicate.json()["id"] != first.json()["id"]
+    again = save(client, case.name, task, "导入后再存")
+    assert again.status_code == 201, again.text
+    reopened = json.loads((root / again.json()["id"] / "routes.json").read_text(encoding="utf-8"))
+    assert [route["number"] for route in reopened["routes"]] == list(range(290, 0, -1))
+    assert reopened["routes"][0]["objectives"]["length_3d_m"] == 12345.6
+    assert json.loads((root / again.json()["id"] / "run_summary.json").read_text(encoding="utf-8"))["evaluation_path"] == "fast_save"
+    assert client.delete(f"/api/v1/experiments/{source.name}").status_code == 200
+    assert client.get(f"/api/v1/experiments/{case.name}/artifacts/routes.json").json()["routes"][0]["id"] == "route-000290"
+    third = save(client, case.name, task, "来源删除后")
+    assert third.status_code == 201 and third.json()["solution_count"] == 290
+
+
+def test_constraint_change_reevaluates(routing_workspace):
+    client, root, scene, source, task = routing_workspace
+    install_trusted(scene, source, task, [complete_route("route-1", 1)])
+    task["no_cross_zones"] = [[[14, 0], [16, 0], [16, 32], [14, 32]]]
+    result = save(client, source.name, task)
+    assert result.status_code == 201, result.text
+    case = root / result.json()["id"]
+    route = json.loads((case / "routes.json").read_text(encoding="utf-8"))["routes"][0]
+    summary = json.loads((case / "run_summary.json").read_text(encoding="utf-8"))
+    assert summary["evaluation_path"] == "reevaluation"
+    assert route["objectives"]["length_3d_m"] != 12345.6
+    assert route["is_feasible"] is False
+
+
+def test_landuse_change_reevaluates(routing_workspace):
+    client, root, scene, source, task = routing_workspace
+    install_trusted(scene, source, task, [complete_route("route-1", 1, pareto=True)])
+    landuse = np.full((32, 32), 5, dtype=np.int32)
+    np.save(scene / "landuse_1m.npy", landuse)
+    path = scene / "data_metadata.json"
+    metadata = json.loads(path.read_text(encoding="utf-8"))
+    metadata["scene_revision"] = "rev-landuse"
+    path.write_text(json.dumps(metadata), encoding="utf-8")
+    result = save(client, source.name, task)
+    assert result.status_code == 201, result.text
+    case = root / result.json()["id"]
+    route = json.loads((case / "routes.json").read_text(encoding="utf-8"))["routes"][0]
+    summary = json.loads((case / "run_summary.json").read_text(encoding="utf-8"))
+    assert summary["evaluation_path"] == "reevaluation"
+    assert route["objectives"]["length_3d_m"] != 12345.6
+    assert summary["data_version"]["scene_revision"] != "rev-fast"
+    assert route["is_feasible"] is False
+
+
+def test_edited_geometry_flag_is_rechecked_not_copied(routing_workspace):
+    client, root, scene, source, task = routing_workspace
+    route = complete_route("route-1", 1)
+    route["manual_edit_pending_evaluation"] = True
+    route["points"][1]["x"] = 12
+    install_trusted(scene, source, task, [route], manifest=False)
+    result = save(client, source.name, task)
+    assert result.status_code == 201, result.text
+    saved = json.loads((root / result.json()["id"] / "routes.json").read_text(encoding="utf-8"))["routes"][0]
+    assert saved["points"][1]["x"] == 12
+    assert saved["objectives"]["length_3d_m"] != 12345.6
+    assert json.loads((root / result.json()["id"] / "run_summary.json").read_text(encoding="utf-8"))["evaluation_path"] == "reevaluation"
+
+
+def test_untrusted_scene_version_reevaluates(routing_workspace):
+    client, root, scene, source, task = routing_workspace
+    install_trusted(scene, source, task, [complete_route("route-1", 1, pareto=True)], manifest=False)
+    path = scene / "data_metadata.json"
+    metadata = json.loads(path.read_text(encoding="utf-8"))
+    metadata.pop("scene_revision")
+    path.write_text(json.dumps(metadata), encoding="utf-8")
+    result = save(client, source.name, task)
+    assert result.status_code == 201, result.text
+    summary = json.loads((root / result.json()["id"] / "run_summary.json").read_text(encoding="utf-8"))
+    route = json.loads((root / result.json()["id"] / "routes.json").read_text(encoding="utf-8"))["routes"][0]
+    assert summary["evaluation_path"] == "reevaluation"
+    assert route["objectives"]["length_3d_m"] != 12345.6
+
+
+def test_corrupt_source_is_rejected(routing_workspace):
+    client, root, _scene, source, task = routing_workspace
+    (source / "routes.json").write_text("{", encoding="utf-8")
+    result = save(client, source.name, task)
+    assert result.status_code == 422 and "损坏" in result.text
+    assert client.get("/api/v1/experiments?cases_only=true").json() == []
+    assert not list(root.glob(".saving-*"))
 
 
 def test_legacy_and_explicit_cases_are_listed(routing_workspace):

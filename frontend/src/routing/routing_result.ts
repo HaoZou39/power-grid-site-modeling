@@ -180,3 +180,51 @@ export const SPAN_COLUMNS = [
 export function visibleSpanColumns(spans: readonly { horizontal_m?: unknown; length_3d_m?: unknown; crossing_3d_m?: unknown }[]) {
   return SPAN_COLUMNS.filter((column) => spans.some((span) => finiteNumber(span?.[column.key]) !== null));
 }
+
+export const ROUTING_SAVE_STATUS = "正在保存方案，请稍候…";
+export const ROUTING_REEVALUATE_STATUS = "正在评价并保存方案，请稍候…";
+
+const ROUTING_EVALUATION_FIELDS = ["scene_name", "start", "end", "max_span_m", "tower_radius_m", "max_turn_deg",
+  "road_setback_m", "highway_setback_m", "no_tower_zones", "no_cross_zones", "existing_power_lines",
+  "existing_line_crossing_buffer_m"] as const;
+
+function canonicalSaveValue(value: unknown): unknown {
+  if (typeof value === "number") return Object.is(value, -0) ? 0 : Math.round(value * 1e9) / 1e9;
+  if (Array.isArray(value)) return value.map(canonicalSaveValue);
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return Object.fromEntries(Object.keys(record).sort().map((key) => [key, canonicalSaveValue(record[key])]));
+  }
+  return value;
+}
+
+export function routingGeometryPending(routes: readonly { manual_edit_pending_evaluation?: boolean }[]): boolean {
+  return routes.some((route) => route.manual_edit_pending_evaluation === true);
+}
+
+/** Search settings such as population, generations, threads and devices are ignored here. */
+export function routingSaveNeedsReevaluation(
+  task: Record<string, unknown> | null,
+  resultTask: Record<string, unknown> | null,
+  resultVersion: { frame_id?: unknown; scene_revision?: unknown } | null | undefined,
+  sceneVersion: { frame_id?: unknown; scene_revision?: unknown } | null | undefined,
+): boolean {
+  if (!task || !resultTask) return true;
+  const resultRevision = resultVersion?.scene_revision;
+  const resultFrame = resultVersion?.frame_id;
+  const sceneRevision = sceneVersion?.scene_revision;
+  const sceneFrame = sceneVersion?.frame_id;
+  if (typeof resultRevision !== "string" || !resultRevision || typeof resultFrame !== "string" || !resultFrame) return true;
+  if (typeof sceneRevision !== "string" || !sceneRevision || typeof sceneFrame !== "string" || !sceneFrame) return true;
+  if (resultRevision !== sceneRevision || resultFrame !== sceneFrame) return true;
+  return ROUTING_EVALUATION_FIELDS.some((key) => JSON.stringify(canonicalSaveValue(task[key])) !== JSON.stringify(canonicalSaveValue(resultTask[key])));
+}
+
+export function routingOrdinarySaveStatus(
+  task: Record<string, unknown> | null,
+  resultTask: Record<string, unknown> | null,
+  resultVersion: { frame_id?: unknown; scene_revision?: unknown } | null | undefined,
+  sceneVersion: { frame_id?: unknown; scene_revision?: unknown } | null | undefined,
+): string {
+  return routingSaveNeedsReevaluation(task, resultTask, resultVersion, sceneVersion) ? ROUTING_REEVALUATE_STATUS : ROUTING_SAVE_STATUS;
+}
