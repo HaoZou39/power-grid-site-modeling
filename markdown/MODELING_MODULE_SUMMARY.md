@@ -508,9 +508,9 @@ is_feasible = obstacle_hard_count + outside_count == 0
 
 ### 大场景的后续瓶颈
 
-道路 Voronoi 的分块 GPU 构建见 `markdown/DATA_MODULE_SUMMARY.md`。它的 9000×9000 验收只代表最近线段标签构建，不代表以下整个选址链路已在该尺寸验收。以下容量按现有数组 dtype 静态计算，未测量 9 km 全流程耗时。
+道路 Voronoi 的分块 GPU 构建见 `markdown/DATA_MODULE_SUMMARY.md`。以下容量按数组 dtype 估算。9,874 × 9,874 栅格的选址全流程耗时、接入口投影和缓存校验的对照结果见 `markdown/EXPERIMENT_LOG.md`。
 
-1. **优先处理 Gate 到线段的全量广播。** `haul_field._nearest_on_segments` 目前对全部 Gate 和全部道路生成 `[G,S,2]` float64 中间量。仅一个这样的数组就是 `16*G*S` 字节，且函数会同时保留多个中间量。G=300000、S=21475 时单数组约 103 GB，早于 Dijkstra 就可能耗尽主机内存。应先对两个轴分块，保留原 float64 距离、sqrt 舍入及等距最小编号；再评估 GPU 或有精确下界的空间索引，不能直接用 float32 Voronoi 标签替代连续 Gate 的 float64 最近接触点。
+1. **道路接入口的精确投影。** 正式建场的 `haul_field._nearest_on_segments` 沿接入口分批，每批以约一百万个点与路段的组合为上限，至少处理一个点。每个点仍遍历全部可接入路段，耗时随接入口数与路段数的乘积增长。用空间索引筛选路段时，包围盒查询只缩小候选范围，接触坐标和距离仍按原 float64 投影、平方根舍入及等距取最小路段编号计算。只有能排除范围外路段时才可接受该结果。
 2. **Dijkstra 的 CPU 时间和完整图幅数组。** `build_haul_field` 的三张 float64 代价/指标图、道路/可达/前驱、Gate 归属，以及内核中的 int64 heap/heap_position、int32 出堆顺序，合计约 51 字节/格；有原点时约 59 字节/格。8100 万格约 4.13/4.78 GB，尚未加 DEM、buildable、几何对象、输入数组和加载/校验临时量。带高程权重的最短路不是普通距离变换，后续加速须保留选路、平局和前驱次序；不能直接换成并行 BFS 或近似传播。
 3. **设备距离场重复与峰值。** `TensorHaulLookup` 的两个/三个 float64 指标约 1.30/1.94 GB，构造时各输入张量与 `torch.stack` 输出会短暂共存；梯度引导另存对应 float32 场，约 0.65/0.97 GB。DEM/硬软掩膜每个 float32 全图约 324 MB，int64 Voronoi 另约 648 MB。优先复用设备数据、避免 stack 临时副本和重复掩膜，再考虑按需瓦片；只降低 `evaluation_batch_size` 不能减少这些常驻场。
 4. **缓存、加载和校验。** 不含 DEM/可建设图的距离场全图输出约 27 字节/格（有原点再加 8），9000×9000 约 2.19/2.84 GB，且 Gate 数组另计。共享缓存目前全量 `np.load`，出堆次序验证也产生完整 rank 和高级索引临时数组。单个大场景会超过通常的 1 GiB 缓存预算；应明确可配置容量，并评估 mmap、分块哈希/校验和多进程共享，仍须保留损坏检测与输入寻址。
