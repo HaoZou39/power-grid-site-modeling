@@ -22,6 +22,7 @@ export function useJobPolling(jobId: string | null) {
       } catch (reason) {
         if (cancelled) return;
         setError(reason instanceof Error ? reason.message : "无法读取任务状态");
+        // 404 stops this id. Routing decides whether the missing id was a stale recovery or a live run.
         if (reason instanceof ApiRequestError && reason.status === 404) { setMissingJobId(jobId); again = false; }
       }
       if (!cancelled && again) timer = window.setTimeout(poll, 1000);
