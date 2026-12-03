@@ -1992,18 +1992,20 @@ export function MapWorkspace({ health }: { health: string }) {
 
   function downloadRouting(format: "csv" | "json") {
     if (!routing.bundle || !routing.resultTask || routing.fileRoutes.length === 0) return;
-    const bundle = { ...routing.bundle, routes: routing.fileRoutes };
-    const content = format === "csv" ? routingCsv(bundle) : routingJson(bundle, routing.resultTask);
-    const blob = new Blob([content], { type: format === "csv" ? "text/csv;charset=utf-8" : "application/json;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    const start = routing.resultTask.start as { lng: number; lat: number };
-    const end = routing.resultTask.end as { lng: number; lat: number };
-    link.download = `${routingExperimentName(scene?.title ?? routing.bundle.scene_name, start, end)}.${format}`;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 0);
-    setNotice(`已导出 ${routing.fileRoutes.length} 条线路（${format.toUpperCase()}）。`);
+    try {
+      const bundle = { ...routing.bundle, routes: routing.fileRoutes };
+      const content = format === "csv" ? routingCsv(bundle) : routingJson(bundle, routing.resultTask);
+      const blob = new Blob([content], { type: format === "csv" ? "text/csv;charset=utf-8" : "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      const start = routing.resultTask.start as { lng: number; lat: number };
+      const end = routing.resultTask.end as { lng: number; lat: number };
+      link.download = `${routingExperimentName(scene?.title ?? routing.bundle.scene_name, start, end)}.${format}`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 0);
+      setNotice(`已导出 ${routing.fileRoutes.length} 条线路（${format.toUpperCase()}）。`);
+    } catch (reason) { setNotice(reason instanceof Error ? reason.message : String(reason)); }
   }
 
   async function exportScenePng(value: SceneExportDialogValue) {

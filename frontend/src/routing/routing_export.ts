@@ -1,4 +1,6 @@
-import type { RoutingBundle } from "./routing_result.js";
+import { siteFrameFromInfo } from "../map/site_frame.js";
+import type { SceneFrameInfo } from "../map/site_frame.js";
+import type { RoutingBundle, RoutingSolution } from "./routing_result.js";
 import { routingRouteNumbers } from "./routing_result.js";
 
 /** Preserve the saved geometry and task alongside the reported objectives. */
@@ -7,14 +9,33 @@ export function routingJson(bundle: RoutingBundle, task: Record<string, unknown>
   return JSON.stringify({ ...bundle, routes: bundle.routes.map((route) => ({ number: numbers[route.id], ...route })), task }, null, 2);
 }
 
+function routingExportFrame(frame: SceneFrameInfo | null | undefined) {
+  if (!frame?.crs || !Array.isArray(frame.transform) || frame.transform.length !== 6) {
+    throw new Error("无法导出地理坐标：线路结果缺少合法的 CRS 或 transform。");
+  }
+  try {
+    return siteFrameFromInfo(frame);
+  } catch (reason) {
+    const detail = reason instanceof Error ? reason.message : "线路结果的坐标网格无效。";
+    throw new Error(`无法导出地理坐标：${detail}`);
+  }
+}
+
+function geographicPoint(frame: ReturnType<typeof siteFrameFromInfo>, point: RoutingSolution["points"][number]) {
+  const { lng, lat } = frame.localToLngLat({ x: point.x, y: point.y });
+  return { longitude_deg: Number(lng.toFixed(6)), latitude_deg: Number(lat.toFixed(6)), z: point.z, role: point.role };
+}
+
 export function routingCsv(bundle: RoutingBundle): string {
-  const rows: unknown[][] = [["线路编号", "可行性", "Pareto", "新增塔数", "三维长度(m)", "水平曲折(°)", "跨越长度(m)", "线路点(局部米坐标JSON)"]];
+  const frame = routingExportFrame(bundle?.frame);
+  const rows: unknown[][] = [["线路编号", "可行性", "Pareto", "新增塔数", "三维长度(m)", "水平曲折(°)", "跨越长度(m)", "线路点(CGCS2000经纬度JSON)"]];
   const numbers = routingRouteNumbers(bundle.routes);
   for (const route of bundle.routes) {
     rows.push([numbers[route.id], route.is_feasible ? "可行" : "不可行", route.is_pareto ? "是" : "否",
       route.objectives?.tower_count ?? "", route.manual_edit_pending_evaluation ? "待评价" : route.objectives?.length_3d_m ?? "",
       route.manual_edit_pending_evaluation ? "待评价" : Number.isFinite(route.objectives?.bend_sum_rad) ? route.objectives.bend_sum_rad * 180 / Math.PI : "",
-      route.manual_edit_pending_evaluation ? "待评价" : route.objectives?.crossing_3d_m ?? "", JSON.stringify(route.points)]);
+      route.manual_edit_pending_evaluation ? "待评价" : route.objectives?.crossing_3d_m ?? "",
+      JSON.stringify(route.points.map((point) => geographicPoint(frame, point)))]);
   }
   return "\ufeff" + rows.map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")).join("\r\n") + "\r\n";
 }
