@@ -11,6 +11,20 @@ from test_pilot_tensor_runtime import native_config
 from test_routing_context import make_problem
 
 
+def test_center_distance_matches_scipy_on_every_pixel():
+    from scipy.ndimage import distance_transform_edt
+    rng = np.random.default_rng(11)
+    for shape, probability in (((1, 1), 1.0), ((5, 8), 0.0), ((17, 13), 0.03), ((40, 25), 0.4)):
+        mask = rng.random(shape) < probability
+        if probability:
+            mask.flat[0] = True
+        got = center_distance(mask)
+        if not mask.any():
+            assert np.isposinf(got).all()
+            continue
+        np.testing.assert_array_equal(got, distance_transform_edt(~mask).astype(np.float32))
+
+
 def test_center_distance_matches_nearest_pixel_centers_and_empty_masks_are_infinite():
     rng = np.random.default_rng(3)
     mask = rng.random((12, 9)) < 0.2

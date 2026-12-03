@@ -1,7 +1,8 @@
 """One distance field per scene mask. Pixel (row, col) is the center (col+0.5, row+0.5)."""
 
 import numpy as np
-from scipy.ndimage import distance_transform_edt
+
+from .distance_field import exact_center_distance
 
 
 def center_distance(mask: np.ndarray) -> np.ndarray:
@@ -11,7 +12,7 @@ def center_distance(mask: np.ndarray) -> np.ndarray:
         raise ValueError("clearance mask must be a non-empty 2D array")
     if not mask.any():
         return np.full(mask.shape, np.inf, dtype=np.float32)
-    return distance_transform_edt(~mask).astype(np.float32)
+    return exact_center_distance(mask)
 
 
 def zone_mask(zones, shape: tuple[int, int]) -> np.ndarray:
