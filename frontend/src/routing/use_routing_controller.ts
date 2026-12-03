@@ -53,6 +53,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
   const [resultSummary, setResultSummary] = useState<Record<string, unknown> | null>(null);
   const [resultStale, setResultStale] = useState(false);
   const [loadedExperimentId, setLoadedExperimentId] = useState<string | null>(null);
+  const [resultRead, setResultRead] = useState<"idle" | "loading" | "ready" | "failed">("idle");
   const [filterSnapshot, setFilterSnapshot] = useState<FilterSnapshot | null>(null);
   const [resultLoad, setResultLoad] = useState(0);
   const [regionVisibility, setRegionVisibility] = useState({ no_tower: true, no_cross: true });
@@ -70,6 +71,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
   const generation = useRef(new SolutionGeneration());
   const historyGeneration = useRef(new SolutionGeneration());
   const importedJob = useRef<string | null>(null);
+  const readingJob = useRef<string | null>(null);
   const boxAnchor = useRef<LocalPoint | null>(null);
   const erasedRegion = useRef<{ index: number; region: RoutingRegion } | null>(null);
   const { job, error: pollError, missing } = useJobPolling(jobId);
@@ -117,7 +119,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
   }, [computeInventory, loadedExperimentId, configuredThreads]);
 
   useEffect(() => {
-    generation.current.advance(); historyGeneration.current.advance(); importedJob.current = null;
+    generation.current.advance(); historyGeneration.current.advance(); importedJob.current = null; readingJob.current = null; setResultRead("idle");
     setBundle(null); setFilterSnapshot(null); setResultTask(null); setResultSummary(null); setResultStale(false); setLoadedExperimentId(null); setRegionVisibility({ no_tower: true, no_cross: true }); setSelectedId(null); setTowerEditRouteId(null); setAddingTowerRouteId(null); setInspection(null); setCompared([]); setPortfolio(null); setDisplayMode(DEFAULT_ROUTING_MODE); setParetoPage(0); setRouteQuery(""); setDraft([]); setCursor(null); setPick(null); setError("");
     boxAnchor.current = null;
     erasedRegion.current = null;
@@ -318,6 +320,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     setRouteQuery(typeof scope?.query === "string" ? scope.query : "");
     setResultTask({ ...task, algorithm }); setResultSummary(record.summary); setResultStale(false); setInspection(null); setCompared([]);
     setLoadedExperimentId(record.id);
+    setResultRead("ready");
     setFilterSnapshot(snapshot);
     setResultLoad((value) => value + 1);
     setSelectedId(null);
@@ -330,24 +333,50 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
   }, [scene?.id, scene?.frame]);
 
   useEffect(() => {
-    if (!job || job.job_id !== jobId || job.config.scene_name !== scene?.id || importedJob.current === job.job_id) return;
+    if (!job || job.job_id !== jobId || job.config.scene_name !== scene?.id || importedJob.current === job.job_id || readingJob.current === job.job_id) return;
     if (job.status === "succeeded") {
-      importedJob.current = job.job_id;
       const token = generation.current.capture();
       const experimentId = (job.result?.data as { experiment_id?: string } | undefined)?.experiment_id;
       if (!experimentId) {
+        setResultRead("failed");
         setError("任务完成，但未返回实验 ID。");
         return;
       }
-      void getExperiment(experimentId).then(async (record) => {
-        if (!generation.current.isCurrent(token)) return;
-        await loadExperiment(record);
-      }).catch((reason) => {
-        if (generation.current.isCurrent(token)) setError(reason instanceof ApiRequestError && reason.code === "experiment_not_found"
-          ? "任务完成，但尚未找到实验产物；可刷新页面重试读取。"
-          : String(reason.message ?? reason));
-      });
+      readingJob.current = job.job_id;
+      setResultRead("loading");
+      setError("");
+      void (async () => {
+        try {
+          let record: ExperimentRecord | null = null;
+          for (let attempt = 0; attempt < 3; attempt += 1) {
+            if (!generation.current.isCurrent(token)) return;
+            try {
+              record = await getExperiment(experimentId);
+              break;
+            } catch (reason) {
+              const missing = reason instanceof ApiRequestError && reason.code === "experiment_not_found";
+              if (!missing || attempt === 2) throw reason;
+              await new Promise((resolve) => window.setTimeout(resolve, 1000));
+            }
+          }
+          if (!record || !generation.current.isCurrent(token)) return;
+          const loaded = await loadExperiment(record);
+          if (!generation.current.isCurrent(token) || !loaded) return;
+          importedJob.current = job.job_id;
+        } catch (reason) {
+          if (!generation.current.isCurrent(token)) return;
+          setResultRead("failed");
+          setError(reason instanceof ApiRequestError && reason.code === "experiment_not_found"
+            ? "任务完成，但尚未找到实验产物；可刷新页面重试读取。"
+            : String(reason instanceof Error ? reason.message : reason));
+        } finally {
+          const ownsFlight = readingJob.current === job.job_id;
+          if (ownsFlight) readingJob.current = null;
+          if (ownsFlight && !generation.current.isCurrent(token)) setResultRead((current) => current === "loading" ? "idle" : current);
+        }
+      })();
     } else if (job.status === "failed") {
+      setResultRead("idle");
       setNotice("");
       setError(String(job.error?.message ?? "选线任务失败"));
     }
@@ -358,7 +387,8 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     if (landuseBlocked) { setError("请先保存或放弃土地类型修改，再开始选线。"); return; }
     const token = generation.current.advance();
     onBeginPick();
-    setError(""); setNotice(""); setJobId(null); sessionStorage.removeItem(`routing-job:${scene.id}`);
+    setError(""); setNotice(""); setResultRead("idle"); setJobId(null); sessionStorage.removeItem(`routing-job:${scene.id}`);
+    importedJob.current = null; readingJob.current = null;
     setStarting(true); setPick(null); setDraft([]); setCursor(null); setTowerEditRouteId(null); setAddingTowerRouteId(null); boxAnchor.current = null;
     try {
       const rejected = routingRunCheck(edit.algorithm, computeInventory);
@@ -368,7 +398,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
       }, { lng: Number(edit.end.lng), lat: Number(edit.end.lat) })}_${Date.now()}`, frame);
       const created = await createJob({ plugin_id: "routing.nsga2", config: task });
       if (!generation.current.isCurrent(token)) return;
-      importedJob.current = null; setJobId(created.job_id);
+      setJobId(created.job_id);
       sessionStorage.setItem(`routing-job:${scene.id}`, created.job_id);
       setNotice("选线已提交；运行期间接入点与约束固定。");
     } catch (reason) { if (generation.current.isCurrent(token)) setError(reason instanceof Error ? reason.message : String(reason)); }
@@ -418,6 +448,9 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
   function clearRoutes() {
     if (busy) return;
     generation.current.advance();
+    importedJob.current = null; readingJob.current = null;
+    if (scene) sessionStorage.removeItem(`routing-job:${scene.id}`);
+    setJobId(null); setResultRead("idle"); setError("");
     setBundle(null); setFilterSnapshot(null); setPortfolio(null); setResultTask(null); setResultSummary(null); setResultStale(false); setLoadedExperimentId(null); setSelectedId(null); setTowerEditRouteId(null); setAddingTowerRouteId(null); setInspection(null); setCompared([]);
     setNotice("已清空当前线路，历史选线结果已保留。");
   }
@@ -441,7 +474,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
   }
 
   return { edit, computeInventory, pick, draft, busy, endpointsLocked, jobId, job, error: error || pollError, notice, history,
-    bundle, resultTask, resultSummary, resultStale, loadedExperimentId, filterSnapshot, saveCount, fileRoutes, regionVisibility, setRegionVisibility, front, catalog, routeNumbers, selected, selectedId, compared, portfolio, displayMode, setDisplayMode: changeDisplayMode, paretoPage, setParetoPage, routeQuery, setRouteQuery: (value: string) => { setRouteQuery(value); setParetoPage(0); }, update, beginPick, removeRegion, removeExistingLine, undoRegionErase,
+    bundle, resultTask, resultSummary, resultStale, loadedExperimentId, resultRead, filterSnapshot, saveCount, fileRoutes, regionVisibility, setRegionVisibility, front, catalog, routeNumbers, selected, selectedId, compared, portfolio, displayMode, setDisplayMode: changeDisplayMode, paretoPage, setParetoPage, routeQuery, setRouteQuery: (value: string) => { setRouteQuery(value); setParetoPage(0); }, update, beginPick, removeRegion, removeExistingLine, undoRegionErase,
     toggleCompared, clearCompared: () => setCompared([]), selectRoute, deselectRoute, inspection, inspectionToken,
     closeInspection: () => { setInspection(null); setTowerEditRouteId(null); setAddingTowerRouteId(null); }, resultLoad, layer, start, cancel, refreshHistory, loadHistory, clearRoutes, clearRoutesDisabled,
     towerEditRouteId, addingTowerRouteId, setTowerEditRouteId, setAddingTowerRouteId };

@@ -7,14 +7,14 @@ import type { RoutingController } from "./use_routing_controller";
 import type { ReactNode } from "react";
 import { useState } from "react";
 
-type Controls = Pick<RoutingController, "edit" | "computeInventory" | "pick" | "draft" | "busy" | "endpointsLocked" | "loadedExperimentId" | "jobId" | "job" | "error" | "notice" |
+type Controls = Pick<RoutingController, "edit" | "computeInventory" | "pick" | "draft" | "busy" | "endpointsLocked" | "resultRead" | "jobId" | "job" | "error" | "notice" |
   "update" | "beginPick" | "removeRegion" | "removeExistingLine" | "start" | "cancel" | "clearRoutes" | "clearRoutesDisabled">;
 
 export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, children }: {
   state: Controls; scene: SceneRecord | null;
   landuseBlocked: boolean; resizeHandle?: ReactNode; children?: ReactNode;
 }) {
-  const { edit, computeInventory, pick, draft, busy, endpointsLocked, loadedExperimentId, jobId, job, error, notice, update,
+  const { edit, computeInventory, pick, draft, busy, endpointsLocked, resultRead, jobId, job, error, notice, update,
     beginPick, removeRegion, removeExistingLine, start, cancel, clearRoutes, clearRoutesDisabled } = state;
   const [minimized, setMinimized] = useState(false);
   const elapsed = job ? jobElapsedSeconds(job) : null;
@@ -86,7 +86,7 @@ export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, ch
           <div className="build-progress" aria-hidden="true"><span style={{ width: `${Math.round(job.progress * 100)}%` }} /></div>
           {routingJobDetail(job, error) && <p className="hud-note">{routingJobDetail(job, error)}</p>}
         </>}
-        {job?.status === "succeeded" && !loadedExperimentId && <p className="hud-note">选线结果尚未读取成功，暂不能另存；请等待或查看错误提示。</p>}
+        {resultRead === "loading" && <p className="hud-note" role="status">正在读取选线结果。</p>}
         {error && <p className="error" role="alert">{error}</p>}
         {notice && <p className="hud-note">{notice}</p>}
       </section>}

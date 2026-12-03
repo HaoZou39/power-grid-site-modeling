@@ -3524,8 +3524,10 @@ export function MapWorkspace({ health }: { health: string }) {
           setSaveExperimentOpen(true);
         }}
         saveExperimentDisabled={!sceneReady || scene?.read_only === true || running || adjusting || savingExperiment || (problemType === "routing" ? routing.busy || !routing.loadedExperimentId || routing.saveCount === 0 : retainedCount === 0)}
-        saveExperimentDisabledReason={problemType === "routing" && !routing.loadedExperimentId && routing.job?.status === "succeeded"
-          ? "选线结果尚未读取成功，请等待或查看工作栏的错误提示。" : undefined}
+        saveExperimentDisabledReason={problemType === "routing" && !routing.loadedExperimentId && routing.resultRead === "loading"
+          ? "正在读取选线结果。"
+          : problemType === "routing" && !routing.loadedExperimentId && routing.resultRead === "failed"
+            ? routing.error || "选线结果读取失败。" : undefined}
         onExportCsv={() => problemType === "routing" ? downloadRouting("csv") : downloadSolutions("csv")}
         onExportJson={() => problemType === "routing" ? downloadRouting("json") : downloadSolutions("json")}
         exportDisabled={problemType === "routing" ? routing.fileRoutes.length === 0 : edit.poses.length === 0}
