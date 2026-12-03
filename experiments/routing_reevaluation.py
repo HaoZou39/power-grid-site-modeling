@@ -12,6 +12,13 @@ from modeling.routing.existing_lines import existing_line_report
 from modeling.routing.geometry import turn_angles
 from modeling.routing.types import OBJECTIVE_NAMES, Route
 
+# Population, generations, threads and devices do not change a stored evaluation.
+EVALUATION_FIELDS = (
+    "scene_name", "start", "end", "max_span_m", "tower_radius_m", "max_turn_deg",
+    "road_setback_m", "highway_setback_m", "no_tower_zones", "no_cross_zones",
+    "existing_power_lines", "existing_line_crossing_buffer_m",
+)
+
 
 def validate_submitted_routes(frame, task, routes) -> None:
     """Reject a malformed request. Constraint violations are evaluation results, not request errors."""

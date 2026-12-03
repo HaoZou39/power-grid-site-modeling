@@ -9,6 +9,7 @@ import { activateSiteFrame, siteFrame, siteFrameFromInfo } from "../../.tmp-rout
 import { SolutionGeneration } from "../../.tmp-routing/map/solution_generation.js";
 import { readRoutingExperiment } from "../../.tmp-routing/routing/routing_experiment.js";
 import { routingCsv, routingJson } from "../../.tmp-routing/routing/routing_export.js";
+import { routeGeometryKey, withPareto } from "../../.tmp-routing/routing/routing_review.js";
 import { exportFilterResult } from "../../.tmp-routing/results/filter_export.js";
 import { routingToolbarCommands } from "../../.tmp-routing/routing/routing_toolbar.js";
 import { routingEscapeAction, routingRectangle, routingRegionKind, routingStroke } from "../../.tmp-routing/routing/routing_interaction.js";
@@ -23,6 +24,13 @@ import { corridorMapRouteIds, groupRoutingCorridors, readCorridorSnapshot } from
 import { ROUTING_JOB_INTERRUPTED, clearRoutingRecovery, missingRoutingJob, rememberCompletedRouting, rememberRoutingJob, routingExperimentKey, routingExperimentMatches, routingJobKey } from "../../.tmp-routing/routing/routing_recovery.js";
 
 const defaults = JSON.parse(readFileSync(new URL("../../../config/default_config.json", import.meta.url), "utf8"));
+const reviewed = (id, tower, length, feasible = true) => ({ id, number: 1, is_feasible: feasible, is_pareto: true,
+  objectives: { tower_count: tower, length_3d_m: length, bend_sum_rad: 0, crossing_3d_m: 0 },
+  points: [{ x: 0, y: 0, z: 0, role: "start" }, { x: 1, y: 0, z: 0, role: "end" }],
+  violations: {}, spans: [], turns_deg: [], tower_slopes_deg: [] });
+assert.deepEqual(withPareto([reviewed("a", 1, 10), reviewed("b", 2, 10), reviewed("c", 1, 11, false)]).map((route) => route.is_pareto), [true, false, false]);
+assert.equal(withPareto([{ ...reviewed("a", 1, 10), manual_edit_pending_evaluation: true }, reviewed("b", 0, 1)]).every((route) => !route.is_pareto), true);
+assert.equal(routeGeometryKey(reviewed("a", 1, 10)).includes("start"), true);
 const corridorRoute = (id, y, towerX) => ({ id, points: [{ x: 0, y: 0 }, { x: towerX, y }, { x: 100, y: 0 }] });
 const corridorRoutes = [corridorRoute("a", 4, 45), corridorRoute("b", 5, 60), corridorRoute("c", 120, 50)];
 const corridors = groupRoutingCorridors(corridorRoutes, { ...defaults.routing_result, corridor_similarity_m: 20 });
@@ -522,7 +530,7 @@ assert.ok(importBody.lastIndexOf("importedJob.current = job.job_id") < importBod
 assert.equal(controllerSource.includes("任务记录已失效"), false);
 assert.equal(controllerSource.includes("missingRoutingJob"), true);
 assert.equal(controllerSource.includes("rememberRoutingJob"), true);
-assert.equal(controllerSource.includes("error: jobId && !missing ? error || pollError : error"), true);
+assert.equal(controllerSource.includes("reviewJobId && !reviewMissing ? reviewPollError"), true);
 const missingBody = controllerSource.slice(controllerSource.indexOf("if (!missing || !scene || !jobId) return;"), controllerSource.indexOf("useEffect(() => {\n    let stopped = false;"));
 assert.equal(missingBody.includes("setBundle"), false, "任务失效不清空已加载线路");
 assert.equal(missingBody.includes("导入案例"), false);
@@ -554,7 +562,8 @@ assert.equal(importBody.includes("setResultRead(\"failed\")"), true);
 const workspaceSource = readFileSync(new URL("../map/map_workspace.tsx", import.meta.url), "utf8");
 assert.equal(workspaceSource.includes("routing.busy || !routing.loadedExperimentId || routing.saveCount === 0"), true);
 assert.equal(workspaceSource.includes("routingGeometryPending(routing.fileRoutes)"), true);
-assert.equal(workspaceSource.includes("杆塔位置已手动修改。当前另存不能保存这些新坐标。请重新选线，或放弃这次编辑后再保存。"), true);
+assert.equal(workspaceSource.includes("线路尚未完成当前约束下的重新评价，请先重新评价后再保存。"), true);
+assert.equal(workspaceSource.includes("evaluation_job_id: routing.savedReviewJobId"), true);
 assert.equal(workspaceSource.includes("routingOrdinarySaveStatus"), true);
 const dialogSource = readFileSync(new URL("../map/save_experiment_dialog.tsx", import.meta.url), "utf8");
 assert.equal(dialogSource.includes("statusText ?? (filtered"), true);
@@ -579,7 +588,9 @@ assert.equal(deselectBody.includes("setCompared"), false);
 assert.equal(deselectBody.includes("setBundle"), false);
 assert.match(controllerSource, /setSelectedId\(null\);\s+setEdit\(restored\)/);
 assert.equal(controllerSource.includes("setSelectedId(opening"), false);
-assert.equal(controllerSource.includes("closeInspection: () => { setInspection(null); setTowerEditRouteId(null); setAddingTowerRouteId(null); }"), true);
+assert.equal(controllerSource.includes("closeInspection: () => { finishTowerEditRef.current(); setInspection(null); }"), true);
+assert.equal(controllerSource.includes("routing.reevaluate_routes"), true);
+assert.equal(controllerSource.includes("请重新选线"), false);
 const resultsSource = readFileSync(new URL("./routing_results.tsx", import.meta.url), "utf8");
 assert.equal(resultsSource.includes("state.deselectRoute()"), true);
 assert.equal(resultsSource.includes("if (selectedId && !members.has(selectedId)) state.deselectRoute()"), true);

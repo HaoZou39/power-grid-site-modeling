@@ -84,15 +84,27 @@ def save_site_case(
     return experiment_id
 
 
+def _review_payload(repository: JobRepository, job_id: str | None) -> dict[str, Any] | None:
+    if not job_id:
+        return None
+    record = repository.get_job(job_id)
+    if record is None or record.plugin_id != "routing.reevaluate_routes" or record.status.value != "succeeded" or not isinstance(record.result, dict):
+        return None
+    data = record.result.get("data")
+    return data if isinstance(data, dict) else None
+
+
 def save_routing_case(
     catalog: ExperimentCatalog,
     repository: JobRepository,
     name: str,
     task_config: dict[str, Any],
     source_id: str,
+    routes: list[dict[str, Any]] | None = None,
+    evaluation_job_id: str | None = None,
 ) -> tuple[str, int]:
     from config.routing_task import RoutingRunConfig
-    from experiments.save_routing_workspace import save_routing_workspace
+    from experiments.save_routing_workspace import save_routing_workspace, save_submitted_routes
 
     # The display name is stored separately from the task's directory name.
     task = RoutingRunConfig.model_validate({**task_config, "experiment_name": "routing-workspace"})
@@ -101,4 +113,6 @@ def save_routing_case(
         record = catalog.get_experiment(source_id)
         source_name = "filter_snapshot.json" if record.summary.get("case_kind") == "filter_result" else "routes.json"
         source, _ = catalog.resolve_artifact(source_id, source_name)
-        return save_routing_workspace(catalog.root, name, task, source)
+        if routes is None:
+            return save_routing_workspace(catalog.root, name, task, source)
+        return save_submitted_routes(catalog.root, name, task, source, routes, _review_payload(repository, evaluation_job_id))

@@ -57,7 +57,7 @@ class ReevaluateRoutesPlugin:
     def run(self, config, reporter):
         from dataclasses import asdict
         from experiments.launch_routing_run import problem_from_snapshot, snapshot_routing_scene
-        from experiments.routing_reevaluation import evaluate_submitted_routes, validate_submitted_routes
+        from experiments.routing_reevaluation import EVALUATION_FIELDS, evaluate_submitted_routes, validate_submitted_routes
 
         from modeling.routing.types import RoutingFrame
 
@@ -91,5 +91,6 @@ class ReevaluateRoutesPlugin:
         return PluginResult("succeeded", {"route_count": len(saved), "feasible_count": feasible}, {
             "clearance_status": "净空未校核", "pareto_scope": "submitted_candidates",
             "data_version": version, "frame": frame, "routes": saved,
+            "evaluation": {key: task.model_dump()[key] for key in EVALUATION_FIELDS},
             "timings": {"context_s": context_s, "evaluate_s": evaluate_s, "pareto_s": pareto_s,
                         "cache_hit": bool(cache_report.get("hit")), "cache_level": cache_report.get("level")}})

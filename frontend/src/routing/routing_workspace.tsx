@@ -29,8 +29,10 @@ export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: Routing
       route={state.selected} target={state.inspection} state={state.layer} frame={props.frame}
       selectionKey={`routing:${state.selected.id}:${state.inspectionToken}`}
       towerEdit={state.towerEditRouteId === state.selected.id} addingTower={state.addingTowerRouteId === state.selected.id}
-      onToggleTowerEdit={() => { state.setTowerEditRouteId(state.towerEditRouteId === state.selected!.id ? null : state.selected!.id); state.setAddingTowerRouteId(null); }}
-      onAddTower={() => { state.setTowerEditRouteId(state.selected!.id); state.setAddingTowerRouteId(state.addingTowerRouteId === state.selected!.id ? null : state.selected!.id); }}
+      onToggleTowerEdit={() => { state.towerEditRouteId === state.selected!.id ? state.finishTowerEdit() : state.beginTowerEdit(state.selected!.id); }}
+      onAddTower={() => { state.beginTowerEdit(state.selected!.id); state.setAddingTowerRouteId(state.addingTowerRouteId === state.selected!.id ? null : state.selected!.id); }}
+      onRetry={() => void state.reviewRoutes([state.selected!])}
+      onReview={() => void state.reviewRoutes(state.catalog)}
       compared={state.compared.includes(state.selected.id)} onToggleCompare={() => state.toggleCompared(state.selected!.id)}
       onAsk={props.onAsk} onClose={state.closeInspection} zIndex={props.zIndex} onBringToFront={props.onBringToFront} />}
   </div>;

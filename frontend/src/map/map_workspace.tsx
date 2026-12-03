@@ -1899,10 +1899,11 @@ export function MapWorkspace({ health }: { health: string }) {
       if (problemType === "routing") {
         if (routing.busy || !routing.loadedExperimentId || routing.saveCount === 0 || !sceneFrame) throw new Error("暂无可保存的线路。");
         if (routingProps.landuseBlocked) throw new Error("请先保存或放弃土地类型修改。");
-        if (routingGeometryPending(routing.fileRoutes)) throw new Error("杆塔位置已手动修改。当前另存不能保存这些新坐标。请重新选线，或放弃这次编辑后再保存。");
+        if (routingGeometryPending(routing.fileRoutes)) throw new Error("线路尚未完成当前约束下的重新评价，请先重新评价后再保存。");
         const task = routing.edit.task(scene.id, name, sceneFrame);
+        const routes = routing.fileRoutes.map((route) => ({ ...route, number: routing.routeNumbers[route.id] ?? route.number }));
         savingExperimentRef.current = true; setSavingExperiment(true); setSaveExperimentError("");
-        const saved = await saveRoutingExperiment({ name, source_experiment_id: routing.loadedExperimentId, task });
+        const saved = await saveRoutingExperiment({ name, source_experiment_id: routing.loadedExperimentId, task, routes, evaluation_job_id: routing.savedReviewJobId });
         setSaveExperimentOpen(false); setHistory(null);
         await routing.refreshHistory();
         setNotice(`已保存「${saved.name}」，共 ${saved.solution_count} 条线路，可从「导入案例」重新打开。`);
@@ -3221,6 +3222,7 @@ export function MapWorkspace({ health }: { health: string }) {
     onBeginPick: () => selectTool("pan"), onRegionErased: onRoutingRegionErased,
     landuseBlocked: landuseState.dirty || landuseState.saving || landuseState.conflict,
     externalBusy: running || landuseState.saving || savingExperiment,
+    sceneVersion: dataVersion,
   };
   const routing = useRoutingController(routingProps);
   const defaultExperimentName = problemType === "routing" ? routingExperimentName(scene?.title ?? edit.sceneName,

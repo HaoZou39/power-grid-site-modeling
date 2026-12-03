@@ -3,7 +3,7 @@ import { captureFilterSnapshot } from "../results/filter_snapshot.js";
 import type { RankingStage } from "../results/ranking_pipeline.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useDraggablePanel } from "../map/use_draggable_panel";
-import { finiteEntries, formatFinite, routeTortuosity, routingFlowMatchingNotice, visibleSpanColumns, ROUTING_DISPLAY_FIELDS as TABLE_RANKING_FIELDS } from "./routing_result";
+import { finiteEntries, formatFinite, routeMetricsPending, routeTortuosity, routingFlowMatchingNotice, visibleSpanColumns, ROUTING_DISPLAY_FIELDS as TABLE_RANKING_FIELDS } from "./routing_result";
 import type { RoutingSolution, RoutingSortKey } from "./routing_result";
 import { FILTERED_EMPTY_MESSAGE, HISTORICAL_FILTER_MESSAGE, LEGACY_PORTFOLIO_MESSAGE, ROUTING_MODES, ROUTING_PAGE_SIZE, routingModeContent } from "./routing_portfolio";
 import type { RoutingDisplayMode, RoutingPortfolio } from "./routing_portfolio";
@@ -19,7 +19,7 @@ import type { RoutingCorridorView } from "./routing_layer.js";
 import { corridorColor } from "./corridor_colors.js";
 import type { SceneFrameInfo } from "../map/site_frame.js";
 
-type Results = Pick<RoutingController, "filterSnapshot" | "resultTask" | "bundle" | "front" | "catalog" | "routeNumbers" | "loadedExperimentId" | "resultSummary" | "resultStale" | "selected" | "selectedId" | "compared" | "toggleCompared" | "selectRoute" | "deselectRoute" | "closeInspection"
+type Results = Pick<RoutingController, "filterSnapshot" | "resultTask" | "bundle" | "front" | "catalog" | "routeNumbers" | "loadedExperimentId" | "resultSummary" | "resultStale" | "constraintsPending" | "selected" | "selectedId" | "compared" | "toggleCompared" | "selectRoute" | "deselectRoute" | "closeInspection"
   | "portfolio" | "displayMode" | "setDisplayMode" | "paretoPage" | "setParetoPage" | "routeQuery" | "setRouteQuery">;
 const RANKING_FIELDS: readonly RankingField<RoutingSortKey>[] = [
   ...TABLE_RANKING_FIELDS,
@@ -163,7 +163,7 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
   const page = Math.min(state.paretoPage, pageCount - 1);
   const rows = tableRows.slice(page * ROUTING_PAGE_SIZE, (page + 1) * ROUTING_PAGE_SIZE);
   const activeIds = rankingMapIds(displayRows, routeId, "retained");
-  const pendingRouteIds = rankingRoutes.filter((route) => route.manual_edit_pending_evaluation).map(routeId);
+  const pendingRouteIds = rankingRoutes.filter((route) => routeMetricsPending(route)).map(routeId);
   const effectiveMapMode = groups.length > 0 && (activeFocusGroupId === null || showAllCorridorRoutes) ? "grouped" : mapMode;
   const allCorridorRouteIds = rankingRoutes.map(routeId);
   const rankedVisibleRouteIds = groups.length && showAllCorridorRoutes ? allCorridorRouteIds
@@ -317,7 +317,7 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
           onChange={(event) => state.setRouteQuery(event.target.value)} />}
       </div>}
       {corridorResult.error && <p role="status">走廊分组不可用：{corridorResult.error}，已显示原线路列表。</p>}
-      {resultStale && <p role="status">当前接入点或配置已修改，显示的是修改前的线路结果；请重新选线。</p>}
+      {(resultStale || state.constraintsPending) && <p role="status">{state.constraintsPending ? "当前工程约束已修改，线路指标待重新评价。" : "当前接入点或配置已修改，显示的是修改前的线路结果；请重新选线。"}</p>}
       {!activeFocusGroupId && typeof resultSummary?.generation_count === "number" && <p aria-label="选线实际预算">
         实际完成 {resultSummary.generation_count} 代，搜索评价 {String(resultSummary.evaluation_count)} 次（其中初始化 {String(resultSummary.initialization_evaluations)} 次）。
       </p>}
@@ -344,15 +344,15 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
         <tbody>{rows.map(({ item: route, state: rowState, filteredAt }) => {
           const number = state.routeNumbers[route.id];
           return <tr key={route.id} className={rowState === "filtered" ? "ranking-filtered" : rowState === "unavailable" ? "ranking-unavailable" : undefined} aria-selected={route.id === selectedId}>
-            <td><input type="checkbox" disabled={!route.is_feasible} aria-label={`对比线路 ${number}`} checked={compared.includes(route.id)} onChange={() => toggleCompared(route.id)} /></td>
-            <td><button type="button" aria-label={`线路 ${number}`} onClick={() => selectRoute(route.id)}>{number}{route.is_feasible ? "" : " · 不可行"}</button>
+            <td><input type="checkbox" disabled={routeMetricsPending(route) || !route.is_feasible} aria-label={`对比线路 ${number}`} checked={compared.includes(route.id)} onChange={() => toggleCompared(route.id)} /></td>
+            <td><button type="button" aria-label={`线路 ${number}`} onClick={() => selectRoute(route.id)}>{number}{routeMetricsPending(route) ? " · 待评价" : route.is_feasible ? "" : " · 不可行"}</button>
               {rowState === "filtered" && <span>已筛除·第{filteredAt}轮</span>}
               {rowState === "unavailable" && <span>指标不可用</span>}
-              {route.manual_edit_pending_evaluation && <span>几何已编辑·待评价</span>}
+              {routeMetricsPending(route) && <span>待评价</span>}
             </td>
             <td>{tortuosityText(route)}</td>
-            <td>{objectiveText(route.objectives.tower_count, 0)}</td><td>{route.manual_edit_pending_evaluation ? "待评价" : objectiveText(route.objectives.length_3d_m)}</td>
-            <td>{route.manual_edit_pending_evaluation ? "待评价" : objectiveText(route.objectives.crossing_3d_m)}</td>
+            <td>{objectiveText(route.objectives.tower_count, 0)}</td><td>{routeMetricsPending(route) ? "待评价" : objectiveText(route.objectives.length_3d_m)}</td>
+            <td>{routeMetricsPending(route) ? "待评价" : objectiveText(route.objectives.crossing_3d_m)}</td>
           </tr>;
         })}
         </tbody></table>
@@ -390,9 +390,9 @@ function averageCorridorMetrics(routes: readonly RoutingSolution[]) {
   };
   return {
     tortuosity: average(routes.map((route) => routeTortuosity(route).k)),
-    length: average(routes.filter((route) => !route.manual_edit_pending_evaluation).map((route) => route.objectives.length_3d_m)),
+    length: average(routes.filter((route) => !routeMetricsPending(route)).map((route) => route.objectives.length_3d_m)),
     towers: average(routes.map((route) => route.objectives.tower_count)),
-    maxCrossing: average(routes.filter((route) => !route.manual_edit_pending_evaluation).map(maxCrossing)),
+    maxCrossing: average(routes.filter((route) => !routeMetricsPending(route)).map(maxCrossing)),
   };
 }
 

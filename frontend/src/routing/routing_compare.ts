@@ -1,4 +1,4 @@
-import { routeTortuosity, ROUTING_DISPLAY_FIELDS as ROUTING_COMPARE_AXES } from "./routing_result.js";
+import { routeMetricsPending, routeTortuosity, ROUTING_DISPLAY_FIELDS as ROUTING_COMPARE_AXES } from "./routing_result.js";
 import type { RoutingSolution, RoutingSortKey } from "./routing_result.js";
 
 export { ROUTING_COMPARE_AXES };
@@ -17,7 +17,7 @@ export function routingCompareColor(index: number): string {
 export function routingComparison(routes: readonly RoutingSolution[], compared: readonly string[]) {
   const bounds = ROUTING_COMPARE_AXES.map(({ key }) => routes.reduce(
     (range, route) => {
-      if (!route.is_feasible) return range;
+      if (!route.is_feasible || routeMetricsPending(route)) return range;
       const value = metricValue(route, key);
       if (!Number.isFinite(value)) return range;
       return { min: Math.min(range.min, value), max: Math.max(range.max, value) };
@@ -26,7 +26,7 @@ export function routingComparison(routes: readonly RoutingSolution[], compared: 
   ));
   return compared.flatMap((id, index) => {
     const route = routes.find((item) => item.id === id);
-    if (!route) return [];
+    if (!route || routeMetricsPending(route) || !route.is_feasible) return [];
     const values = ROUTING_COMPARE_AXES.map(({ key }, axis) => {
       const value = metricValue(route, key);
       const { min, max } = bounds[axis];

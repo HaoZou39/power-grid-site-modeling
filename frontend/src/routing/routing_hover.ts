@@ -1,6 +1,6 @@
 import type { LocalPoint, SiteFrame } from "../map/site_frame.js";
 import type { RoutingMapState } from "./routing_layer.js";
-import { finiteNumber, formatFinite, routeTortuosity } from "./routing_result.js";
+import { finiteNumber, formatFinite, routeMetricsPending, routeTortuosity } from "./routing_result.js";
 import type { RoutingSolution } from "./routing_result.js";
 
 type ScreenPoint = { x: number; y: number };
@@ -27,6 +27,10 @@ export function routingHoverText(properties: Record<string, unknown>, state: Rou
   const route = state.routes.find((item) => item.id === properties.route_id);
   const label = route && state.routeNumbers?.[route.id] ? `线路 ${state.routeNumbers[route.id]}` : "线路";
   const stale = state.resultStale ? "\n线路指标属于修改前的配置" : "";
+  if (properties.kind === "route" && route && routeMetricsPending(route)) {
+    const towers = finiteNumber(route.objectives.tower_count);
+    return `${label}\n新增塔位 ${towers === null ? "不可用" : formatFinite(route.objectives.tower_count, 0)} 座\n工程指标待重新评价${stale}`;
+  }
   if (properties.kind === "route" && route) {
     const o = route.objectives;
     const span = spanIndex !== null ? route.spans[spanIndex] : undefined;

@@ -24,6 +24,8 @@ export type RoutingSolution = {
   tortuosity_k?: number | null;
   tortuosity_status?: "ok" | "invalid";
   manual_edit_pending_evaluation?: boolean;
+  constraint_review_pending?: boolean;
+  evaluation_error?: string;
 };
 export type RoutingBundle = { schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[] };
 
@@ -206,8 +208,12 @@ function canonicalSaveValue(value: unknown): unknown {
   return value;
 }
 
-export function routingGeometryPending(routes: readonly { manual_edit_pending_evaluation?: boolean }[]): boolean {
-  return routes.some((route) => route.manual_edit_pending_evaluation === true);
+export function routeMetricsPending(route: { manual_edit_pending_evaluation?: boolean; constraint_review_pending?: boolean; evaluation_error?: string }): boolean {
+  return route.manual_edit_pending_evaluation === true || route.constraint_review_pending === true || Boolean(route.evaluation_error);
+}
+
+export function routingGeometryPending(routes: readonly { manual_edit_pending_evaluation?: boolean; constraint_review_pending?: boolean; evaluation_error?: string }[]): boolean {
+  return routes.some((route) => routeMetricsPending(route));
 }
 
 /** Search settings such as population, generations, threads and devices are ignored here. */
