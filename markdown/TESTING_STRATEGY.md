@@ -645,3 +645,7 @@ invalid bounds and empty candidates. An isolated subprocess checks that the snap
 writer does not load modeling or PyTorch.
 
 Routing workspace save checks cover selecting the recorded filtered-route IDs from the complete Pareto geometry file, preserving their order and routes absent from the old published set, and rejecting empty or invalid lists without fallback. Frontend checks keep all four ordinary file actions on that same list, check PNG geometry membership, match numeric CSV/JSON identifiers to the table, and preserve persisted numbers across reopening, sorting, view switches and restored snapshots. Backend cases retain the same numbers in routes.json and both CSV tables.
+
+## Route favorites
+
+`tests/test_route_favorites.py` protects API persistence, duplicate creation, scene isolation, invalid geometry, read-only scenes, snapshot replacement after deletion, and equality with manually drawn existing-line evaluation. Route favorites never enter candidate collections; clearing candidates retains their independent state. Browser regression coverage lives in `frontend/tests/route_favorites_browser.tsx`.

@@ -468,6 +468,9 @@ export function WorldMap({
         const box: [[number, number], [number, number]] = [[point.x - 7, point.y - 7], [point.x + 7, point.y + 7]];
         const hit = map.getLayer("routing-points") ? map.queryRenderedFeatures(box, { layers: ["routing-points"] })[0]?.properties : null;
         const anchor = { x: point.x, y: point.y };
+        const favoriteHit = map.getLayer("routing-boundaries") ? map.queryRenderedFeatures(box, { layers: ["routing-boundaries"] })
+          .find((feature) => String(feature.properties?.line_id ?? "").startsWith("favorite-route:")) : null;
+        if (favoriteHit) { currentRouting.onSelectFavorite?.(String(favoriteHit.properties!.line_id)); return; }
         if (hit?.kind === "tower" && typeof hit.route_id === "string" && typeof hit.point_index === "number") {
           currentRouting.onSelect(hit.route_id, { kind: "tower", pointIndex: hit.point_index, anchor });
         } else if (hit?.kind === "endpoint" && (hit.endpoint === "start" || hit.endpoint === "end")) {

@@ -326,3 +326,7 @@ API 层不读取算法代码，Worker 不处理 HTTP，插件不读取数据库�
 ## 筛选案例接口
 
 `POST /api/v1/filter-cases` 接收命名的筛选快照，经 `backend/app/infrastructure/filter_cases.py` 校验轮次数量和最终顺序后独立归档。复用实验目录、产物读取、案例列表与删除接口；不依赖来源目录，不调用插件、评价器或优化器。完整数据和交互口径见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`「筛选案例快照」。
+
+## 线路收藏接入
+
+线路收藏使用收藏数据库的独立表，并在 Jobs 提交和普通另存 API 中取得当前场景的服务端快照；Worker 只读取提交后的既有线路任务配置，不在运行期间查收藏库。接口、字段、作用域及生命周期以 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`「收藏线路」为准。

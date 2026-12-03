@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 import { useState } from "react";
 
 type Controls = Pick<RoutingController, "edit" | "computeInventory" | "pick" | "draft" | "busy" | "endpointsLocked" | "resultRead" | "jobId" | "job" | "error" | "notice" |
-  "update" | "beginPick" | "removeRegion" | "removeExistingLine" | "start" | "cancel" | "clearRoutes" | "clearRoutesDisabled">;
+  "update" | "beginPick" | "removeRegion" | "removeExistingLine" | "start" | "cancel" | "clearRoutes" | "clearRoutesDisabled" | "routeFavorites">;
 
 export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, children }: {
   state: Controls; scene: SceneRecord | null;
@@ -64,7 +64,13 @@ export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, ch
             <span>{region.kind === "no_cross" ? "禁跨越" : "禁落塔"}区域 {index + 1}</span>
             <button type="button" onClick={() => removeRegion(index)}>删除</button>
           </div>)}
-          {edit.existingLines.map((line) => <div key={line.id} className="routing-region-row">
+          {state.routeFavorites.loading && <p role="status">正在加载收藏线路…</p>}
+          {state.routeFavorites.saving && <p role="status">正在保存收藏线路…</p>}
+          {state.routeFavorites.error && <p role="alert">{state.routeFavorites.error} <button type="button" onClick={state.routeFavorites.retry}>重新加载</button></p>}
+          {state.routeFavorites.favorites.map((item, index) => <div key={item.id} className="routing-region-row">
+            <button type="button" onClick={() => state.routeFavorites.select(item.id)}>收藏线路 {index + 1}{state.routeFavorites.local.find((line) => line.id.endsWith(item.id))?.outside ? "（当前范围外）" : ""}</button>
+          </div>)}
+          {edit.existingLines.filter((line) => !line.id.startsWith("favorite-route:")).map((line) => <div key={line.id} className="routing-region-row">
             <span>既有线路 {line.id}</span>
             <button type="button" onClick={() => removeExistingLine(line.id)}>删除</button>
           </div>)}

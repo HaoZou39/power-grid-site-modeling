@@ -216,6 +216,9 @@ const savedLines = drawn.task("test", "lines", frame);
 assert.equal(savedLines.existing_power_lines.length, 2);
 assert.equal(savedLines.existing_line_crossing_buffer_m, 0);
 assert.deepEqual(RoutingEdit.fromTask(savedLines).existingLines.map((line) => line.id), ["existing-line-001", "existing-line-002"]);
+assert.deepEqual(RoutingEdit.fromTask({ ...savedLines, existing_power_lines: [
+  ...savedLines.existing_power_lines, { id: "favorite-route:historic", points: [[1, 1], [2, 2]] },
+] }).existingLines.map((line) => line.id), ["existing-line-001", "existing-line-002"], "historical favorites load from the persistent store, not manual edit state");
 const previousTask = { ...task };
 delete previousTask.existing_power_lines;
 delete previousTask.existing_line_crossing_buffer_m;

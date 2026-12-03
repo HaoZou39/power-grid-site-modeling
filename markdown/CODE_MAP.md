@@ -330,3 +330,7 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 坐标网格身份共用 `frontend/src/map/site_frame.ts` 的 `sameSceneGrid`，比较 CRS、transform 和栅格宽高；版本信息不参与。结果面板以 active 控制显隐，同时隐藏分布 portal，工作区切换不销毁筛选状态。公共 `experiments/output_writer.py` 的模型/config 类型只在类型检查时导入；数据 JSON 写入依赖在标准实验输出调用时导入，因此快照文件写入不加载建模或 PyTorch。
 
 选线 FM-Steer 实现在 `algorithms/routing/flow_matching/`。任务选择由 `policy.py` 计算，模型、设备场景、引导推理与局部改写由同一包维护。快照对齐由 `experiments/routing_flow_input.py` 完成。算法口径见 `markdown/ALGORITHMS_MODULE_SUMMARY.md`。
+
+## 线路收藏
+
+`backend/app/infrastructure/route_favorites.py` 保存地理折线，并在 API 提交任务和普通另存时替换收藏快照；`backend/app/api/route_favorites_routes.py` 提供列表、创建与删除。`frontend/src/routing/route_favorites.ts` 负责坐标转换和几何匹配，`use_route_favorites.ts` 管理按场景访问代次隔离的异步读写；选线控制器合并收藏地图图层，候选清空不触及收藏。交互契约见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`「收藏线路」。

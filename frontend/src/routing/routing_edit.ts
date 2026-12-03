@@ -297,6 +297,7 @@ export class RoutingEdit {
           throw new Error("既有输电线路配置无效。");
         }
         seen.add(line.id);
+        if (line.id.startsWith("favorite-route:")) continue;
         edit.existingLines.push({ id: line.id, points: points.map(([x, y]) => ({ x, y })) });
       }
     }

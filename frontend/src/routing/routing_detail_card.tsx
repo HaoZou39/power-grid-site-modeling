@@ -12,7 +12,8 @@ import { formatFinite, visibleSpanColumns } from "./routing_result";
 import type { RoutingSolution } from "./routing_result";
 
 export function RoutingDetailCard({ positionRef, obstacles, projection, workspaceBounds, selectionKey, route, target, state, frame, towerEdit, addingTower,
-  onToggleTowerEdit, onAddTower, compared, onToggleCompare, onAsk, onClose, zIndex, onBringToFront }: {
+  onToggleTowerEdit, onAddTower, compared, onToggleCompare, onAsk, onClose, zIndex, onBringToFront, onFavorite, favoriteSaving, isFavorite, favoriteDisabled }: {
+  onFavorite: () => void; favoriteSaving: boolean; isFavorite: boolean; favoriteDisabled: boolean;
   positionRef: RefObject<SchemePanelPlacement | null>;
   obstacles: readonly SchemeScreenRect[] | null;
   projection: SchemeProjection | null; workspaceBounds: WorkspaceBounds | null;
@@ -49,6 +50,9 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
       {routeSummary && <><p className="hud-kicker">线路目标</p><p className="routing-inspection-text">{routeSummary}</p></>}
       {route.manual_edit_pending_evaluation && <p role="status">几何已编辑，高程、跨越和工程指标待重新评价。</p>}
       <div className="hud-actions">
+        <button type="button" className="legend-toggle" onClick={onFavorite} disabled={favoriteDisabled || favoriteSaving || isFavorite}>
+          {favoriteSaving ? "收藏中…" : isFavorite ? "已收藏" : "收藏线路"}
+        </button>
         <button type="button" disabled={!route.is_feasible} onClick={onToggleCompare}>{compared ? "移出对比" : "加入对比"}</button>
         <button type="button" onClick={onAsk}>问 AI</button>
       </div>

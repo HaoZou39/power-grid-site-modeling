@@ -21,6 +21,8 @@ import type { RoutingCorridorView, RoutingInspection, RoutingMapState } from "./
 import { routingExperimentName } from "../experiment_name";
 import defaultConfig from "../../../config/default_config.json";
 import { addTower, moveTower } from "./routing_manual_edit";
+import { useRouteFavorites } from "./use_route_favorites";
+import { FAVORITE_ROUTE_PREFIX } from "./route_favorites";
 import { clearRoutingRecovery, missingRoutingJob, rememberCompletedRouting, rememberRoutingJob, routingExperimentKey, routingExperimentMatches, routingJobKey } from "./routing_recovery";
 
 type PickingMode = RoutingTool | null;
@@ -53,6 +55,19 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
   const [resultTask, setResultTask] = useState<Record<string, unknown> | null>(null);
   const [resultSummary, setResultSummary] = useState<Record<string, unknown> | null>(null);
   const [resultStale, setResultStale] = useState(false);
+  const favoritesChanged = useCallback(() => setResultStale(true), []);
+  const routeFavorites = useRouteFavorites(scene?.id, frame, favoritesChanged);
+  useEffect(() => {
+    if (!resultTask || !routeFavorites.ready) return;
+    const saved = (resultTask.existing_power_lines ?? []) as { id: string; points: number[][] }[];
+    const previous = saved.filter((line) => line.id.startsWith(FAVORITE_ROUTE_PREFIX));
+    const current = routeFavorites.local;
+    if (previous.length !== current.length || current.some((line) => {
+      const old = previous.find((item) => item.id === line.id);
+      return !old || old.points.length !== line.points.length || line.points.some((point, index) =>
+        Math.abs(point.x - old.points[index][0]) > 1e-6 || Math.abs(point.y - old.points[index][1]) > 1e-6);
+    })) setResultStale(true);
+  }, [resultTask, routeFavorites.ready, routeFavorites.local]);
   const [loadedExperimentId, setLoadedExperimentId] = useState<string | null>(null);
   const [resultRead, setResultRead] = useState<"idle" | "loading" | "ready" | "failed">("idle");
   const [filterSnapshot, setFilterSnapshot] = useState<FilterSnapshot | null>(null);
@@ -299,7 +314,8 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
   }, []);
   const layer = useMemo<RoutingMapState | null>(() => frame ? ({ active, picking: pick !== null, mode: pick,
     start: edit.localPoint("start", frame), end: edit.localPoint("end", frame), regions: edit.regions.map((region, index) => ({ ...region, index })).filter((region) => regionVisibility[region.kind]),
-    existingLines: edit.existingLines, cursor, draft,
+    existingLines: [...edit.existingLines.filter((line) => !line.id.startsWith(FAVORITE_ROUTE_PREFIX)), ...routeFavorites.lines],
+    onSelectFavorite: (id: string) => routeFavorites.select(id.slice(FAVORITE_ROUTE_PREFIX.length)), cursor, draft,
     routes: front, selectedId, compared,
     routeNumbers,
     towerRouteIds: undefined,
@@ -308,7 +324,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     towerRadius: Number(resultTask?.tower_radius_m ?? edit.values.tower_radius_m) || 0,
     onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onMoveTower, onAddTower, onEraseRoute: eraseRoute,
     onEraseRegion: removeRegion, onSelect: selectRoute, onDeselect: deselectRoute }) : null,
-  [frame, active, pick, edit, regionVisibility, cursor, draft, front, routeNumbers, selectedId, compared, activePortfolio, resultTask, resultStale, towerEditRouteId, addingTowerRouteId, onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onMoveTower, onAddTower, eraseRoute, removeRegion, selectRoute, deselectRoute]);
+  [frame, active, pick, edit, routeFavorites.lines, regionVisibility, cursor, draft, front, routeNumbers, selectedId, compared, activePortfolio, resultTask, resultStale, towerEditRouteId, addingTowerRouteId, onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onMoveTower, onAddTower, eraseRoute, removeRegion, selectRoute, deselectRoute]);
   useEffect(() => { onLayer(layer); }, [layer, onLayer]);
 
   const loadExperiment = useCallback(async (record: ExperimentRecord) => {
@@ -428,6 +444,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
 
   async function start() {
     if (!scene?.ready || scene.read_only || !frame || busy) return;
+    if (!routeFavorites.ready || routeFavorites.saving) { setError("请等待收藏线路加载或保存完成后再开始选线。"); return; }
     if (landuseBlocked) { setError("请先保存或放弃土地类型修改，再开始选线。"); return; }
     const token = generation.current.advance();
     onBeginPick();
@@ -523,7 +540,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     });
   }
 
-  return { edit, computeInventory, pick, draft, busy, endpointsLocked, jobId, job, error: jobId && !missing ? error || pollError : error, notice, history,
+  return { routeFavorites, edit, computeInventory, pick, draft, busy, endpointsLocked, jobId, job, error: jobId && !missing ? error || pollError : error, notice, history,
     bundle, resultTask, resultSummary, resultStale, loadedExperimentId, resultRead, filterSnapshot, saveCount, fileRoutes, regionVisibility, setRegionVisibility, front, catalog, routeNumbers, selected, selectedId, compared, portfolio, displayMode, setDisplayMode: changeDisplayMode, paretoPage, setParetoPage, routeQuery, setRouteQuery: (value: string) => { setRouteQuery(value); setParetoPage(0); }, update, beginPick, removeRegion, removeExistingLine, undoRegionErase,
     toggleCompared, clearCompared: () => setCompared([]), selectRoute, deselectRoute, inspection, inspectionToken,
     closeInspection: () => { setInspection(null); setTowerEditRouteId(null); setAddingTowerRouteId(null); }, resultLoad, layer, start, cancel, refreshHistory, loadHistory, clearRoutes, clearRoutesDisabled,

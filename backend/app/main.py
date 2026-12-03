@@ -20,6 +20,8 @@ from fastapi.responses import RedirectResponse
 
 from backend.app.api.agent_routes import router as agent_router
 from backend.app.api.favorites_routes import router as favorites_router
+from backend.app.api.route_favorites_routes import router as route_favorites_router
+from backend.app.infrastructure.route_favorites import RouteFavoriteRepository
 from backend.app.api.routes import router
 from backend.app.application.registry import build_registry
 from backend.app.application.service import JobService
@@ -120,9 +122,11 @@ def create_app(
         if not favorite_db_path.is_absolute():
             favorite_db_path = Path(__file__).resolve().parents[2] / favorite_db_path
     app.state.favorite_point_repository = FavoritePointRepository(favorite_db_path)
+    app.state.route_favorite_repository = RouteFavoriteRepository(favorite_db_path)
     app.include_router(router())
     app.include_router(agent_router())
     app.include_router(favorites_router)
+    app.include_router(route_favorites_router)
     frontend_url = os.getenv("FRONTEND_URL", "http://127.0.0.1:5176").rstrip("/")
 
     @app.get("/", include_in_schema=False)

@@ -413,6 +413,7 @@ def router() -> APIRouter:
                         (directory.parent / ".catalog" / f"{scene_id}.json").unlink(missing_ok=True)
                         favorites = request.app.state.favorite_point_repository
                         removed = favorites.delete_for_scene(scene_id)
+                        request.app.state.route_favorite_repository.delete_for_scene(scene_id)
                         return {"id": scene_id, "deleted": True, "favorites_removed": removed}
                 except SceneBusyError as exc:
                     raise HTTPException(status_code=409, detail={"code": "scene_busy", "message": "场景正在计算，暂不能删除。"}) from exc
@@ -1112,9 +1113,11 @@ def router() -> APIRouter:
     @api.post("/routing-experiments", status_code=201)
     async def save_routing_experiment(payload: SaveRoutingExperimentRequest, request: Request) -> dict[str, Any]:
         try:
+            from backend.app.infrastructure.route_favorites import with_route_favorites
+            task = await asyncio.to_thread(with_route_favorites, payload.task, request.app.state.route_favorite_repository)
             catalog = experiments(request)
             experiment_id, count = await asyncio.to_thread(
-                save_routing_case, catalog, service(request).repository, payload.name, payload.task,
+                save_routing_case, catalog, service(request).repository, payload.name, task,
                 payload.source_experiment_id)
         except ActiveSceneJobs as exc:
             raise _active_scene_jobs_error(exc) from exc
@@ -1205,8 +1208,12 @@ def router() -> APIRouter:
         from experiments.scene_lock import SceneBusyError
 
         try:
+            config = payload.config
+            if payload.plugin_id == "routing.nsga2":
+                from backend.app.infrastructure.route_favorites import with_route_favorites
+                config = await asyncio.to_thread(with_route_favorites, config, request.app.state.route_favorite_repository)
             record = await asyncio.to_thread(
-                service(request).create_job, payload.plugin_id, payload.config
+                service(request).create_job, payload.plugin_id, config
             )
         except SceneBusyError as exc:
             raise HTTPException(status_code=409, detail={"code": "scene_busy",
