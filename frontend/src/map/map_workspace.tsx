@@ -388,6 +388,7 @@ export function MapWorkspace({ health }: { health: string }) {
   const [schemeTarget, setSchemeTarget] = useState<SchemeTarget | null>(null);
   const [schemeCardBounds, setSchemeCardBounds] = useState<SchemeCardBounds | null>(null);
   const [workspaceBounds, setWorkspaceBounds] = useState<WorkspaceBounds | null>(null);
+  const workspaceBoundsRef = useRef<WorkspaceBounds | null>(null);
   const [schemeCardOpen, setSchemeCardOpen] = useState(false);
   const [schemeClickToken, setSchemeClickToken] = useState(0);
   const [comparedIds, setComparedIds] = useState<string[]>([]);
@@ -507,12 +508,13 @@ export function MapWorkspace({ health }: { health: string }) {
   ) {
     sceneRevisionOverride.current = null;
   }
-  const dataVersion = {
+  // 引用要稳定。选线把 sceneVersion 放进回调依赖，每次新对象都会换 layer 并 setState，整页刷进更新循环。
+  const dataVersion = useMemo(() => ({
     road_product_id: layerInfo?.roads.road_product_id ?? "",
     farmland_content_sha256: layerInfo?.protected_farmland?.content_sha256 ?? "",
     ...layerInfo?.data_version,
     ...(sceneRevisionOverride.current ? { scene_revision: sceneRevisionOverride.current.revision } : {}),
-  };
+  }), [layerInfo, scene?.id, publishedRevision, sceneVersion]);
   const evaluationSnapshot = useRef({ sceneId: scene?.id, dataVersion });
   evaluationSnapshot.current = { sceneId: scene?.id, dataVersion };
   const coordinateProblem = useMemo(() => {
@@ -3146,14 +3148,21 @@ export function MapWorkspace({ health }: { health: string }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [problemType]);
 
+  // 尺寸没变就不要 setState。无依赖的 layout effect 每次提交都会测量；fiber 上还有别的更新时，
+  // React 19 不会因为 updater 返回原状态而跳过这次嵌套更新，连续 50 次后整棵地图被卸掉。
+  const publishWorkspaceBounds = (next: WorkspaceBounds) => {
+    if (sameViewportRect(workspaceBoundsRef.current, next)) return;
+    workspaceBoundsRef.current = next;
+    setWorkspaceBounds(next);
+  };
+
   useLayoutEffect(() => {
     const node = workspaceRef.current;
     if (!node) return;
     let animationFrame = 0;
     const update = () => {
       animationFrame = 0;
-      const next = workspaceRect(node);
-      setWorkspaceBounds((current) => sameViewportRect(current, next) ? current : next);
+      publishWorkspaceBounds(workspaceRect(node));
     };
     const schedule = () => {
       if (animationFrame) return;
@@ -3175,8 +3184,7 @@ export function MapWorkspace({ health }: { health: string }) {
   useLayoutEffect(() => {
     const node = workspaceRef.current;
     if (!node) return;
-    const next = workspaceRect(node);
-    setWorkspaceBounds((current) => sameViewportRect(current, next) ? current : next);
+    publishWorkspaceBounds(workspaceRect(node));
   });
 
   useLayoutEffect(() => {
