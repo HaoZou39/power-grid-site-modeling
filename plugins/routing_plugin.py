@@ -20,8 +20,8 @@ class RoutingPlugin:
         algorithm = schema["properties"]["algorithm"]
         algorithm["default"] = RoutingParameters().model_dump()
         algorithm["x-quick-generations"] = load_default_config().routing_quick_generations
-        return PluginSpec(self.id, self.version, "algorithm", "三目标杆塔选线",
-            "固定接入点，优化新增塔数、DEM三维长度与等权跨越长度，逐塔限制水平转角；净空未校核。", schema)
+        return PluginSpec(self.id, self.version, "algorithm", "杆塔多目标选线",
+            "固定接入点，优化新增塔数、DEM三维长度与等权跨越长度，可增加建筑退距缺口目标。逐塔限制水平转角，净空未校核。", schema)
 
     def validate_config(self, config: dict) -> None:
         RoutingRunConfig.model_validate(config)

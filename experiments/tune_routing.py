@@ -19,7 +19,6 @@ import time
 import numpy as np
 
 from algorithms.common.pareto import feasible_front_indices
-from modeling.routing.types import OBJECTIVE_NAMES
 from experiments.routing_metrics import compare_front, reference_front
 
 SCENES_ROOT = Path(__file__).resolve().parents[1] / "scenes"
@@ -167,7 +166,7 @@ def run_job(job):
         objectives.append(value.objectives)
         feasible.append(value.is_feasible)
         times.append(at)
-    objectives = np.asarray(objectives, dtype=float).reshape(-1, len(OBJECTIVE_NAMES))
+    objectives = np.asarray(objectives, dtype=float).reshape(-1, len(problem.objective_names))
     feasible, times = np.asarray(feasible, dtype=bool), np.asarray(times, dtype=float)
     valid = feasible & (times <= limit_s)
     front = objectives[feasible_front_indices(objectives, valid)]

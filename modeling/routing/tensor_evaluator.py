@@ -38,6 +38,19 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         budget = config.gpu_memory_budget_mib * 1024**2
         self.workspace_bytes = min(64 * 1024**2, budget // 16)
         estimated = problem.dem.nbytes + problem.tower_blocked.nbytes + problem.crossing_mask.nbytes
+        words = tiles = None
+        self._cuda_building_deficits = None
+        if self.device.type == "cuda" and problem.building_clearance_target_m is not None and not problem.building_index.empty:
+            try:
+                from .building_clearance_cuda import route_deficits
+            except ModuleNotFoundError as exc:
+                if not (exc.name or "").startswith("triton"):
+                    raise
+                raise RuntimeError("CUDA building clearance requires Triton for this PyTorch installation") from exc
+            self._cuda_building_deficits = route_deficits
+            words = problem.building_index.words
+            tiles = problem.building_index.tile_distance
+            estimated += words.nbytes + tiles.nbytes
         if problem.existing_line_distance is not None:
             estimated += problem.existing_line_distance.nbytes
         if self.device.type == "cuda":
@@ -47,6 +60,8 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
             allocated = torch.cuda.memory_allocated(self.device)
             if estimated + 4 * self.workspace_bytes > min(budget - allocated, free):
                 raise MemoryError("routing scene and workspace exceed configured GPU memory budget")
+        self.building_words = torch.as_tensor(words, device=self.device) if words is not None else None
+        self.building_tiles = torch.as_tensor(tiles, device=self.device) if tiles is not None else None
         dem = np.array(problem.dem)
         blocked = np.asarray(problem.tower_blocked, dtype=bool)
         self.dem = torch.tensor(dem, device=self.device)
@@ -80,7 +95,7 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
 
     def close(self):
         self._span_cache = None
-        self.dem = self.blocked = self.crossing = None
+        self.dem = self.blocked = self.crossing = self.building_words = self.building_tiles = None
         self.blocked_distance = self.missing_distance = self.tower_zone_distance = self.nocross_mask = None
         self.no_tower_bounds = self.no_cross_bounds = self.existing_line_distance = None
         self._index_cache.clear()
@@ -205,6 +220,15 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
             near |= crossed.any(1)
         objectives = torch.stack((counts.double(), torch.where(spans_valid, spatial, 0).sum(1),
             torch.where(spans_valid, crossings, 0).sum(1)), 1)
+        if p.building_clearance_target_m is not None:
+            if p.building_index.empty or not active_width:
+                deficits = xy.new_zeros(len(xy))
+            elif self.device.type == "cuda":
+                deficits = self._cuda_building_deficits(xy[:, :active_width], counts, self.building_words,
+                                                       self.building_tiles, c.tower_radius_m, p.building_clearance_target_m)
+            else:
+                deficits = xy.new_tensor([self.building_deficit(row[:n]) for row, n in zip(xy.numpy(), counts.numpy())])
+            objectives = torch.column_stack((objectives, deficits))
         objectives = torch.where(torch.isfinite(objectives), objectives, torch.inf)
         if not with_details:
             return objectives, values, near
@@ -242,7 +266,7 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
                 self.boundary_rechecks += len(indices)
             blocks.append(TensorEvaluationBatch(objectives, values, cv))
         if not blocks:
-            return TensorEvaluationBatch.from_records([], self.device)
+            return TensorEvaluationBatch.from_records([], self.device, len(self.problem.objective_names))
         return TensorEvaluationBatch(*(torch.cat([getattr(block, name) for block in blocks])
                                        for name in ("objectives", "violations", "violation")))
 

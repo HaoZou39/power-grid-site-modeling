@@ -245,6 +245,7 @@ def build_filtered_portfolio(
     lines: list[np.ndarray],
     distance: np.ndarray | None = None,
     max_tortuosity: float = 1.5,
+    building_tolerance: float | None = None,
 ) -> dict:
     """Drop routes with K above the limit, then run A5 only on the routes that remain.
 
@@ -264,7 +265,7 @@ def build_filtered_portfolio(
     invalid = [index for index, value in enumerate(tortuosity) if value is None]
     if len(eligible) + len(rejected) + len(invalid) != len(route_ids):
         raise RuntimeError("tortuosity split does not cover the front")
-    groups = _deduplicate_eligible(route_ids, objectives, lines, distance, eligible)
+    groups = _deduplicate_eligible(route_ids, objectives, lines, distance, eligible, building_tolerance)
     filtered = [group["representative_route_id"] for group in groups]
     if len(filtered) != len(set(filtered)):
         raise RuntimeError("filtered route ids are not unique")
@@ -290,7 +291,7 @@ def build_filtered_portfolio(
     }
 
 
-def _deduplicate_eligible(route_ids, objectives, lines, distance, eligible: list[int]) -> list[dict]:
+def _deduplicate_eligible(route_ids, objectives, lines, distance, eligible: list[int], building_tolerance) -> list[dict]:
     if not eligible:
         return []
     index = np.asarray(eligible, dtype=int)
@@ -303,7 +304,7 @@ def _deduplicate_eligible(route_ids, objectives, lines, distance, eligible: list
             raise ValueError("Hausdorff matrix does not match the front")
         sub_distance = full[np.ix_(index, index)]
     winners = _column_winners(sub_objectives, normalized_sum)
-    kept_local, assignment = a5_keep(sub_distance, sub_objectives, list(dict.fromkeys(winners)))
+    kept_local, assignment = a5_keep(sub_distance, sub_objectives, list(dict.fromkeys(winners)), building_tolerance)
     original = {local: int(index[local]) for local in range(len(index))}
     members_of: dict[int, list[int]] = {original[int(local)]: [original[int(local)]] for local in kept_local}
     for local_member, local_rep in assignment.items():
@@ -314,7 +315,7 @@ def _deduplicate_eligible(route_ids, objectives, lines, distance, eligible: list
     local_of = {original[local]: local for local in original}
     for rep, members in members_of.items():
         for member in members:
-            if not member_accepts_representative(local_of[member], local_of[rep], sub_objectives, sub_distance):
+            if not member_accepts_representative(local_of[member], local_of[rep], sub_objectives, sub_distance, building_tolerance):
                 raise RuntimeError(f"{route_ids[member]} is outside the A5 tolerances of {route_ids[rep]}")
     groups = []
     for rep in sorted(members_of):

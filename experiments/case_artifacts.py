@@ -44,6 +44,8 @@ def write_routing_case(directory: Path, routes: list[dict], task: dict, frame: d
     write_csv(directory / "pareto_solutions.csv", [row for row in rows if row["is_pareto"]], columns)
     write_documents(directory, {
         "routes.json": {"schema_version": 1, "problem_type": "routing", "scene_name": task["scene_name"],
-                        "frame": frame, "data_version": metadata["data_version"], "routes": routes},
+                        "frame": frame, "data_version": metadata["data_version"],
+                        "objective_names": summary["objective_names"],
+                        "building_clearance_target_m": task.get("building_clearance_target_m"), "routes": routes},
         "resolved_config.json": task, "data_metadata.json": metadata, "run_summary.json": summary,
     })

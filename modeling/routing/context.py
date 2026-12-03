@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import cached_property
+import math
 from typing import Sequence
 
 import numpy as np
 from shapely.geometry import Polygon
 
 from modeling.road_control import highway_building_buffer, rasterize_osm_centerlines, road_building_buffer
+from .building_clearance import BuildingIndex
 from .clearance import center_distance
-from .types import RoutingConstraints, RoutingFrame
+from .types import BUILDING_DEFICIT, OBJECTIVE_NAMES, RoutingConstraints, RoutingFrame
 
 
 def readonly(array: np.ndarray) -> np.ndarray:
@@ -62,6 +65,25 @@ class RoutingProblem:
     existing_line_mask: np.ndarray | None = None
     existing_line_distance: np.ndarray | None = None
     existing_line_buffer_m: float = 0.0
+    building_clearance_target_m: float | None = None
+    cached_buildings: BuildingIndex | None = field(default=None, repr=False, compare=False)
+
+    def __post_init__(self):
+        target = self.building_clearance_target_m
+        if target is not None and (isinstance(target, bool) or not math.isfinite(target) or target <= 0):
+            raise ValueError("building_clearance_target_m must be positive and finite")
+
+    @property
+    def objective_names(self):
+        return OBJECTIVE_NAMES if self.building_clearance_target_m is None else (*OBJECTIVE_NAMES, BUILDING_DEFICIT)
+
+    @cached_property
+    def building_index(self):
+        if self.building_clearance_target_m is None:
+            return None
+        if self.cached_buildings is not None and self.cached_buildings.landuse is self.landuse:
+            return self.cached_buildings
+        return BuildingIndex(self.landuse)
 
 
 def needs_exact_tower(problem: RoutingProblem) -> bool:
@@ -82,6 +104,7 @@ def build_routing_problem(
     *,
     no_tower_zones: Sequence = (),
     no_cross_zones: Sequence = (),
+    building_clearance_target_m: float | None = None,
 ) -> RoutingProblem:
     shape = (frame.height, frame.width)
     if dem.shape != shape or landuse.shape != shape:
@@ -112,5 +135,5 @@ def build_routing_problem(
         readonly(dem), readonly(landuse), readonly(road), readonly(blocked), readonly(crossing),
         mask_distance(blocked), mask_distance(~np.isfinite(dem)),
         readonly(start_point.copy()), readonly(end_point.copy()), frame, constraints,
-        polygons(no_tower_zones), polygons(no_cross_zones),
+        polygons(no_tower_zones), polygons(no_cross_zones), building_clearance_target_m=building_clearance_target_m,
     )

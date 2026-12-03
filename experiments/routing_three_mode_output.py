@@ -24,7 +24,7 @@ from algorithms.routing.types import RoutingResult
 from experiments.routing_output import build_route_report, evaluated_route_report, write_routing_json
 from modeling.routing.context import RoutingProblem
 from modeling.routing.evaluator import RouteEvaluator, tower_cache_budget
-from modeling.routing.types import OBJECTIVE_NAMES, Route
+from modeling.routing.types import Route
 
 logger = logging.getLogger("site-modeling.routing-three-mode")
 ALL_PARETO_NAME = "routes_all_pareto.json"
@@ -78,13 +78,16 @@ def write_three_mode_documents(directory: Path, header: dict, geometries: list[d
     counts = portfolio["counts"]
     limit = portfolio["max_tortuosity"]
     legacy_bend = "bend3-" if geometries and "bend_sum_rad" in geometries[0]["objectives"] else ""
+    building_rule = ""
+    if portfolio.get("building_clearance_merge_tolerance_m") is not None:
+        building_rule = f'-building-status-and-gap{portfolio["building_clearance_merge_tolerance_m"]:g}'
     write_routing_json(directory / MANIFEST_NAME, {
         "schema_version": SCHEMA_VERSION,
         "status": "complete",
         "scene_id": header.get("scene_name"),
         "experiment_id": experiment_id,
         "data_version": header.get("data_version"),
-        "algorithm_version": f"A5-hausdorff20-tower0-length30-{legacy_bend}crossing10+tortuosity<={limit:g}-before-a5",
+        "algorithm_version": f"A5-hausdorff20-tower0-length30-{legacy_bend}crossing10{building_rule}+tortuosity<={limit:g}-before-a5",
         "source_revision": provenance.get("source_revision"),
         "all_pareto_count": counts["all_pareto"],
         "filtered_count": counts["filtered"],
@@ -171,6 +174,7 @@ def write_three_mode_outputs(directory: Path, problem: RoutingProblem, result: R
         geometries, portfolio = build_from_result(problem, result, form, reporter, reports, evaluator)
         header = {
             "schema_version": 1, "problem_type": "routing", "scene_name": form["scene_name"],
+            "objective_names": problem.objective_names, "building_clearance_target_m": problem.building_clearance_target_m,
             "frame": header_frame(problem), "data_version": metadata["data_version"],
         }
         write_three_mode_documents(directory, header, geometries, portfolio, {
@@ -221,7 +225,7 @@ def build_from_result(problem: RoutingProblem, result: RoutingResult, form: dict
         )
     geometries = []
     lines = []
-    objectives = np.empty((len(pareto), len(OBJECTIVE_NAMES)), dtype=float)
+    objectives = np.empty((len(pareto), len(problem.objective_names)), dtype=float)
     batch = max(int(form["algorithm"]["evaluation_batch_size"]), 1)
     for position, index in enumerate(pareto):
         if reporter is not None and position % batch == 0:
@@ -235,7 +239,10 @@ def build_from_result(problem: RoutingProblem, result: RoutingResult, form: dict
         objectives[position] = saved.objectives
     config = load_default_config().routing_result
     limit = config.max_tortuosity
-    portfolio = build_filtered_portfolio([item["id"] for item in geometries], objectives, lines, max_tortuosity=limit)
+    portfolio = build_filtered_portfolio([item["id"] for item in geometries], objectives, lines, max_tortuosity=limit,
+        building_tolerance=config.building_clearance_merge_tolerance_m if problem.building_clearance_target_m is not None else None)
+    if problem.building_clearance_target_m is not None:
+        portfolio["building_clearance_merge_tolerance_m"] = config.building_clearance_merge_tolerance_m
     terrain_started = time.perf_counter()
     checked = refine_display_routes(geometries, portfolio["filtered_route_ids"], evaluator, config, reporter)
     portfolio["terrain_refinement"] = {"seconds": time.perf_counter() - terrain_started,
@@ -277,7 +284,7 @@ def refine_display_routes(geometries, filtered_ids, evaluator, config, reporter=
 
     pool = geometries + variants
     if variants:
-        objectives = np.array([[r["objectives"][key] for key in OBJECTIVE_NAMES] for r in pool])
+        objectives = np.array([[r["objectives"][key] for key in evaluator.problem.objective_names] for r in pool])
         front = set(feasible_front_indices(objectives, np.ones(len(pool), dtype=bool)))
         for i, variant in enumerate(variants, len(geometries)):
             variant["is_pareto"] = i in front

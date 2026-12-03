@@ -98,7 +98,7 @@ class EvaluationBudget:
         count = min(len(batch.xy), self.remaining_for(source))
         selected = TowerBatch(batch.xy[:count], batch.counts[:count])
         if not count:
-            return TensorEvaluationBatch.from_records([], batch.xy.device)
+            return TensorEvaluationBatch.from_records([], batch.xy.device, len(self.evaluator.problem.objective_names))
         started = self.clock()
         native = getattr(self.evaluator, "evaluate_tensors", None)
         if native is not None:

@@ -22,7 +22,8 @@ from experiments.scene_version import scene_data_version
 from modeling.routing.evaluator import RouteEvaluator
 from modeling.routing.existing_lines import existing_line_report
 from modeling.routing.geometry import turn_report
-from modeling.routing.types import OBJECTIVE_NAMES, Route, RoutingFrame
+from modeling.routing.building_clearance import clearance_report
+from modeling.routing.types import Route, RoutingFrame
 
 
 def read_workspace_routes(source: Path) -> dict:
@@ -107,8 +108,9 @@ def save_routing_workspace(output_root: Path, name: str, task, source: Path) -> 
             route = Route(coords[1:-1])
             evaluation = evaluator.evaluate(route, report=True)
             evaluations.append(evaluation)
-            saved.append({"number": item["number"], "id": route_id, "objectives": dict(zip(OBJECTIVE_NAMES, evaluation.objectives)),
+            saved.append({"number": item["number"], "id": route_id, "objectives": dict(zip(problem.objective_names, evaluation.objectives, strict=True)),
                 "is_feasible": evaluation.is_feasible, "is_pareto": False, "violations": evaluation.violations,
+                **clearance_report(problem, route.towers),
                 **existing_line_report(problem, coords, evaluation.elevations),
                 "points": [{"x": p[0], "y": p[1], "z": z, "role": "start" if i == 0 else "end" if i == len(coords)-1 else "tower"}
                            for i, (p, z) in enumerate(zip(coords, evaluation.elevations))],
@@ -125,7 +127,7 @@ def save_routing_workspace(output_root: Path, name: str, task, source: Path) -> 
             summary = {"schema_version": 1, "is_case": True, "algorithm": "routing_workspace", "problem_type": "routing",
                 "display_name": name, "scene_name": task.scene_name, "source_experiment_id": source.parent.name,
                 "saved_at": datetime.now(timezone.utc).isoformat(), "data_version": metadata["data_version"],
-                "objective_names": OBJECTIVE_NAMES, "n_solutions": len(saved), "n_feasible": sum(e.is_feasible for e in evaluations),
+                "building_clearance_target_m": problem.building_clearance_target_m, "objective_names": problem.objective_names, "n_solutions": len(saved), "n_feasible": sum(e.is_feasible for e in evaluations),
                 "n_pareto": len(front), "clearance_status": "净空未校核"}
             write_routing_case(temporary, json_safe(saved), json_safe({**task.model_dump(), "experiment_name": name,
                 "start_local": problem.start, "end_local": problem.end}), json_safe(asdict(frame)), json_safe(metadata), json_safe(summary))

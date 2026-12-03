@@ -8,6 +8,9 @@ export const ROUTING_COMPARE_AXES: readonly { key: keyof RoutingSolution["object
 ];
 const ENGINEERING_AXES = ROUTING_COMPARE_AXES.filter(axis => axis.key !== "bend_sum_rad");
 export function routingCompareAxes(routes: readonly RoutingSolution[]) {
+  if (routes.some(route => route.objectives?.building_clearance_deficit_m !== undefined)) {
+    return [...ENGINEERING_AXES, { key: "building_clearance_deficit_m" as const, label: "建筑退距缺口" }];
+  }
   return routes.some(route => route.objectives && "bend_sum_rad" in route.objectives) ? ROUTING_COMPARE_AXES : ENGINEERING_AXES;
 }
 const COLORS = ["#39f3ff", "#ff8b96", "#ffd166", "#3dd68c", "#d78bff", "#ffae5b", "#94a7ff", "#f1a0e7"];

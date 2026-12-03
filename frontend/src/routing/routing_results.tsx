@@ -44,7 +44,9 @@ export function RoutingResults({ active = true, state, onDisplayedRoutesChange, 
   }) : null, [portfolio, state.displayMode, state.routeQuery]);
   const sourceRoutes = content?.allRoutes ?? (state.filterSnapshot ? state.catalog : front);
   const legacy = sourceRoutes.some(route => route.objectives && "bend_sum_rad" in route.objectives);
-  const fields = legacy ? LEGACY_FIELDS : ENGINEERING_FIELDS;
+  const building = sourceRoutes.some(route => route.objectives?.building_clearance_deficit_m !== undefined);
+  const fields = legacy ? LEGACY_FIELDS : building ? [...ENGINEERING_FIELDS,
+    { key: "building_clearance_deficit_m" as const, label: "建筑退距缺口 m" }] : ENGINEERING_FIELDS;
   const groupable = state.displayMode === "filtered" && sourceRoutes.length > 0;
   const corridorResult = useMemo(() => {
     if (!groupable) return { snapshot: null, error: null };
@@ -270,6 +272,7 @@ export function RoutingResults({ active = true, state, onDisplayedRoutesChange, 
             <td>{tortuosityText(route)}</td>
             <td>{objectiveText(route.objectives.tower_count, 0)}</td><td>{objectiveText(route.objectives.length_3d_m)}</td>
             {legacy && <td>{objectiveText(typeof route.objectives.bend_sum_rad === "number" ? route.objectives.bend_sum_rad * 180 / Math.PI : null)}</td>}<td>{objectiveText(route.objectives.crossing_3d_m)}</td>
+            {building && <td>{objectiveText(route.objectives.building_clearance_deficit_m)}</td>}
           </tr>;
         })}
         </tbody></table>
@@ -280,6 +283,12 @@ export function RoutingResults({ active = true, state, onDisplayedRoutesChange, 
       </div>}
       {!rows.length && portfolio && state.displayMode === "filtered" && portfolio.counts.filtered === 0 && <p>{FILTERED_EMPTY_MESSAGE}</p>}
       {!rows.length && !portfolio && <p>本次预算内未找到可行线路。可调整约束或计算预算后重试。</p>}
+      {selected?.building_clearance && <p>建筑期望退距 {selected.building_clearance.target_m} m。
+        {selected.building_clearance.status === "no_towers" ? "线路没有中间塔。" :
+          selected.building_clearance.status === "no_buildings" ? "场景中没有已识别建筑。" :
+          selected.building_clearance.status === "met" ? "全部塔基均已达标。" :
+          `最近的是第 ${selected.building_clearance.nearest_tower} 基塔，塔基外缘距建筑 ${formatFinite(selected.building_clearance.capped_tower_gaps_m[selected.building_clearance.nearest_tower! - 1], 2)} m。`}
+      </p>}
       {selected?.terrain_refinement && <div className="hud-note">
         <p>生成时微调 {selected.terrain_refinement.moved_towers} / {selected.points.length - 2} 基塔。
           三维线长变化 {formatFinite(selected.terrain_refinement.length_3d_m_delta, 2)} m，

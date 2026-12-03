@@ -11,7 +11,8 @@ from shapely.geometry import LineString, Point
 from .context import RoutingProblem
 from .existing_lines import tower_hits_existing_line
 from .geometry import DISTANCE_TOL_M, circle_cells, footprint_slope, mask_intersection_length, sample_dem, turn_angles
-from .types import OBJECTIVE_NAMES, Route, RouteEvaluation
+from .building_clearance import reference_gaps
+from .types import Route, RouteEvaluation
 
 
 def tower_cache_budget(problem, context_cache_mib):
@@ -183,12 +184,16 @@ class RouteEvaluator:
         violation = sum(value for key, value in violations.items() if key not in {"tower_overlap_m", "span_excess_m", "turn_excess_rad"})
         violation += violations["tower_overlap_m"] / (2 * radius) + violations["span_excess_m"] / constraints.max_span_m + violations["turn_excess_rad"] / math.pi
         objectives = np.array([len(towers), spatial.sum(), crossing], dtype=float)
+        target = problem.building_clearance_target_m
+        if target is not None:
+            gaps = reference_gaps(problem.landuse, towers, radius, target)
+            objectives = np.append(objectives, target - gaps.min(initial=target))
         objectives[~np.isfinite(objectives)] = math.inf
         return RouteEvaluation(objectives, violations, float(violation), elevations, spans, slopes)
 
     def batch(self, routes: list[Route]) -> tuple[torch.Tensor, torch.Tensor]:
         evaluations = self.evaluate_many(routes)
-        return (torch.as_tensor(np.array([item.objectives for item in evaluations]).reshape(-1, len(OBJECTIVE_NAMES))),
+        return (torch.as_tensor(np.array([item.objectives for item in evaluations]).reshape(-1, len(self.problem.objective_names))),
                 torch.tensor([item.violation for item in evaluations], dtype=torch.float64))
 
     def evaluate_many(self, routes, *, details=True):

@@ -28,10 +28,13 @@ class TowerTerrainRefiner:
         score = terrain_scorer(evaluator, config.terrain_cache_sites)
         self.neighborhood = lru_cache(maxsize=config.terrain_cache_sites)(partial(self._neighborhood, score, offsets))
 
-    @staticmethod
-    def _neighborhood(score, offsets, x, y):
+    def _neighborhood(self, score, offsets, x, y):
         sites = offsets + [x, y]
         scores = score(sites)
+        p = self.evaluator.problem
+        if p.building_clearance_target_m is not None:
+            gaps = p.building_index.gaps(sites, p.constraints.tower_radius_m, p.building_clearance_target_m)
+            scores = np.column_stack((scores, -gaps))
         order = np.lexsort((np.arange(len(sites)), scores[:, 1], scores[:, 0]))
         return sites, scores, order
 
@@ -59,7 +62,7 @@ class TowerTerrainRefiner:
         neighborhoods = [self.neighborhood(float(x), float(y)) for x, y in route.towers]
         count = len(neighborhoods)
         current = np.zeros(count, dtype=int)
-        before = np.array([scores[0] for _, scores, _ in neighborhoods]).reshape(count, 2)
+        before = np.array([scores[0, :2] for _, scores, _ in neighborhoods]).reshape(count, 2)
         for end in self.stage_ends:
             for _ in range(self.config.terrain_passes):
                 changed = False
@@ -68,7 +71,7 @@ class TowerTerrainRefiner:
                     changed |= self._visit(int(i), neighborhoods, current, points, end)
                 if not changed:
                     break
-        after = np.array([scores[current[i]] for i, (_, scores, _) in enumerate(neighborhoods)]).reshape(count, 2)
+        after = np.array([scores[current[i], :2] for i, (_, scores, _) in enumerate(neighborhoods)]).reshape(count, 2)
         return Route(points[1:-1]), {
             "moved_towers": int(np.count_nonzero(current)),
             "max_slope_before_deg": float(before[:, 0].max()) if count else None,
@@ -82,13 +85,13 @@ class TowerTerrainRefiner:
     def _visit(self, i, neighborhoods, current, points, end):
         _, scores, order = neighborhoods[i]
         old = scores[current[i]]
-        if not np.isfinite(old).all() or (old == 0).all():
+        if not np.isfinite(old).all() or (old[:2] == 0).all():
             return False
         neighbors = [j for j in (i - 1, i + 1) if 0 <= j < len(current)]
         groups = [[i], *[sorted((i, j)) for j in neighbors]]
         if len(neighbors) == 2:
             groups.append([i - 1, i, i + 1])
-        eligible = (scores <= old).all(axis=1) & (scores < old).any(axis=1)
+        eligible = (scores <= old).all(axis=1) & (scores[:, :2] < old[:2]).any(axis=1)
         for offset in order[(order < end) & eligible[order]]:
             for group in groups:
                 if any(j != i and not np.all(neighborhoods[j][1][offset] <= neighborhoods[j][1][current[j]]) for j in group):

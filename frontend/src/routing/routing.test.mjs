@@ -233,6 +233,15 @@ const unsortedRoutes = [solution,
 const orderedIds = (sort) => sortRoutingSolutions(unsortedRoutes, sort).map(({ route }) => route.id);
 const { bend_sum_rad: _, ...engineeringObjectives } = solution.objectives;
 const engineeringRoute = { ...solution, objectives: engineeringObjectives, max_turn_deg: 30, max_turn_tower: 1 };
+const setbackRoute = { ...engineeringRoute, objectives: { ...engineeringObjectives, building_clearance_deficit_m: 9 },
+  building_clearance: { target_m: 50, status: "below_target", nearest_tower: 1, capped_tower_gaps_m: [41] } };
+const setbackBundle = { ...bundle, routes: [setbackRoute] };
+assert.equal(parseRoutingResult(JSON.stringify(setbackBundle), "test", info).routes[0].building_clearance.nearest_tower, 1);
+assert.equal(routingComparison([setbackRoute], [setbackRoute.id])[0].values.length, 4);
+assert.match(routingCsv(setbackBundle), /最大退距缺口/);
+assert.equal(edit.copy({ buildingClearance: "50" }).task("test", "run", frame).building_clearance_target_m, 50);
+assert.equal(RoutingEdit.fromTask(task).buildingClearance, "");
+assert.throws(() => edit.copy({ buildingClearance: "0" }).task("test", "run", frame), /建筑期望退距/);
 const currentBundle = { ...bundle, routes: [engineeringRoute] };
 assert.deepEqual(parseRoutingResult(JSON.stringify(currentBundle), "test", info).routes[0].objectives, engineeringObjectives);
 assert.equal(routingComparison([engineeringRoute], [engineeringRoute.id])[0].values.length, 3);

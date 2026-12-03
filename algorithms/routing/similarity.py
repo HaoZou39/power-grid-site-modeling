@@ -23,7 +23,16 @@ def normalized_sum(objectives: np.ndarray) -> np.ndarray:
     return ((objectives - objectives.min(axis=0)) / scale).sum(axis=1)
 
 
-def _within_tolerance(delta: np.ndarray) -> bool:
+def similar_building_deficits(left: float, right: float, tolerance: float) -> bool:
+    return (left == 0) == (right == 0) and abs(left - right) <= tolerance
+
+
+def _within_tolerance(left, right, building_tolerance) -> bool:
+    delta = left - right
+    if building_tolerance is not None:
+        if not similar_building_deficits(left[-1], right[-1], building_tolerance):
+            return False
+        delta = delta[:-1]
     tolerances = (0.0, 30.0, 3.0, 10.0) if len(delta) == 4 else A5_TOLERANCE
     return all(abs(float(value)) <= limit for value, limit in zip(delta, tolerances, strict=True))
 
@@ -32,6 +41,7 @@ def a5_keep(
     distance: np.ndarray,
     objectives: np.ndarray,
     forced: list[int],
+    building_tolerance=None,
 ) -> tuple[list[int], dict[int, int]]:
     """Greedy A5. A route is compared only with routes already kept."""
     score = normalized_sum(objectives)
@@ -47,8 +57,7 @@ def a5_keep(
             hits = []
             for other in kept:
                 gap = float(distance[index, other])
-                delta = objectives[index] - objectives[other]
-                if gap <= GEO_M and _within_tolerance(delta):
+                if gap <= GEO_M and _within_tolerance(objectives[index], objectives[other], building_tolerance):
                     hits.append((gap, other))
             if hits:
                 match = min(hits)[1]
@@ -59,11 +68,11 @@ def a5_keep(
     return kept, assignment
 
 
-def member_accepts_representative(member: int, representative: int, objectives: np.ndarray, distance: np.ndarray) -> bool:
+def member_accepts_representative(member: int, representative: int, objectives: np.ndarray, distance: np.ndarray, building_tolerance=None) -> bool:
     if member == representative:
         return True
     gap = float(distance[member, representative])
-    return gap <= GEO_M and _within_tolerance(objectives[member] - objectives[representative])
+    return gap <= GEO_M and _within_tolerance(objectives[member], objectives[representative], building_tolerance)
 
 
 def tangent_normal(polyline: np.ndarray, index: int) -> tuple[np.ndarray, np.ndarray]:

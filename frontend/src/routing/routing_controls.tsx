@@ -45,6 +45,11 @@ export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, ch
             </label>)}
           </div>
           <p className="hud-note">道路控制距离同时影响塔基避让与跨越长度。</p>
+          <label>建筑期望退距（m）
+            <input type="number" step="any" placeholder="留空关闭" value={edit.buildingClearance ?? ""}
+              onChange={(event) => update(edit.copy({ buildingClearance: event.target.value }))} />
+          </label>
+          <p className="hud-note">按离建筑最近的一基塔计算。达到期望退距后，继续远离建筑的方案得分相同。</p>
           <label>既有线路跨越影响距离（m）
             <input aria-label="既有线路跨越影响距离（m）" value={edit.existingLineBuffer}
               onChange={(event) => update(edit.copy({ existingLineBuffer: event.target.value }))} />

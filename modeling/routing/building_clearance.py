@@ -1,0 +1,123 @@
+"""Capped tower-edge clearance to closed 1 m building cells. Only class 2 is indexed."""
+
+import math
+
+import numpy as np
+from numba import njit
+from scipy.ndimage import distance_transform_edt
+
+# In units of metres. For any two 16 m tiles, point-to-cell distance
+# differs from their centre distance by at most the sum of their half diagonals.
+TILE_SLACK = math.ceil(16 * math.sqrt(2))
+_BIT_LENGTH = np.array([i.bit_length() for i in range(65536)], dtype=np.int8)
+
+
+@njit(cache=True)
+def _pack(land):
+    height, width = land.shape
+    words = np.zeros((height, (width + 15) // 16), np.int32)
+    occupied = np.zeros(((height + 15) // 16, words.shape[1]), np.bool_)
+    for row in range(height):
+        for block in range(words.shape[1]):
+            bits = 0
+            for col in range(block * 16, min(width, block * 16 + 16)):
+                if land[row, col] == 2:
+                    bits |= 1 << (col % 16)
+            words[row, block] = bits
+            if bits:
+                occupied[row // 16, block] = True
+    return words, occupied
+
+
+@njit(cache=True)
+def _capped_gaps(xy, words, occupied, tile_distance, radius, target):
+    result = np.full(len(xy), target, dtype=np.float64)
+    limit = radius + target
+    for i, (x, y) in enumerate(xy):
+        reach = limit
+        if 0 <= x < 16 * occupied.shape[1] and 0 <= y < len(words):
+            center = tile_distance[int(y) // 16, int(x) // 16]
+            if center - TILE_SLACK >= limit:
+                continue
+            reach = min(limit, center + TILE_SLACK + 1)
+        best = limit * limit
+        left = int(max(0., min(words.shape[1], math.floor((x - reach - 1) / 16))))
+        right = int(max(0., min(words.shape[1], math.floor((x + reach) / 16) + 1)))
+        top = int(max(0., min(len(words), math.floor(y - reach) - 1)))
+        bottom = int(max(0., min(len(words), math.floor(y + reach) + 1)))
+        for by in range(top // 16, (bottom + 15) // 16):
+            for bx in range(left, right):
+                if not occupied[by, bx]:
+                    continue
+                for row in range(max(top, 16 * by), min(bottom, 16 * by + 16)):
+                    dy = max(row - y, y - row - 1, 0.)
+                    bits = words[row, bx]
+                    if not bits or dy * dy >= best:
+                        continue
+                    col = 16 * bx
+                    split = min(16, max(0, math.floor(x) - col))
+                    mask = (1 << split) - 1
+                    lo, hi = bits & mask, bits & ~mask
+                    dx = math.inf
+                    if lo:
+                        dx = x - (col + _BIT_LENGTH[lo])
+                    if hi:
+                        dx = min(dx, col + _BIT_LENGTH[hi & -hi] - 1 - x)
+                    dx = max(dx, 0.)
+                    best = min(best, dx * dx + dy * dy)
+        if best < limit * limit:
+            result[i] = min(target, max(0., math.sqrt(best) - radius))
+    return result
+
+
+def reference_gaps(land, xy, radius, target):
+    """Independent float64 oracle used for final CPU validation."""
+    result = np.full(len(xy), target, dtype=float)
+    reach = radius + target
+    for i, (x, y) in enumerate(xy):
+        left, top = max(0, math.floor(x-reach)-1), max(0, math.floor(y-reach)-1)
+        right, bottom = min(land.shape[1], math.ceil(x+reach)+1), min(len(land), math.ceil(y+reach)+1)
+        if top >= bottom or left >= right:
+            continue
+        rows, cols = np.where(land[top:bottom, left:right] == 2)
+        if len(rows):
+            rows += top
+            cols += left
+            dx = np.maximum(np.maximum(cols-x, x-cols-1), 0.)
+            dy = np.maximum(np.maximum(rows-y, y-rows-1), 0.)
+            squared = (dx * dx + dy * dy).min()
+            if squared < reach * reach:
+                result[i] = min(target, max(0., math.sqrt(squared) - radius))
+    return result
+
+
+class BuildingIndex:
+    def __init__(self, landuse):
+        self.landuse = landuse
+        self.words, self.occupied = _pack(landuse)
+        self.empty = not self.occupied.any()
+        self.tile_distance = (None if self.empty else
+                              np.floor(16 * distance_transform_edt(~self.occupied)).astype(np.int32))
+
+    @property
+    def nbytes(self):
+        return self.words.nbytes + self.occupied.nbytes + (0 if self.empty else self.tile_distance.nbytes)
+
+    def gaps(self, xy, radius, target):
+        if self.empty:
+            return np.full(len(xy), target, dtype=float)
+        return _capped_gaps(xy, self.words, self.occupied, self.tile_distance, radius, target)
+
+
+def clearance_report(problem, towers):
+    target = problem.building_clearance_target_m
+    if target is None:
+        return {}
+    gaps = problem.building_index.gaps(towers, problem.constraints.tower_radius_m, target)
+    minimum = gaps.min(initial=target)
+    return {"building_clearance": {
+        "target_m": target, "capped_tower_gaps_m": gaps.tolist(),
+        "nearest_tower_gap_m": float(minimum) if minimum < target else None,
+        "status": ("no_towers" if not len(towers) else "no_buildings" if problem.building_index.empty
+                   else "met" if minimum >= target else "below_target"),
+        "nearest_tower": int(gaps.argmin()) + 1 if minimum < target else None}}

@@ -20,7 +20,7 @@ from modeling.routing.context import RoutingProblem
 from modeling.routing.evaluator import RouteEvaluator, tower_cache_budget
 from modeling.routing.existing_lines import existing_line_report
 from modeling.routing.geometry import turn_report
-from modeling.routing.types import OBJECTIVE_NAMES
+from modeling.routing.building_clearance import clearance_report
 
 
 def json_safe(value):
@@ -52,8 +52,9 @@ def build_route_report(problem: RoutingProblem, result: RoutingResult, index: in
 def evaluated_route_report(problem, route, evaluation, route_id, *, is_pareto, saved=None):
     saved = evaluation if saved is None else saved
     points = route.points(problem.start, problem.end)
-    return json_safe({"id": route_id, "objectives": dict(zip(OBJECTIVE_NAMES, saved.objectives)),
+    return json_safe({"id": route_id, "objectives": dict(zip(problem.objective_names, saved.objectives, strict=True)),
         "is_feasible": saved.is_feasible, "is_pareto": is_pareto, "violations": saved.violations,
+        **clearance_report(problem, route.towers),
         **existing_line_report(problem, points, evaluation.elevations),
         "points": [{"x": point[0], "y": point[1], "z": z,
             "role": "start" if i == 0 else "end" if i == len(points) - 1 else "tower"}
@@ -69,14 +70,15 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
 
     def solution_record(index):
         evaluation = result.evaluations[index]
-        return json_safe({"route_id": f"route-{index + 1:06d}", **dict(zip(OBJECTIVE_NAMES, evaluation.objectives)),
+        return json_safe({"route_id": f"route-{index + 1:06d}", **dict(zip(problem.objective_names, evaluation.objectives, strict=True)),
             "is_feasible": evaluation.is_feasible, "is_pareto": True, **evaluation.violations})
 
     records = [solution_record(i) for i in published]
-    fields = list(records[0]) if records else ["route_id", *OBJECTIVE_NAMES, "is_feasible", "is_pareto"]
+    fields = list(records[0]) if records else ["route_id", *problem.objective_names, "is_feasible", "is_pareto"]
     write_csv(directory / "solutions.csv", records, fields)
     write_csv(directory / "pareto_solutions.csv", records, fields)
     header = {"schema_version": 1, "problem_type": "routing", "scene_name": form["scene_name"],
+              "objective_names": problem.objective_names, "building_clearance_target_m": problem.building_clearance_target_m,
               "frame": asdict(problem.frame), "data_version": metadata["data_version"]}
     evaluator = RouteEvaluator(problem).cache_geometry_checks(tower_cache_budget(problem, form["algorithm"]["context_cache_mib"]))
     reports = {}
@@ -105,7 +107,7 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
     write_routing_json(directory / "run_summary.json", {"schema_version": 1, "problem_type": "routing",
         "algorithm": "routing_nsga2", "scene_name": form["scene_name"], "experiment_name": form["experiment_name"],
         **auto_marker_fields(form["scene_name"], "routing"),
-        "objective_names": OBJECTIVE_NAMES, "n_candidates": len(result.routes),
+        "building_clearance_target_m": problem.building_clearance_target_m, "objective_names": problem.objective_names, "n_candidates": len(result.routes),
         "n_feasible": sum(value.is_feasible for value in result.evaluations), "n_pareto": len(result.pareto_indices),
         "n_solutions": len(published), "no_feasible_solution": not published, "tower_count_lower": result.lower,
         "initial_tower_upper": result.initial_upper, "final_tower_upper": result.final_upper,

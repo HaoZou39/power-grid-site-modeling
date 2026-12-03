@@ -10,7 +10,7 @@ export function routingRouteNumbers(routes: readonly { id: string; number?: numb
 export type RoutingSolution = {
   id: string;
   number?: number;
-  objectives: RoutingObjectives & { bend_sum_rad?: number };
+  objectives: RoutingObjectives & { bend_sum_rad?: number; building_clearance_deficit_m?: number };
   is_feasible: boolean;
   is_pareto: boolean;
   violations: Record<string, number>;
@@ -20,6 +20,10 @@ export type RoutingSolution = {
   max_turn_tower?: number | null;
   turns_deg: (number | null)[];
   tower_slopes_deg: (number | null)[];
+  building_clearance?: {
+    target_m: number; capped_tower_gaps_m: number[]; nearest_tower: number | null;
+    status: "no_towers" | "no_buildings" | "met" | "below_target";
+  };
   terrain_refinement?: {
     moved_towers: number;
     max_slope_before_deg: number | null; max_slope_after_deg: number | null;
@@ -35,7 +39,7 @@ export type RoutingSolution = {
 };
 export type RoutingBundle = { schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[] };
 
-export type RoutingSortKey = keyof RoutingObjectives | "bend_sum_rad" | "tortuosity_k";
+export type RoutingSortKey = keyof RoutingObjectives | "bend_sum_rad" | "building_clearance_deficit_m" | "tortuosity_k";
 export type RoutingSort = { objective: RoutingSortKey; direction: "ascending" | "descending" };
 
 export function routingEndpointNotice(summary: Record<string, unknown> | null): string {
@@ -114,6 +118,25 @@ export function parseRoutingResult(text: string | RoutingBundle, sceneName: stri
       if (typeof angle !== "number" || !Number.isFinite(angle) || angle < 0 || angle > 180
         || (count === 0 ? angle !== 0 || tower !== null : typeof tower !== "number" || !Number.isInteger(tower) || tower < 1 || tower > count)) {
         throw new Error("线路最大转角或塔号无效。");
+      }
+    }
+    const report = route.building_clearance;
+    const deficit = route.objectives?.building_clearance_deficit_m;
+    if (report !== undefined || deficit !== undefined) {
+      if (!report || typeof deficit !== "number" || !Number.isFinite(deficit) || deficit < 0
+        || !Number.isFinite(report.target_m) || report.target_m <= 0 || deficit > report.target_m
+        || !Array.isArray(report.capped_tower_gaps_m) || report.capped_tower_gaps_m.length !== route.points.length - 2
+        || report.capped_tower_gaps_m.some(v => !Number.isFinite(v) || v < 0 || v > report.target_m)
+        || !["no_towers", "no_buildings", "met", "below_target"].includes(report.status)
+        || (report.status === "below_target" ? !(deficit > 0 && Number.isInteger(report.nearest_tower)
+          && report.nearest_tower! >= 1 && report.nearest_tower! <= route.points.length - 2) : deficit !== 0 || report.nearest_tower !== null)) {
+        throw new Error("线路建筑退距报告无效。");
+      }
+      const minimum = report.capped_tower_gaps_m.reduce((a, b) => Math.min(a, b), report.target_m);
+      if (Math.abs(report.target_m - minimum - deficit) > 1e-8
+        || (report.status === "no_towers") !== (route.points.length === 2)
+        || (report.nearest_tower !== null && report.capped_tower_gaps_m[report.nearest_tower - 1] !== minimum)) {
+        throw new Error("线路建筑退距与逐塔数据不一致。");
       }
     }
     const terrain = route.terrain_refinement;

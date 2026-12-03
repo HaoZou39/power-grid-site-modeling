@@ -15,7 +15,7 @@ from experiments.routing_flow_input import FLOW_RGB, snapshot_flow_imagery
 from experiments.routing_output import write_routing_json
 from experiments.scene_store import scene_directory, scenes_root
 from modeling.routing.evaluator import RouteEvaluator
-from modeling.routing.types import OBJECTIVE_NAMES, Route
+from modeling.routing.types import Route
 from config.routing_task import RoutingRunConfig
 
 
@@ -56,7 +56,7 @@ def validate_routing(task: RoutingRunConfig, output_root: Path, *, repeat: bool)
         result = evaluator.evaluate(Route(towers))
         if not result.is_feasible:
             raise AssertionError(f"published route fails hard checks: {record['id']}")
-        np.testing.assert_allclose(result.objectives, [record["objectives"][name] for name in OBJECTIVE_NAMES], rtol=0, atol=1e-9)
+        np.testing.assert_allclose(result.objectives, [record["objectives"][name] for name in problem.objective_names], rtol=0, atol=1e-9)
         checked += 1
     source = scene_directory(scenes_root(), task.scene_name)
     _verify_snapshot_inputs(source, directory / "scene_snapshot", metadata["input_hashes"], task)

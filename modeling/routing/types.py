@@ -14,6 +14,8 @@ from data_tools.scene_coordinates import local_to_lonlat, lonlat_to_local
 
 OBJECTIVE_NAMES = ("tower_count", "length_3d_m", "crossing_3d_m")
 
+BUILDING_DEFICIT = "building_clearance_deficit_m"
+
 
 @dataclass(frozen=True)
 class RoutingConstraints:

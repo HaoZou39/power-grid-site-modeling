@@ -46,7 +46,9 @@ CRS; units, datum or position are never inferred from the file name or scene.
 
 Guided search defaults to tensor evolution on CUDA and automatically uses the original NumPy evolution with CPU evaluation when CUDA is unavailable. The CUDA-specific modeling acceptance and other research entry points still require a GPU.
 
-### Python
+#The optional routing task field `building_clearance_target_m` takes a positive distance in metres. Use `null` to disable it. CUDA evaluation of mapped buildings uses Triton from a compatible CUDA PyTorch installation. The CPU evaluators use NumPy or Numba.
+
+## Python
 
 Use the `torch311` environment from the section above. From the repository root, create it when it does not exist:
 

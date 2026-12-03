@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from modeling.routing.types import OBJECTIVE_NAMES
+from modeling.routing.types import BUILDING_DEFICIT, OBJECTIVE_NAMES
 from experiments.case_artifacts import write_routing_case, write_site_case
 
 SITE_METRICS = {
@@ -32,10 +32,15 @@ def write_filter_artifacts(directory: Path, snapshot: dict, summary: dict) -> No
             not {"id", "objectives", "is_feasible", "is_pareto", "violations", "points"} <= route.keys() for route in routes
         ):
             raise ValueError("筛选快照缺少完整线路或任务数据")
+        names = list(OBJECTIVE_NAMES)
+        sample = next((item["data"]["objectives"] for item in snapshot["candidates"] if "objectives" in item["data"]), {})
+        if "bend_sum_rad" in sample:
+            names.insert(2, "bend_sum_rad")
+        elif BUILDING_DEFICIT in sample or (not sample and context["task"].get("building_clearance_target_m") is not None):
+            names.append(BUILDING_DEFICIT)
         summary.update(algorithm="routing_workspace", schema_version=1,
                        n_feasible=sum(route["is_feasible"] for route in routes), n_pareto=sum(route["is_pareto"] for route in routes),
-                       objective_names=(["tower_count", "length_3d_m", "bend_sum_rad", "crossing_3d_m"]
-                                        if routes and "bend_sum_rad" in routes[0]["objectives"] else list(OBJECTIVE_NAMES)), clearance_status="净空未校核")
+                       objective_names=names, clearance_status="净空未校核")
         write_routing_case(directory, routes, {**context["task"], "scene_name": snapshot["scene_name"], "experiment_name": summary["display_name"]},
                            context["frame"], metadata, summary)
         return

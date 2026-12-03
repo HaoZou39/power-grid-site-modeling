@@ -41,7 +41,7 @@ class MultiDeviceRouteEvaluator(CompiledRouteEvaluator):
 
     def evaluate_tensors(self, batch):
         if not len(batch):
-            return TensorEvaluationBatch.from_records([], batch.xy.device)
+            return TensorEvaluationBatch.from_records([], batch.xy.device, len(self.problem.objective_names))
         width = (len(batch)+len(self.engines)-1)//len(self.engines)
         def run(engine, start):
             with torch.cuda.device(engine.device):

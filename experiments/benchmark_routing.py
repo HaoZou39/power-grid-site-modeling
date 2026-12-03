@@ -14,7 +14,6 @@ import numpy as np
 import torch
 
 from algorithms.common.pareto import feasible_front_indices
-from modeling.routing.types import OBJECTIVE_NAMES
 from algorithms.routing.search import routing_search
 from config.project_config import RoutingConfig
 from experiments.launch_routing_run import problem_from_snapshot, snapshot_routing_scene
@@ -29,11 +28,11 @@ def _synchronize(devices):
             torch.cuda.synchronize(name)
 
 
-def _save_candidates(path, result):
+def _save_candidates(path, result, objective_count):
     counts = np.array([len(route.towers) for route in result.routes], dtype=np.int64)
     towers = np.concatenate([r.towers for r in result.routes], axis=0) if result.routes else np.empty((0, 2))
     np.savez_compressed(path, xy=towers, counts=counts,
-        objectives=np.array([e.objectives for e in result.evaluations]).reshape(-1, len(OBJECTIVE_NAMES)),
+        objectives=np.array([e.objectives for e in result.evaluations]).reshape(-1, objective_count),
         feasible=np.array([e.is_feasible for e in result.evaluations], dtype=bool),
         pareto=np.array(result.pareto_indices, dtype=np.int64), evaluation_indices=result.evaluation_indices,
         evaluation_times_s=result.evaluation_times_s)
@@ -91,7 +90,7 @@ def benchmark(manifest, output_root):
                     elapsed = time.perf_counter() - started
                     run_name = f'{case["name"]}-seed{seed}-repeat{repeat}'
                     saved_path = scene_root / f"{run_name}.npz"
-                    _save_candidates(saved_path, result)
+                    _save_candidates(saved_path, result, len(problem.objective_names))
                     digest = hashlib.sha256()
                     for route, value in zip(result.routes, result.evaluations):
                         digest.update(route.towers.tobytes());digest.update(value.objectives.tobytes())

@@ -51,6 +51,7 @@ export class RoutingEdit {
   regions: RoutingRegion[] = [];
   existingLines: ExistingPowerLine[] = [];
   existingLineBuffer = "";
+  buildingClearance: string | undefined;
   algorithm: Record<string, unknown> = {};
   algorithmDefaults: Record<string, unknown> = {};
   algorithmSchema: JsonSchema = {};
@@ -193,7 +194,8 @@ export class RoutingEdit {
     const bufferDefault = properties.existing_line_crossing_buffer_m?.default ?? algorithmDefaults?.existing_line_crossing_buffer_m;
     if (!this.existingLineBuffer && typeof bufferDefault !== "number") throw new Error("既有线路跨越影响距离缺少默认值。");
     const buffer = this.existingLineBuffer || String(bufferDefault);
-    return this.copy({ values, existingLineBuffer: buffer, algorithmDefaults, algorithmSchema: properties.algorithm ?? {},
+    return this.copy({ values, existingLineBuffer: buffer,
+      buildingClearance: this.buildingClearance ?? String(properties.building_clearance_target_m?.default ?? ""), algorithmDefaults, algorithmSchema: properties.algorithm ?? {},
       algorithm: { ...algorithmDefaults, ...this.algorithm } });
   }
 
@@ -223,6 +225,9 @@ export class RoutingEdit {
     if (values.max_span_m <= 0 || values.tower_radius_m <= 0) throw new Error("最大档距和塔基控制半径必须大于零。");
     if (values.max_turn_deg < 0 || values.max_turn_deg > 180) throw new Error("最大允许转角须在 0–180° 内。");
     if (values.road_setback_m < 0 || values.highway_setback_m < 0) throw new Error("道路控制距离不能小于零。");
+    const input = this.buildingClearance?.trim();
+    const target = input ? positiveLength(input) : null;
+    if (input && target === null) throw new Error("建筑期望退距必须为有限正数。");
     const buffer = number(this.existingLineBuffer, "既有线路跨越影响距离（m）");
     if (buffer < 0) throw new Error("既有线路跨越影响距离不能小于零。");
     const seen = new Set<string>();
@@ -255,7 +260,7 @@ export class RoutingEdit {
     }
     return { scene_name: sceneName, experiment_name: experimentName, start, end, ...values,
       algorithm, no_tower_zones: rings("no_tower"), no_cross_zones: rings("no_cross"),
-      existing_power_lines: lines, existing_line_crossing_buffer_m: buffer };
+      existing_power_lines: lines, existing_line_crossing_buffer_m: buffer, building_clearance_target_m: target };
   }
 
   static fromTask(task: Record<string, unknown>): RoutingEdit {
@@ -294,6 +299,9 @@ export class RoutingEdit {
         edit.existingLines.push({ id: line.id, points: points.map(([x, y]) => ({ x, y })) });
       }
     }
+    const target = task.building_clearance_target_m;
+    if (target != null && (typeof target !== "number" || !Number.isFinite(target) || target <= 0)) throw new Error("建筑期望退距无效。");
+    edit.buildingClearance = String(target ?? "");
     if (task.existing_line_crossing_buffer_m !== undefined) {
       if (typeof task.existing_line_crossing_buffer_m !== "number" || !Number.isFinite(task.existing_line_crossing_buffer_m)
         || task.existing_line_crossing_buffer_m < 0) throw new Error("既有线路跨越影响距离无效。");

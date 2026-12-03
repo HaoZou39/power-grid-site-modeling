@@ -462,6 +462,7 @@ class RoutingResultConfig:
     """结果展示筛选。不参与选线搜索、硬约束或帕累托支配。"""
 
     max_tortuosity: float
+    building_clearance_merge_tolerance_m: float
     terrain_step_m: list[float]
     terrain_directions: int
     terrain_expansion_stages_m: list[list[float]]
@@ -475,6 +476,9 @@ class RoutingResultConfig:
     corridor_visual_padding_m: float
 
     def __post_init__(self) -> None:
+        tolerance = self.building_clearance_merge_tolerance_m
+        if type(tolerance) not in (int, float) or not math.isfinite(tolerance) or tolerance < 0:
+            raise ValueError("building clearance merge tolerance must be finite and nonnegative")
         if not isinstance(self.terrain_expansion_stages_m, list):
             raise ValueError("routing_result.terrain_expansion_stages_m requires a list of stages")
         previous = 0.
@@ -569,6 +573,7 @@ class ProjectConfig:
     cma_es: CMAESConfig
     guided_search: GuidedSearchConfig
     routing: RoutingConfig
+    routing_building_clearance_target_m: float | None
     routing_result: RoutingResultConfig
     multistart_adam: MultiStartAdamConfig
     vae_like_multihead: VAELikeMultiheadConfig
@@ -620,6 +625,9 @@ def load_project_config(path: str | Path) -> ProjectConfig:
         raise ValueError(f"modeling.device must be cuda or cuda:<index>, got {modeling.device!r}")
     if raw["routing"].get("flow_matching") is None:
         raise ValueError("project routing.flow_matching requires a policy profile")
+    target = raw["routing_building_clearance_target_m"]
+    if target is not None and (type(target) not in (int, float) or not math.isfinite(target) or target <= 0):
+        raise ValueError("routing_building_clearance_target_m must be null or a finite positive number")
     quick = raw["routing_quick_generations"]
     if type(quick) is not int or not 1 <= quick < raw["routing"]["max_generations"]:
         raise ValueError("routing_quick_generations must be positive and below the default generation count")
@@ -632,6 +640,7 @@ def load_project_config(path: str | Path) -> ProjectConfig:
         cma_es=CMAESConfig(**raw["cma_es"]),
         guided_search=GuidedSearchConfig(**raw["guided_search"]),
         routing=RoutingConfig(**raw["routing"]),
+        routing_building_clearance_target_m=target,
         routing_result=RoutingResultConfig(**raw["routing_result"]),
         multistart_adam=MultiStartAdamConfig(**raw["multistart_adam"]),
         vae_like_multihead=VAELikeMultiheadConfig(**vae_raw),

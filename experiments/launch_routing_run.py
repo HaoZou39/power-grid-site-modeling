@@ -78,11 +78,14 @@ def problem_from_snapshot(directory: Path, task, metadata: dict, *, cache_report
             np.load(farmland) if farmland.exists() else None,
             start, end, frame, constraints,
         )
-    rasters, hit, size = RASTER_CACHE.get(key, task.algorithm.context_cache_mib * 1024**2, build)
+    budget = task.algorithm.context_cache_mib * 1024**2
+    rasters, hit, size = RASTER_CACHE.get(key, budget, build)
+    buildings = RASTER_CACHE.building_index(rasters["landuse"], budget) if task.building_clearance_target_m is not None else None
     if cache_report is not None:
         cache_report.update(hit=hit, raster_bytes=size)
     problem = RoutingProblem(**rasters, start=readonly(start), end=readonly(end), frame=frame, constraints=constraints,
-                             no_tower_zones=polygons(task.no_tower_zones), no_cross_zones=polygons(task.no_cross_zones))
+                             no_tower_zones=polygons(task.no_tower_zones), no_cross_zones=polygons(task.no_cross_zones),
+                             building_clearance_target_m=task.building_clearance_target_m, cached_buildings=buildings)
     return overlay_existing_lines(problem, task.existing_power_lines, task.existing_line_crossing_buffer_m)
 
 
