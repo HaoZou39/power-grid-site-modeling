@@ -199,7 +199,9 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
             zone_hit[tower_valid] = ~missed & possible
             near |= zone_hit.any(1)
         if p.no_cross_zones:
-            active = spans_valid & torch.isfinite(points[:, :-1]).all(-1) & torch.isfinite(points[:, 1:]).all(-1)
+            # Count a touched span here. A raster length of zero still includes boundary contact,
+            # and that contact must not send the rest of the route through a full evaluation.
+            active = spans_valid & (horizontal > 0) & within[:, :-1] & within[:, 1:]
             segment_lo = points[:, :-1].minimum(points[:, 1:])
             segment_hi = points[:, :-1].maximum(points[:, 1:])
             possible = ((segment_hi[..., None, 0] >= self.no_cross_bounds[None, None, :, 0])
@@ -207,11 +209,18 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
                         & (segment_hi[..., None, 1] >= self.no_cross_bounds[None, None, :, 1])
                         & (segment_lo[..., None, 1] <= self.no_cross_bounds[None, None, :, 3])).any(-1)
             active &= possible
-            crossed = torch.zeros_like(active)
             if bool(active.any()):
-                crossed[active] = crossing_lengths(
-                    points[:, :-1][active], points[:, 1:][active], self.nocross_mask, self.workspace_bytes) > 0
-            near |= crossed.any(1)
+                from shapely import intersects as shapely_intersects
+                from shapely import linestrings
+                a = points[:, :-1][active].detach().cpu().numpy()
+                b = points[:, 1:][active].detach().cpu().numpy()
+                lines = linestrings(np.stack((a, b), axis=1))
+                hit = np.zeros(len(a), dtype=bool)
+                for zone in p.no_cross_zones:
+                    hit |= shapely_intersects(lines, zone)
+                added = torch.zeros_like(active, dtype=xy.dtype)
+                added[active] = torch.as_tensor(hit, device=xy.device, dtype=xy.dtype)
+                values[:, 7] += added.sum(1)
         objectives = torch.stack((counts.double(), torch.where(spans_valid, spatial, 0).sum(1),
             torch.where(tower_valid, turns, 0).sum(1), torch.where(spans_valid, crossings, 0).sum(1)), 1)
         objectives = torch.where(torch.isfinite(objectives), objectives, torch.inf)

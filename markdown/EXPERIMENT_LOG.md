@@ -2163,3 +2163,9 @@ IGD+ 五 seed 中位数如下，越小越好；每列使用自己的共同经验
 - **搜索是否被改写** 五组评价次数与修复前逐一相同：177,363、177,363、211,047、140,834、132,362。无约束与仅禁塔的四目标最小值相同。全局 RRT 仍为 2,160 次调用；禁跨精确档距检查 330 次、0.020 s，既有线精确塔基检查 17,855 次、0.48 s，远离走廊的禁塔区精确检查为 0。
 - **长线** 无约束 4 代 238.9 s，其中全局搜索 35.7 s、编译内核 9.9 s、3,276,000 次 RRT 迭代，没有成功树，归档中没有可行线路。加上三项替代约束后，初始化停在参考线搜索，约 15 分钟仍未进入第 1 代，该次运行被中止。A* 在存在禁塔区、既有线路或非走廊禁跨时仍走 Python，本次没有改 A*。
 - **回归** `tests/test_routing_compiled_rrt.py`、`tests/test_pilot_components.py`、`tests/test_init_corridor.py`、`tests/test_pilot_rrt.py`、`tests/test_pilot_initialization.py` 共 88 项通过。状态 **有效**。
+
+## 2026-12-03 禁跨接触的精确判断
+
+- **目的** 张量评价把禁跨栅格长度大于 0 当作精确复核条件，会漏掉边界相切、顶点接触和端点接触；碰到禁跨多边形的档距还会把整条线路送回完整评价。
+- **口径** 包围盒不相交的档距仍跳过。包围盒不能排除的档距使用与 CPU 相同的精确相交，接触即计入 `forbidden_crossing_count`。计数留在该档，不再因此重评整条线路。栅格跨越长度仍只用于第四目标。
+- **回归** `tests/test_routing_nocross_contact.py` 覆盖边界相切、顶点接触、端点接触、沿边界行进、完全穿越、完全不相交，以及包围盒重叠但线段不相交。`tests/test_pilot_tensor_geometry.py`、`tests/test_routing_tensor_evaluator.py`、`tests/test_routing_compiled.py`、`tests/test_routing_evaluator.py` 共 45 项通过。只碰禁跨多边形的线路不再增加完整复核次数。状态 **有效**。
