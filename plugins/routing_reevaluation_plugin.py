@@ -1,8 +1,7 @@
 """Evaluate existing routing polylines. No search, and no partial publication."""
 
-import tempfile
+import json
 import time
-from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -56,7 +55,9 @@ class ReevaluateRoutesPlugin:
 
     def run(self, config, reporter):
         from dataclasses import asdict
-        from experiments.launch_routing_run import problem_from_snapshot, snapshot_routing_scene
+        from experiments.launch_routing_run import evaluation_metadata, problem_from_snapshot
+        from experiments.scene_lock import scene_write_lock
+        from experiments.scene_store import ensure_scene_readable, scene_directory, scenes_root
         from experiments.routing_reevaluation import EVALUATION_FIELDS, evaluate_submitted_routes, validate_submitted_routes
 
         from modeling.routing.types import RoutingFrame
@@ -67,25 +68,26 @@ class ReevaluateRoutesPlugin:
         reporter(0.02, "snapshot", "正在读取本轮评价的场景快照")
         started = time.perf_counter()
         cache_report = {}
-        with tempfile.TemporaryDirectory(prefix="routing-reevaluate-") as temporary:
-            snapshot = Path(temporary) / "scene"
-            metadata = snapshot_routing_scene(task.scene_name, snapshot)
+        scene = scene_directory(scenes_root(), task.scene_name)
+        with scene_write_lock(task.scene_name, scene.parent, blocking=True):
+            ensure_scene_readable(scene)
+            metadata = evaluation_metadata(scene, json.loads((scene / "data_metadata.json").read_text(encoding="utf-8")))
             version = metadata["data_version"]
             if version.get("scene_revision") != parsed.expected_revision or version.get("frame_id") != parsed.expected_frame_id:
                 raise ValueError("场景版本或坐标网格已变化，请刷新后重新评价。")
             frame = RoutingFrame.from_metadata(metadata)
             validate_submitted_routes(frame, task, routes)
-            context_s = time.perf_counter() - started
             reporter(0.12, "context", "正在准备选线评价上下文")
-            problem = problem_from_snapshot(snapshot, task, metadata, cache_report=cache_report)
-            evaluate_started = time.perf_counter()
+            problem = problem_from_snapshot(scene, task, metadata, cache_report=cache_report)
+        context_s = time.perf_counter() - started
+        evaluate_started = time.perf_counter()
 
-            def progress(done, total):
-                reporter(0.15 + 0.8 * done / total, "evaluating", f"正在评价 {done}/{total} 条线路")
+        def progress(done, total):
+            reporter(0.15 + 0.8 * done / total, "evaluating", f"正在评价 {done}/{total} 条线路")
 
-            saved, pareto_s = evaluate_submitted_routes(problem, routes, reporter=progress)
-            evaluate_s = time.perf_counter() - evaluate_started - pareto_s
-            frame = asdict(problem.frame)
+        saved, pareto_s = evaluate_submitted_routes(problem, routes, reporter=progress)
+        evaluate_s = time.perf_counter() - evaluate_started - pareto_s
+        frame = asdict(problem.frame)
         reporter(1, "publishing", "评价完成，正在发布整轮结果")
         feasible = sum(bool(route["is_feasible"]) for route in saved)
         return PluginResult("succeeded", {"route_count": len(saved), "feasible_count": feasible}, {

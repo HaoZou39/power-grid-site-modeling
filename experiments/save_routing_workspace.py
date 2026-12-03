@@ -4,7 +4,6 @@ Unchanged evaluation context reuses the source metrics. Scene, engineering
 constraints, or missing provenance fall back to re-evaluation.
 """
 
-import hashlib
 import json
 import logging
 import math
@@ -20,7 +19,7 @@ import numpy as np
 
 from data_tools.metric_grid import frame_id
 from experiments.case_artifacts import number_routing_routes, write_routing_case
-from experiments.launch_routing_run import INPUT_FILES, problem_from_snapshot
+from experiments.launch_routing_run import evaluation_metadata, problem_from_snapshot
 from experiments.protected_farmland import MASK_NAME as FARMLAND_MASK, META_NAME as FARMLAND_METADATA
 from experiments.routing_output import json_safe
 from experiments.routing_reevaluation import EVALUATION_FIELDS as _EVALUATION_FIELDS, evaluate_submitted_routes
@@ -114,7 +113,8 @@ def save_submitted_routes(output_root: Path, name: str, task, source: Path, subm
             else:
                 missing.append(item)
         if missing:
-            problem = problem_from_snapshot(scene, task, {key: value for key, value in metadata.items() if key != "input_hashes"})
+            prepared = evaluation_metadata(scene, metadata)
+            problem = problem_from_snapshot(scene, task, prepared)
             evaluated, _pareto_s = evaluate_submitted_routes(problem, missing)
             for route in evaluated:
                 chosen[route["id"]] = route
@@ -303,20 +303,12 @@ def _publish_reused(output_root, name, task, source, original, frame) -> tuple[s
 
 
 def _reevaluate(scene, task, routes, metadata, source) -> tuple[list[dict], dict]:
-    metadata = dict(metadata)
-    metadata["data_version"] = scene_data_version(scene, metadata)
-    names = [*INPUT_FILES, *([FARMLAND_MASK] if (scene / FARMLAND_MASK).is_file() else []),
-             *([FARMLAND_METADATA] if (scene / FARMLAND_METADATA).is_file() else [])]
-    metadata["input_hashes"] = {}
-    for filename in names:
-        with (scene / filename).open("rb") as stream:
-            metadata["input_hashes"][filename] = hashlib.file_digest(stream, "sha256").hexdigest()
+    metadata = evaluation_metadata(scene, metadata)
     source_metadata = source.parent / "data_metadata.json"
     metadata.pop("source_input_hashes", None)
     if source_metadata.is_file():
         metadata["source_input_hashes"] = json.loads(source_metadata.read_text(encoding="utf-8")).get("input_hashes", {})
-    # Do not cache mutable live-scene inputs; hashes still describe this evaluation.
-    problem = problem_from_snapshot(scene, task, {key: value for key, value in metadata.items() if key != "input_hashes"})
+    problem = problem_from_snapshot(scene, task, metadata)
     saved, _pareto_s = evaluate_submitted_routes(problem, routes)
     summary = _summary("", task, source, metadata["data_version"], saved, "reevaluation")
     return saved, {"metadata": metadata, "summary": summary, "start": problem.start, "end": problem.end}

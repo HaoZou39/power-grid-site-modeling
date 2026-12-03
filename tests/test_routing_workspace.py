@@ -249,7 +249,7 @@ def forbid_reevaluation(monkeypatch):
 
     monkeypatch.setattr("experiments.save_routing_workspace.evaluate_submitted_routes", rejected)
     monkeypatch.setattr("experiments.save_routing_workspace.problem_from_snapshot", rejected)
-    monkeypatch.setattr("experiments.save_routing_workspace.hashlib.file_digest", rejected)
+    monkeypatch.setattr("experiments.save_routing_workspace.evaluation_metadata", rejected)
 
 
 def test_fast_save_reuses_filtered_evaluations(routing_workspace, monkeypatch):
