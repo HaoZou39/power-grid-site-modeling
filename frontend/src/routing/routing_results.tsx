@@ -1,7 +1,7 @@
 import { useFilterCaseSource, type FilterCaseSource } from "../results/use_filter_case_source.js";
 import { captureFilterSnapshot } from "../results/filter_snapshot.js";
 import type { RankingStage } from "../results/ranking_pipeline.js";
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useDraggablePanel } from "../map/use_draggable_panel";
 import { finiteEntries, formatFinite, routeTortuosity, routingFlowMatchingNotice, visibleSpanColumns } from "./routing_result";
 import type { RoutingSolution, RoutingSortKey } from "./routing_result";
@@ -193,7 +193,6 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
   const cameraGeometry = useRef<{ groupId: string | null; routes: RoutingSolution[] | null }>({ groupId: null, routes: null });
   const panelSizes = useRef<{ focused: boolean; overview: { width: number; height: number } | null; detail: { width: number; height: number } | null }>({ focused: false, overview: null, detail: null });
   const [fixedHeights, setFixedHeights] = useState({ overview: false, detail: false });
-  const measuredOverviewWidth = useRef<number | null>(null);
   const panel = useDraggablePanel(panelRef, {
     defaultSize: { width: 820, height: 600 },
     minSize: { width: 320, height: 160 },
@@ -201,12 +200,13 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
     topInset: 180,
     margin: 0,
     resizeAnchor: "left",
+    pinToRight: true,
     initialPosition: (bounds, size) => ({
       x: Math.max(0, bounds.width - size.width),
       y: 180,
     }),
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     const frame = panel.frame;
     const focused = activeFocusGroupId !== null;
     const sizes = panelSizes.current;
@@ -215,7 +215,7 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
     const target = focused ? "detail" : "overview";
     sizes[outgoing] = { width: frame.width, height: frame.height };
     const requestedWidth = focused
-      ? (sizes.detail?.width ?? Math.max(560, Math.round(frame.width * 1.25)))
+      ? (sizes.detail?.width ?? Math.max(820, Math.round(frame.width * 1.4)))
       : (sizes.overview?.width ?? frame.width * 2);
     const parent = panelRef.current?.offsetParent;
     const boundsWidth = parent instanceof HTMLElement ? parent.clientWidth : window.innerWidth;
@@ -224,17 +224,6 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
     sizes.focused = focused;
     panel.setFrame({ ...frame, x: Math.max(0, boundsWidth - nextWidth), width: nextWidth, height: nextHeight });
   }, [activeFocusGroupId, fixedHeights, panel.frame, panel.setFrame]);
-  useEffect(() => {
-    const frame = panel.frame;
-    if (activeFocusGroupId || !frame) return;
-    const previousWidth = measuredOverviewWidth.current;
-    measuredOverviewWidth.current = frame.width;
-    if (previousWidth !== null && previousWidth !== frame.width && !panel.dragging && !panel.resizing) {
-      const parent = panelRef.current?.offsetParent;
-      const boundsWidth = parent instanceof HTMLElement ? parent.clientWidth : window.innerWidth;
-      panel.setFrame({ ...frame, x: Math.max(0, boundsWidth - frame.width) });
-    }
-  }, [activeFocusGroupId, panel.frame, panel.dragging, panel.resizing, panel.setFrame]);
   useEffect(() => {
     if (!panel.resizing || !panel.frame) return;
     const view = activeFocusGroupId ? "detail" : "overview";
