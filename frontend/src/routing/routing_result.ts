@@ -172,9 +172,9 @@ export function finiteEntries(values: readonly unknown[]): { index: number; text
 }
 
 export const SPAN_COLUMNS = [
-  { key: "horizontal_m", label: "水平 m" },
-  { key: "length_3d_m", label: "三维 m" },
-  { key: "crossing_3d_m", label: "跨越 m" },
+  { key: "horizontal_m", label: "水平长度 m" },
+  { key: "length_3d_m", label: "线路长度 m" },
+  { key: "crossing_3d_m", label: "跨越长度 m" },
 ] as const;
 
 export function visibleSpanColumns(spans: readonly { horizontal_m?: unknown; length_3d_m?: unknown; crossing_3d_m?: unknown }[]) {
