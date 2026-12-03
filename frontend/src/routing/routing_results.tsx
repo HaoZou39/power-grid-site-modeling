@@ -25,7 +25,7 @@ const RANKING_FIELDS: readonly RankingField<RoutingSortKey>[] = [
   ...TABLE_RANKING_FIELDS,
   { key: "bend_sum_rad", label: "转角总和 °" },
 ];
-const DEFAULT_DETAIL_WIDTH = 800;
+const DEFAULT_DETAIL_WIDTH = 400;
 const objectiveText = (value: unknown, digits = 1) => formatFinite(value, digits) || "不可用";
 
 export function RoutingResults({ active = true, state, sceneName, frame, onDisplayedRoutesChange, onCorridorViewChange, onFilterSourceChange }: {
@@ -261,7 +261,7 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
   }
   const panelView = activeFocusGroupId ? "detail" : "overview";
   return <section ref={panelRef} className={["routing-results", panel.dragging ? "panel-dragging" : "", minimized ? "minimized" : ""].filter(Boolean).join(" ")}
-    style={{ ...panel.style, ...(panel.frame ? { width: panel.frame.width, ...(fixedHeights[panelView] ? { height: panel.frame.height } : {}) } : {}), display: active ? undefined : "none" }} aria-label="选线结果">
+    style={{ ...panel.style, "--routing-panel-width": `${panel.frame?.width ?? DEFAULT_DETAIL_WIDTH}px`, ...(panel.frame ? { width: panel.frame.width, ...(fixedHeights[panelView] ? { height: panel.frame.height } : {}) } : {}), display: active ? undefined : "none" } as CSSProperties} aria-label="选线结果">
       <div className="routing-results-head panel-drag-handle" title="拖动选线结果" {...panel.dragHandleProps}>
         {activeFocusGroupId && <button type="button" className="corridor-back-icon" aria-label="返回走廊列表" title="返回走廊列表" onClick={overviewCorridors}>←</button>}
         <h2>{groups.length ? "选线方案" : `选线方案 · ${portfolio ? modeCount(portfolio, state.displayMode) : `${front.length} 条线路}`}`}

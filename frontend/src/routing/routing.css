@@ -67,7 +67,7 @@
 .routing-results .panel-resize { right:auto; left:2px; cursor:nesw-resize; background:linear-gradient(45deg, transparent 50%, var(--ok) 50%); }
 .routing-mode-switch { display:flex; flex:none; flex-wrap:wrap; gap:6px; margin:8px 0; }
 .routing-results button[aria-pressed="true"] { background:#136d65; color:#fff; border-color:#49e4cf; }
-.routing-results h2 { font-size:16px; margin:0; }
+.routing-results h2 { font-size:clamp(10px, calc(var(--routing-panel-width, 800px) * .03), 16px); margin:0; }
 .routing-results p { font-size:12px; line-height:1.6; }
 .routing-results table { width:100%; border-collapse:collapse; font-size:12px; }
 .routing-results td,.routing-results th { padding:7px 4px; text-align:right; border-bottom:1px solid #35535e; }
@@ -77,7 +77,7 @@
 .routing-results .ranking-results-table td:nth-child(n+3) { white-space:nowrap; }
 .routing-results .ranking-results-table td:nth-child(2) button { padding:3px 4px; }
 .routing-results .ranking-sort-button { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
-.routing-results .ranking-range-header { width:80px; }
+.routing-results .ranking-range-header { width:80px; max-width:100%; }
 .routing-results .ranking-range-summary { white-space:normal; overflow-wrap:anywhere; }
 .routing-results th[colspan] { text-align:left; }
 .routing-sort-help { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin:8px 0; font-size:12px; }

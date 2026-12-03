@@ -168,7 +168,7 @@ async function run() {
     await resize(-35);
     const overviewWidth = rect().width;
     await enter();
-    check(Math.abs(rect().width - 800) < 2, "First corridor detail must open at 800 CSS pixels");
+    check(Math.abs(rect().width - 400) < 2, "First corridor detail must open at 400 CSS pixels");
     const title = panel.querySelector("h2")!;
     check(title.scrollWidth <= title.clientWidth + 1, "Detail title is clipped");
     const body = panel.querySelector(".routing-results-body")!;
@@ -177,7 +177,7 @@ async function run() {
     check(!summary, "An unselected result unexpectedly opened a detail card");
     await resize(-55);
     const detailWidth = rect().width;
-    check(Math.abs(detailWidth - 855) < 2, "Detail resize did not apply");
+    check(Math.abs(detailWidth - 455) < 2, "Detail resize did not apply");
     await back();
     check(Math.abs(rect().width - overviewWidth) < 2, "Overview size was replaced by detail size");
     await enter();

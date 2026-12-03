@@ -108,7 +108,7 @@ from `frontend/`. Each run uses and removes its own temporary browser profile.
 
 Append `--routing-layout` to run the routing layout check without the fixture's
 fixed panel sizes. It checks right-edge alignment on entry and view switches,
-the initial 800 CSS-pixel detail width, title/table clipping, separate remembered
+the initial 400 CSS-pixel detail width, title/table clipping, separate remembered
 overview/detail widths, manual resizing, and alignment after a workspace resize.
 `npm run test:routing` also checks that the comparison uses tortuosity rather than
 turn angles and that the detail summary preserves the table's metric order and
