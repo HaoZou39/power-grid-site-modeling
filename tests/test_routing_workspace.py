@@ -247,10 +247,9 @@ def forbid_reevaluation(monkeypatch):
     def rejected(*_args, **_kwargs):
         raise AssertionError("fast save must not rebuild or re-evaluate")
 
-    monkeypatch.setattr("experiments.save_routing_workspace.RouteEvaluator", rejected)
+    monkeypatch.setattr("experiments.save_routing_workspace.evaluate_submitted_routes", rejected)
     monkeypatch.setattr("experiments.save_routing_workspace.problem_from_snapshot", rejected)
     monkeypatch.setattr("experiments.save_routing_workspace.hashlib.file_digest", rejected)
-    monkeypatch.setattr("experiments.save_routing_workspace.feasible_front_indices", rejected)
 
 
 def test_fast_save_reuses_filtered_evaluations(routing_workspace, monkeypatch):

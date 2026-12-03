@@ -18,20 +18,17 @@ from uuid import uuid4
 
 import numpy as np
 
-from algorithms.common.pareto import feasible_front_indices
 from data_tools.metric_grid import frame_id
 from experiments.case_artifacts import number_routing_routes, write_routing_case
 from experiments.launch_routing_run import INPUT_FILES, problem_from_snapshot
 from experiments.protected_farmland import MASK_NAME as FARMLAND_MASK, META_NAME as FARMLAND_METADATA
 from experiments.routing_output import json_safe
+from experiments.routing_reevaluation import evaluate_submitted_routes
 from experiments.scene_lock import scene_write_lock
 from experiments.scene_store import ensure_scene_readable, scene_directory, scenes_root
 from experiments.scene_version import scene_data_version
 from modeling.routing.compiled_evaluator import VIOLATION_NAMES
-from modeling.routing.evaluator import RouteEvaluator
-from modeling.routing.existing_lines import existing_line_report
-from modeling.routing.geometry import turn_angles
-from modeling.routing.types import OBJECTIVE_NAMES, Route, RoutingFrame
+from modeling.routing.types import OBJECTIVE_NAMES, RoutingFrame
 
 logger = logging.getLogger("site-modeling.routing-save")
 
@@ -266,22 +263,7 @@ def _reevaluate(scene, task, routes, metadata, source) -> tuple[list[dict], dict
         metadata["source_input_hashes"] = json.loads(source_metadata.read_text(encoding="utf-8")).get("input_hashes", {})
     # Do not cache mutable live-scene inputs; hashes still describe this evaluation.
     problem = problem_from_snapshot(scene, task, {key: value for key, value in metadata.items() if key != "input_hashes"})
-    evaluator = RouteEvaluator(problem)
-    saved, evaluations = [], []
-    for item in routes:
-        coords = np.asarray([[point["x"], point["y"]] for point in item["points"]], dtype=float)
-        evaluation = evaluator.evaluate(Route(coords[1:-1]), report=True)
-        evaluations.append(evaluation)
-        saved.append({"number": item["number"], "id": item["id"], "objectives": dict(zip(OBJECTIVE_NAMES, evaluation.objectives)),
-            "is_feasible": evaluation.is_feasible, "is_pareto": False, "violations": evaluation.violations,
-            **existing_line_report(problem, coords, evaluation.elevations),
-            "points": [{"x": point[0], "y": point[1], "z": z, "role": "start" if index == 0 else "end" if index == len(coords) - 1 else "tower"}
-                       for index, (point, z) in enumerate(zip(coords, evaluation.elevations))],
-            "spans": evaluation.spans, "turns_deg": np.degrees(turn_angles(coords)),
-            "tower_slopes_deg": evaluation.tower_slopes_deg})
-    front = feasible_front_indices(np.asarray([item.objectives for item in evaluations]), np.asarray([item.is_feasible for item in evaluations]))
-    for index in front:
-        saved[index]["is_pareto"] = True
+    saved, _pareto_s = evaluate_submitted_routes(problem, routes)
     summary = _summary("", task, source, metadata["data_version"], saved, "reevaluation")
     return saved, {"metadata": metadata, "summary": summary, "start": problem.start, "end": problem.end}
 

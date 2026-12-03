@@ -1,6 +1,7 @@
 from backend.app.domain.plugins import PluginRegistry
 from plugins.demo.plugin import DemoAlgorithmPlugin
 from plugins.routing_plugin import RoutingPlugin
+from plugins.routing_reevaluation_plugin import ReevaluateRoutesPlugin
 from plugins.reevaluation_plugin import ReevaluatePosesPlugin
 from plugins.site_plugin import (
     BuildScenePlugin,
@@ -16,6 +17,7 @@ def build_registry() -> PluginRegistry:
     registry = PluginRegistry()
     registry.register(DemoAlgorithmPlugin())
     registry.register(RoutingPlugin())
+    registry.register(ReevaluateRoutesPlugin())
     registry.register(GuidedSitePlugin())
     registry.register(PartitionedGuidedSitePlugin())
     registry.register(CmaEsSitePlugin())
