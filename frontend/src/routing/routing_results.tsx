@@ -28,6 +28,8 @@ const RANKING_FIELDS: readonly RankingField<RoutingSortKey>[] = [
   { key: "bend_sum_rad", label: "转角总和 °" },
   { key: "crossing_3d_m", label: "跨越长度 m" },
 ];
+const TABLE_RANKING_FIELDS = RANKING_FIELDS.filter(({ key }) => key !== "bend_sum_rad");
+const DEFAULT_DETAIL_WIDTH = 800;
 const objectiveText = (value: unknown, digits = 1) => formatFinite(value, digits) || "不可用";
 
 export function RoutingResults({ active = true, state, sceneName, frame, onDisplayedRoutesChange, onCorridorViewChange, onFilterSourceChange }: {
@@ -69,7 +71,7 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
   }>(resultKey,
     `${state.displayMode}:${focusGroupId ?? "all"}`, {
       displaySort: state.filterSnapshot?.display_sort as RankingDisplaySort<RoutingSortKey> ?? { key: "tortuosity_k", direction: "ascending" },
-      activeMetric: RANKING_FIELDS.some(({ key }) => key === initialMetric) ? initialMetric as RoutingSortKey : "tortuosity_k",
+      activeMetric: TABLE_RANKING_FIELDS.some(({ key }) => key === initialMetric) ? initialMetric as RoutingSortKey : "tortuosity_k",
       rangeExpanded: false,
     });
   const focusedGroup = groups.find((group) => group.id === focusGroupId)
@@ -91,6 +93,9 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
     resultKey,
     RANKING_FIELDS.map(({ key }) => key), routeRankingValue, state.filterSnapshot?.stages as RankingStage<RoutingSortKey>[] | undefined,
     `${state.displayMode}:${activeFocusGroupId ?? "all"}`);
+  const hiddenTurnStageIndex = ranking.stages.findIndex(({ key }) => key === "bend_sum_rad");
+  const hasHiddenTurnCondition = hiddenTurnStageIndex >= 0 || displaySort?.key === "bend_sum_rad";
+  const visibleMetric = TABLE_RANKING_FIELDS.some(({ key }) => key === activeMetric) ? activeMetric : "tortuosity_k";
   const displayRows = useMemo(() => sortRankingRows(ranking.result.rows, displaySort?.key ?? null,
     displaySort?.direction ?? "ascending", routeRankingValue), [ranking.result.rows, displaySort]);
   const captureFilter = state.bundle && state.resultTask ? () => captureFilterSnapshot({
@@ -122,6 +127,11 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
   function clearRanking() {
     ranking.clear();
     setDisplaySort(null);
+  }
+  function clearHiddenTurnCondition() {
+    if (hiddenTurnStageIndex >= 0) ranking.remove(hiddenTurnStageIndex);
+    if (displaySort?.key === "bend_sum_rad") setDisplaySort(null);
+    if (activeMetric === "bend_sum_rad") setActiveMetric("tortuosity_k");
   }
   useEffect(() => { state.setParetoPage(0); }, [sourceKey]);
   function focusCorridor(groupId: string) {
@@ -194,7 +204,7 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
   const panelSizes = useRef<{ focused: boolean; overview: { width: number; height: number } | null; detail: { width: number; height: number } | null }>({ focused: false, overview: null, detail: null });
   const [fixedHeights, setFixedHeights] = useState({ overview: false, detail: false });
   const panel = useDraggablePanel(panelRef, {
-    defaultSize: { width: 820, height: 600 },
+    defaultSize: { width: DEFAULT_DETAIL_WIDTH, height: 600 },
     minSize: { width: 320, height: 160 },
     manageSize: false,
     topInset: 180,
@@ -215,7 +225,7 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
     const target = focused ? "detail" : "overview";
     sizes[outgoing] = { width: frame.width, height: frame.height };
     const requestedWidth = focused
-      ? (sizes.detail?.width ?? Math.max(820, Math.round(frame.width * 1.4)))
+      ? (sizes.detail?.width ?? DEFAULT_DETAIL_WIDTH)
       : (sizes.overview?.width ?? frame.width * 2);
     const parent = panelRef.current?.offsetParent;
     const boundsWidth = parent instanceof HTMLElement ? parent.clientWidth : window.innerWidth;
@@ -316,20 +326,21 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
         实际完成 {resultSummary.generation_count} 代，搜索评价 {String(resultSummary.evaluation_count)} 次（其中初始化 {String(resultSummary.initialization_evaluations)} 次）。
       </p>}
       {!activeFocusGroupId && flowNotice && <p aria-label="选线算法选择">{flowNotice}</p>}
-      {activeFocusGroupId && ranking.stages.length > 0 && <div className="routing-table-toolbar">
-        <button type="button" onClick={undoRankingStage}>撤销上一轮</button>
+      {(groups.length === 0 || activeFocusGroupId !== null) && (ranking.stages.length > 0 || hasHiddenTurnCondition) && <div className="routing-table-toolbar">
+        {hasHiddenTurnCondition && <button type="button" onClick={clearHiddenTurnCondition}>清除旧转角条件</button>}
+        <button type="button" disabled={!ranking.stages.length} onClick={undoRankingStage}>撤销上一轮</button>
         <button type="button" onClick={clearRanking}>清空筛选</button>
       </div>}
       <table className="ranking-results-table">
-      <colgroup><col style={{ width: 26 }} /><col style={{ width: 58 }} />{RANKING_FIELDS.map(({ key }) => <col key={key} />)}</colgroup>
+      <colgroup><col style={{ width: 26 }} /><col style={{ width: 58 }} />{TABLE_RANKING_FIELDS.map(({ key }) => <col key={key} />)}</colgroup>
       <thead>
       <tr><th scope="col">对比</th><th scope="col"><div className="routing-number-header"><span>编号</span>
         <label title="地图只显示当前排序结果的前十条，少于十条时按实际条数显示"><input type="checkbox" checked={mapMode === "top-ten"}
           onChange={(event) => setMapMode(event.target.checked ? "top-ten" : groups.length ? "grouped" : "retained")} />只看前十</label></div></th>
-        {RANKING_FIELDS.map(({ key, label }) => <th key={key} scope="col"><div className="ranking-header-stack">
+        {TABLE_RANKING_FIELDS.map(({ key, label }) => <th key={key} scope="col"><div className="ranking-header-stack">
           <RankingColumnHeader label={label} field={key} sort={displaySort} workflow={ranking}
             onSort={changeColumnSort} />
-          {activeMetric === key && <RankingRangeHeader field={key} fields={RANKING_FIELDS}
+          {visibleMetric === key && <RankingRangeHeader field={key} fields={TABLE_RANKING_FIELDS}
             valueOf={routeRankingValue} workflow={ranking} sort={displaySort}
             expanded={active && rangeExpanded} onExpandedChange={setRangeExpanded} />}
         </div></th>)}
@@ -345,7 +356,6 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
             </td>
             <td>{tortuosityText(route)}</td>
             <td>{objectiveText(route.objectives.tower_count, 0)}</td><td>{route.manual_edit_pending_evaluation ? "待评价" : objectiveText(route.objectives.length_3d_m)}</td>
-            <td>{route.manual_edit_pending_evaluation ? "待评价" : objectiveText(typeof route.objectives.bend_sum_rad === "number" ? route.objectives.bend_sum_rad * 180 / Math.PI : null)}</td>
             <td>{route.manual_edit_pending_evaluation ? "待评价" : objectiveText(route.objectives.crossing_3d_m)}</td>
           </tr>;
         })}
