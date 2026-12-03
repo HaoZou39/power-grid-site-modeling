@@ -60,6 +60,8 @@ def snapshot_routing_scene(scene_name: str, destination: Path, *, flow_task=None
 
 def problem_from_snapshot(directory: Path, task, metadata: dict, *, cache_report: dict | None = None):
     from experiments.routing_context_cache import RASTER_CACHE
+    from experiments.routing_disk_cache import ALGORITHM, FORMAT, cache_scene, discard_derived, entry_digest, load_derived, save_derived
+    from experiments.scene_lock import file_lock
     frame = RoutingFrame.from_metadata(metadata)
     farmland = directory / "protected_farmland_mask_1m.npy"
     constraints = RoutingConstraints(task.max_span_m, task.tower_radius_m, task.max_turn_deg, task.road_setback_m, task.highway_setback_m)
@@ -71,20 +73,52 @@ def problem_from_snapshot(directory: Path, task, metadata: dict, *, cache_report
             raise FileNotFoundError(directory / name)
     hashes = {name: digest for name, digest in metadata.get("input_hashes", {}).items() if name != "rgb_1m.npy"}
     key = json.dumps({"hashes": hashes, "frame": asdict(frame), "road_setback": task.road_setback_m,
-                      "highway_setback": task.highway_setback_m}, sort_keys=True) if hashes else None
-    def build():
-        # Cached rasters must not keep snapshot files mapped across rename/delete on Windows.
-        return build_routing_problem(
-            np.load(directory / "dem_1m.npy"),
-            np.load(directory / "landuse_1m.npy"),
-            np.load(directory / "road_segments_local.npy"),
-            np.load(directory / "road_segment_kind.npy"),
-            np.load(farmland) if farmland.exists() else None,
-            start, end, frame, constraints,
-        )
-    rasters, hit, size = RASTER_CACHE.get(key, task.algorithm.context_cache_mib * 1024**2, build)
+                      "highway_setback": task.highway_setback_m, "context_algorithm": ALGORITHM,
+                      "cache_format": FORMAT}, sort_keys=True) if hashes else None
+    max_bytes = task.algorithm.context_cache_mib * 1024**2
+    scene = cache_scene(metadata)
+    disk_ok = key is not None and max_bytes > 0 and scene is not None
+
+    def resolve():
+        found = RASTER_CACHE.peek(key, max_bytes)
+        if found is not None:
+            return found[0], True, found[1], "memory"
+        if disk_ok:
+            derived = load_derived(scene, key)
+            if derived is not None:
+                # DEM and landuse stay with this task's snapshot; only derived rasters come from disk.
+                dem = readonly(np.load(directory / "dem_1m.npy", allow_pickle=False))
+                landuse = readonly(np.load(directory / "landuse_1m.npy", allow_pickle=False))
+                if dem.shape != landuse.shape or any(array is not None and array.shape != dem.shape for array in derived.values()):
+                    discard_derived(scene, key)
+                else:
+                    rasters = {"dem": dem, "landuse": landuse, **derived}
+                    size = sum(array.nbytes for array in rasters.values() if array is not None)
+                    if size <= max_bytes:
+                        RASTER_CACHE.remember(key, max_bytes, rasters)
+                    return rasters, True, size, "disk"
+        def build():
+            # Cached rasters must not keep snapshot files mapped across rename/delete on Windows.
+            return build_routing_problem(
+                np.load(directory / "dem_1m.npy"),
+                np.load(directory / "landuse_1m.npy"),
+                np.load(directory / "road_segments_local.npy"),
+                np.load(directory / "road_segment_kind.npy"),
+                np.load(farmland) if farmland.exists() else None,
+                start, end, frame, constraints,
+            )
+        rasters, hit, size = RASTER_CACHE.get(key, max_bytes, build)
+        if disk_ok and not hit:
+            save_derived(scene, key, rasters)
+        return rasters, hit, size, "memory" if hit else "build"
+
+    if disk_ok:
+        with file_lock(scene / ".routing_cache" / ".locks" / f"{entry_digest(key)}.build.lock", blocking=True, timeout=None):
+            rasters, hit, size, level = resolve()
+    else:
+        rasters, hit, size, level = resolve()
     if cache_report is not None:
-        cache_report.update(hit=hit, raster_bytes=size)
+        cache_report.update(hit=hit, raster_bytes=size, level=level)
     problem = RoutingProblem(**rasters, start=readonly(start), end=readonly(end), frame=frame, constraints=constraints,
                              no_tower_zones=polygons(task.no_tower_zones), no_cross_zones=polygons(task.no_cross_zones))
     return overlay_existing_lines(problem, task.existing_power_lines, task.existing_line_crossing_buffer_m)

@@ -37,7 +37,8 @@ const routes: RoutingSolution[] = Array.from({ length: 60 }, (_, index) => ({
 const siteGrid: SceneFrameInfo = { crs: "EPSG:32651", transform: [1, 0, 253000, 0, -1, 3100000], width: 8000, height: 8000, frame_id: "captured-grid" };
 const noop = () => {};
 const site = new URLSearchParams(location.search).has("site");
-const groupedFixture = new URLSearchParams(location.search).has("grouped");
+const layoutFixture = new URLSearchParams(location.search).has("layout");
+const groupedFixture = layoutFixture || new URLSearchParams(location.search).has("grouped");
 const metric = site ? "地形平整度" : "三维长度 m";
 const secondMetric = site ? "进站长度 m" : "新增塔";
 const poses = routes.map((route, index) => ({ ...manualChoice(route.id, { x: index, y: index }, 0),
@@ -100,7 +101,9 @@ function Fixture() {
 createRoot(root).render(<Fixture />);
 const style = document.createElement("style");
 const panelWidth = new URLSearchParams(location.search).has("narrow") ? 610 : 1100;
-style.textContent = `.routing-results,.site-results { width:${panelWidth}px!important; height:850px!important; left:30px!important; top:200px!important; }`;
+style.textContent = layoutFixture
+  ? `#root { position:relative; width:100vw; height:100vh; }`
+  : `.routing-results,.site-results { width:${panelWidth}px!important; height:850px!important; left:30px!important; top:200px!important; }`;
 document.head.append(style);
 
 function check(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
@@ -135,6 +138,57 @@ async function change(input: HTMLInputElement, value: number) {
 
 async function run() {
   await settle();
+  if (layoutFixture) {
+    const panel = document.querySelector<HTMLElement>(".routing-results")!;
+    const rect = () => panel.getBoundingClientRect();
+    let step = 0;
+    const atRight = () => check(Math.abs(rect().right - root.getBoundingClientRect().right) < 2,
+      `Result panel lost its right edge at check ${++step}: ${rect().right} vs ${root.getBoundingClientRect().right}`);
+    const enter = async () => {
+      document.querySelector<HTMLButtonElement>(".corridor-group-button")!.click();
+      await settle(); atRight();
+    };
+    const back = async () => {
+      panel.querySelector<HTMLButtonElement>('[aria-label="返回走廊列表"]')!.click();
+      await settle(); atRight();
+    };
+    const resize = async (dx: number) => {
+      const handle = panel.querySelector<HTMLButtonElement>(".panel-resize")!;
+      // Synthetic pointer events have no native capture; geometry still runs through the real hook.
+      handle.setPointerCapture = () => {};
+      handle.releasePointerCapture = () => {};
+      const start = { clientX: rect().left + 4, clientY: rect().bottom - 4 };
+      const event = (type: string, x: number) => handle.dispatchEvent(new PointerEvent(type,
+        { bubbles: true, pointerId: 1, isPrimary: true, button: 0, clientX: x, clientY: start.clientY }));
+      event("pointerdown", start.clientX); await settle();
+      event("pointermove", start.clientX + dx); await settle();
+      event("pointerup", start.clientX + dx); await settle(); atRight();
+    };
+    atRight();
+    await resize(-35);
+    const overviewWidth = rect().width;
+    await enter();
+    check(Math.abs(rect().width - 800) < 2, "First corridor detail must open at 800 CSS pixels");
+    const title = panel.querySelector("h2")!;
+    check(title.scrollWidth <= title.clientWidth + 1, "Detail title is clipped");
+    const body = panel.querySelector(".routing-results-body")!;
+    check(body.scrollWidth <= body.clientWidth + 1, "Table columns overflow the result body");
+    const summary = panel.querySelector(".routing-inspection-text");
+    check(!summary, "An unselected result unexpectedly opened a detail card");
+    await resize(-55);
+    const detailWidth = rect().width;
+    check(Math.abs(detailWidth - 855) < 2, "Detail resize did not apply");
+    await back();
+    check(Math.abs(rect().width - overviewWidth) < 2, "Overview size was replaced by detail size");
+    await enter();
+    check(Math.abs(rect().width - detailWidth) < 2, "Detail size was not restored");
+    root.style.width = "1200px";
+    window.dispatchEvent(new Event("resize"));
+    await settle(); atRight();
+    await back(); await enter();
+    document.body.dataset.result = "PASS";
+    return;
+  }
   if (groupedFixture) {
     const groupButtons = [...document.querySelectorAll<HTMLButtonElement>(".corridor-group-button")];
     check(groupButtons.length >= 2 && corridorView?.bands.length === groupButtons.length,

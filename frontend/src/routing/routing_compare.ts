@@ -1,12 +1,7 @@
-import { routeTortuosity } from "./routing_result.js";
+import { routeTortuosity, ROUTING_DISPLAY_FIELDS as ROUTING_COMPARE_AXES } from "./routing_result.js";
 import type { RoutingSolution, RoutingSortKey } from "./routing_result.js";
 
-export const ROUTING_COMPARE_AXES: readonly { key: RoutingSortKey; label: string }[] = [
-  { key: "tortuosity_k", label: "绕行系数 K" },
-  { key: "tower_count", label: "新增塔位" },
-  { key: "length_3d_m", label: "线路长度 m" },
-  { key: "crossing_3d_m", label: "跨越长度 m" },
-];
+export { ROUTING_COMPARE_AXES };
 const COLORS = ["#39f3ff", "#ff8b96", "#ffd166", "#3dd68c", "#d78bff", "#ffae5b", "#94a7ff", "#f1a0e7"];
 
 function metricValue(route: RoutingSolution, key: RoutingSortKey): number {
@@ -20,9 +15,11 @@ export function routingCompareColor(index: number): string {
 
 /** Each axis uses the same full Pareto set, so selecting another route does not move existing lines. */
 export function routingComparison(routes: readonly RoutingSolution[], compared: readonly string[]) {
-  const bounds = ROUTING_COMPARE_AXES.map(({ key }) => routes.filter((route) => route.is_feasible && Number.isFinite(metricValue(route, key))).reduce(
+  const bounds = ROUTING_COMPARE_AXES.map(({ key }) => routes.reduce(
     (range, route) => {
+      if (!route.is_feasible) return range;
       const value = metricValue(route, key);
+      if (!Number.isFinite(value)) return range;
       return { min: Math.min(range.min, value), max: Math.max(range.max, value) };
     },
     { min: Infinity, max: -Infinity },

@@ -3,7 +3,7 @@ import { captureFilterSnapshot } from "../results/filter_snapshot.js";
 import type { RankingStage } from "../results/ranking_pipeline.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useDraggablePanel } from "../map/use_draggable_panel";
-import { finiteEntries, formatFinite, routeTortuosity, routingFlowMatchingNotice, visibleSpanColumns } from "./routing_result";
+import { finiteEntries, formatFinite, routeTortuosity, routingFlowMatchingNotice, visibleSpanColumns, ROUTING_DISPLAY_FIELDS as TABLE_RANKING_FIELDS } from "./routing_result";
 import type { RoutingSolution, RoutingSortKey } from "./routing_result";
 import { FILTERED_EMPTY_MESSAGE, HISTORICAL_FILTER_MESSAGE, LEGACY_PORTFOLIO_MESSAGE, ROUTING_MODES, ROUTING_PAGE_SIZE, routingModeContent } from "./routing_portfolio";
 import type { RoutingDisplayMode, RoutingPortfolio } from "./routing_portfolio";
@@ -22,13 +22,9 @@ import type { SceneFrameInfo } from "../map/site_frame.js";
 type Results = Pick<RoutingController, "filterSnapshot" | "resultTask" | "bundle" | "front" | "catalog" | "routeNumbers" | "loadedExperimentId" | "resultSummary" | "resultStale" | "selected" | "selectedId" | "compared" | "toggleCompared" | "selectRoute" | "deselectRoute" | "closeInspection"
   | "portfolio" | "displayMode" | "setDisplayMode" | "paretoPage" | "setParetoPage" | "routeQuery" | "setRouteQuery">;
 const RANKING_FIELDS: readonly RankingField<RoutingSortKey>[] = [
-  { key: "tortuosity_k", label: "绕行系数 K" },
-  { key: "tower_count", label: "新增塔位" },
-  { key: "length_3d_m", label: "线路长度 m" },
+  ...TABLE_RANKING_FIELDS,
   { key: "bend_sum_rad", label: "转角总和 °" },
-  { key: "crossing_3d_m", label: "跨越长度 m" },
 ];
-const TABLE_RANKING_FIELDS = RANKING_FIELDS.filter(({ key }) => key !== "bend_sum_rad");
 const DEFAULT_DETAIL_WIDTH = 800;
 const objectiveText = (value: unknown, digits = 1) => formatFinite(value, digits) || "不可用";
 

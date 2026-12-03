@@ -106,6 +106,14 @@ undo/clear controls at the default and wider panel widths. With Vite running, us
 `node tests/ranking_browser.mjs "<Chromium executable>" http://127.0.0.1:5176`
 from `frontend/`. Each run uses and removes its own temporary browser profile.
 
+Append `--routing-layout` to run the routing layout check without the fixture's
+fixed panel sizes. It checks right-edge alignment on entry and view switches,
+the initial 800 CSS-pixel detail width, title/table clipping, separate remembered
+overview/detail widths, manual resizing, and alignment after a workspace resize.
+`npm run test:routing` also checks that the comparison uses tortuosity rather than
+turn angles and that the detail summary preserves the table's metric order and
+existing-line/span information.
+
 `tests/test_scene_cad_files.py` checks multipart CAD uploads, persisted byte equality,
 same-name SHA-256 reuse, confirmed replacement, single-id deletion, active land-use
 protection, file lists, invalid and oversized inputs, scene write
