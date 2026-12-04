@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiRequestError, cancelJob, createJob, fetchRoutingArtifactText, getComputeInventory, getExperiment, getExperiments, getPlugins, resolveRoutingParameters } from "../api";
+import { ApiRequestError, cancelJob, createJob, fetchRoutingArtifactText, getBuildingClusters, getComputeInventory, getExperiment, getExperiments, getPlugins, resolveRoutingParameters } from "../api";
 import type { ExperimentRecord, SceneRecord } from "../api";
 import { shouldPoll } from "../run_status";
 import { useBuildingClusters } from "./use_building_clusters";
@@ -45,11 +45,13 @@ export interface RoutingWorkspaceProps {
   onBeginPick: () => void;
   onRegionErased: () => void;
   landuseBlocked: boolean;
+  beforeStart?: () => Promise<void>;
+  landuseStartBlocked?: boolean;
   externalBusy: boolean;
   sceneVersion?: { frame_id?: string | null; scene_revision?: string } | null;
 }
 
-export function useRoutingController({ active, scene, sceneRevision, sceneVersion, frame, onLayer, onBusy, onBeginPick, onRegionErased, landuseBlocked, externalBusy }: RoutingWorkspaceProps) {
+export function useRoutingController({ active, scene, sceneRevision, sceneVersion, frame, onLayer, onBusy, onBeginPick, onRegionErased, landuseBlocked, beforeStart, externalBusy }: RoutingWorkspaceProps) {
   const [storedEdit, setEdit] = useState(new RoutingEdit());
   const routeFavorites = useRouteFavorites(scene?.id, frame);
   const edit = useMemo(() => storedEdit.copy({ existingLines: [
@@ -511,11 +513,10 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   async function start() {
     if (!scene?.ready || scene.read_only || !frame || busy) return;
     if (!routeFavorites.ready || routeFavorites.saving) { setError("请等待收藏线路加载或保存完成后再开始选线。"); return; }
-    if (landuseBlocked) { setError("请先保存或放弃土地类型修改，再开始选线。"); return; }
+    if (landuseBlocked && !beforeStart) { setError("请先保存或放弃土地类型修改，再开始选线。"); return; }
     if (clusters.blocked) { setError(clusters.error || "请等候楼群禁跨区状态刷新。"); return; }
     if (sharedPower.blocked) { setError(sharedPower.error || "请先确认共享电力线来源。"); return; }
     const token = generation.current.advance();
-    onBeginPick();
     skipExperimentRestore.current = true;
     setError(""); setNotice(""); setResultRead("idle"); setJobId(null); sessionStorage.removeItem(routingJobKey(scene.id));
     importedJob.current = null; readingJob.current = null;
@@ -523,10 +524,21 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     try {
       const rejected = routingRunCheck(edit.algorithm, computeInventory);
       if (rejected) throw new Error(rejected);
-      const task = edit.task(scene.id, `${routingExperimentName(scene.title, {
+      const task = edit.searchTask(scene.id, `${routingExperimentName(scene.title, {
         lng: Number(edit.start.lng), lat: Number(edit.start.lat),
       }, { lng: Number(edit.end.lng), lat: Number(edit.end.lat) })}_${Date.now()}`, frame);
-      const created = await createJob({ plugin_id: "routing.nsga2", config: { ...task, shared_power_lines: sharedPower.layer?.pin ?? null, building_cluster_zones: clusters.data?.pin ?? null } });
+      if (beforeStart) { setNotice("正在保存土地类型修改…"); await beforeStart(); }
+      if (!generation.current.isCurrent(token)) return;
+      let buildingPin = clusters.data?.pin ?? null;
+      if (beforeStart && landuseBlocked) {
+        const current = await getBuildingClusters(scene.id);
+        if (!generation.current.isCurrent(token)) return;
+        clusters.refresh();
+        if (current.needs_review) throw new Error("土地类型已保存，请先重新核对楼群禁跨区，再开始选线。");
+        buildingPin = current.pin;
+      }
+      onBeginPick();
+      const created = await createJob({ plugin_id: "routing.nsga2", config: { ...task, shared_power_lines: sharedPower.layer?.pin ?? null, building_cluster_zones: buildingPin } });
       if (!generation.current.isCurrent(token)) return;
       liveJob.current = created.job_id;
       setJobId(created.job_id);

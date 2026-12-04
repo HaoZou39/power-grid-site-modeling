@@ -8,6 +8,7 @@ import type { RoutingSolution } from "../src/routing/routing_result";
 import type { SceneRecord } from "../src/api";
 import defaults from "../../config/default_config.json";
 import { RoutingFavoriteAction } from "../src/routing/routing_favorite_action";
+import { RoutingAlgorithmControls } from "../src/routing/routing_algorithm_controls";
 
 const output = document.querySelector("#result")!;
 window.addEventListener("error", (event) => { output.textContent += `\nERROR: ${event.message}\n${event.error?.stack}`; });
@@ -15,8 +16,20 @@ const frame = new SiteFrame(221000, 3046000, 1, -1, 32, 32, "EPSG:32651");
 const database = new Map<string, RouteFavorite[]>();
 let failWrite = false, delayWrite: (() => void) | null = null, delayList: (() => void) | null = null;
 let delayedScene = "", posts = 0;
+let prepareStart: (() => Promise<void>) | undefined;
+const submitted: Record<string, unknown>[] = [];
+let submittedJob: Record<string, unknown> | null = null;
 window.fetch = async (input, init) => {
   const url = String(input), method = init?.method ?? "GET";
+  if (url.endsWith("/building-clusters")) return Response.json({ pin: null, needs_review: false, revision: null, defaults: {} });
+  if (url.includes("/power-lines?")) return Response.json({ status: "empty_catalog", pin: null, selected: null, sources: [], features: { type: "FeatureCollection", features: [] } });
+  if (url.endsWith("/jobs") && method === "POST") {
+    const payload = JSON.parse(String(init?.body));
+    submitted.push(payload.config);
+    submittedJob = { job_id: "workflow-job", plugin_id: payload.plugin_id, config: payload.config, status: "queued", progress: 0 };
+    return Response.json(submittedJob, { status: 202 });
+  }
+  if (url.includes("/jobs/workflow-job")) return Response.json(submittedJob);
   const match = /scenes\/([^/]+)\/route-favorites(?:\/(.*))?$/.exec(url);
   if (match) {
     const [, scene, id] = match;
@@ -39,14 +52,15 @@ window.fetch = async (input, init) => {
 let controller: RoutingController;
 const noop = () => {};
 function Harness({ sceneId }: { sceneId: string }) {
-  controller = useRoutingController({ active: true, scene: { id: sceneId, ready: true, frame: null } as unknown as SceneRecord,
+  controller = useRoutingController({ active: true, scene: { id: sceneId, title: sceneId, ready: true, frame: null } as unknown as SceneRecord,
     scenes: [], frame, onLayer: noop, onBusy: noop, onBeginPick: noop, onRegionErased: noop,
     onSceneChange: noop, onFocus: noop, onDisplayedRoutesChange: noop, onCorridorViewChange: noop,
-    externalBusy: false, landuseBlocked: false } satisfies RoutingWorkspaceProps);
+    externalBusy: false, landuseBlocked: Boolean(prepareStart), beforeStart: prepareStart } satisfies RoutingWorkspaceProps);
   const favorites = controller.routeFavorites;
   const favoriteId = favorites.findFavorite(route)?.id ?? null;
   return <div>{favorites.favorites.length}<RoutingFavoriteAction key={`${route.id}:${favoriteId}`} favoriteId={favoriteId}
-    busy={!favorites.ready} saving={favorites.saving} onSave={() => void favorites.save(route)} onRemove={(id) => void favorites.remove(id)} /></div>;
+    busy={!favorites.ready} saving={favorites.saving} onSave={() => void favorites.save(route)} onRemove={(id) => void favorites.remove(id)} />
+    <RoutingAlgorithmControls edit={controller.edit} update={controller.update} inventory={controller.computeInventory} /></div>;
 }
 const route = { id: "candidate", points: [{ x: 2, y: 8 }, { x: 16, y: 12 }, { x: 28, y: 8 }] } as RoutingSolution;
 const root = createRoot(document.querySelector("#root")!);
@@ -116,6 +130,28 @@ async function run() {
   failWrite = false;
   await click("确认取消");
   await until(() => controller.routeFavorites.favorites.length === 1 && Boolean(button("收藏线路")));
+  check(!document.querySelector("#root")!.textContent!.includes("CD-RL"), "界面不应显示 CD-RL");
+  check(!document.querySelector("#root")!.textContent!.includes("CD-QL"), "界面不应显示 CD-QL");
+  check(!document.querySelector("#root")!.textContent!.includes("局部流匹配（FM-Steer）"), "界面不应显示 FM 模式选择");
+  check(!document.querySelector("#root")!.textContent!.includes("支持 CPU 参考执行"), "界面不应显示执行说明");
+  check(!document.querySelector('[aria-label="已启用选线机制"]'), "界面不应显示机制列表");
+  prepareStart = async () => { throw new Error("模拟土地保存失败"); };
+  flushSync(() => root.render(<Harness key="start" sceneId="start" />));
+  await until(() => controller.routeFavorites.ready && !controller.clusters.blocked && !controller.sharedPower.blocked && Boolean(controller.computeInventory) && Object.keys(controller.edit.algorithm).length > 0);
+  flushSync(() => controller.update(controller.edit.picked("start", { x: 2, y: 8 }, frame).picked("end", { x: 28, y: 8 }, frame)
+    .copy({ values: { max_span_m: "30", tower_radius_m: "1", max_turn_deg: "90", road_setback_m: "0", highway_setback_m: "0" }, existingLineBuffer: "0" }).algorithmParameter("devices", ["cpu"])));
+  await until(() => !controller.clusters.blocked && !controller.sharedPower.blocked && !controller.busy);
+  await controller.start();
+  await until(() => controller.error.includes("模拟土地保存失败"));
+  check(submitted.length === 0, "土地保存失败不得提交选线");
+  let releasePublish: (() => void) | null = null;
+  prepareStart = () => new Promise<void>((resolve) => { releasePublish = resolve; });
+  flushSync(() => root.render(<Harness key="start" sceneId="start" />));
+  const pendingStart = controller.start();
+  await until(() => releasePublish !== null);
+  check(submitted.length === 0, "保存未完成不得提前提交选线");
+  releasePublish!(); await pendingStart;
+  await until(() => submitted.length === 1);
   output.textContent = "PASS: persistence, clear protection, write failure, scene isolation, stale responses";
   output.setAttribute("data-result", "PASS");
 }

@@ -21,4 +21,3 @@ try {
   if (resolved !== profile || dirname(resolved) !== tempRoot) throw new Error("Browser profile path changed");
   rmSync(resolved, { recursive: true, force: true });
 }
-
