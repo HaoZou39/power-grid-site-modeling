@@ -231,6 +231,9 @@ const savedLines = drawn.task("test", "lines", frame);
 assert.equal(savedLines.existing_power_lines.length, 2);
 assert.equal(savedLines.existing_line_crossing_buffer_m, 0);
 assert.deepEqual(RoutingEdit.fromTask(savedLines).existingLines.map((line) => line.id), ["existing-line-001", "existing-line-002"]);
+assert.deepEqual(RoutingEdit.fromTask({ ...savedLines, existing_power_lines: [
+  ...savedLines.existing_power_lines, { id: "favorite-route:historic", points: [[1, 1], [2, 2]] },
+] }).existingLines.map((line) => line.id), ["existing-line-001", "existing-line-002"], "historical favorites load from the persistent store, not manual edit state");
 const previousTask = { ...task };
 delete previousTask.existing_power_lines;
 delete previousTask.existing_line_crossing_buffer_m;
@@ -655,6 +658,12 @@ assert.equal(dialogSource.includes("statusText ?? (filtered"), true);
 assert.equal(dialogSource.includes("正在评价并保存方案，请稍候…"), true);
 const saveTask = { scene_name: "s", start: { lng: 1, lat: 2 }, end: { lng: 3, lat: 4 }, max_span_m: 400, tower_radius_m: 10, max_turn_deg: 90, road_setback_m: 10, highway_setback_m: 50, no_tower_zones: [], no_cross_zones: [], existing_power_lines: [], existing_line_crossing_buffer_m: 0, algorithm: { popsize: 1536, cpu_threads: 16, devices: ["cpu"] } };
 const saveVersion = { frame_id: "frame", scene_revision: "revision" };
+const projectedFavorite = (id, x) => ({ ...saveTask, existing_power_lines: [{ id, points: [[x, 10], [30, 15]] }] });
+assert.equal(routingSaveNeedsReevaluation(projectedFavorite("favorite-route:one", 853.3424949328764),
+  projectedFavorite("favorite-route:one", 853.3424949354376), saveVersion, saveVersion), false);
+assert.equal(routingSaveNeedsReevaluation(projectedFavorite("favorite-route:new", 853.34),
+  projectedFavorite("favorite-route:old", 853.34), saveVersion, saveVersion), true);
+assert.equal(routingSaveNeedsReevaluation(projectedFavorite("manual", 854), projectedFavorite("manual", 853), saveVersion, saveVersion), true);
 assert.equal(routingSaveNeedsReevaluation({ ...saveTask, building_cluster_zones: { digest: "review-a" } }, saveTask, saveVersion, saveVersion), true);
 assert.equal(routingSaveNeedsReevaluation({ ...saveTask, building_cluster_zones: null }, saveTask, saveVersion, saveVersion), false);
 assert.equal(routingSaveNeedsReevaluation({ ...saveTask, algorithm: { popsize: 8, cpu_threads: 1, devices: ["cuda"], max_generations: 3 } }, saveTask, saveVersion, saveVersion), false);

@@ -187,6 +187,7 @@ def test_review_job_pins_imported_lines_and_reports_all_five_objectives(source_s
     data = result["result"]["data"]
     assert data["objective_names"] == list(routing_objective_names(12., True))
     report, = data["routes"]
+    assert data["shared_power_layer"]["selected"] == dataset["id"]
     assert report["objectives"][BUILDING_DEFICIT] == 0
     assert report["existing_line_crossing_count"] == report["objectives"][EXISTING_LINE_CROSSINGS] == 1
     assert report["existing_line_crossings"][0]["dataset_id"] == dataset["id"]

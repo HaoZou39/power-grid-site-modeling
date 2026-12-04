@@ -24,6 +24,9 @@ import type { RoutingCorridorView, RoutingInspection, RoutingMapState } from "./
 import { routingExperimentName } from "../experiment_name";
 import defaultConfig from "../../../config/default_config.json";
 import { addTower, moveTower } from "./routing_manual_edit";
+import { useRouteFavorites } from "./use_route_favorites";
+import { FAVORITE_ROUTE_PREFIX } from "./route_favorites";
+
 import { refreshConstraintStatus, reportGeometryId, mergeRouteReports, routeGeometryKey, withPareto } from "./routing_review";
 import { pruneCorridorMembers, type CorridorSnapshot } from "./corridor_groups";
 import { dropRouteReview, rememberRouteReviews, routeMetricsPending, routingCandidateRecord, routingEvaluationKey } from "./routing_result";
@@ -47,7 +50,11 @@ export interface RoutingWorkspaceProps {
 }
 
 export function useRoutingController({ active, scene, sceneRevision, sceneVersion, frame, onLayer, onBusy, onBeginPick, onRegionErased, landuseBlocked, externalBusy }: RoutingWorkspaceProps) {
-  const [edit, setEdit] = useState(new RoutingEdit());
+  const [storedEdit, setEdit] = useState(new RoutingEdit());
+  const routeFavorites = useRouteFavorites(scene?.id, frame);
+  const edit = useMemo(() => storedEdit.copy({ existingLines: [
+    ...storedEdit.existingLines.filter(line => !line.id.startsWith(FAVORITE_ROUTE_PREFIX)), ...routeFavorites.lines,
+  ] }), [storedEdit, routeFavorites.lines]);
   const reach = Math.max(Number(edit.values.tower_radius_m) || 0, Number(edit.existingLineBuffer || defaultConfig.routing.existing_line_crossing_buffer_m) || 0, 0);
   const sharedPower = usePowerLines(scene?.ready ? scene.id : null, scene?.frame?.frame_id, Number.isFinite(reach) ? reach : 0);
   const [computeInventory, setComputeInventory] = useState<ComputeInventory | null>(null);
@@ -89,7 +96,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   const [displayMode, setDisplayMode] = useState<RoutingDisplayMode>(DEFAULT_ROUTING_MODE);
   const [paretoPage, setParetoPage] = useState(0);
   const [routeQuery, setRouteQuery] = useState("");
-  const sourceReady = active && !clusters.blocked && !sharedPower.blocked;
+  const sourceReady = active && !clusters.blocked && !sharedPower.blocked && routeFavorites.ready && !routeFavorites.saving;
   const liveTask = useMemo(() => {
     if (!sourceReady || !scene || !frame) return null;
     try { return { ...edit.task(scene.id, "reevaluation", frame), building_cluster_zones: clusters.data?.pin ?? null,
@@ -358,6 +365,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   const layer = useMemo<RoutingMapState | null>(() => frame ? ({ active, picking: pick !== null, mode: pick,
     start: edit.localPoint("start", frame), end: edit.localPoint("end", frame), regions: edit.regions.map((region, index) => ({ ...region, index })).filter((region) => regionVisibility[region.kind]),
     existingLines: edit.existingLines, cursor, draft,
+    onSelectFavorite: (id: string) => routeFavorites.select(id.slice(FAVORITE_ROUTE_PREFIX.length)),
     clusters: clusters.overlay, clusterFocus: clusters.focus, inspectedCluster: clusters.preview ? clusters.inspected : undefined,
     onCluster: clusters.preview && !busy && !clusters.work && !landuseBlocked ? clusters.toggle : undefined,
     routes: front, selectedId, compared,
@@ -498,6 +506,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
 
   async function start() {
     if (!scene?.ready || scene.read_only || !frame || busy) return;
+    if (!routeFavorites.ready || routeFavorites.saving) { setError("请等待收藏线路加载或保存完成后再开始选线。"); return; }
     if (landuseBlocked) { setError("请先保存或放弃土地类型修改，再开始选线。"); return; }
     if (clusters.blocked) { setError(clusters.error || "请等候楼群禁跨区状态刷新。"); return; }
     if (sharedPower.blocked) { setError(sharedPower.error || "请先确认共享电力线来源。"); return; }
@@ -682,17 +691,18 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
       setReviewJobId(null);
       return;
     }
-    const data = reviewJob.result?.data as { objective_names?: string[]; routes?: RoutingBundle["routes"]; data_version?: Record<string, unknown> } | undefined;
+    const data = reviewJob.result?.data as { objective_names?: string[]; evaluation?: Record<string, unknown>; shared_power_layer?: unknown; routes?: RoutingBundle["routes"]; data_version?: Record<string, unknown> } | undefined;
     const revision = data?.data_version?.scene_revision;
     if (!data?.routes || revision !== sceneVersion?.scene_revision) { setError("场景版本已变化，评价结果未采用。"); setReviewJobId(null); return; }
-    const key = routingEvaluationKey(request.task, data.data_version);
-    if (!key || liveEvaluation !== key) { setError("工程约束已变化，请重新评价。"); setReviewJobId(null); return; }
+    const evaluatedTask = { ...request.task, ...data.evaluation };
+    const key = routingEvaluationKey(evaluatedTask, data.data_version);
+    if (!key || liveEvaluation !== key) { routeFavorites.retry(); setError("工程约束已变化，请重新评价。"); setReviewJobId(null); return; }
     const geometries = new Set([...(bundle?.routes ?? []), ...(portfolio?.routes ?? []), ...(portfolio?.refinedCatalog ?? [])].map(reportGeometryId));
     const accepted = data.routes.filter(report => request.keys[report.id] === routeGeometryKey(report) && geometries.has(reportGeometryId(report)));
     if (!accepted.length) { setReviewJobId(null); return; }
     for (const route of accepted) reviewedGeometry.current.set(reportGeometryId(route), key);
     const merged = withPareto(mergeRouteReports(request.catalog, accepted, request.keys));
-    const displayTask = { ...request.task, shared_power_layer: sharedPower.layer };
+    const displayTask = { ...evaluatedTask, shared_power_layer: data.shared_power_layer };
     writeRoutes(merged, data.data_version, displayTask, data.objective_names);
     setResultTask(displayTask);
     setSavedReviewJobId(reviewJob.job_id);
@@ -710,7 +720,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     });
   }
 
-  return { edit, sharedPower, clusters, beginClusterReview: () => { beginPick(null); onBeginPick(); setAddingTowerRouteId(null); setTowerEditRouteId(null); }, computeInventory, pick, draft, busy, endpointsLocked, jobId, job, error: [jobId && !missing ? error || pollError : error, reviewJobId && !reviewMissing ? reviewPollError : ""].filter(Boolean).join(" "), notice, history,
+  return { routeFavorites, edit, sharedPower, clusters, beginClusterReview: () => { beginPick(null); onBeginPick(); setAddingTowerRouteId(null); setTowerEditRouteId(null); }, computeInventory, pick, draft, busy, endpointsLocked, jobId, job, error: [jobId && !missing ? error || pollError : error, reviewJobId && !reviewMissing ? reviewPollError : ""].filter(Boolean).join(" "), notice, history,
     bundle, resultTask, resultSummary, resultStale, loadedExperimentId, resultRead, filterSnapshot, saveCount, fileRoutes, regionVisibility, setRegionVisibility, front, catalog, routeNumbers, selected, selectedId, compared, portfolio, displayMode, setDisplayMode: changeDisplayMode, paretoPage, setParetoPage, routeQuery, setRouteQuery: (value: string) => { setRouteQuery(value); setParetoPage(0); }, update, beginPick, removeRegion, removeExistingLine, undoRegionErase,
     toggleCompared, clearCompared: () => setCompared([]), selectRoute, deselectRoute, inspection, inspectionToken,
     closeInspection: () => { finishTowerEditRef.current(); setInspection(null); }, resultLoad, layer, start, cancel, refreshHistory, loadHistory, clearRoutes, clearRoutesDisabled,

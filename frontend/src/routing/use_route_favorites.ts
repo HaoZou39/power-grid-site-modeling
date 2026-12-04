@@ -1,0 +1,63 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createRouteFavorite, deleteRouteFavorite, getRouteFavorites } from "../api";
+import type { SiteFrame } from "../map/site_frame";
+import type { RoutingSolution } from "./routing_result";
+import { favoriteGeometry, localFavorite, sameFavoriteGeometry } from "./route_favorites";
+import type { RouteFavorite } from "./route_favorites";
+
+export function useRouteFavorites(sceneId: string | undefined, frame: SiteFrame | null) {
+  const [records, setRecords] = useState<RouteFavorite[]>([]);
+  const [loadedScene, setLoadedScene] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [reload, setReload] = useState(0);
+  const generation = useRef(0), writing = useRef(false);
+  useEffect(() => {
+    const token = ++generation.current;
+    setRecords([]); setLoadedScene(null); setSelectedId(null); setConfirmDelete(false);
+    setError(""); setLoading(Boolean(sceneId)); setSaving(false); writing.current = false;
+    if (sceneId) void getRouteFavorites(sceneId).then((items) => {
+      if (generation.current === token) { setRecords(items); setLoadedScene(sceneId); }
+    }).catch((reason) => { if (generation.current === token) setError(String(reason.message ?? reason)); })
+      .finally(() => { if (generation.current === token) setLoading(false); });
+    return () => { generation.current++; };
+  }, [sceneId, reload]);
+  const favorites = loadedScene === sceneId ? records : [];
+  const local = useMemo(() => frame && loadedScene === sceneId ? records.map((item) => localFavorite(item, frame)) : [], [records, loadedScene, sceneId, frame]);
+  const lines = useMemo(() => local.filter((item) => !item.outside), [local]);
+  const ready = Boolean(sceneId && loadedScene === sceneId && !loading);
+  function isFavorite(route: RoutingSolution) {
+    return Boolean(frame && favorites.some((item) => sameFavoriteGeometry(item.points, favoriteGeometry(route, frame))));
+  }
+  async function write(action: () => Promise<void>) {
+    if (!ready || writing.current) { setError("收藏尚未加载完成或正在保存，请稍后重试。"); return; }
+    const token = generation.current;
+    writing.current = true; setSaving(true); setError("");
+    try { await action(); }
+    catch (reason) { if (generation.current === token) setError(String(reason instanceof Error ? reason.message : reason)); }
+    finally { if (generation.current === token) { writing.current = false; setSaving(false); } }
+  }
+  async function save(route: RoutingSolution) {
+    if (!frame || !sceneId || isFavorite(route)) return;
+    const points = favoriteGeometry(route, frame), token = generation.current;
+    await write(async () => {
+      const saved = await createRouteFavorite(sceneId, points);
+      if (generation.current === token) {
+        setRecords((items) => [...items.filter((item) => item.id !== saved.id), saved]); setSelectedId(saved.id); setConfirmDelete(false);
+      }
+    });
+  }
+  async function remove(id: string) {
+    if (!sceneId) return;
+    const token = generation.current;
+    await write(async () => {
+      await deleteRouteFavorite(sceneId, id);
+      if (generation.current === token) { setRecords((items) => items.filter((item) => item.id !== id)); setSelectedId(null); setConfirmDelete(false); }
+    });
+  }
+  return { favorites, local, lines, selectedId, select: (id: string | null) => { setSelectedId(id); setConfirmDelete(false); },
+    loading, saving, ready, error, save, remove, isFavorite, confirmDelete, setConfirmDelete, retry: () => setReload((value) => value + 1) };
+}

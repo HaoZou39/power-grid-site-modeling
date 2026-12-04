@@ -7,6 +7,18 @@ import type { SearchConfig, SiteReportBody } from "./map/site_edit";
 import type { PoseObjectives } from "./map/decision_run";
 import type { SceneFrameInfo } from "./map/site_frame";
 import type { FavoritePointRecord } from "./map/favorite_points";
+import type { RouteFavorite } from "./routing/route_favorites";
+import type { LngLat } from "./map/site_frame";
+
+export function getRouteFavorites(sceneId: string): Promise<RouteFavorite[]> {
+  return request(`/api/v1/scenes/${encodeURIComponent(sceneId)}/route-favorites`);
+}
+export function createRouteFavorite(sceneId: string, points: LngLat[]): Promise<RouteFavorite> {
+  return request(`/api/v1/scenes/${encodeURIComponent(sceneId)}/route-favorites`, { method: "POST", body: JSON.stringify({ points }) });
+}
+export function deleteRouteFavorite(sceneId: string, id: string): Promise<void> {
+  return request(`/api/v1/scenes/${encodeURIComponent(sceneId)}/route-favorites/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
 import type { SiteReport } from "./map/site_report_types";
 export type { SiteReport } from "./map/site_report_types";
 

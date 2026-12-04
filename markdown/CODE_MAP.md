@@ -340,3 +340,7 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 共享电力线的 ZIP 读取与分段索引位于 `data_tools/shapefile_archive.py` 和 `data_tools/power_lines.py`。`experiments/power_line_catalog.py` 管理发布版本、场景来源及任务快照，`backend/app/api/power_lines.py` 提供导入和图层接口。地图组件位于 `frontend/src/map/power_line_import.tsx`、`power_line_controls.tsx` 和 `power_line_overlay.ts`。CPU 与张量选线共用 `modeling/routing/existing_lines.py` 和 `line_crossings.py` 的几何口径。
 
 楼群聚合位于 `data_tools/building_clusters.py`，场景预览、确认和任务绑定由 `experiments/building_cluster_zones.py` 管理。`backend/app/api/building_clusters.py` 提供接口。选线工作栏使用 `frontend/src/routing/building_cluster_panel.tsx` 和 `use_building_clusters.ts`。
+
+## 线路收藏
+
+`backend/app/infrastructure/route_favorites.py` 保存地理折线，并在 API 提交选线/重评任务和普通另存时替换收藏快照；`backend/app/api/route_favorites_routes.py` 提供列表、创建与删除。`frontend/src/routing/route_favorites.ts` 负责坐标转换和几何匹配，`use_route_favorites.ts` 管理按场景访问代次隔离的异步读写；选线控制器合并收藏地图图层，候选清空不触及收藏。交互契约见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`「收藏线路」。

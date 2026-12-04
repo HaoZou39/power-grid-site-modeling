@@ -66,6 +66,7 @@ export type RoutingMapState = {
   onEraseRoute?: (routeId: string) => void;
   onEraseRegion: (index: number) => void;
   onSelect: (id: string, inspection?: RoutingInspection) => void;
+  onSelectFavorite?: (id: string) => void;
   onDeselect?: () => void;
 };
 

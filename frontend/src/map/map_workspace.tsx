@@ -1911,6 +1911,7 @@ export function MapWorkspace({ health }: { health: string }) {
         if (routing.busy || !routing.loadedExperimentId || routing.saveCount === 0 || !sceneFrame) throw new Error("暂无可保存的线路。");
         if (routingProps.landuseBlocked) throw new Error("请先保存或放弃土地类型修改。");
         if (routingGeometryPending(routing.fileRoutes)) throw new Error("线路尚未完成当前约束下的重新评价，请先重新评价后再保存。");
+        if (!routing.routeFavorites.ready || routing.routeFavorites.saving) throw new Error("请等待收藏线路加载或保存完成。");
         if (routing.clusters.blocked) throw new Error(routing.clusters.error || "请等候楼群禁跨区状态刷新。");
         if (routing.sharedPower.blocked) throw new Error(routing.sharedPower.error || "请先确认共享电力线来源。");
         const task = { ...routing.edit.task(scene.id, name, sceneFrame), building_cluster_zones: routing.clusters.data?.pin ?? null, shared_power_lines: routing.sharedPower.layer?.pin ?? null };

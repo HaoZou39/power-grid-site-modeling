@@ -1,5 +1,6 @@
 import type { SceneFrameInfo } from "../map/site_frame.js";
 import { sameSceneGrid } from "../map/site_frame.js";
+import { FAVORITE_ROUTE_PREFIX } from "./route_favorites.js";
 
 export type RoutingObjectives = { tower_count: number; length_3d_m: number; crossing_3d_m: number };
 
@@ -390,7 +391,13 @@ export function routingGeometryPending(routes: readonly { manual_edit_pending_ev
 /** Search settings such as population, generations, threads and devices are ignored here. */
 export function routingEvaluationKey(task: Record<string, unknown> | null, version: { frame_id?: unknown; scene_revision?: unknown } | null | undefined): string | null {
   if (!task || typeof version?.scene_revision !== "string" || !version.scene_revision || typeof version.frame_id !== "string" || !version.frame_id) return null;
-  return JSON.stringify([version.frame_id, version.scene_revision, ...ROUTING_EVALUATION_FIELDS.map(key => canonicalSaveValue(task[key] ?? null))]);
+  const fields = ROUTING_EVALUATION_FIELDS.map(key => {
+    const value = task[key] ?? null;
+    if (key !== "existing_power_lines" || !Array.isArray(value)) return canonicalSaveValue(value);
+    // A persistent favorite has immutable WGS84 geometry. Both projections share its ID and the frame above.
+    return value.map(line => typeof line?.id === "string" && line.id.startsWith(FAVORITE_ROUTE_PREFIX) ? line.id : canonicalSaveValue(line));
+  });
+  return JSON.stringify([version.frame_id, version.scene_revision, ...fields]);
 }
 
 export function routingSaveNeedsReevaluation(

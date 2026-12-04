@@ -176,12 +176,14 @@ def test_default_database_path_does_not_follow_the_working_directory(tmp_path, m
         monkeypatch.delenv("FAVORITES_DB_PATH", raising=False)
     else:
         monkeypatch.setenv("FAVORITES_DB_PATH", configured)
-    monkeypatch.setattr(main, "FavoritePointRepository", lambda path: Path(path))
+    monkeypatch.setattr(main, "FavoritePointRepository", Path)
+    monkeypatch.setattr(main, "RouteFavoriteRepository", Path)
     expected = Path(main.__file__).resolve().parents[2] / (configured or "outputs/user-state/favorites.sqlite3")
-    first = create_app("sqlite://:memory:", "").state.favorite_point_repository
+    first = create_app("sqlite://:memory:", "").state
     monkeypatch.chdir(tmp_path)
-    reopened = create_app("sqlite://:memory:", "").state.favorite_point_repository
-    assert first == reopened == expected
+    reopened = create_app("sqlite://:memory:", "").state
+    assert first.favorite_point_repository == reopened.favorite_point_repository == expected
+    assert first.route_favorite_repository == reopened.route_favorite_repository == expected
 
 
 def test_both_favorite_entries_use_search_objectives_without_running_a_search(tmp_path, monkeypatch):

@@ -96,6 +96,7 @@ class ReevaluateRoutesPlugin:
         return PluginResult("succeeded", {"route_count": len(saved), "feasible_count": feasible}, {
             "clearance_status": "净空未校核", "pareto_scope": "submitted_candidates",
             "data_version": version, "frame": frame, "routes": saved,
+            **({"shared_power_layer": metadata["shared_power_snapshot"]["layer"]} if task.shared_power_lines else {}),
             "objective_names": list(problem.objective_names), "evaluation": task.model_dump(include=set(EVALUATION_FIELDS)),
             "timings": {"context_s": context_s, "evaluate_s": evaluate_s, "pareto_s": pareto_s,
                         "cache_hit": bool(cache_report.get("hit")), "cache_level": cache_report.get("level")}})

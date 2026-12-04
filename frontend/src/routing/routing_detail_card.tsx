@@ -12,7 +12,8 @@ import { formatFinite, maxTurnText, routeMetricsPending, visibleSpanColumns } fr
 import type { RoutingSolution } from "./routing_result";
 
 export function RoutingDetailCard({ positionRef, obstacles, projection, workspaceBounds, selectionKey, route, target, state, frame, busy, towerEdit, addingTower, outsideFilter = false,
-  onToggleTowerEdit, onAddTower, onRetry, onReview, compared, onToggleCompare, onAsk, onClose, zIndex, onBringToFront }: {
+  onToggleTowerEdit, onAddTower, onRetry, onReview, compared, onToggleCompare, onAsk, onClose, zIndex, onBringToFront, onFavorite, favoriteSaving, isFavorite, favoriteDisabled }: {
+  onFavorite: () => void; favoriteSaving: boolean; isFavorite: boolean; favoriteDisabled: boolean;
   positionRef: RefObject<SchemePanelPlacement | null>;
   obstacles: readonly SchemeScreenRect[] | null;
   projection: SchemeProjection | null; workspaceBounds: WorkspaceBounds | null;
@@ -59,6 +60,9 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
       {!towerEdit && route.manual_edit_pending_evaluation && !route.evaluation_error && <p className="hud-evaluation">工程指标待重新评价。</p>}
       {outsideFilter && <p className="hud-evaluation">已超出当前筛选条件</p>}
       <div className="hud-actions">
+        <button type="button" className="legend-toggle" onClick={onFavorite} disabled={favoriteDisabled || favoriteSaving || isFavorite}>
+          {favoriteSaving ? "收藏中…" : isFavorite ? "已收藏" : "收藏线路"}
+        </button>
         <button type="button" disabled={routeMetricsPending(route) || !route.is_feasible} onClick={onToggleCompare}>{compared ? "移出对比" : "加入对比"}</button>
         <button type="button" onClick={onAsk}>问 AI</button>
       </div>
