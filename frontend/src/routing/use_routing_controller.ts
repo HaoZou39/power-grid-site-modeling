@@ -365,7 +365,12 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   const layer = useMemo<RoutingMapState | null>(() => frame ? ({ active, picking: pick !== null, mode: pick,
     start: edit.localPoint("start", frame), end: edit.localPoint("end", frame), regions: edit.regions.map((region, index) => ({ ...region, index })).filter((region) => regionVisibility[region.kind]),
     existingLines: edit.existingLines, cursor, draft,
-    onSelectFavorite: (id: string) => routeFavorites.select(id.slice(FAVORITE_ROUTE_PREFIX.length)),
+    onSelectFavorite: (id: string) => {
+      const favoriteId = id.slice(FAVORITE_ROUTE_PREFIX.length);
+      const route = catalog.find((item) => routeFavorites.findFavorite(item)?.id === favoriteId);
+      if (route) { routeFavorites.select(null); selectRoute(route.id); }
+      else routeFavorites.select(favoriteId);
+    },
     clusters: clusters.overlay, clusterFocus: clusters.focus, inspectedCluster: clusters.preview ? clusters.inspected : undefined,
     onCluster: clusters.preview && !busy && !clusters.work && !landuseBlocked ? clusters.toggle : undefined,
     routes: front, selectedId, compared,
@@ -376,7 +381,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     towerRadius: Number(resultTask?.tower_radius_m ?? edit.values.tower_radius_m) || 0,
     onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onMoveTower, onAddTower, onEraseRoute: eraseRoute,
     onEraseRegion: removeRegion, onSelect: selectRoute, onDeselect: deselectRoute }) : null,
-  [frame, active, pick, edit, regionVisibility, clusters.overlay, clusters.focus, clusters.inspected, clusters.preview, clusters.work, clusters.toggle, busy, landuseBlocked, cursor, draft, front, routeNumbers, selectedId, compared, activePortfolio, resultTask, resultStale, towerEditRouteId, addingTowerRouteId, onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onMoveTower, onAddTower, eraseRoute, removeRegion, selectRoute, deselectRoute]);
+  [frame, active, pick, edit, catalog, regionVisibility, clusters.overlay, clusters.focus, clusters.inspected, clusters.preview, clusters.work, clusters.toggle, busy, landuseBlocked, cursor, draft, front, routeNumbers, selectedId, compared, activePortfolio, resultTask, resultStale, towerEditRouteId, addingTowerRouteId, onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onMoveTower, onAddTower, eraseRoute, removeRegion, selectRoute, deselectRoute]);
   useEffect(() => { onLayer(layer); }, [layer, onLayer]);
 
   const loadExperiment = useCallback(async (record: ExperimentRecord) => {

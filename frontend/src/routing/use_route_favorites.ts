@@ -29,9 +29,10 @@ export function useRouteFavorites(sceneId: string | undefined, frame: SiteFrame 
   const local = useMemo(() => frame && loadedScene === sceneId ? records.map((item) => localFavorite(item, frame)) : [], [records, loadedScene, sceneId, frame]);
   const lines = useMemo(() => local.filter((item) => !item.outside), [local]);
   const ready = Boolean(sceneId && loadedScene === sceneId && !loading);
-  function isFavorite(route: RoutingSolution) {
-    return Boolean(frame && favorites.some((item) => sameFavoriteGeometry(item.points, favoriteGeometry(route, frame))));
+  function findFavorite(route: RoutingSolution) {
+    return frame ? favorites.find((item) => sameFavoriteGeometry(item.points, favoriteGeometry(route, frame))) ?? null : null;
   }
+  function isFavorite(route: RoutingSolution) { return findFavorite(route) !== null; }
   async function write(action: () => Promise<void>) {
     if (!ready || writing.current) { setError("收藏尚未加载完成或正在保存，请稍后重试。"); return; }
     const token = generation.current;
@@ -46,7 +47,7 @@ export function useRouteFavorites(sceneId: string | undefined, frame: SiteFrame 
     await write(async () => {
       const saved = await createRouteFavorite(sceneId, points);
       if (generation.current === token) {
-        setRecords((items) => [...items.filter((item) => item.id !== saved.id), saved]); setSelectedId(saved.id); setConfirmDelete(false);
+        setRecords((items) => [...items.filter((item) => item.id !== saved.id), saved]); setConfirmDelete(false);
       }
     });
   }
@@ -59,5 +60,5 @@ export function useRouteFavorites(sceneId: string | undefined, frame: SiteFrame 
     });
   }
   return { favorites, local, lines, selectedId, select: (id: string | null) => { setSelectedId(id); setConfirmDelete(false); },
-    loading, saving, ready, error, save, remove, isFavorite, confirmDelete, setConfirmDelete, retry: () => setReload((value) => value + 1) };
+    loading, saving, ready, error, save, remove, isFavorite, findFavorite, confirmDelete, setConfirmDelete, retry: () => setReload((value) => value + 1) };
 }

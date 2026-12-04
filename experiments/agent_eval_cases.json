@@ -1033,6 +1033,11 @@
    "unsupported": true
   },
   {
+   "id": "routing_unfavorite_explain",
+   "ask": "在选线详情卡里，我只想取消收藏，保留原来的候选线路。先点哪个按钮，再点哪个按钮确认？",
+   "expect": null
+  },
+  {
    "id": "routing_building_clearance",
    "ask": "建筑退距填 50 米，离得更远还会继续加分吗？帮我打开这个目标。",
    "expect": null,
