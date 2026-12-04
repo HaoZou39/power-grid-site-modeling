@@ -15,7 +15,7 @@ from typing import Optional
 import numpy as np
 import rasterio
 from rasterio.features import geometry_mask
-from rasterio.transform import array_bounds
+from rasterio.transform import Affine, array_bounds
 from rasterio.windows import Window, from_bounds
 
 from geo_utils import transform_xy
@@ -48,6 +48,29 @@ def _target_polygon(ref_bounds, ref_crs: str, src_crs: str) -> dict:
     ring = _edge_ring(ref_bounds)
     xs, ys = transform_xy(ref_crs, src_crs, [p[0] for p in ring], [p[1] for p in ring])
     return {"type": "Polygon", "coordinates": [list(zip(xs, ys))]}
+
+
+def _covered_window(src, bounds, reference_crs):
+    if src.crs is None:
+        raise DemCoverageError(f"高程数据 {os.path.basename(src.name)} 缺少坐标系，无法检查覆盖范围。")
+    polygon = _target_polygon(bounds, str(reference_crs), str(src.crs))
+    xs, ys = zip(*polygon["coordinates"][0])
+    required = from_bounds(min(xs), min(ys), max(xs), max(ys), src.transform)
+    if (required.col_off < -1e-6 or required.row_off < -1e-6
+            or required.col_off + required.width > src.width + 1e-6
+            or required.row_off + required.height > src.height + 1e-6):
+        raise DemCoverageError(
+            f"高程数据 {os.path.basename(src.name)} 未完整覆盖所选范围。"
+            "请移动中心、缩小边长，或配置覆盖该地区的 DEM（MASKING_DEM_SOURCE）。"
+        )
+    return polygon, required
+
+
+def check_dem_grid_coverage(source_path, grid: dict) -> None:
+    """Check the requested metric footprint using the DEM header before fetching imagery."""
+    bounds = array_bounds(grid["height"], grid["width"], Affine(*grid["transform"]))
+    with rasterio.open(source_path) as src:
+        _covered_window(src, bounds, grid["crs"])
 
 
 def _model_kind(tags: dict) -> str:
@@ -117,30 +140,10 @@ def extract_dem(
         }
 
     with rasterio.open(source_dem_path) as src:
-        if src.crs is None:
-            raise DemCoverageError(
-                f"DEM has no CRS, so coverage cannot be checked: {source_dem_path}. "
-                "The CRS is not guessed."
-            )
+        polygon, required = _covered_window(src, ref_bounds, ref_crs)
         tags = {**src.tags(), **src.tags(1)}
-        polygon = _target_polygon(ref_bounds, str(ref_crs), str(src.crs))
-        lons = [p[0] for p in polygon["coordinates"][0]]
-        lats = [p[1] for p in polygon["coordinates"][0]]
-        center_lat = float(sum(lats) / len(lats))
-        resolution = describe_resolution(src, center_lat)
-        required = from_bounds(min(lons), min(lats), max(lons), max(lats), src.transform)
-        if (
-            required.col_off < -1e-6
-            or required.row_off < -1e-6
-            or required.col_off + required.width > src.width + 1e-6
-            or required.row_off + required.height > src.height + 1e-6
-        ):
-            raise DemCoverageError(
-                "Source DEM does not cover the satellite reference extent. "
-                f"Required window col={required.col_off:.2f} row={required.row_off:.2f} "
-                f"width={required.width:.2f} height={required.height:.2f}; "
-                f"raster is {src.width} x {src.height}."
-            )
+        lats = [point[1] for point in polygon["coordinates"][0]]
+        resolution = describe_resolution(src, sum(lats) / len(lats))
         col0 = max(0, int(math.floor(required.col_off)) - pad_pixels)
         row0 = max(0, int(math.floor(required.row_off)) - pad_pixels)
         col1 = min(src.width, int(math.ceil(required.col_off + required.width)) + pad_pixels)
@@ -156,18 +159,15 @@ def extract_dem(
             invert=True,
         )
         nodata = src.nodata
-        if nodata is None:
-            invalid = inside & ~np.isfinite(data)
-        else:
-            invalid = inside & (data == nodata)
+        invalid = inside & ((src.read_masks(1, window=window) == 0) | ~np.isfinite(data))
         invalid_count = int(np.count_nonzero(invalid))
         inside_count = int(np.count_nonzero(inside))
         if inside_count == 0:
-            raise DemCoverageError("Target polygon does not intersect any DEM pixel.")
+            raise DemCoverageError("所选范围内没有高程像元，请调整范围或更换 DEM。")
         if invalid_count:
             raise DemCoverageError(
-                f"DEM does not fully cover the target: {invalid_count} of {inside_count} "
-                "touching pixels are NoData. The bundle is not released."
+                f"所选范围内的 {inside_count} 个高程像元中有 {invalid_count} 个无有效值。"
+                "请调整范围或更换覆盖完整的 DEM。"
             )
         valid = data[inside]
         elev_min = float(np.min(valid))

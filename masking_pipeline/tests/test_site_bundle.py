@@ -147,6 +147,13 @@ class SiteBundleTests(unittest.TestCase):
             _write_tif(dem_path, "EPSG:4326", from_origin(120.0, 27.6, 0.01, 0.01), dem, nodata=-32767)
             with self.assertRaises(DemCoverageError):
                 extract_dem(dem_path, ref_path, os.path.join(tmp, "bad.tif"), pad_pixels=1)
+            for invalid, nodata in [(np.nan, np.nan), (np.inf, -32767)]:
+                with self.subTest(invalid=invalid, nodata=nodata):
+                    data = dem.astype(np.float32)
+                    data[8, 7] = invalid
+                    _write_tif(dem_path, "EPSG:4326", from_origin(120.0, 27.6, 0.01, 0.01), data, nodata=nodata)
+                    with self.assertRaises(DemCoverageError):
+                        extract_dem(dem_path, ref_path, out_path, pad_pixels=1)
 
 
 if __name__ == "__main__":

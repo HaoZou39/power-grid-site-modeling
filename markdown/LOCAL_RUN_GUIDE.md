@@ -604,7 +604,7 @@ The regional OSM extract and DEM are in the repository:
 - `masking_pipeline/data/regional/water_polygons.shp` and its `.shx`, `.dbf`, `.prj`, `.cpg` sidecars
 - `masking_pipeline/data/regional/water_lines.shp` and its `.shx`, `.dbf`, `.prj`, `.cpg` sidecars
 
-The DEM must cover the requested site. The provincial `zhejiang.tif` is not the default and is not required. `osmium-tool` is optional;
+The worker checks the target square against the configured DEM before downloading imagery. The default DEM covers Wenzhou. Set `MASKING_DEM_SOURCE` to a georeferenced DEM covering the entire site when building elsewhere. The provincial `zhejiang.tif` is not the default and is not required. `osmium-tool` is optional;
 without it the pipeline uses its built-in PBF reader. The first segmentation
 job downloads `mfaytin/mask2former-satellite` into `HF_HOME`. Later jobs reuse
 that cache. `MASKING_DEVICE=auto` uses CUDA when the installed PyTorch can see

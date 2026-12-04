@@ -227,13 +227,22 @@ const keptDraft = { dirty: true };
 assert.equal(retainLanduseDraft(keptDraft), keptDraft);
 assert.match(PARETO_LAYER_NOTE, /尚未重新分层/);
 
-const started = Date.now();
-await afterLandusePublish({
-  publish: () => new Promise((resolve) => setTimeout(() => resolve({ status: "published", sceneRevision: "v2" }), 30)),
+const started = performance.now();
+const steps = [];
+const scored = await afterLandusePublish({
+  publish: async () => {
+    await new Promise(resolve => setTimeout(resolve, 30));
+    steps.push("published");
+    return { status: "published", sceneRevision: "v2" };
+  },
   sceneRevision: () => "v2",
-  run: () => new Promise((resolve) => setTimeout(resolve, 20)),
+  run: async () => {
+    steps.push("scoring");
+    await new Promise(resolve => setTimeout(resolve, 20));
+    return "scored";
+  },
 });
-const elapsed = Date.now() - started;
-assert.ok(elapsed >= 50);
-console.log(`PERF publish_then_score_ms=${elapsed}`);
+assert.deepEqual(steps, ["published", "scoring"]);
+assert.equal(scored.value, "scored");
+console.log(`PERF publish_then_score_ms=${Math.round(performance.now() - started)}`);
 console.log("landuse compute trigger: passed");

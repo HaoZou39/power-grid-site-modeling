@@ -15,6 +15,17 @@ import numpy as np
 from geo_utils import bounds_contain, file_signature, sha256_file, transform_bounds
 
 
+def validate_road_collection(collection: dict) -> int:
+    features = collection.get("features") if isinstance(collection, dict) and collection.get("type") == "FeatureCollection" else None
+    if not isinstance(features, list) or not features:
+        raise ValueError("OSM 道路必须是非空的 FeatureCollection")
+    for index, feature in enumerate(features, start=1):
+        geometry = feature.get("geometry") if isinstance(feature, dict) else None
+        if not isinstance(geometry, dict) or geometry.get("type") not in ("LineString", "MultiLineString"):
+            raise ValueError(f"OSM 道路第 {index} 个要素缺少有效的 LineString 或 MultiLineString 几何")
+    return len(features)
+
+
 def write_landuse_csv(mask: np.ndarray, path: str) -> np.ndarray:
     arr = np.asarray(mask)
     if arr.ndim != 2:
@@ -237,17 +248,8 @@ def export_bundle(
         try:
             with open(bundle_osm, "r", encoding="utf-8") as handle:
                 collection = json.load(handle)
-            features = collection.get("features") or []
-            bad_geom = [
-                (feature.get("geometry") or {}).get("type")
-                for feature in features
-                if (feature.get("geometry") or {}).get("type") not in {"LineString", "MultiLineString"}
-            ]
-            _check(
-                checks, errors, warnings, "osm_geometry",
-                collection.get("type") == "FeatureCollection" and not bad_geom and len(features) > 0,
-                f"features={len(features)} unexpected_geometry={bad_geom[:5]}",
-            )
+            count = validate_road_collection(collection)
+            _check(checks, errors, warnings, "osm_geometry", True, f"features={count}")
         except Exception as exc:
             _check(checks, errors, warnings, "osm_geometry", False, str(exc))
     else:

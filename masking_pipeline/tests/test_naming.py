@@ -112,6 +112,10 @@ class NamingTests(unittest.TestCase):
                     handle,
                 )
             assert_site_identity(site_dir, CANGNAN_ID, params)
+            for title in ("新显示名", None):
+                with self.subTest(title=title):
+                    renamed = canonical_parameters(**{**CANGNAN, "site_name": title})
+                    assert_site_identity(site_dir, CANGNAN_ID, renamed)
 
     def test_filenames_share_the_site_id(self):
         paths = build_site_paths(CANGNAN_ID, site_dir=os.path.join("/tmp", CANGNAN_ID))

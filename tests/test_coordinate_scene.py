@@ -21,7 +21,7 @@ from experiments.coordinate_scene import (
     scene_write_lock,
     validate_build_config,
 )
-from experiments.scene_store import list_scenes
+from experiments.scene_store import list_scenes, rename_scene
 from masking_pipeline.bundle import release_staged_bundle
 from masking_pipeline.naming import build_site_id, build_site_paths
 
@@ -92,7 +92,7 @@ def _regional(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     osm = tmp_path / "zhejiang.osm.pbf"
     dem = tmp_path / "wenzhou.tif"
     osm.write_bytes(b"pbf")
-    dem.write_bytes(b"dem")
+    _write_tif(dem, "EPSG:4326", bounds=(120, 27, 121, 28))
     monkeypatch.setenv("MASKING_OSM_PBF", str(osm))
     monkeypatch.setenv("MASKING_DEM_SOURCE", str(dem))
     monkeypatch.setenv("MASKING_OUTPUT_ROOT", str(tmp_path / "sites"))
@@ -169,6 +169,33 @@ def test_bundle_checks_reject_missing_bad_landuse_bad_crs_and_failed_qa(tmp_path
     _write_bundle(site, request, qa="failed")
     with pytest.raises(CoordinateSceneError, match="校验未通过"):
         inspect_published_bundle(site, request)
+
+
+@pytest.mark.parametrize("feature", [None, ["road"], {"geometry": "LineString"}, {"geometry": {"type": "Polygon"}}])
+def test_invalid_road_feature_reports_bundle_error(tmp_path: Path, feature) -> None:
+    request = _request()
+    site = tmp_path / request.site_id
+    _write_bundle(site, request)
+    roads = Path(build_site_paths(request.source_site_id, site_dir=str(site))["osm_roads"])
+    roads.write_text(json.dumps({"type": "FeatureCollection", "features": [feature]}), encoding="utf-8")
+    with pytest.raises(CoordinateSceneError, match="OSM 道路"):
+        inspect_published_bundle(site, request)
+
+
+def test_site_outside_dem_fails_before_fetching_imagery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    steps = []
+
+    def pipeline(**kwargs):
+        steps.append(kwargs["step"])
+        raise AssertionError("区域 DEM 不覆盖目标时不得启动下载")
+
+    service, _ = _service(tmp_path, monkeypatch, pipeline, _products)
+    config = {"lat": 30.2741, "lon": 120.1552, "side_length_m": 128}
+    result = service.execute_job(service.create_job("site.build_scene", config).id)
+    assert result.status.value == "failed" and result.stage == "generating_data"
+    assert "高程" in result.message and "覆盖" in result.message
+    assert steps == []
+    assert not (tmp_path / "scenes" / validate_build_config(config).site_id).exists()
 
 
 def test_incomplete_release_keeps_the_previous_bundle(tmp_path: Path) -> None:
@@ -255,6 +282,24 @@ def test_job_reaches_ready_and_publishes_only_that_scene(tmp_path: Path, monkeyp
     assert built["ready"] is True
     assert built["source_site_id"] == request.source_site_id
     assert not (tmp_path / "scenes" / ".locks").name in {item["id"] for item in listed}
+
+
+def test_coordinate_rebuild_preserves_saved_display_title(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = {"lat": 27.501662, "lon": 120.194639, "side_length_m": 4, "site_name": "初次名称"}
+    request = validate_build_config(config)
+    root = tmp_path / "scenes"
+
+    def pipeline(**kwargs):
+        _write_bundle(Path(kwargs["output_root"]) / request.source_site_id, request)
+
+    _service(tmp_path, monkeypatch, pipeline, _products)
+    first = build_scene_from_coordinates(config, lambda *_: None, root=root)
+    assert first["title"] == "初次名称"
+    rename_scene(request.site_id, "已保存的名称", root=root)
+    rebuilt = build_scene_from_coordinates({**config, "site_name": "再次提交"}, lambda *_: None, root=root)
+    assert rebuilt["scene_id"] == first["scene_id"]
+    assert rebuilt["title"] == "已保存的名称"
+    assert next(scene for scene in list_scenes(root) if scene["id"] == request.site_id)["title"] == rebuilt["title"]
 
 
 def test_pipeline_and_reconstruction_failures_keep_the_previous_scene(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

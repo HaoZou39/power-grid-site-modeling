@@ -295,7 +295,6 @@ export function MapWorkspace({ health }: { health: string }) {
   const [farmlandDeleting, setFarmlandDeleting] = useState(false);
   const [exportingScene, setExportingScene] = useState(false);
   const [sceneExportError, setSceneExportError] = useState("");
-  const buildRequest = useRef<Parameters<typeof createJob>[0]["config"] | null>(null);
   const [scene, setScene] = useState<SceneRecord | null>(null);
   const [sceneFrame, setSceneFrame] = useState<SiteFrame | null>(siteFrame);
   const [sceneVersion, setSceneVersion] = useState(0);
@@ -1638,6 +1637,18 @@ export function MapWorkspace({ health }: { health: string }) {
     setFocusToken((token) => token + 1);
   }
 
+  async function queueBuild(config: Record<string, unknown>) {
+    setBuildFormError("");
+    setNotice("");
+    try {
+      await createTrackedJob({ plugin_id: BUILD_SCENE_PLUGIN, config });
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : "无法提交场景构建任务。";
+      setBuildFormError(message);
+      setNotice(message);
+    }
+  }
+
   async function submitBuild() {
     if (optimizationActive()) return;
     const parsed = parseBuildSceneConfig({
@@ -1651,29 +1662,12 @@ export function MapWorkspace({ health }: { health: string }) {
       setNotice(parsed.error);
       return;
     }
-    setBuildFormError("");
-    setNotice("");
-    const config: Record<string, unknown> = { ...parsed.config };
-    buildRequest.current = config;
-    try {
-      await createTrackedJob({ plugin_id: BUILD_SCENE_PLUGIN, config });
-    } catch (reason) {
-      setNotice(reason instanceof Error ? reason.message : "无法构建场景");
-    }
+    await queueBuild(parsed.config);
   }
 
   async function retryBuild() {
-    const config = buildRequest.current;
-    if (!config || optimizationActive()) {
-      setNotice(config ? "已有任务在运行。" : "没有可以重试的构建参数。");
-      return;
-    }
-    setNotice("");
-    try {
-      await createTrackedJob({ plugin_id: BUILD_SCENE_PLUGIN, config });
-    } catch (reason) {
-      setNotice(reason instanceof Error ? reason.message : "无法重试构建");
-    }
+    if (job?.plugin_id !== BUILD_SCENE_PLUGIN || job.status !== "failed" || optimizationActive()) return;
+    await queueBuild(job.config);
   }
 
   async function prepareScene() {

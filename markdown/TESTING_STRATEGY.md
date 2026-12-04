@@ -225,8 +225,13 @@ isolation, manual-case protection, in-use protection, and rejection of
 incomplete, unknown, or out-of-root directories. It does not run an optimizer.
 
 `tests/test_coordinate_scene.py` covers the coordinate-to-scene job with a
-mocked pipeline and synthetic GeoTIFFs. It does not download imagery or run
-Mask2Former.
+mocked pipeline and synthetic GeoTIFFs. It checks that uncovered target grids
+fail before the first download, malformed road features produce a bundle error,
+and rebuilding the same grid preserves its saved display title. The masking
+pipeline tests exercise display-name-independent bundle identity and DEM
+crops with missing or non-finite values. The scene publication test in
+`tests/test_building_clusters.py` confirms that a rebuilt scene requires
+review of its previously confirmed zones before another routing job can run.
 
 `tests/test_scene_store.py` also verifies that source paths inside the repository
 are saved relative to its root, survive moving the repository together with the
