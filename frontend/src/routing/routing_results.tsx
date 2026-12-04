@@ -3,7 +3,7 @@ import { captureFilterSnapshot } from "../results/filter_snapshot.js";
 import type { RankingStage } from "../results/ranking_pipeline.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useDraggablePanel } from "../map/use_draggable_panel";
-import { finiteEntries, formatFinite, routeMetricsPending, routeTortuosity, routingFlowMatchingNotice, visibleSpanColumns, ROUTING_DISPLAY_FIELDS as TABLE_RANKING_FIELDS } from "./routing_result";
+import { finiteEntries, formatFinite, routeMetricsPending, routeTortuosity, routingFlowMatchingNotice, routingViewScope, visibleSpanColumns, ROUTING_DISPLAY_FIELDS as TABLE_RANKING_FIELDS } from "./routing_result";
 import type { RoutingSolution, RoutingSortKey } from "./routing_result";
 import { FILTERED_EMPTY_MESSAGE, HISTORICAL_FILTER_MESSAGE, LEGACY_PORTFOLIO_MESSAGE, ROUTING_MODES, ROUTING_PAGE_SIZE, routingModeContent } from "./routing_portfolio";
 import type { RoutingDisplayMode, RoutingPortfolio } from "./routing_portfolio";
@@ -19,7 +19,7 @@ import type { RoutingCorridorView } from "./routing_layer.js";
 import { corridorColor } from "./corridor_colors.js";
 import type { SceneFrameInfo } from "../map/site_frame.js";
 
-type Results = Pick<RoutingController, "filterSnapshot" | "resultTask" | "bundle" | "front" | "catalog" | "routeNumbers" | "loadedExperimentId" | "resultSummary" | "resultStale" | "constraintsPending" | "selected" | "selectedId" | "compared" | "toggleCompared" | "selectRoute" | "deselectRoute" | "closeInspection"
+type Results = Pick<RoutingController, "filterSnapshot" | "resultTask" | "bundle" | "front" | "catalog" | "routeNumbers" | "loadedExperimentId" | "resultLoad" | "resultSummary" | "resultStale" | "constraintsPending" | "selected" | "selectedId" | "compared" | "toggleCompared" | "selectRoute" | "deselectRoute" | "closeInspection"
   | "portfolio" | "displayMode" | "setDisplayMode" | "paretoPage" | "setParetoPage" | "routeQuery" | "setRouteQuery">;
 const RANKING_FIELDS: readonly RankingField<RoutingSortKey>[] = [
   ...TABLE_RANKING_FIELDS,
@@ -55,7 +55,8 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
     }
   }, [groupable, sourceRoutes, state.filterSnapshot]);
   const groups = corridorResult.snapshot?.groups ?? [];
-  const resultKey = useMemo(() => ({}), [state.bundle, state.portfolio, state.filterSnapshot, state.loadedExperimentId]);
+  // 工作区身份是 resultLoad。塔位、重评和约束会换 bundle 引用，不能据此清空筛选。
+  const resultKey = routingViewScope(state.resultLoad);
   const initialMetric = state.filterSnapshot?.display_sort?.key ?? state.filterSnapshot?.stages.at(-1)?.key;
   const [{ mapMode, focusGroupId, focusMemberIds, cameraCommand, showAllCorridorRoutes }, updateView] = useScopedState<{
     mapMode: RankingMapMode; focusGroupId: string | null; focusMemberIds: string[];
