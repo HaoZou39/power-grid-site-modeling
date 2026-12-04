@@ -80,7 +80,22 @@ def _assign_pareto(routes: list[dict]) -> None:
         route["is_pareto"] = index in front
 
 
-def save_submitted_routes(output_root: Path, name: str, task, source: Path, submitted: list[dict], trusted: dict | None) -> tuple[str, int]:
+def _reports_by_id(trusted, live, task) -> dict[str, list[dict]]:
+    payloads = trusted if isinstance(trusted, list) else [trusted] if isinstance(trusted, dict) else []
+    found: dict[str, list[dict]] = {}
+    for payload in payloads:
+        routes = payload.get("routes") if isinstance(payload, dict) else None
+        if not isinstance(payload, dict) or live is None or payload.get("data_version") != live or not _same_evaluation(payload.get("evaluation") or {}, task):
+            continue
+        if not isinstance(routes, list):
+            continue
+        for route in routes:
+            if isinstance(route, dict) and isinstance(route.get("id"), str):
+                found.setdefault(route["id"], []).append(route)
+    return found
+
+
+def save_submitted_routes(output_root: Path, name: str, task, source: Path, submitted: list[dict], trusted: dict | list | None) -> tuple[str, int]:
     """Save the workspace geometry. Trust only a matching review or an unchanged source evaluation."""
     from experiments.routing_reevaluation import validate_submitted_routes
     if any(route.get("manual_edit_pending_evaluation") or route.get("constraint_review_pending") or route.get("evaluation_error") for route in submitted):
@@ -99,12 +114,11 @@ def save_submitted_routes(output_root: Path, name: str, task, source: Path, subm
         live = _trusted_scene_version(metadata)
         source_ok = _reuse_block_reason(metadata, task, original, source) is None
         source_by_id = {route["id"]: route for route in original["routes"]}
-        trusted_routes = trusted.get("routes") if isinstance(trusted, dict) else None
-        trusted_ok = isinstance(trusted, dict) and live is not None and trusted.get("data_version") == live and _same_evaluation(trusted.get("evaluation") or {}, task)
-        trusted_by_id = {route["id"]: route for route in trusted_routes} if trusted_ok and isinstance(trusted_routes, list) else {}
+        trusted_by_id = _reports_by_id(trusted, live, task)
         chosen, missing = {}, []
         for item in submitted:
-            reviewed = trusted_by_id.get(item["id"])
+            matches = [route for route in trusted_by_id.get(item["id"], []) if _same_xy(route, item) and _complete_route(route)]
+            reviewed = matches[-1] if matches else None
             stored = source_by_id.get(item["id"])
             if reviewed and _same_xy(reviewed, item) and _complete_route(reviewed):
                 chosen[item["id"]] = {**reviewed, "number": item["number"]}

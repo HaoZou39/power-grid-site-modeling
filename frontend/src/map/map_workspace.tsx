@@ -1908,7 +1908,8 @@ export function MapWorkspace({ health }: { health: string }) {
         const task = routing.edit.task(scene.id, name, sceneFrame);
         const routes = routing.fileRoutes.map((route) => ({ ...route, number: routing.routeNumbers[route.id] ?? route.number }));
         savingExperimentRef.current = true; setSavingExperiment(true); setSaveExperimentError("");
-        const saved = await saveRoutingExperiment({ name, source_experiment_id: routing.loadedExperimentId, task, routes, evaluation_job_id: routing.savedReviewJobId });
+        const saved = await saveRoutingExperiment({ name, source_experiment_id: routing.loadedExperimentId, task, routes, evaluation_job_id: routing.savedReviewJobId,
+          evaluation_job_ids: routing.trustedReviews.map((item) => item.jobId) });
         setSaveExperimentOpen(false); setHistory(null);
         await routing.refreshHistory();
         setNotice(`已保存「${saved.name}」，共 ${saved.solution_count} 条线路，可从「导入案例」重新打开。`);

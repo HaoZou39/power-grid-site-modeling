@@ -3,7 +3,7 @@ import maplibre from "maplibre-gl";
 import { validateStyleMin } from "@maplibre/maplibre-gl-style-spec";
 import { existsSync, readFileSync } from "node:fs";
 import { RoutingEdit, commitExistingLine, defaultCpuThreads, deviceChoices, nextExistingLineId, routingRunCheck } from "../../.tmp-routing/routing/routing_edit.js";
-import { finiteEntries, formatFinite, horizontalTortuosity, nextRoutingSort, parseRoutingResult, protectDisplayedRoutes, retainedRoutingChoices, routingCandidateRecord, routingEndpointNotice, routingFilterCaseBlocked, routingFlowMatchingNotice, routingGeometryPending, routingMetricValue, routingOrdinarySaveStatus, routingRouteNumbers, routingSaveNeedsReevaluation, routingViewScope, ROUTING_REEVALUATE_STATUS, ROUTING_SAVE_STATUS, routeTortuosity, sortRoutingSolutions, visibleSpanColumns } from "../../.tmp-routing/routing/routing_result.js";
+import { dropRouteReview, finiteEntries, formatFinite, horizontalTortuosity, nextRoutingSort, parseRoutingResult, protectDisplayedRoutes, rememberRouteReviews, retainedRoutingChoices, routingCandidateRecord, routingEndpointNotice, routingFilterCaseBlocked, routingFlowMatchingNotice, routingGeometryPending, routingMetricValue, routingOrdinarySaveStatus, routingRouteNumbers, routingSaveNeedsReevaluation, routingViewScope, ROUTING_REEVALUATE_STATUS, ROUTING_SAVE_STATUS, routeTortuosity, sortRoutingSolutions, visibleSpanColumns } from "../../.tmp-routing/routing/routing_result.js";
 import { ROUTING_CORRIDOR_COLOR, routingFeatures, syncRoutingLayer } from "../../.tmp-routing/routing/routing_layer.js";
 import { activateSiteFrame, siteFrame, siteFrameFromInfo } from "../../.tmp-routing/map/site_frame.js";
 import { SolutionGeneration } from "../../.tmp-routing/map/solution_generation.js";
@@ -298,6 +298,12 @@ assert.equal(routingMetricValue({ ...solution, tortuosity_k: 1.2, tortuosity_sta
 assert.equal(sortRoutingSolutions([solution, pendingRoute], { objective: "length_3d_m", direction: "ascending" }).at(-1).route.id, "pending");
 assert.equal(routingFilterCaseBlocked([pendingRoute]), true);
 assert.equal(routingFilterCaseBlocked([solution]), false);
+const remembered = rememberRouteReviews(rememberRouteReviews([], "job-a", ["43"]), "job-b", ["51"]);
+assert.deepEqual(rememberRouteReviews(remembered, "job-c", ["62"]), [
+  { jobId: "job-a", routeIds: ["43"] }, { jobId: "job-b", routeIds: ["51"] }, { jobId: "job-c", routeIds: ["62"] }]);
+assert.deepEqual(dropRouteReview(remembered, "43"), [{ jobId: "job-b", routeIds: ["51"] }]);
+assert.deepEqual(rememberRouteReviews(remembered, "job-d", ["43"]), [
+  { jobId: "job-b", routeIds: ["51"] }, { jobId: "job-d", routeIds: ["43"] }]);
 assert.deepEqual(unsortedRoutes.map((route) => route.id), ["route-1", "route-2", "route-3"]);
 assert.deepEqual(nextRoutingSort(null, "tower_count"), { objective: "tower_count", direction: "ascending" });
 assert.deepEqual(nextRoutingSort({ objective: "tower_count", direction: "ascending" }, "tower_count"), { objective: "tower_count", direction: "descending" });
@@ -598,6 +604,7 @@ assert.equal(workspaceSource.includes("routing.busy || !routing.loadedExperiment
 assert.equal(workspaceSource.includes("routingGeometryPending(routing.fileRoutes)"), true);
 assert.equal(workspaceSource.includes("线路尚未完成当前约束下的重新评价，请先重新评价后再保存。"), true);
 assert.equal(workspaceSource.includes("evaluation_job_id: routing.savedReviewJobId"), true);
+assert.equal(workspaceSource.includes("evaluation_job_ids: routing.trustedReviews.map((item) => item.jobId)"), true);
 assert.equal(workspaceSource.includes("routingOrdinarySaveStatus"), true);
 const dialogSource = readFileSync(new URL("../map/save_experiment_dialog.tsx", import.meta.url), "utf8");
 assert.equal(dialogSource.includes("statusText ?? (filtered"), true);

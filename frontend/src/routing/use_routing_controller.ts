@@ -22,7 +22,7 @@ import { routingExperimentName } from "../experiment_name";
 import defaultConfig from "../../../config/default_config.json";
 import { addTower, moveTower } from "./routing_manual_edit";
 import { markConstraintReview, mergeRouteReports, routeGeometryKey, withPareto } from "./routing_review";
-import { routeMetricsPending, routingCandidateRecord, routingSaveNeedsReevaluation } from "./routing_result";
+import { dropRouteReview, rememberRouteReviews, routeMetricsPending, routingCandidateRecord, routingSaveNeedsReevaluation } from "./routing_result";
 import { clearRoutingRecovery, missingRoutingJob, rememberCompletedRouting, rememberRoutingJob, routingExperimentKey, routingExperimentMatches, routingJobKey } from "./routing_recovery";
 
 type PickingMode = RoutingTool | null;
@@ -51,6 +51,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
   const [reviewJobId, setReviewJobId] = useState<string | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const [savedReviewJobId, setSavedReviewJobId] = useState<string | null>(null);
+  const [trustedReviews, setTrustedReviews] = useState<{ jobId: string; routeIds: string[] }[]>([]);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -154,7 +155,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     setBundle(null); setFilterSnapshot(null); setResultTask(null); setResultSummary(null); setResultStale(false); setLoadedExperimentId(null); setRegionVisibility({ no_tower: true, no_cross: true }); setSelectedId(null); setTowerEditRouteId(null); setAddingTowerRouteId(null); setInspection(null); setCompared([]); setPortfolio(null); setDisplayMode(DEFAULT_ROUTING_MODE); setParetoPage(0); setRouteQuery(""); setDraft([]); setCursor(null); setPick(null); setError("");
     boxAnchor.current = null;
     erasedRegion.current = null;
-    setHistory([]); setNotice(""); setStarting(false); setReviewJobId(null); setReviewing(false); setSavedReviewJobId(null); reviewRequest.current = null; towerBaseline.current = null;
+    setHistory([]); setNotice(""); setStarting(false); setReviewJobId(null); setReviewing(false); setSavedReviewJobId(null); setTrustedReviews([]); reviewRequest.current = null; towerBaseline.current = null;
     const next = new RoutingEdit(); setEdit(defaults.current ? next.defaults(defaults.current) : next);
     setJobId(scene ? sessionStorage.getItem(routingJobKey(scene.id)) : null);
   }, [scene?.id]);
@@ -178,6 +179,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     reviewGeneration.current.advance();
     reviewRequest.current = null;
     setSavedReviewJobId(null);
+    setTrustedReviews([]);
     const apply = (routes: RoutingBundle["routes"]) => markConstraintReview(routes, pending);
     setBundle((current) => current ? { ...current, routes: apply(current.routes) } : current);
     setPortfolio((current) => current ? { ...current, routes: apply(current.routes) } : current);
@@ -295,6 +297,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
         ? { ...item, ...routingCandidateRecord(route, item.original_number) } : item),
     } : current);
     setSavedReviewJobId(null);
+    setTrustedReviews((current) => dropRouteReview(current, route.id));
     reviewRequest.current = null;
     setNotice("塔位几何已修改；高程、跨越及工程指标待重新评价。");
   }, []);
@@ -363,7 +366,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     reviewGeneration.current.advance();
     setPick(null); setDraft([]); setCursor(null);
     setTowerEditRouteId(null); setAddingTowerRouteId(null);
-    setReviewJobId(null); setReviewing(false); setSavedReviewJobId(null);
+    setReviewJobId(null); setReviewing(false); setSavedReviewJobId(null); setTrustedReviews([]);
     const scope = snapshot?.scope as { display_mode?: RoutingDisplayMode; query?: string } | undefined;
     const mode = scope?.display_mode && ROUTING_MODES.some((item) => item.id === scope.display_mode)
       ? scope.display_mode : DEFAULT_ROUTING_MODE;
@@ -629,6 +632,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     if (routesRef.current.some((route) => route.constraint_review_pending)) return;
     reviewGeneration.current.advance();
     setSavedReviewJobId(null);
+    setTrustedReviews([]);
     writeRoutes(markConstraintReview(routesRef.current, true));
   }, [bundle?.data_version?.scene_revision, sceneVersion?.scene_revision]);
   useEffect(() => {
@@ -652,6 +656,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     writeRoutes(merged, data.data_version, request.task);
     setResultTask(request.task);
     setSavedReviewJobId(reviewJob.job_id);
+    setTrustedReviews((current) => rememberRouteReviews(current, reviewJob.job_id, data.routes.map((route) => route.id)));
     const feasible = data.routes.filter((route) => route.is_feasible).length;
     setNotice(data.routes.length === 1 ? "目标与约束已重新评价" : `重新评价完成：${data.routes.length}条线路，其中${feasible}条可行、${data.routes.length - feasible}条不可行。`);
     if (feasible === 0) setNotice((current) => `${current} 当前没有可行线路，可继续调整或重新选线。`);
@@ -670,7 +675,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     toggleCompared, clearCompared: () => setCompared([]), selectRoute, deselectRoute, inspection, inspectionToken,
     closeInspection: () => { finishTowerEditRef.current(); setInspection(null); }, resultLoad, layer, start, cancel, refreshHistory, loadHistory, clearRoutes, clearRoutesDisabled,
     towerEditRouteId, addingTowerRouteId, setTowerEditRouteId, setAddingTowerRouteId, beginTowerEdit, finishTowerEdit, reviewRoutes,
-    reviewJob, reviewJobId, reviewing, savedReviewJobId, constraintsPending: catalog.some((route) => route.constraint_review_pending === true),
+    reviewJob, reviewJobId, reviewing, savedReviewJobId, trustedReviews, constraintsPending: catalog.some((route) => route.constraint_review_pending === true),
     sketchPending: routingSketchPending(pick, draft.length, boxAnchor.current != null) };
 }
 

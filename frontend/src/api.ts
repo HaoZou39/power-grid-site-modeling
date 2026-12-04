@@ -157,7 +157,7 @@ export const resolveRoutingParameters = (algorithm: Record<string, unknown>) =>
     method: "POST", body: JSON.stringify(algorithm),
   });
 
-export const saveRoutingExperiment = (body: { name: string; source_experiment_id: string; task: Record<string, unknown>; routes?: unknown[]; evaluation_job_id?: string | null }) =>
+export const saveRoutingExperiment = (body: { name: string; source_experiment_id: string; task: Record<string, unknown>; routes?: unknown[]; evaluation_job_id?: string | null; evaluation_job_ids?: string[] }) =>
   request<{ id: string; name: string; solution_count: number }>("/api/v1/routing-experiments", {
     method: "POST", body: JSON.stringify(body),
   });

@@ -252,6 +252,24 @@ export function routingFilterCaseBlocked(routes: readonly { manual_edit_pending_
   return routes.some((route) => routeMetricsPending(route));
 }
 
+export type TrustedRouteReview = { jobId: string; routeIds: string[] };
+
+export function rememberRouteReviews(current: readonly TrustedRouteReview[], jobId: string, routeIds: readonly string[]): TrustedRouteReview[] {
+  const covered = new Set(routeIds);
+  const kept = current.flatMap((item) => {
+    const ids = item.routeIds.filter((id) => !covered.has(id));
+    return ids.length ? [{ jobId: item.jobId, routeIds: ids }] : [];
+  });
+  return routeIds.length ? [...kept, { jobId, routeIds: [...routeIds] }] : kept;
+}
+
+export function dropRouteReview(current: readonly TrustedRouteReview[], routeId: string): TrustedRouteReview[] {
+  return current.flatMap((item) => {
+    const routeIds = item.routeIds.filter((id) => id !== routeId);
+    return routeIds.length ? [{ jobId: item.jobId, routeIds }] : [];
+  });
+}
+
 /** Keep the edited line on the map without treating it as a filter pass. */
 export function protectDisplayedRoutes(computedIds: readonly string[], input: {
   holding: boolean; selectedId: string | null; retainedIds: readonly string[]; frozenVisibleIds: readonly string[] | null;

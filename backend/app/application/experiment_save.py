@@ -94,6 +94,15 @@ def _review_payload(repository: JobRepository, job_id: str | None) -> dict[str, 
     return data if isinstance(data, dict) else None
 
 
+def _review_payloads(repository: JobRepository, job_ids: list[str]) -> list[dict[str, Any]]:
+    payloads = []
+    for job_id in job_ids:
+        payload = _review_payload(repository, job_id)
+        if payload is not None:
+            payloads.append(payload)
+    return payloads
+
+
 def save_routing_case(
     catalog: ExperimentCatalog,
     repository: JobRepository,
@@ -102,6 +111,7 @@ def save_routing_case(
     source_id: str,
     routes: list[dict[str, Any]] | None = None,
     evaluation_job_id: str | None = None,
+    evaluation_job_ids: list[str] | None = None,
 ) -> tuple[str, int]:
     from config.routing_task import RoutingRunConfig
     from experiments.save_routing_workspace import save_routing_workspace, save_submitted_routes
@@ -115,4 +125,8 @@ def save_routing_case(
         source, _ = catalog.resolve_artifact(source_id, source_name)
         if routes is None:
             return save_routing_workspace(catalog.root, name, task, source)
-        return save_submitted_routes(catalog.root, name, task, source, routes, _review_payload(repository, evaluation_job_id))
+        job_ids = []
+        for job_id in [*(evaluation_job_ids or []), evaluation_job_id]:
+            if job_id and job_id not in job_ids:
+                job_ids.append(job_id)
+        return save_submitted_routes(catalog.root, name, task, source, routes, _review_payloads(repository, job_ids))
