@@ -19,7 +19,7 @@ import type { RoutingCorridorView } from "./routing_layer.js";
 import { corridorColor } from "./corridor_colors.js";
 import type { SceneFrameInfo } from "../map/site_frame.js";
 
-type Results = Pick<RoutingController, "filterSnapshot" | "resultTask" | "bundle" | "front" | "catalog" | "routeNumbers" | "loadedExperimentId" | "resultLoad" | "resultSummary" | "resultStale" | "constraintsPending" | "selected" | "selectedId" | "compared" | "toggleCompared" | "selectRoute" | "deselectRoute" | "closeInspection" | "towerEditRouteId">
+type Results = Pick<RoutingController, "filterSnapshot" | "resultTask" | "bundle" | "front" | "catalog" | "routeNumbers" | "loadedExperimentId" | "resultLoad" | "resultSummary" | "resultStale" | "constraintsPending" | "selected" | "selectedId" | "compared" | "toggleCompared" | "selectRoute" | "deselectRoute" | "closeInspection" | "towerEditRouteId"
   | "portfolio" | "displayMode" | "setDisplayMode" | "paretoPage" | "setParetoPage" | "routeQuery" | "setRouteQuery">;
 const RANKING_FIELDS: readonly RankingField<RoutingSortKey>[] = [
   ...TABLE_RANKING_FIELDS,
@@ -392,8 +392,8 @@ function averageCorridorMetrics(routes: readonly RoutingSolution[]) {
 }
 
 function tortuosityText(route: RoutingSolution): string {
-  const value = routeTortuosity(route);
-  return value.status === "invalid" || value.k == null ? "数据异常" : value.k.toFixed(3);
+  const value = routingMetricValue(route, "tortuosity_k");
+  return value == null ? "数据异常" : value.toFixed(3);
 }
 
 function routeId(route: RoutingSolution): string { return route.id; }
