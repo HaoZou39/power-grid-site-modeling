@@ -1,4 +1,5 @@
 import type { SceneFrameInfo } from "../map/site_frame.js";
+import { overlayEditedRoutes } from "./routing_experiment.js";
 import { parseRoutingResult } from "./routing_result.js";
 import type { RoutingBundle, RoutingSolution, RoutingSort } from "./routing_result.js";
 import { routingRouteNumbers, sortRoutingSolutions } from "./routing_result.js";
@@ -148,9 +149,24 @@ export function parseRoutingPortfolio(
   return {
     status: "complete",
     message: null,
-    routes, refinedCatalog, groups, filteredRouteIds, maxTortuosity,
+    routes: routes.map(withRouteBaseline), refinedCatalog: refinedCatalog?.map(withRouteBaseline), groups, filteredRouteIds, maxTortuosity,
     counts: { all: routes.length, filtered: filteredRouteIds ? filteredRouteIds.length : null },
   };
+}
+
+function withRouteBaseline(route: RoutingSolution): RoutingSolution {
+  return { ...route, baseline_points: route.points.map((point) => ({ ...point })) };
+}
+
+/** Saved edits replace the current geometry. Each route keeps the baseline taken from its own source file. */
+export function mergePortfolioEdits(portfolio: RoutingPortfolio, edited: { deleted_route_ids: readonly string[]; routes: Readonly<Record<string, { report?: RoutingSolution }>> } | null): RoutingPortfolio {
+  if (!edited || portfolio.status !== "complete") return portfolio;
+  const routes = overlayEditedRoutes(portfolio.routes, edited);
+  const refinedCatalog = portfolio.refinedCatalog ? overlayEditedRoutes(portfolio.refinedCatalog, edited) : undefined;
+  const visible = new Set((refinedCatalog ?? routes).map((route) => route.id));
+  const filteredRouteIds = portfolio.filteredRouteIds?.filter((id) => visible.has(id)) ?? null;
+  return { ...portfolio, routes, refinedCatalog, filteredRouteIds,
+    counts: { all: routes.length, filtered: filteredRouteIds ? filteredRouteIds.length : portfolio.counts.filtered } };
 }
 
 export async function readRoutingPortfolio(

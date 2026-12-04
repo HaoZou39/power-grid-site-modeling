@@ -105,6 +105,8 @@
 .routing-results tr[aria-selected="true"] { background:#1d514e; }
 .routing-results details { margin-top:16px; }
 .routing-detail-card .hud-actions { flex-wrap: wrap; }
+.routing-detail-card .hud-actions button[aria-pressed="true"] { background:#136d65; color:#fff; border-color:#49e4cf; }
+.routing-detail-card .drawer-close:disabled { opacity: .45; cursor: not-allowed; }
 .routing-detail-card .hud-actions + .hud-actions { margin-top: 8px; }
 .routing-detail-card .hud-evaluation { margin: 8px 0; }
 .routing-detail-card .routing-inspection-text + .hud-kicker { margin-top: 12px; }

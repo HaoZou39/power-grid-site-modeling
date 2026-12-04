@@ -38,8 +38,9 @@ export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: Routing
       task={state.resultTask}
       outsideFilter={outsideFilterId === state.selected.id}
       onToggleTowerEdit={() => { state.towerEditRouteId === state.selected!.id ? state.finishTowerEdit() : state.beginTowerEdit(state.selected!.id); }}
-      onAddTower={() => { state.beginTowerEdit(state.selected!.id); state.setDeletingTowerRouteId(null); state.setAddingTowerRouteId(state.addingTowerRouteId === state.selected!.id ? null : state.selected!.id); }}
-      onDeleteTower={() => { state.beginTowerEdit(state.selected!.id); state.setAddingTowerRouteId(null); state.setDeletingTowerRouteId(state.deletingTowerRouteId === state.selected!.id ? null : state.selected!.id); }}
+      onDragTower={() => { state.setAddingTowerRouteId(null); state.setDeletingTowerRouteId(null); }}
+      onAddTower={() => { state.setDeletingTowerRouteId(null); state.setAddingTowerRouteId(state.selected!.id); }}
+      onDeleteTower={() => { state.setAddingTowerRouteId(null); state.setDeletingTowerRouteId(state.selected!.id); }}
       onRestore={() => void state.restoreSelected()}
       onRetry={() => void state.reviewRoutes([state.selected!])}
       onReview={() => void state.reviewRoutes(state.catalog)}
@@ -50,7 +51,7 @@ export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: Routing
           ? (await state.ensureReviewed([route]))?.[0] : route;
         if (current) await favorites.save(current);
       })()} favoriteSaving={favorites.saving}
-      favoriteId={favorites.findFavorite(state.selected)?.id ?? null} onRemoveFavorite={(id) => void favorites.remove(id)} favoriteError={favorites.error} favoriteDisabled={state.busy || !favorites.ready || props.scene?.read_only === true}
+      favoriteId={favorites.findFavorite(state.selected)?.id ?? null} onRemoveFavorite={(id) => void favorites.remove(id)} favoriteError={favorites.error} favoriteDisabled={state.busy || !favorites.ready || props.scene?.read_only === true || state.towerEditRouteId === state.selected.id}
       onAsk={props.onAsk} onClose={state.closeInspection} zIndex={props.zIndex} onBringToFront={props.onBringToFront} />}
   </div>;
 }

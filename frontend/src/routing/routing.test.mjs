@@ -691,7 +691,7 @@ assert.equal(deselectBody.includes("setCompared"), false);
 assert.equal(deselectBody.includes("setBundle"), false);
 assert.match(controllerSource, /setSelectedId\(null\);\s+setEdit\(restored\)/);
 assert.equal(controllerSource.includes("setSelectedId(opening"), false);
-assert.equal(controllerSource.includes("closeInspection: () => { finishTowerEditRef.current(); setInspection(null); }"), true);
+assert.equal(controllerSource.includes("closeInspection: () => { if (towerEditRouteId) return; setInspection(null); }"), true);
 assert.equal(controllerSource.includes("routing.reevaluate_routes"), true);
 assert.equal(controllerSource.includes("请重新选线"), false);
 const resultsSource = readFileSync(new URL("./routing_results.tsx", import.meta.url), "utf8").replaceAll("\r\n", "\n");

@@ -3267,6 +3267,7 @@ export function MapWorkspace({ health }: { health: string }) {
           || routing.undoRegionErase() || undoLanduseDraftChange();
         if (undone) event.preventDefault();
       } else if (key === "escape") {
+        if (routing.towerEditRouteId) return;
         if (routingEscapeAction(routing.pick !== null, tool === "pan") === "cancel-tool") {
           routing.beginPick(null);
           selectTool("pan");

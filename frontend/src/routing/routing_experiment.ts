@@ -24,20 +24,24 @@ async function readEditedDocument(record: { artifacts: readonly { name: string; 
   return document;
 }
 
-function overlayRoute(route: RoutingSolution, edited: EditedDocument | null): RoutingSolution | null {
-  const baseline = route.points.map((point) => ({ ...point }));
+/** Original geometry is the route's own points before any saved edit. A shared id does not share this copy. */
+export function overlayEditedRoute(route: RoutingSolution, edited: { deleted_route_ids: readonly string[]; routes: Readonly<Record<string, { report?: RoutingSolution }>> } | null): RoutingSolution | null {
   if (edited?.deleted_route_ids.includes(route.id)) return null;
+  const baseline = (route.baseline_points ?? route.points).map((point) => ({ ...point }));
   const report = edited?.routes[route.id]?.report;
   const current = report ? { ...route, ...report, number: route.number, is_pareto: false, pareto_origin: "historical" as const } : route;
   return { ...current, baseline_points: baseline };
 }
 
-function applyEdits(bundle: RoutingBundle, edited: EditedDocument | null): RoutingBundle {
-  const routes = bundle.routes.flatMap((route) => {
-    const next = overlayRoute(route, edited);
+export function overlayEditedRoutes(routes: readonly RoutingSolution[], edited: { deleted_route_ids: readonly string[]; routes: Readonly<Record<string, { report?: RoutingSolution }>> } | null): RoutingSolution[] {
+  return routes.flatMap((route) => {
+    const next = overlayEditedRoute(route, edited);
     return next ? [next] : [];
   });
-  return { ...bundle, routes, edited: edited != null };
+}
+
+function applyEdits(bundle: RoutingBundle, edited: EditedDocument | null): RoutingBundle {
+  return { ...bundle, routes: overlayEditedRoutes(bundle.routes, edited), edited: edited != null };
 }
 
 /** Parse both artifacts before the workspace replaces its current result. */

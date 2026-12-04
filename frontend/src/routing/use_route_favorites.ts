@@ -54,10 +54,12 @@ export function useRouteFavorites(sceneId: string | undefined, frame: SiteFrame 
       }
     });
   }
-  function noteGeometry(routeId: string, geometryHash: string) {
+  function noteGeometry(routeId: string, geometryHash: string, points?: RoutingSolution["points"]) {
     const experimentId = experimentIdRef.current;
     if (!experimentId) return;
-    setRecords((items) => items.map((item) => item.experiment_id === experimentId && item.route_id === routeId ? { ...item, geometry_hash: geometryHash } : item));
+    const geographic = frame && points ? points.map((point) => frame.localToLngLat({ x: point.x, y: point.y })) : null;
+    setRecords((items) => items.map((item) => item.experiment_id === experimentId && item.route_id === routeId
+      ? { ...item, geometry_hash: geometryHash, ...(geographic ? { points: geographic } : {}) } : item));
   }
   async function remove(id: string) {
     if (!sceneId) return;

@@ -30,7 +30,9 @@ export function mergeRouteReports(routes: readonly RoutingSolution[], reports: r
   return routes.map((route) => {
     const report = byId.get(route.id);
     if (!report || submittedKeys[route.id] !== routeGeometryKey(route) || submittedKeys[route.id] !== routeGeometryKey(report)) return route;
-    return { ...report, ...(route.terrain_refinement ? { terrain_refinement: route.terrain_refinement } : {}), number: route.number, manual_edit_pending_evaluation: false, constraint_review_pending: false, evaluation_error: undefined };
+    return { ...report, ...(route.terrain_refinement ? { terrain_refinement: route.terrain_refinement } : {}), number: route.number,
+      ...(route.baseline_points ? { baseline_points: route.baseline_points.map((point) => ({ ...point })) } : {}),
+      manual_edit_pending_evaluation: false, constraint_review_pending: false, evaluation_error: undefined };
   });
 }
 
