@@ -281,12 +281,10 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
   const replaceRoute = useCallback((route: RoutingBundle["routes"][number]) => {
     setBundle((current) => current ? { ...current, routes: current.routes.map((item) => item.id === route.id ? route : item) } : current);
     setPortfolio((current) => current ? { ...current, routes: current.routes.map((item) => item.id === route.id ? route : item) } : current);
-    setFilterSnapshot((current) => {
-      if (!current) return current;
-      const context = { ...current.context };
-      delete context.corridor_grouping;
-      return { ...current, context, candidates: current.candidates.map((item) => item.id === route.id ? { ...item, data: route } : item) };
-    });
+    setFilterSnapshot((current) => current ? {
+      ...current,
+      candidates: current.candidates.map((item) => item.id === route.id ? { ...item, data: route } : item),
+    } : current);
     setSavedReviewJobId(null);
     reviewRequest.current = null;
     setNotice("塔位几何已修改；高程、跨越及工程指标待重新评价。");

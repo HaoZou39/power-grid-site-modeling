@@ -3,7 +3,7 @@ import maplibre from "maplibre-gl";
 import { validateStyleMin } from "@maplibre/maplibre-gl-style-spec";
 import { existsSync, readFileSync } from "node:fs";
 import { RoutingEdit, commitExistingLine, defaultCpuThreads, deviceChoices, nextExistingLineId, routingRunCheck } from "../../.tmp-routing/routing/routing_edit.js";
-import { finiteEntries, formatFinite, horizontalTortuosity, nextRoutingSort, parseRoutingResult, retainedRoutingChoices, routingEndpointNotice, routingFlowMatchingNotice, routingGeometryPending, routingOrdinarySaveStatus, routingRouteNumbers, routingSaveNeedsReevaluation, routingViewScope, ROUTING_REEVALUATE_STATUS, ROUTING_SAVE_STATUS, routeTortuosity, sortRoutingSolutions, visibleSpanColumns } from "../../.tmp-routing/routing/routing_result.js";
+import { finiteEntries, formatFinite, horizontalTortuosity, nextRoutingSort, parseRoutingResult, protectDisplayedRoutes, retainedRoutingChoices, routingEndpointNotice, routingFlowMatchingNotice, routingGeometryPending, routingOrdinarySaveStatus, routingRouteNumbers, routingSaveNeedsReevaluation, routingViewScope, ROUTING_REEVALUATE_STATUS, ROUTING_SAVE_STATUS, routeTortuosity, sortRoutingSolutions, visibleSpanColumns } from "../../.tmp-routing/routing/routing_result.js";
 import { ROUTING_CORRIDOR_COLOR, routingFeatures, syncRoutingLayer } from "../../.tmp-routing/routing/routing_layer.js";
 import { activateSiteFrame, siteFrame, siteFrameFromInfo } from "../../.tmp-routing/map/site_frame.js";
 import { SolutionGeneration } from "../../.tmp-routing/map/solution_generation.js";
@@ -35,6 +35,8 @@ const corridorRoute = (id, y, towerX) => ({ id, points: [{ x: 0, y: 0 }, { x: to
 const corridorRoutes = [corridorRoute("a", 4, 45), corridorRoute("b", 5, 60), corridorRoute("c", 120, 50)];
 const corridors = groupRoutingCorridors(corridorRoutes, { ...defaults.routing_result, corridor_similarity_m: 20 });
 assert.deepEqual(corridors.groups.map((group) => group.member_route_ids), [["a", "b"], ["c"]]);
+assert.equal(readCorridorSnapshot({ version: 1, groups: [] }, corridorRoutes), null);
+assert.deepEqual(groupRoutingCorridors(corridorRoutes, defaults.routing_result).groups.flatMap((group) => group.member_route_ids).sort(), ["a", "b", "c"]);
 assert.equal(corridors.groups.length, 2);
 assert.deepEqual(corridorMapRouteIds(corridors.groups, ["a", "b", "c"], "b", []), ["b", "c"]);
 assert.deepEqual(corridorMapRouteIds(corridors.groups, ["a", "c"], "b", ["a"]), ["a", "c"]);
@@ -599,6 +601,20 @@ const writeBody = controllerSource.slice(controllerSource.indexOf("function writ
 const eraseBody = controllerSource.slice(controllerSource.indexOf("const eraseRoute = useCallback"), controllerSource.indexOf("const deselectRoute"));
 const constraintBody = controllerSource.slice(controllerSource.indexOf("const update = useCallback"), controllerSource.indexOf("const onPick = useCallback"));
 for (const body of [replaceBody, writeBody, eraseBody, constraintBody]) assert.equal(body.includes("setResultLoad"), false);
+assert.equal(replaceBody.includes("corridor_grouping"), false);
+assert.equal(eraseBody.includes("delete context.corridor_grouping"), true);
+const frozenVisible = ["r1", "r2", "r3"];
+assert.deepEqual(protectDisplayedRoutes([], { holding: true, selectedId: "r2", retainedIds: [], frozenVisibleIds: frozenVisible }).ids, frozenVisible);
+assert.deepEqual(protectDisplayedRoutes(["r1", "r2", "r3", "r4"], { holding: true, selectedId: "r2", retainedIds: ["r1"], frozenVisibleIds: frozenVisible }).ids, frozenVisible);
+const outside = protectDisplayedRoutes(["r1", "r3"], { holding: false, selectedId: "r2", retainedIds: ["r1", "r3"], frozenVisibleIds: null });
+assert.deepEqual(outside.ids, ["r1", "r3", "r2"]);
+assert.equal(outside.outsideFilter, true);
+const inside = protectDisplayedRoutes(["r1", "r2"], { holding: false, selectedId: "r2", retainedIds: ["r1", "r2"], frozenVisibleIds: null });
+assert.deepEqual(inside.ids, ["r1", "r2"]);
+assert.equal(inside.outsideFilter, false);
+assert.equal(protectDisplayedRoutes(["r1"], { holding: false, selectedId: null, retainedIds: ["r1"], frozenVisibleIds: frozenVisible }).outsideFilter, false);
+assert.match(resultsSource, /protectDisplayedRoutes\(/);
+assert.match(resultsSource, /已超出当前筛选条件/);
 assert.equal(controllerSource.includes("setResultLoad((value) => value + 1)"), true);
 function keepWorkspaceView(stored, resultLoad, initial) {
   const source = routingViewScope(resultLoad);

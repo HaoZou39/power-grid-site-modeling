@@ -3,7 +3,7 @@ import { captureFilterSnapshot } from "../results/filter_snapshot.js";
 import type { RankingStage } from "../results/ranking_pipeline.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useDraggablePanel } from "../map/use_draggable_panel";
-import { finiteEntries, formatFinite, routeMetricsPending, routeTortuosity, routingFlowMatchingNotice, routingViewScope, visibleSpanColumns, ROUTING_DISPLAY_FIELDS as TABLE_RANKING_FIELDS } from "./routing_result";
+import { finiteEntries, formatFinite, protectDisplayedRoutes, routeMetricsPending, routeTortuosity, routingFlowMatchingNotice, routingViewScope, visibleSpanColumns, ROUTING_DISPLAY_FIELDS as TABLE_RANKING_FIELDS } from "./routing_result";
 import type { RoutingSolution, RoutingSortKey } from "./routing_result";
 import { FILTERED_EMPTY_MESSAGE, HISTORICAL_FILTER_MESSAGE, LEGACY_PORTFOLIO_MESSAGE, ROUTING_MODES, ROUTING_PAGE_SIZE, routingModeContent } from "./routing_portfolio";
 import type { RoutingDisplayMode, RoutingPortfolio } from "./routing_portfolio";
@@ -19,7 +19,7 @@ import type { RoutingCorridorView } from "./routing_layer.js";
 import { corridorColor } from "./corridor_colors.js";
 import type { SceneFrameInfo } from "../map/site_frame.js";
 
-type Results = Pick<RoutingController, "filterSnapshot" | "resultTask" | "bundle" | "front" | "catalog" | "routeNumbers" | "loadedExperimentId" | "resultLoad" | "resultSummary" | "resultStale" | "constraintsPending" | "selected" | "selectedId" | "compared" | "toggleCompared" | "selectRoute" | "deselectRoute" | "closeInspection"
+type Results = Pick<RoutingController, "filterSnapshot" | "resultTask" | "bundle" | "front" | "catalog" | "routeNumbers" | "loadedExperimentId" | "resultLoad" | "resultSummary" | "resultStale" | "constraintsPending" | "selected" | "selectedId" | "compared" | "toggleCompared" | "selectRoute" | "deselectRoute" | "closeInspection" | "towerEditRouteId">
   | "portfolio" | "displayMode" | "setDisplayMode" | "paretoPage" | "setParetoPage" | "routeQuery" | "setRouteQuery">;
 const RANKING_FIELDS: readonly RankingField<RoutingSortKey>[] = [
   ...TABLE_RANKING_FIELDS,
@@ -28,7 +28,7 @@ const RANKING_FIELDS: readonly RankingField<RoutingSortKey>[] = [
 const DEFAULT_DETAIL_WIDTH = 400;
 const objectiveText = (value: unknown, digits = 1) => formatFinite(value, digits) || "不可用";
 
-export function RoutingResults({ active = true, state, sceneName, frame, onDisplayedRoutesChange, onCorridorViewChange, onFilterSourceChange }: {
+export function RoutingResults({ active = true, state, sceneName, frame, onDisplayedRoutesChange, onCorridorViewChange, onFilterSourceChange, onOutsideFilterChange }: {
   active?: boolean;
   sceneName: string;
   frame: SceneFrameInfo | null;
@@ -36,6 +36,7 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
   state: Results;
   onDisplayedRoutesChange: (ids: string[]) => void;
   onCorridorViewChange: (view: RoutingCorridorView | null) => void;
+  onOutsideFilterChange?: (routeId: string | null) => void;
 }) {
   const { front, resultSummary, resultStale, selected, selectedId, compared, toggleCompared, selectRoute } = state;
   const flowNotice = routingFlowMatchingNotice(resultSummary);
@@ -54,7 +55,13 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
       return { snapshot: null, error: error instanceof Error ? error.message : String(error) };
     }
   }, [groupable, sourceRoutes, state.filterSnapshot]);
-  const groups = corridorResult.snapshot?.groups ?? [];
+  const liveGroups = corridorResult.snapshot?.groups ?? [];
+  const holding = state.towerEditRouteId != null || (selected != null && routeMetricsPending(selected));
+  const heldGroups = useRef<typeof liveGroups | null>(null);
+  const frozenVisibleIds = useRef<string[] | null>(null);
+  if (!holding) { heldGroups.current = null; frozenVisibleIds.current = null; }
+  if (holding && heldGroups.current == null) heldGroups.current = liveGroups;
+  const groups = holding && heldGroups.current ? heldGroups.current : liveGroups;
   // 工作区身份是 resultLoad。塔位、重评和约束会换 bundle 引用，不能据此清空筛选。
   const resultKey = routingViewScope(state.resultLoad);
   const initialMetric = state.filterSnapshot?.display_sort?.key ?? state.filterSnapshot?.stages.at(-1)?.key;
@@ -171,10 +178,14 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
     : effectiveMapMode === "grouped" && groups.length
       ? corridorMapRouteIds(groups, activeIds, selectedId, compared, activeFocusGroupId)
       : rankingMapIds(displayRows, routeId, effectiveMapMode);
-  // Edited geometry remains visible while its dependent metrics await reevaluation.
-  const visibleRouteIds = effectiveMapMode === "grouped"
+  const computedVisibleIds = effectiveMapMode === "grouped"
     ? [...new Set([...rankedVisibleRouteIds, ...pendingRouteIds])]
     : rankedVisibleRouteIds;
+  if (holding && frozenVisibleIds.current == null) frozenVisibleIds.current = computedVisibleIds;
+  const protectedDisplay = protectDisplayedRoutes(computedVisibleIds, {
+    holding, selectedId, retainedIds: activeIds, frozenVisibleIds: frozenVisibleIds.current,
+  });
+  const visibleRouteIds = protectedDisplay.ids;
   const visibleRouteKey = visibleRouteIds.join("\u001f");
   const activeIdsKey = activeIds.join("\u001f");
   const retainedSet = new Set(activeIds);
@@ -237,6 +248,8 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
     panelSizes.current[view] = { width: panel.frame.width, height: panel.frame.height };
   }, [activeFocusGroupId, panel.frame, panel.resizing]);
   useEffect(() => { onDisplayedRoutesChange(visibleRouteIds); }, [visibleRouteKey, onDisplayedRoutesChange]);
+  useEffect(() => { onOutsideFilterChange?.(protectedDisplay.outsideFilter ? selectedId : null); }, [protectedDisplay.outsideFilter, selectedId, onOutsideFilterChange]);
+  useEffect(() => () => onOutsideFilterChange?.(null), [onOutsideFilterChange]);
   useEffect(() => () => onDisplayedRoutesChange([]), [onDisplayedRoutesChange]);
   useEffect(() => { onCorridorViewChange(corridorView); }, [corridorView, onCorridorViewChange]);
   useEffect(() => () => onCorridorViewChange(null), [onCorridorViewChange]);
@@ -350,6 +363,7 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
               {rowState === "filtered" && <span>已筛除·第{filteredAt}轮</span>}
               {rowState === "unavailable" && <span>指标不可用</span>}
               {routeMetricsPending(route) && <span>待评价</span>}
+              {protectedDisplay.outsideFilter && route.id === selectedId && <span>已超出当前筛选条件</span>}
             </td>
             <td>{tortuosityText(route)}</td>
             <td>{objectiveText(route.objectives.tower_count, 0)}</td><td>{routeMetricsPending(route) ? "待评价" : objectiveText(route.objectives.length_3d_m)}</td>

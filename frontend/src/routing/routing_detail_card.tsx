@@ -11,14 +11,14 @@ import type { RoutingInspection, RoutingMapState } from "./routing_layer";
 import { formatFinite, routeMetricsPending, visibleSpanColumns } from "./routing_result";
 import type { RoutingSolution } from "./routing_result";
 
-export function RoutingDetailCard({ positionRef, obstacles, projection, workspaceBounds, selectionKey, route, target, state, frame, busy, towerEdit, addingTower,
+export function RoutingDetailCard({ positionRef, obstacles, projection, workspaceBounds, selectionKey, route, target, state, frame, busy, towerEdit, addingTower, outsideFilter = false,
   onToggleTowerEdit, onAddTower, onRetry, onReview, compared, onToggleCompare, onAsk, onClose, zIndex, onBringToFront }: {
   positionRef: RefObject<SchemePanelPlacement | null>;
   obstacles: readonly SchemeScreenRect[] | null;
   projection: SchemeProjection | null; workspaceBounds: WorkspaceBounds | null;
   selectionKey: string;
   route: RoutingSolution; target: RoutingInspection; state: RoutingMapState; frame: SiteFrame;
-  busy: boolean; towerEdit: boolean; addingTower: boolean; onToggleTowerEdit: () => void; onAddTower: () => void;
+  busy: boolean; towerEdit: boolean; addingTower: boolean; outsideFilter?: boolean; onToggleTowerEdit: () => void; onAddTower: () => void;
   onRetry: () => void; onReview: () => void;
   compared: boolean; onToggleCompare: () => void; onAsk: () => void; onClose: () => void;
   zIndex: number; onBringToFront: () => void;
@@ -52,6 +52,7 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
       {route.evaluation_error && <p className="hud-evaluation error">重新评价失败：{route.evaluation_error} <button type="button" onClick={onRetry}>重试</button></p>}
       {!towerEdit && route.constraint_review_pending && <p className="hud-evaluation">当前工程约束已修改，本线路指标待重新评价。 <button type="button" onClick={onReview}>重新评价旧方案</button></p>}
       {!towerEdit && route.manual_edit_pending_evaluation && !route.evaluation_error && <p className="hud-evaluation">工程指标待重新评价。</p>}
+      {outsideFilter && <p className="hud-evaluation">已超出当前筛选条件</p>}
       <div className="hud-actions">
         <button type="button" disabled={routeMetricsPending(route) || !route.is_feasible} onClick={onToggleCompare}>{compared ? "移出对比" : "加入对比"}</button>
         <button type="button" onClick={onAsk}>问 AI</button>

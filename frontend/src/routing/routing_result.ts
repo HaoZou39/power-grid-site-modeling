@@ -217,6 +217,21 @@ export function routeMetricsPending(route: { manual_edit_pending_evaluation?: bo
   return route.manual_edit_pending_evaluation === true || route.constraint_review_pending === true || Boolean(route.evaluation_error);
 }
 
+/** Keep the edited line on the map without treating it as a filter pass. */
+export function protectDisplayedRoutes(computedIds: readonly string[], input: {
+  holding: boolean; selectedId: string | null; retainedIds: readonly string[]; frozenVisibleIds: readonly string[] | null;
+}): { ids: string[]; outsideFilter: boolean } {
+  if (input.holding) {
+    const ids = [...(input.frozenVisibleIds ?? computedIds)];
+    if (input.selectedId && !ids.includes(input.selectedId)) ids.push(input.selectedId);
+    return { ids, outsideFilter: false };
+  }
+  const outsideFilter = input.selectedId != null && !input.retainedIds.includes(input.selectedId);
+  const ids = [...computedIds];
+  if (outsideFilter && input.selectedId && !ids.includes(input.selectedId)) ids.push(input.selectedId);
+  return { ids, outsideFilter };
+}
+
 export function routingGeometryPending(routes: readonly { manual_edit_pending_evaluation?: boolean; constraint_review_pending?: boolean; evaluation_error?: string }[]): boolean {
   return routes.some((route) => routeMetricsPending(route));
 }
