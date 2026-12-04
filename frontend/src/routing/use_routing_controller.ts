@@ -9,7 +9,7 @@ import { useJobPolling } from "../use_job_polling";
 import { SolutionGeneration } from "../map/solution_generation";
 import type { LocalPoint, SiteFrame } from "../map/site_frame";
 import { RoutingEdit, commitExistingLine, workerAlgorithmDefaults, nextExistingLineId, routingRunCheck } from "./routing_edit";
-import type { ComputeInventory, RoutingRegion } from "./routing_edit";
+import type { ComputeInventory, ExistingPowerLine, RoutingRegion } from "./routing_edit";
 import { rectangleCorners } from "../map/site_edit";
 import { routingBox, routingLoop, routingRectangle, routingRegionKind, routingSketchPending, routingStroke } from "./routing_interaction";
 import type { RoutingTool } from "./routing_interaction";
@@ -128,6 +128,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   const skipExperimentRestore = useRef(false);
   const boxAnchor = useRef<LocalPoint | null>(null);
   const erasedRegion = useRef<{ index: number; region: RoutingRegion } | null>(null);
+  const erasedLine = useRef<{ index: number; line: ExistingPowerLine } | null>(null);
   const { job, error: pollError, missing } = useJobPolling(jobId);
   const { job: reviewJob, error: reviewPollError, missing: reviewMissing } = useJobPolling(reviewJobId);
   const routingBusy = starting || reviewing || (!!jobId && (!job || shouldPoll(job.status))) || (!!reviewJobId && (!reviewJob || shouldPoll(reviewJob.status)));
@@ -181,6 +182,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     setBundle(null); setFilterSnapshot(null); setResultTask(null); setResultSummary(null); setLoadedExperimentId(null); setRegionVisibility({ no_tower: true, no_cross: true }); setSelectedId(null); setTowerEditRouteId(null); setAddingTowerRouteId(null); setDeletingTowerRouteId(null); setInspection(null); setCompared([]); setPortfolio(null); setDisplayMode(DEFAULT_ROUTING_MODE); setParetoPage(0); setRouteQuery(""); setDraft([]); setCursor(null); setPick(null); setError(""); editRevisionRef.current = 0; setEditRevision(0); workspaceEpoch.current += 1;
     boxAnchor.current = null;
     erasedRegion.current = null;
+    erasedLine.current = null;
     setHistory([]); setNotice(""); setStarting(false); setReviewJobId(null); setReviewing(false); setSavedReviewJobId(null); setTrustedReviews([]); reviewRequest.current = null; towerBaseline.current = null;
     const next = new RoutingEdit(); setEdit(defaults.current ? next.defaults(defaults.current) : next);
     setJobId(scene ? sessionStorage.getItem(routingJobKey(scene.id)) : null);
@@ -264,15 +266,37 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   const removeRegion = useCallback((index: number) => {
     const region = edit.regions[index];
     if (busy || !region) return;
+    erasedLine.current = null;
     erasedRegion.current = { index, region };
     onRegionErased();
     update(edit.copy({ regions: edit.regions.filter((_, i) => i !== index) }));
     setNotice("已擦除区域，按 Ctrl+Z 可以恢复。");
   }, [busy, edit, update, onRegionErased]);
 
+  const eraseExistingLine = useCallback((id: string) => {
+    if (busy || id.startsWith(FAVORITE_ROUTE_PREFIX)) return;
+    const index = edit.existingLines.findIndex((line) => line.id === id);
+    const line = edit.existingLines[index];
+    if (!line || line.id.startsWith(FAVORITE_ROUTE_PREFIX)) return;
+    erasedRegion.current = null;
+    erasedLine.current = { index, line };
+    update(edit.copy({ existingLines: edit.existingLines.filter((item) => item.id !== id) }));
+    setNotice("已擦除既有线路，按 Ctrl+Z 可以恢复。");
+  }, [busy, edit, update]);
+
   function undoRegionErase(): boolean {
+    if (busy) return false;
+    const line = erasedLine.current;
+    if (line) {
+      const lines = [...edit.existingLines];
+      lines.splice(Math.min(line.index, lines.length), 0, line.line);
+      erasedLine.current = null;
+      update(edit.copy({ existingLines: lines }));
+      setNotice("已恢复刚刚擦除的既有线路。");
+      return true;
+    }
     const erased = erasedRegion.current;
-    if (busy || !erased) return false;
+    if (!erased) return false;
     const regions = [...edit.regions];
     regions.splice(Math.min(erased.index, regions.length), 0, erased.region);
     erasedRegion.current = null;
@@ -420,8 +444,8 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     resultStale,
     towerRadius: Number(resultTask?.tower_radius_m ?? edit.values.tower_radius_m) || 0,
     onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onMoveTower, onAddTower, onDeleteTower, onEraseRoute: eraseRoute,
-    onEraseRegion: removeRegion, onSelect: selectRoute, onDeselect: deselectRoute }) : null,
-  [frame, active, pick, edit, catalog, regionVisibility, clusters.overlay, clusters.focus, clusters.inspected, clusters.preview, clusters.work, clusters.toggle, busy, landuseBlocked, cursor, draft, front, routeNumbers, selectedId, compared, activePortfolio, resultTask, resultStale, towerEditRouteId, addingTowerRouteId, deletingTowerRouteId, onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onMoveTower, onAddTower, onDeleteTower, eraseRoute, removeRegion, selectRoute, deselectRoute]);
+    onEraseRegion: removeRegion, onEraseExistingLine: eraseExistingLine, onSelect: selectRoute, onDeselect: deselectRoute }) : null,
+  [frame, active, pick, edit, catalog, regionVisibility, clusters.overlay, clusters.focus, clusters.inspected, clusters.preview, clusters.work, clusters.toggle, busy, landuseBlocked, cursor, draft, front, routeNumbers, selectedId, compared, activePortfolio, resultTask, resultStale, towerEditRouteId, addingTowerRouteId, deletingTowerRouteId, onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onMoveTower, onAddTower, onDeleteTower, eraseRoute, removeRegion, eraseExistingLine, selectRoute, deselectRoute]);
   useEffect(() => { onLayer(layer); }, [layer, onLayer]);
 
   const loadExperiment = useCallback(async (record: ExperimentRecord) => {
@@ -437,6 +461,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     const migrated = loaded.copy({ algorithm, algorithmDefaults: algorithm });
     const restored = defaults.current ? migrated.defaults(defaults.current) : migrated;
     erasedRegion.current = null;
+    erasedLine.current = null;
     boxAnchor.current = null;
     towerBaseline.current = null;
     reviewRequest.current = null;

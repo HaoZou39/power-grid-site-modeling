@@ -23,6 +23,7 @@ import type { RoutingCorridorView, RoutingInspection, RoutingMapState } from "..
 import { routingBox, routingLoop } from "../routing/routing_interaction";
 import { showPowerDetails, powerFeatureAt } from "./power_line_overlay";
 import { nearestRoutingSpan, routingHoverText } from "../routing/routing_hover";
+import { FAVORITE_ROUTE_PREFIX } from "../routing/route_favorites";
 
 const ERASER_CURSOR_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path d="M5 21 17 5a3 3 0 0 1 4.2-.6l5.4 4.2a3 3 0 0 1 .5 4.2L17.5 25H8.2Z" fill="#f6fbff" stroke="#06202b" stroke-width="2"/><path d="m11 18 7 5" fill="none" stroke="#ff7d8c" stroke-width="4"/><circle cx="6" cy="25" r="2.2" fill="#ffe08a" stroke="#06202b"/></svg>`;
 const ERASER_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(ERASER_CURSOR_SVG)}") 6 25, pointer`;
@@ -35,6 +36,7 @@ type EraseTarget =
   | { kind: "landuse"; id: string }
   | { kind: "routing-region"; index: number }
   | { kind: "routing-route"; id: string }
+  | { kind: "routing-existing-line"; id: string }
   | null;
 
 export type WorldMapCapture = {
@@ -307,6 +309,7 @@ export function WorldMap({
     if (tool !== "erase") {
       if (map.getLayer("footprint-erase")) map.setFilter("footprint-erase", ["==", ["get", "id"], ""]);
       if (map.getLayer("routing-zone-highlight")) map.setFilter("routing-zone-highlight", ["==", ["get", "region_index"], -1]);
+      if (map.getLayer("routing-existing-highlight")) map.setFilter("routing-existing-highlight", ["==", ["get", "line_id"], ""]);
       hoveredZone.current = null;
       setHoveredZoneId(null);
       hoveredOrigin.current = false;
@@ -403,7 +406,11 @@ export function WorldMap({
         const index = zone?.properties?.region_index;
         if (typeof index === "number" && Number.isInteger(index)) return { kind: "routing-region", index };
         const routeId = map.getLayer("routing-lines") ? map.queryRenderedFeatures(event.point, { layers: ["routing-lines"] })[0]?.properties?.route_id : null;
-        return typeof routeId === "string" ? { kind: "routing-route", id: routeId } : null;
+        if (typeof routeId === "string") return { kind: "routing-route", id: routeId };
+        const lineId = map.getLayer("routing-boundaries") ? map.queryRenderedFeatures(event.point, { layers: ["routing-boundaries"] })
+          .find((item) => item.properties?.kind === "existing-line" && typeof item.properties.line_id === "string"
+            && !String(item.properties.line_id).startsWith(FAVORITE_ROUTE_PREFIX))?.properties?.line_id : null;
+        return typeof lineId === "string" ? { kind: "routing-existing-line", id: lineId } : null;
       }
       if (map.getLayer("origin-dot") && map.queryRenderedFeatures(event.point, { layers: ["origin-dot"] }).length > 0) {
         return { kind: "origin" };
@@ -429,6 +436,7 @@ export function WorldMap({
     const setEraseHover = (target: EraseTarget, event?: maplibregl.MapMouseEvent) => {
       if (map.getLayer("footprint-erase")) map.setFilter("footprint-erase", ["==", ["get", "id"], target?.kind === "pose" ? target.id : ""]);
       if (map.getLayer("routing-zone-highlight")) map.setFilter("routing-zone-highlight", ["==", ["get", "region_index"], target?.kind === "routing-region" ? target.index : -1]);
+      if (map.getLayer("routing-existing-highlight")) map.setFilter("routing-existing-highlight", ["==", ["get", "line_id"], target?.kind === "routing-existing-line" ? target.id : ""]);
       const zoneId = target?.kind === "region" ? target.id : null;
       const originHit = target?.kind === "origin";
       if (hoveredZone.current !== zoneId) {
@@ -450,7 +458,7 @@ export function WorldMap({
         className: "erase-tip",
       });
       erasePopup.current = popup;
-      popup.setLngLat(event.lngLat).setText(target.kind === "origin" ? "点击删除进货原点" : target.kind === "favorite" ? "点击删除收藏点" : target.kind === "pose" ? "点击删除优化方案" : target.kind === "landuse" ? "点击删除土地类型图斑" : target.kind === "routing-route" ? "点击删除整条线路" : "点击删除").addTo(map);
+      popup.setLngLat(event.lngLat).setText(target.kind === "origin" ? "点击删除进货原点" : target.kind === "favorite" ? "点击删除收藏点" : target.kind === "pose" ? "点击删除优化方案" : target.kind === "landuse" ? "点击删除土地类型图斑" : target.kind === "routing-route" ? "点击删除整条线路" : target.kind === "routing-existing-line" ? "点击删除整条既有线路" : "点击删除").addTo(map);
     };
     const onClick = (event: maplibregl.MapMouseEvent) => {
       const inspectPower = (props: Record<string, unknown>) => {
@@ -552,6 +560,7 @@ export function WorldMap({
         else if (target?.kind === "landuse") action.onDeleteLanduseEdit(target.id);
         else if (target?.kind === "routing-region") currentRouting?.onEraseRegion(target.index);
         else if (target?.kind === "routing-route") currentRouting?.onEraseRoute?.(target.id);
+        else if (target?.kind === "routing-existing-line") currentRouting?.onEraseExistingLine?.(target.id);
         setEraseHover(null);
         return;
       }

@@ -67,6 +67,7 @@ export type RoutingMapState = {
   onDeleteTower?: (routeId: string, pointIndex: number) => void;
   onEraseRoute?: (routeId: string) => void;
   onEraseRegion: (index: number) => void;
+  onEraseExistingLine?: (id: string) => void;
   onSelect: (id: string, inspection?: RoutingInspection) => void;
   onSelectFavorite?: (id: string) => void;
   onDeselect?: () => void;
@@ -271,6 +272,8 @@ export function syncRoutingLayer(map: Map, frame: SiteFrame, state: RoutingMapSt
         "line-opacity": ["coalesce", ["get", "boundary_opacity"], 1] } });
     map.addLayer({ id: "routing-zone-highlight", source: "routing", type: "line", filter: ["==", ["get", "region_index"], -1],
       paint: { "line-color": "#ffe08a", "line-width": 4 } });
+    map.addLayer({ id: "routing-existing-highlight", source: "routing", type: "line", filter: ["==", ["get", "line_id"], ""],
+      paint: { "line-color": "#ffe08a", "line-width": 6 } });
     map.addLayer({ id: "routing-lines", source: "routing", type: "line", filter: ["==", ["get", "kind"], "route"],
       paint: { "line-color": "#ba9cfa", "line-width": 2, "line-opacity": .65 } });
     map.addLayer({ id: "routing-points", source: "routing", type: "circle", filter: POINT_FILTER,
@@ -280,6 +283,9 @@ export function syncRoutingLayer(map: Map, frame: SiteFrame, state: RoutingMapSt
         "circle-stroke-opacity": 1 } });
   }
   const before = map.getLayer("routing-boundaries") ? "routing-boundaries" : undefined;
+  if (!map.getLayer("routing-existing-highlight")) map.addLayer({ id: "routing-existing-highlight", source: "routing", type: "line",
+    filter: ["==", ["get", "line_id"], ""], paint: { "line-color": "#ffe08a", "line-width": 6 } },
+    map.getLayer("routing-lines") ? "routing-lines" : undefined);
   if (!map.getLayer("routing-tower-density")) map.addLayer({ id: "routing-tower-density", source: "routing", type: "heatmap",
     filter: ["==", ["get", "kind"], "corridor-tower-density"],
     paint: { "heatmap-radius": 22, "heatmap-intensity": 1, "heatmap-opacity": .85,
