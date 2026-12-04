@@ -79,8 +79,8 @@ for (const [reason, text] of [
 assert.equal(routingFlowMatchingNotice({ execution_details: { flow_matching: { mode: "auto", reason: "endpoint_unreachable" } } }), "");
 const info = { crs: "EPSG:32651", transform: [1, 0, 221000, 0, -1, 3046000], width: 32, height: 32 };
 const frame = siteFrameFromInfo(info);
-const schema = { properties: { road_setback_m: { default: defaults.modeling.road_setback_m },
-  highway_setback_m: { default: defaults.modeling.highway_setback_m }, algorithm: { default: defaults.routing, "x-quick-generations": defaults.routing_quick_generations } } };
+const schema = { properties: { ...Object.fromEntries(Object.entries(defaults.routing_constraints).map(([key, value]) => [key, { default: value }])),
+  algorithm: { default: defaults.routing, "x-quick-generations": defaults.routing_quick_generations } } };
 let edit = new RoutingEdit().defaults(schema);
 const quick = edit.useGenerationPreset("quick");
 assert.deepEqual(quick.algorithm, { ...edit.algorithm, max_generations: defaults.routing_quick_generations });
@@ -89,7 +89,8 @@ assert.deepEqual(quick.useGenerationPreset("refinement").algorithm, edit.algorit
 const oldBudget = edit.copy({ algorithm: { ...edit.algorithm, max_generations: 19 } }).defaults(schema);
 assert.equal(oldBudget.generationLimit, 19);
 assert.equal(oldBudget.useGenerationPreset("refinement").generationLimit, defaults.routing.max_generations);
-assert.equal(edit.values.max_span_m, "");
+for (const [key, value] of Object.entries(defaults.routing_constraints)) assert.equal(edit.values[key], String(value));
+assert.equal(edit.copy({ values: { ...edit.values, max_span_m: "325" } }).defaults(schema).values.max_span_m, "325");
 assert.throws(() => edit.task("test", "run", frame));
 edit = edit.picked("start", { x: 4, y: 8 }, frame).picked("end", { x: 28, y: 8 }, frame);
 assert.ok(Math.abs(edit.localPoint("start", frame).x - 4) < .001);
@@ -125,6 +126,15 @@ assert.equal(tensorPilot.algorithm.evaluation_backend, "tensor");
 const flowDefaults = defaults.routing.flow_matching;
 assert.equal(tensorPilot.flowMatchingParameters.mode, "off");
 assert.equal(tensorPilot.tensorPilot, true);
+const retired = tensorPilot.toggleMechanism("cd_rl", true);
+const activeSearch = retired.searchTask("test", "new-search", frame);
+assert.equal(activeSearch.algorithm.flow_matching.mode, "auto");
+assert.equal(retired.algorithmParameter("seed", 999).searchTask("test", "default-seed", frame).algorithm.seed, retired.algorithmDefaults.seed);
+assert.equal(retired.algorithmParameter("seed", 999).task("test", "saved-seed", frame).algorithm.seed, 999);
+assert.equal(activeSearch.algorithm.pilot.enabled_mechanisms.includes("cd_rl"), false);
+assert.equal(retired.task("test", "history", frame).algorithm.pilot.enabled_mechanisms.includes("cd_rl"), true);
+assert.equal(retired.toggleMechanism("cd_ql", true).searchTask("test", "new-search", frame).algorithm.pilot.enabled_mechanisms.includes("cd_ql"), false);
+assert.equal(referenceEdit.searchTask("test", "cpu-reference", frame).algorithm.flow_matching.mode, "off");
 const threshold = flowDefaults.min_length_m + 1;
 const automaticFlow = tensorPilot.flowMatchingParameter("mode", "auto").flowMatchingParameter("min_length_m", String(threshold));
 const automaticTask = automaticFlow.task("test", "auto-fm", frame);
@@ -214,7 +224,7 @@ assert.equal(boundedEdit.pilotParameter("rrt_goal_bias", .95).task("test", "cali
 const legacy = { ...task, algorithm: { algorithm_name: "routing_nsga2", seed: 42 } };
 assert.equal(RoutingEdit.fromTask(legacy).defaults(schema).task("test", "again", frame).algorithm.seed, 42);
 assert.equal(RoutingEdit.fromTask(legacy).defaults(schema).algorithm.evolution_backend, defaults.routing.evolution_backend);
-assert.equal(RoutingEdit.fromTask(legacy).defaults(schema).task("test", "again", frame).algorithm.flow_matching.mode, "off");
+assert.equal(RoutingEdit.fromTask(legacy).defaults(schema).task("test", "again", frame).algorithm.flow_matching.mode, flowDefaults.mode);
 assert.throws(() => edit.copy({ algorithm: { ...edit.algorithm, seed: "" } }).task("test", "run", frame), /随机种子/);
 assert.deepEqual(RoutingEdit.fromTask(task).task("test", "run", frame), task);
 assert.equal(task.existing_line_crossing_buffer_m, defaults.routing.existing_line_crossing_buffer_m);
@@ -426,7 +436,7 @@ const scene = { id: "test", frame: info };
 const texts = { "/routes": JSON.stringify(bundle), "/config": JSON.stringify(task) };
 const loaded = await readRoutingExperiment(record, scene, async (url) => texts[url]);
 assert.deepEqual(loaded.edit.defaults(schema).task("test", "run", frame), task);
-assert.deepEqual(loaded.bundle, bundle);
+assert.deepEqual(loaded.bundle, { ...bundle, edited: false, routes: bundle.routes.map((route) => ({ ...route, baseline_points: route.points.map((point) => ({ ...point })) })) });
 const filterSnapshot = {
   schema_version: 1, problem_type: "routing", scene_name: "test", source_experiment_id: "removed-source",
   scene_version: { scene_revision: "old-revision" }, captured_at: "2026-11-19T00:00:00Z", scope: { display_mode: "all" },
@@ -436,8 +446,8 @@ const filterSnapshot = {
 };
 const restoredFilter = await readRoutingExperiment({ artifacts: [{ name: "filter_snapshot.json", url: "/filter" }] }, scene,
   async (url) => { assert.equal(url, "/filter"); return JSON.stringify(filterSnapshot); });
-assert.deepEqual(restoredFilter.bundle.routes, bundle.routes.map((route, index) => ({ ...route, number: index + 1 })));
-assert.deepEqual(restoredFilter.filterSnapshot, filterSnapshot);
+assert.deepEqual(restoredFilter.bundle.routes, bundle.routes.map((route, index) => ({ ...route, number: index + 1, baseline_points: route.points.map((point) => ({ ...point })) })));
+assert.deepEqual(restoredFilter.filterSnapshot, { ...filterSnapshot, candidates: filterSnapshot.candidates.map((item) => ({ ...item, data: { ...item.data, number: item.original_number, baseline_points: item.data.points.map((point) => ({ ...point })) } })) });
 assert.deepEqual(restoredFilter.edit.defaults(schema).task("test", "run", frame), task);
 await assert.rejects(readRoutingExperiment({ artifacts: [{ name: "filter_snapshot.json", url: "/filter" }] },
   { ...scene, frame: { ...info, width: 40 } }, async () => JSON.stringify(filterSnapshot)), /网格/);
@@ -567,7 +577,7 @@ if (existsSync(juxiRoot)) {
 let picked = "";
 let saved = false;
 const commands = toolbarCommands({ tool: "pan", notify() {}, focusSite() {}, setTool() {},
-  exportDisabled: false, saveExperimentDisabled: false, onSaveExperiment() { saved = true; } });
+  filteredResults: { total: 4, retained: 2, disabled: false, onSave() { saved = true; }, onExport() {} } });
 const routingCommands = routingToolbarCommands(commands, { busy: false, editDisabled: false, picking: null, beginPick: (kind) => { picked = kind; } });
 assert.ok(routingCommands.some((item) => item.id === "new-scene"));
 assert.ok(routingCommands.some((item) => item.id === "landuse-water"));
@@ -584,7 +594,7 @@ assert.deepEqual(routingRectangle({ x: 20, y: 12 }, { x: 10, y: 4 }),
 assert.throws(() => routingRectangle({ x: 3, y: 2 }, { x: 3, y: 5 }), /宽度和高度/);
 assert.ok(routingStroke([{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 20 }, { x: 0, y: 0 }]).length >= 3);
 assert.throws(() => routingStroke([{ x: 0, y: 0 }, { x: 1, y: 1 }]), /画一圈/);
-routingCommands.find((item) => item.id === "save-experiment").run();
+routingCommands.find((item) => item.id === "filter-save").run();
 assert.equal(saved, true);
 const fixedEndpoints = routingToolbarCommands(commands, { busy: false, editDisabled: false, endpointsLocked: true, picking: null, beginPick() {} });
 for (const id of ["routing-start", "routing-end", "routing-adjust-endpoints"]) assert.equal(fixedEndpoints.find((item) => item.id === id).disabled, true);
@@ -607,7 +617,7 @@ assert.equal(clearBody.includes("setJobId(null)"), true);
 assert.equal(clearBody.includes("clearRoutingRecovery"), true);
 assert.equal(clearBody.includes("importedJob.current = null"), true);
 assert.equal(clearBody.includes("readingJob.current = null"), true);
-assert.equal(clearBody.includes("setEdit"), false);
+assert.equal(clearBody.includes("setEdit("), false);
 assert.equal(clearBody.includes("deleteExperiment"), false);
 assert.equal(controlsSource.includes("暂不能另存"), false);
 assert.equal(controlsSource.includes("正在读取选线结果。"), true);
@@ -647,12 +657,10 @@ assert.equal(routingExperimentMatches({ id: "exp-finished", summary: { problem_t
 assert.equal(routingExperimentMatches({ id: "exp-finished", summary: {} }, sceneId, "exp-finished"), false);
 assert.equal(importBody.includes("setResultRead(\"failed\")"), true);
 const workspaceSource = readFileSync(new URL("../map/map_workspace.tsx", import.meta.url), "utf8");
-assert.equal(workspaceSource.includes("routing.busy || !routing.loadedExperimentId || routing.saveCount === 0"), true);
-assert.equal(workspaceSource.includes("routingGeometryPending(routing.fileRoutes)"), true);
-assert.equal(workspaceSource.includes("线路尚未完成当前约束下的重新评价，请先重新评价后再保存。"), true);
-assert.equal(workspaceSource.includes("evaluation_job_id: routing.savedReviewJobId"), true);
-assert.equal(workspaceSource.includes("evaluation_job_ids: routing.trustedReviews.map((item) => item.jobId)"), true);
-assert.equal(workspaceSource.includes("routingOrdinarySaveStatus"), true);
+assert.equal(workspaceSource.includes("!activeFilterSource?.total"), true);
+assert.equal(workspaceSource.includes("saveFilterCase({ name, snapshot })"), true);
+assert.equal(workspaceSource.includes("ensureReviewed(snapshot.candidates.map((item) => item.data as RoutingSolution))"), true);
+assert.equal(workspaceSource.includes("正在重新评价并保存"), true);
 const dialogSource = readFileSync(new URL("../map/save_experiment_dialog.tsx", import.meta.url), "utf8");
 assert.equal(dialogSource.includes("statusText ?? (filtered"), true);
 assert.equal(dialogSource.includes("正在评价并保存方案，请稍候…"), true);
@@ -676,7 +684,6 @@ assert.equal(ROUTING_SAVE_STATUS, "正在保存方案，请稍候…");
 assert.equal(routingGeometryPending([{ manual_edit_pending_evaluation: true }]), true);
 assert.equal(routingGeometryPending([{}]), false);
 assert.equal(workspaceSource.includes("暂不能另存"), false);
-assert.equal(workspaceSource.includes('routing.resultRead === "failed"'), true);
 const deselectBody = controllerSource.slice(controllerSource.indexOf("const deselectRoute = useCallback"), controllerSource.indexOf("const layer = useMemo"));
 assert.equal(deselectBody.includes("setSelectedId(null)"), true);
 assert.equal(deselectBody.includes("setInspection(null)"), true);
@@ -777,7 +784,7 @@ const afterTowerEdit = keepWorkspaceView(keptFilter, 4, { stages: [], sort: null
 assert.deepEqual(afterTowerEdit.view, keptFilter.view);
 assert.deepEqual(keepWorkspaceView(afterTowerEdit, 5, { stages: [], sort: null, focus: null, mode: "all" }).view.stages, []);
 assert.equal(resultsSource.includes("routeRankingValue"), true);
-assert.equal((workspaceSource.match(/routingFilterCaseBlocked\(/g) ?? []).length, 3);
+assert.equal((workspaceSource.match(/ensureReviewed\(snapshot\.candidates/g) ?? []).length, 2);
 assert.equal(resultsSource.includes("if (selectedId && !members.has(selectedId)) state.deselectRoute()"), true);
 assert.doesNotMatch(resultsSource, /if \(selectedId && !members\.has\(selectedId\)\) state\.closeInspection\(\)/);
 const worldMapSource = readFileSync(new URL("../map/world_map.tsx", import.meta.url), "utf8");
@@ -799,9 +806,8 @@ assert.equal(controlsSource.includes("请先完成或取消当前绘制"), true)
 assert.equal(controllerSource.includes("routingSketchPending(pick, draft.length, boxAnchor.current != null)"), true);
 assert.equal(controllerSource.includes('if (pick) { setError("请先完成当前绘制，再重新评价。"); return; }'), false);
 assert.match(controllerSource, /if \(pick\) beginPick\(null\)/);
-const unavailable = toolbarCommands({ tool: "pan", notify() {}, focusSite() {}, setTool() {}, saveExperimentDisabled: true,
-  saveExperimentDisabledReason: "结果尚未读取成功" }).find((item) => item.id === "save-experiment");
-assert.equal(unavailable.title, "结果尚未读取成功");
+const unavailable = toolbarCommands({ tool: "pan", notify() {}, focusSite() {}, setTool() {} }).find((item) => item.id === "filter-save");
+assert.equal(unavailable.disabled, true);
 const infeasible = { ...solution, id: "infeasible", is_feasible: false, is_pareto: false };
 const retained = { ...bundle, routes: [solution, infeasible] };
 assert.equal(retainedRoutingChoices(retained, { algorithm: "routing_nsga2" }).length, 1);

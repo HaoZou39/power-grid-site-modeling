@@ -33,14 +33,6 @@ export function MapToolbar({
   onClearSolutions,
   historyOpen,
   onImportCase,
-  onSaveExperiment,
-  saveExperimentDisabled,
-  saveExperimentDisabledReason,
-  onExportCsv,
-  onExportJson,
-  exportDisabled,
-  onExportScenePng,
-  sceneExportDisabled,
   landuseEditDisabled,
   originDisabled,
   originDisabledReason,
@@ -91,14 +83,6 @@ export function MapToolbar({
   onClearSolutions: () => void;
   historyOpen: boolean;
   onImportCase: () => void;
-  onSaveExperiment: () => void;
-  saveExperimentDisabled: boolean;
-  saveExperimentDisabledReason?: string;
-  onExportCsv: () => void;
-  onExportJson: () => void;
-  exportDisabled: boolean;
-  onExportScenePng: () => void;
-  sceneExportDisabled: boolean;
   landuseEditDisabled: Partial<Record<LanduseEditClass, boolean>>;
   originDisabled: boolean;
   originDisabledReason?: string;
@@ -138,14 +122,6 @@ export function MapToolbar({
     onClearSolutions,
     historyOpen,
     onImportCase,
-    onSaveExperiment,
-    saveExperimentDisabled,
-    saveExperimentDisabledReason,
-    onExportCsv,
-    onExportJson,
-    exportDisabled,
-    onExportScenePng,
-    sceneExportDisabled,
     landuseEditDisabled,
     originDisabled,
     originDisabledReason,
@@ -204,8 +180,7 @@ export function MapToolbar({
             : commands.filter((command) => command.group === tab && command.id !== "new-scene" && !command.id.startsWith("filter-")).map((command) => (
               <ToolbarButton key={command.id} command={command} />
             ))}
-          {tab === "文件" && <div className="filter-file-group" role="group" aria-label="筛选版结果">
-            <span className="filter-file-count">参与筛选 {filteredResults?.total ?? 0} 个 → 最终保留 {filteredResults?.retained ?? 0} 个</span>
+          {tab === "文件" && <div className="filter-file-group" role="group" aria-label="方案保存与导出">
             {commands.filter((command) => command.id.startsWith("filter-")).map((command) => <ToolbarButton key={command.id} command={command} />)}
           </div>}
           {tab === "视图" ? (

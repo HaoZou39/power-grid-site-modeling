@@ -14,6 +14,10 @@ export type FilterSnapshot = {
   candidates: FilterCandidate[]; retained_ids: string[];
   stages: (RankingStage<string> & { retained_count: number })[];
   display_sort: RankingDisplaySort<string>;
+  ranking_scopes?: Record<string, {
+    candidate_ids: string[]; retained_ids: string[];
+    stages: FilterSnapshot["stages"]; display_sort: RankingDisplaySort<string>;
+  }>;
 };
 export type FilterCaseContext = Pick<FilterSnapshot,
   "problem_type" | "scene_name" | "source_experiment_id" | "scene_version" | "scope" | "context">;

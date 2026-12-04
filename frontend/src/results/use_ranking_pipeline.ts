@@ -28,7 +28,7 @@ export function useRankingPipeline<T, Key extends string>(
   initialStages: readonly RankingStage<Key>[] = [],
   scope = "default",
 ) {
-  const [state, update] = useScopedState<State<Key>>(sourceKey, scope,
+  const [state, update, scopes] = useScopedState<State<Key>>(sourceKey, scope,
     { stages: [...initialStages], draft: null, editIndex: null });
 
   const result = useMemo(() => rankThroughThresholds(items, state.stages, valueOf),
@@ -105,7 +105,7 @@ export function useRankingPipeline<T, Key extends string>(
     const stages = index < 0 ? state.stages : state.stages.slice(0, index);
     return rankThroughThresholds(items, stages, valueOf).active.map((row) => row.item);
   }
-  return { stages: state.stages, draft: state.draft, editIndex: state.editIndex, result, itemsBeforeStage, open, edit, setStageDirection, reorder, updateDraft, remove, undo, clear };
+  return { stages: state.stages, scopes, draft: state.draft, editIndex: state.editIndex, result, itemsBeforeStage, open, edit, setStageDirection, reorder, updateDraft, remove, undo, clear };
 }
 
 export type { RankingDirection };

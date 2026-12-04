@@ -1096,7 +1096,8 @@ def router() -> APIRouter:
             raise HTTPException(status_code=422, detail={"code": "filter_save_rejected", "message": str(exc)}) from exc
         except OSError as exc:
             raise HTTPException(status_code=500, detail={"code": "filter_save_failed", "message": "结果目录不可写，无法保存。"}) from exc
-        return {"id": case_id, "name": payload.name, "solution_count": len(payload.snapshot.retained_ids)}
+        count = len(payload.snapshot.candidates) if payload.snapshot.scope.get("save_all_candidates") else len(payload.snapshot.retained_ids)
+        return {"id": case_id, "name": payload.name, "solution_count": count}
 
     @api.post("/experiments", status_code=201)
     async def save_experiment(payload: SaveExperimentRequest, request: Request) -> dict[str, Any]:

@@ -232,7 +232,10 @@ export function useDraggablePanel<T extends HTMLElement>(
     const node = panelRef.current;
     if (!node || !desktop) return;
     const reset = frameRef.current === null || lastResetKey.current !== resetKey;
-    const reposition = lastPositionKey.current !== positionKey && !manuallyPositioned.current;
+    const positionChanged = lastPositionKey.current !== positionKey;
+    // Switching a right-docked view restores docking even after a manual drag.
+    if (positionChanged && pinToRight) manuallyPositioned.current = false;
+    const reposition = positionChanged && !manuallyPositioned.current;
     if (reset) {
       manuallyPositioned.current = false;
       setFrame(defaultFrame(node));
@@ -249,7 +252,7 @@ export function useDraggablePanel<T extends HTMLElement>(
     }
     lastResetKey.current = resetKey;
     lastPositionKey.current = positionKey;
-  }, [defaultFrame, desktop, keepInBounds, manageSize, panelRef, positionKey, resetKey, setFrame]);
+  }, [defaultFrame, desktop, keepInBounds, manageSize, panelRef, pinToRight, positionKey, resetKey, setFrame]);
 
   useLayoutEffect(() => {
     const node = panelRef.current;
@@ -357,9 +360,9 @@ export function useDraggablePanel<T extends HTMLElement>(
   const style: CSSProperties | undefined = desktop && frame
     ? {
         position: "absolute",
-        left: frame.x,
+        left: pinToRight && !manuallyPositioned.current ? "auto" : frame.x,
         top: frame.y,
-        right: "auto",
+        right: pinToRight && !manuallyPositioned.current ? margin : "auto",
         bottom: "auto",
         ...(manageSize ? { width: frame.width, height: frame.height } : {}),
         margin: 0,

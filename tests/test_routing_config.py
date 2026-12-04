@@ -10,7 +10,7 @@ from modeling.routing.types import OBJECTIVE_NAMES, Route, RoutingConstraints, R
 
 
 def test_default_routing_values_have_one_source():
-    assert asdict(load_default_config().routing) == json.loads(DEFAULT_CONFIG_PATH.read_text())["routing"]
+    assert asdict(load_default_config().routing) == json.loads(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))["routing"]
     assert OBJECTIVE_NAMES == ("tower_count", "length_3d_m", "crossing_3d_m")
 
 
@@ -24,7 +24,7 @@ def test_execution_settings_are_explicit(change):
 
 @pytest.mark.parametrize("change", ["missing", "extra", "invalid"])
 def test_routing_config_rejects_bad_fields(tmp_path, change):
-    raw = json.loads(DEFAULT_CONFIG_PATH.read_text())
+    raw = json.loads(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))
     if change == "missing":
         del raw["routing"]["seed"]
     elif change == "extra":
@@ -44,6 +44,18 @@ def test_constraints_are_explicit_and_finite(field, value):
     valid = RoutingConstraints(100, 2, 60, 0, 0)
     with pytest.raises(ValueError):
         replace(valid, **{field: value})
+
+
+def test_plugin_constraint_defaults_follow_config_without_replacing_saved_values():
+    from config.routing_task import RoutingRunConfig
+
+    expected = asdict(load_default_config().routing_constraints)
+    schema = RoutingRunConfig.model_json_schema()["properties"]
+    assert {key: schema[key]["default"] for key in expected} == expected
+    task = {"experiment_name": "defaults", "start": {"lng": 120.0, "lat": 27.0}, "end": {"lng": 120.01, "lat": 27.01}}
+    current = RoutingRunConfig.model_validate(task)
+    assert {key: getattr(current, key) for key in expected} == expected
+    assert RoutingRunConfig.model_validate({**task, "max_span_m": 275.0}).max_span_m == 275.0
 
 
 def test_historical_turn_improvement_threshold_loads_without_becoming_a_current_parameter():

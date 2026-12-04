@@ -2,6 +2,21 @@ import { siteFrameFromInfo } from "../map/site_frame.js";
 import type { SceneFrameInfo } from "../map/site_frame.js";
 import type { RoutingBundle, RoutingSolution } from "./routing_result.js";
 import { lineCrossingText, routeMetricsPending, routingRouteNumbers, routingViolationSummary, showLineCrossings } from "./routing_result.js";
+import { restoreCorridorMembership } from "./corridor_groups.js";
+import { corridorColor } from "./corridor_colors.js";
+import type { RoutingCorridorView } from "./routing_layer.js";
+
+export function routingExportCorridors(grouping: unknown, candidates: readonly RoutingSolution[], retained: readonly RoutingSolution[]): RoutingCorridorView | null {
+  const snapshot = restoreCorridorMembership(grouping, candidates);
+  if (!snapshot) return null;
+  const byId = new Map(retained.map(route => [route.id, route]));
+  return {
+    // Keep the original group indices even when a group has no retained routes.
+    bands: snapshot.groups.map((group, index) => ({ id: group.id, color: corridorColor(index),
+      routes: group.member_route_ids.flatMap(id => byId.has(id) ? [byId.get(id)!] : []) })),
+    paddingM: 0, focusedGroupId: "export", showTowerDensity: false,
+  };
+}
 
 const GEOGRAPHIC_CRS = "EPSG:4490 CGCS2000 (WGS84 values used without datum shift)";
 
