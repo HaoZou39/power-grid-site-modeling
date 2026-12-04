@@ -616,6 +616,19 @@ assert.equal(protectDisplayedRoutes(["r1"], { holding: false, selectedId: null, 
 assert.match(resultsSource, /protectDisplayedRoutes\(/);
 assert.match(resultsSource, /已超出当前筛选条件/);
 assert.equal(controllerSource.includes("setResultLoad((value) => value + 1)"), true);
+const loadBody = controllerSource.slice(controllerSource.indexOf("const loadExperiment = useCallback"), controllerSource.indexOf("useEffect(() => {\n    if (!scene?.frame || jobId"));
+const loadedAt = loadBody.indexOf("await readRoutingExperiment");
+assert.ok(loadedAt > 0);
+const beforeLoad = loadBody.slice(0, loadedAt);
+const installed = loadBody.slice(loadedAt);
+for (const piece of ["setPick(null)", "setDraft([])", "setCursor(null)", "boxAnchor.current = null", "setTowerEditRouteId(null)", "setAddingTowerRouteId(null)", "towerBaseline.current = null", "reviewGeneration.current.advance()", "reviewRequest.current = null", "setReviewJobId(null)", "setSavedReviewJobId(null)", "setReviewing(false)"]) {
+  assert.equal(beforeLoad.includes(piece), false, piece);
+  assert.equal(installed.includes(piece), true, piece);
+}
+assert.equal(installed.includes("setEdit(restored)"), true);
+assert.equal(installed.includes("setFilterSnapshot(snapshot)"), true);
+const sceneReset = controllerSource.slice(controllerSource.indexOf("useEffect(() => {\n    generation.current.advance()"), controllerSource.indexOf("}, [scene?.id]);"));
+assert.equal(sceneReset.includes("reviewGeneration.current.advance()"), true);
 function keepWorkspaceView(stored, resultLoad, initial) {
   const source = routingViewScope(resultLoad);
   return stored.source === source ? stored : { source, view: initial };

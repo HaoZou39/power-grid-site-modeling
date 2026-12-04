@@ -142,7 +142,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
   }, [computeInventory, loadedExperimentId, configuredThreads]);
 
   useEffect(() => {
-    generation.current.advance(); historyGeneration.current.advance(); importedJob.current = null; readingJob.current = null; liveJob.current = null; skipExperimentRestore.current = false; setResultRead("idle");
+    generation.current.advance(); historyGeneration.current.advance(); reviewGeneration.current.advance(); importedJob.current = null; readingJob.current = null; liveJob.current = null; skipExperimentRestore.current = false; setResultRead("idle");
     setBundle(null); setFilterSnapshot(null); setResultTask(null); setResultSummary(null); setResultStale(false); setLoadedExperimentId(null); setRegionVisibility({ no_tower: true, no_cross: true }); setSelectedId(null); setTowerEditRouteId(null); setAddingTowerRouteId(null); setInspection(null); setCompared([]); setPortfolio(null); setDisplayMode(DEFAULT_ROUTING_MODE); setParetoPage(0); setRouteQuery(""); setDraft([]); setCursor(null); setPick(null); setError("");
     boxAnchor.current = null;
     erasedRegion.current = null;
@@ -348,6 +348,13 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     const migrated = loaded.copy({ algorithm, algorithmDefaults: algorithm });
     const restored = defaults.current ? migrated.defaults(defaults.current) : migrated;
     erasedRegion.current = null;
+    boxAnchor.current = null;
+    towerBaseline.current = null;
+    reviewRequest.current = null;
+    reviewGeneration.current.advance();
+    setPick(null); setDraft([]); setCursor(null);
+    setTowerEditRouteId(null); setAddingTowerRouteId(null);
+    setReviewJobId(null); setReviewing(false); setSavedReviewJobId(null);
     const scope = snapshot?.scope as { display_mode?: RoutingDisplayMode; query?: string } | undefined;
     const mode = scope?.display_mode && ROUTING_MODES.some((item) => item.id === scope.display_mode)
       ? scope.display_mode : DEFAULT_ROUTING_MODE;
