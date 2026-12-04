@@ -527,6 +527,8 @@ Run real-scene acceptance explicitly with `python -m experiments.validate_routin
 
 ### Routing acceleration
 
+`test_routing_zone_index.py` compares tower and span decisions and route violation counts with the independent scalar evaluator. It exercises polygon holes, subpixel exclusions, closed boundaries, overlapping regions, centerlines without a distance field, small work tiles and consecutive tasks with different exclusions. The dual-device case compares candidate order and values in both device orders. For a timed release comparison, replay the same frozen task on the same device and compare ordered evaluation records at every generation, the full feasible front, saved tower coordinates and the building-clearance filter. Record solver time through final CPU validation and wall time through result publication separately.
+
 The FM snapshot tests check independent cold and warm copies, recovery from a damaged cache entry, and changes to both the TIFF and its external mask. The road setback tests compare cell values across tile corners at and just below the exact Euclidean threshold.
 
 Validate each acceleration independently against the NumPy/CPU reference before combining changes. Frozen objectives test dominance, ranks, crowding and stable selection; controlled operator inputs test variable tower counts and fixed endpoints. Compare every constraint and objective on exact grid boundaries, thin features, DEM nodata, polygons and masked padding. Feasibility must match; objective tolerance is atol=1e-8, rtol=1e-10. Recheck all published feasible routes on CPU.

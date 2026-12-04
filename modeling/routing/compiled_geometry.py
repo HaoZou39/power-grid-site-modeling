@@ -159,6 +159,14 @@ def tower_flags(dem, blocked, x, y, radius):
 
 
 @njit(cache=True, nogil=True)
+def batch_tower_flags(points, dem, blocked, radius):
+    flags = np.empty((len(points), 3), dtype=np.bool_)
+    for i, (x, y) in enumerate(points):
+        flags[i, 0], flags[i, 1], flags[i, 2] = tower_flags(dem, blocked, x, y, radius)
+    return flags
+
+
+@njit(cache=True, nogil=True)
 def terrain_extrema(sites, radius, elevations, blocked, slopes, row0, col0):
     """In-bounds centers, one padded slope tile; exclude blocked or missing footprint cells."""
     scores = np.full((len(sites), 2), np.inf)

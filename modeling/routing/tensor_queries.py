@@ -7,9 +7,9 @@ import torch
 from .device_memory import require_workspace
 from .evaluator import RouteEvaluator
 from .geometry import DISTANCE_TOL_M
-from .existing_lines import CENTERLINE_RASTER_SLACK_M
-from .tensor_geometry import _distance_bounds, clearance_miss, tower_flags
+from .tensor_geometry import boxes_meet_zones, clearance_miss, tower_flags
 from .tensor_types import TowerBatch, connected_points
+from .zone_index import zone_query_rows
 
 
 class TensorRouteGeometry:
@@ -31,8 +31,7 @@ class TensorRouteGeometry:
         indices = selected.nonzero().flatten()
         if len(indices):
             arrays = [item[indices].detach().cpu().numpy() for item in points]
-            values = [check(*args) for args in zip(*arrays)]
-            result[indices] = torch.tensor(values, device=result.device, dtype=torch.bool)
+            result[indices] = torch.as_tensor(check(*arrays), device=result.device, dtype=torch.bool)
             self.cpu_rechecks += len(indices)
         return result
 
@@ -42,7 +41,8 @@ class TensorRouteGeometry:
         require_workspace(points.device, len(points) * 4, self.evaluator.config.gpu_memory_budget_mib)
         self.tower_queries += len(points)
         radius = self.problem.constraints.tower_radius_m
-        tile = max(1, self.workspace_bytes // 256)
+        zones = len(self.problem.no_tower_zones) + len(self.problem.existing_lines)
+        tile = zone_query_rows(self.workspace_bytes, zones, 256)
         result = torch.zeros(len(points), device=points.device, dtype=torch.bool)
         for begin in range(0, len(points), tile):
             xy = points[begin:begin + tile]
@@ -52,15 +52,12 @@ class TensorRouteGeometry:
                 self.evaluator.dem, self.evaluator.blocked, safe, radius, self.workspace_bytes,
                 self.evaluator.blocked_distance, self.evaluator.missing_distance)
             allowed = finite & ~(outside | hit | missing)
-            line_distance = getattr(self.evaluator, "existing_line_distance", None)
-            if line_distance is not None and line_distance.ndim == 2:
-                lower, _, known = _distance_bounds(line_distance, safe)
-                margin = radius + DISTANCE_TOL_M + CENTERLINE_RASTER_SLACK_M
-                near = near | (~known) | (lower <= margin)
+            if self.problem.existing_lines:
+                near |= self.evaluator.possible_existing_line(safe)
             if self.problem.no_tower_zones:
                 missed = clearance_miss(self.evaluator.tower_zone_distance, safe, radius + DISTANCE_TOL_M)
                 near = near | ~missed
-            allowed = self._exact(allowed, near & finite, self.reference.tower_allowed, safe)
+            allowed = self._exact(allowed, near & finite, self.evaluator.towers_allowed, safe)
             result[begin:begin + len(xy)] = allowed
         return result
 
@@ -73,7 +70,7 @@ class TensorRouteGeometry:
         self.span_queries += len(starts)
         require_workspace(starts.device, len(starts) * 4, self.evaluator.config.gpu_memory_budget_mib)
         result = torch.zeros(len(starts), device=starts.device, dtype=torch.bool)
-        tile = max(1, self.workspace_bytes // 128)
+        tile = zone_query_rows(self.workspace_bytes, len(self.problem.no_cross_zones), 128)
         for begin in range(0, len(starts), tile):
             result[begin:begin + tile] = self._spans(starts[begin:begin + tile], ends[begin:begin + tile])
         return result
@@ -90,11 +87,9 @@ class TensorRouteGeometry:
         if self.problem.no_cross_zones:
             bounds = self.evaluator.no_cross_bounds
             lo, hi = starts.minimum(ends), starts.maximum(ends)
-            possible = ((hi[:, None, 0] >= bounds[None, :, 0]) & (lo[:, None, 0] <= bounds[None, :, 2])
-                        & (hi[:, None, 1] >= bounds[None, :, 1]) & (lo[:, None, 1] <= bounds[None, :, 3])).any(1)
             # A zero raster length does not prove the span misses the polygon.
-            near = near | possible
-        return self._exact(result, near & finite, self.reference.span_allowed, starts, ends)
+            near |= boxes_meet_zones(lo, hi, bounds, self.workspace_bytes)
+        return self._exact(result, near & finite, self.evaluator.spans_allowed, starts, ends)
 
     def _reference_path(self, route):
         points = route.points(self.problem.start, self.problem.end)

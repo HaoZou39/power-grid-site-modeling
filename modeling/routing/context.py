@@ -12,9 +12,10 @@ from shapely.geometry import Polygon
 
 from modeling.road_control import highway_building_buffer, rasterize_osm_centerlines, road_building_buffer
 from .building_clearance import BuildingIndex
-from .clearance import center_distance
+from .clearance import center_distance, covered_zone_mask
 from .line_crossings import LineCrossingIndex
 from .types import RoutingConstraints, RoutingFrame, routing_objective_names
+from .zone_index import RouteZoneIndex
 
 
 def readonly(array: np.ndarray) -> np.ndarray:
@@ -89,6 +90,16 @@ class RoutingProblem:
     @cached_property
     def line_crossings(self):
         return LineCrossingIndex(self.existing_lines) if self.existing_lines else None
+
+    @cached_property
+    def zone_index(self):
+        return RouteZoneIndex(self.no_tower_zones, self.existing_lines, self.no_cross_zones)
+
+    @cached_property
+    def tower_zone_distance(self):
+        if self.no_tower_zones:
+            return mask_distance(covered_zone_mask(self.no_tower_zones, self.dem.shape))
+        return None
 
     @property
     def building_index(self):
