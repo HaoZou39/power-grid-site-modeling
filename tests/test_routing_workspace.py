@@ -247,10 +247,9 @@ def forbid_reevaluation(monkeypatch):
     def rejected(*_args, **_kwargs):
         raise AssertionError("fast save must not rebuild or re-evaluate")
 
-    monkeypatch.setattr("experiments.save_routing_workspace.RouteEvaluator", rejected)
+    monkeypatch.setattr("experiments.save_routing_workspace.evaluate_submitted_routes", rejected)
     monkeypatch.setattr("experiments.save_routing_workspace.problem_from_snapshot", rejected)
-    monkeypatch.setattr("experiments.save_routing_workspace.hashlib.file_digest", rejected)
-    monkeypatch.setattr("experiments.save_routing_workspace.feasible_front_indices", rejected)
+    monkeypatch.setattr("experiments.save_routing_workspace.evaluation_metadata", rejected)
 
 
 def test_fast_save_reuses_filtered_evaluations(routing_workspace, monkeypatch):
@@ -333,6 +332,23 @@ def test_landuse_change_reevaluates(routing_workspace):
     assert route["is_feasible"] is False
 
 
+def test_submitted_workspace_geometry_is_evaluated_and_pending_is_rejected(routing_workspace):
+    client, root, _, source, task = routing_workspace
+    moved = {"id": "route-1", "number": 1, "points": [
+        {"x": 2, "y": 8, "role": "start"}, {"x": 14, "y": 8, "role": "tower"}, {"x": 28, "y": 8, "role": "end"}]}
+    rejected = client.post("/api/v1/routing-experiments", json={"name": "待评价", "source_experiment_id": source.name,
+        "task": task, "routes": [{**moved, "manual_edit_pending_evaluation": True}]})
+    assert rejected.status_code == 422 and "重新评价" in rejected.text
+    accepted = client.post("/api/v1/routing-experiments", json={"name": "已评价", "source_experiment_id": source.name,
+        "task": task, "routes": [moved]})
+    assert accepted.status_code == 201, accepted.text
+    saved = json.loads((root / accepted.json()["id"] / "routes.json").read_text(encoding="utf-8"))["routes"]
+    assert len(saved) == 1 and saved[0]["points"][1]["x"] == 14
+    assert saved[0]["objectives"]["tower_count"] == 1
+    assert saved[0].get("manual_edit_pending_evaluation") is not True
+    assert (source / "routes.json").read_text(encoding="utf-8").find('"x": 10')
+
+
 def test_edited_geometry_flag_is_rechecked_not_copied(routing_workspace):
     client, root, scene, source, task = routing_workspace
     route = complete_route("route-1", 1)
@@ -383,3 +399,56 @@ def test_legacy_and_explicit_cases_are_listed(routing_workspace):
             (folder / "workspace_solutions.json").write_text('{}', encoding="utf-8")
     assert {item["id"] for item in client.get("/api/v1/experiments?cases_only=true").json()} == {
         "legacy-site", "legacy-routing", "future-routing"}
+
+
+def _review_payload(task, version, route):
+    return {"data_version": version, "evaluation": task, "routes": [route]}
+
+
+def test_separate_review_payloads_skip_evaluator(routing_workspace, monkeypatch):
+    _client, root, scene, source, task = routing_workspace
+    first = complete_route("route-1", 1)
+    moved = complete_route("route-2", 2)
+    moved["points"][1]["x"] = 14
+    moved["objectives"]["length_3d_m"] = 22222.2
+    install_trusted(scene, source, task, [first, complete_route("route-2", 2)])
+    forbid_reevaluation(monkeypatch)
+    version = json.loads((source / "routes.json").read_text(encoding="utf-8"))["data_version"]
+    from experiments.save_routing_workspace import save_submitted_routes
+    config = RoutingRunConfig.model_validate(task)
+    experiment_id, count = save_submitted_routes(root, "两份评价", config, source / "routes.json", [first, moved],
+        [_review_payload(task, version, first), _review_payload(task, version, moved)])
+    saved = json.loads((root / experiment_id / "routes.json").read_text(encoding="utf-8"))["routes"]
+    assert count == 2
+    assert saved[1]["objectives"]["length_3d_m"] == 22222.2
+    assert saved[1]["points"][1]["x"] == 14
+    assert json.loads((root / experiment_id / "run_summary.json").read_text(encoding="utf-8"))["evaluation_path"] == "fast_save"
+
+
+def test_missing_review_payload_evaluates_only_that_route(routing_workspace, monkeypatch):
+    _client, root, scene, source, task = routing_workspace
+    first = complete_route("route-1", 1)
+    moved = complete_route("route-2", 2)
+    moved["points"][1]["x"] = 14
+    install_trusted(scene, source, task, [first, complete_route("route-2", 2)])
+    version = json.loads((source / "routes.json").read_text(encoding="utf-8"))["data_version"]
+    seen = []
+
+    def evaluate(_problem, routes):
+        seen.append([route["id"] for route in routes])
+        evaluated = json.loads(json.dumps(routes))
+        evaluated[0]["objectives"]["length_3d_m"] = 1.0
+        return evaluated, 0.0
+
+    monkeypatch.setattr("experiments.save_routing_workspace.evaluation_metadata", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr("experiments.save_routing_workspace.problem_from_snapshot", lambda *_args, **_kwargs: object())
+    monkeypatch.setattr("experiments.save_routing_workspace.evaluate_submitted_routes", evaluate)
+    from experiments.save_routing_workspace import save_submitted_routes
+    config = RoutingRunConfig.model_validate(task)
+    experiment_id, _count = save_submitted_routes(root, "缺一份评价", config, source / "routes.json", [first, moved],
+        [_review_payload(task, version, first)])
+    saved = json.loads((root / experiment_id / "routes.json").read_text(encoding="utf-8"))["routes"]
+    assert seen == [["route-2"]]
+    assert saved[0]["objectives"]["length_3d_m"] == 12345.6
+    assert saved[1]["objectives"]["length_3d_m"] == 1.0
+    assert json.loads((root / experiment_id / "run_summary.json").read_text(encoding="utf-8"))["evaluation_path"] == "reevaluation"

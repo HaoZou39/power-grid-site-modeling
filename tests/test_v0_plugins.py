@@ -11,6 +11,7 @@ def test_registry_lists_demo_plugin() -> None:
     assert [spec.id for spec in specs] == [
         "demo.algorithm",
         "routing.nsga2",
+        "routing.reevaluate_routes",
         "site.build_scene",
         "site.cma_es",
         "site.guided_search",

@@ -1,6 +1,6 @@
 import type { LocalPoint, SiteFrame } from "../map/site_frame.js";
 import type { RoutingMapState } from "./routing_layer.js";
-import { finiteNumber, formatFinite } from "./routing_result.js";
+import { finiteNumber, formatFinite, routeMetricsPending, routeTortuosity } from "./routing_result.js";
 import type { RoutingSolution } from "./routing_result.js";
 
 type ScreenPoint = { x: number; y: number };
@@ -27,16 +27,20 @@ export function routingHoverText(properties: Record<string, unknown>, state: Rou
   const route = state.routes.find((item) => item.id === properties.route_id);
   const label = route && state.routeNumbers?.[route.id] ? `线路 ${state.routeNumbers[route.id]}` : "线路";
   const stale = state.resultStale ? "\n线路指标属于修改前的配置" : "";
+  if (properties.kind === "route" && route && routeMetricsPending(route)) {
+    const towers = finiteNumber(route.objectives.tower_count);
+    return `${label}\n新增塔位 ${towers === null ? "不可用" : formatFinite(route.objectives.tower_count, 0)} 座\n工程指标待重新评价${stale}`;
+  }
   if (properties.kind === "route" && route) {
     const o = route.objectives;
     const span = spanIndex !== null ? route.spans[spanIndex] : undefined;
     const spanParts = span ? [metric("水平长度", span.horizontal_m, " m"), metric("线路长度", span.length_3d_m, " m"), metric("跨越长度", span.crossing_3d_m, " m")].filter(Boolean) : [];
     const detail = spanParts.length ? `\n第 ${spanIndex! + 1} 档：${spanParts.join("，")}` : "";
-    const bend = finiteNumber(o.bend_sum_rad);
+    const tortuosity = routeTortuosity(route);
     const objectives = [
+      `绕行系数 K ${tortuosity.status === "ok" && tortuosity.k !== null ? formatFinite(tortuosity.k, 3) : "不可用"}`,
       `新增塔位 ${finiteNumber(o.tower_count) === null ? "不可用" : formatFinite(o.tower_count, 0)} 座`,
       metric("线路长度", o.length_3d_m, " m") || "线路长度不可用",
-      `转角总和 ${bend === null ? "不可用" : formatFinite(bend * 180 / Math.PI)}°`,
       metric("跨越长度", o.crossing_3d_m, " m") || "跨越长度不可用",
     ];
     const { existing_line_crossing_length_m: existingLength, existing_line_crossing_count: existingCount } = route;

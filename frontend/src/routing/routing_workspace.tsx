@@ -4,7 +4,7 @@ import { RoutingControls } from "./routing_controls";
 import { RoutingResults } from "./routing_results";
 import { RoutingDetailCard } from "./routing_detail_card";
 import { RoutingComparePanel } from "./routing_compare_panel";
-import type { ReactNode, RefObject } from "react";
+import { useState, type ReactNode, type RefObject } from "react";
 import type { SchemePanelPlacement } from "../map/use_scheme_panel";
 import type { RoutingController, RoutingWorkspaceProps } from "./use_routing_controller";
 import "./routing.css";
@@ -17,6 +17,8 @@ export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: Routing
   const { state } = props;
   const favorites = state.routeFavorites;
   const selectedFavorite = favorites.favorites.find((item) => item.id === favorites.selectedId);
+
+  const [outsideFilterId, setOutsideFilterId] = useState<string | null>(null);
   return <div style={{ display: props.active ? "contents" : "none" }}>
     <RoutingControls state={state} scene={props.scene} landuseBlocked={props.landuseBlocked} resizeHandle={props.resizeHandle}>{props.children}</RoutingControls>
     {props.active && selectedFavorite && <aside className="scheme-card" aria-label="收藏线路详情" style={{ position: "absolute", right: 24, top: 110, zIndex: props.zIndex + 1, width: 340 }}>
@@ -32,7 +34,7 @@ export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: Routing
     {state.bundle && <RoutingResults key={state.resultLoad} active={props.active} state={state}
       sceneName={props.scene?.title ?? "当前场景"} frame={props.scene?.frame ?? null}
       onDisplayedRoutesChange={props.onDisplayedRoutesChange} onCorridorViewChange={props.onCorridorViewChange}
-      onFilterSourceChange={props.onFilterSourceChange} />}
+      onFilterSourceChange={props.onFilterSourceChange} onOutsideFilterChange={setOutsideFilterId} />}
     {props.active && state.compared.length > 0 && <RoutingComparePanel routes={state.catalog} routeNumbers={state.routeNumbers} compared={state.compared}
       stale={state.resultStale} onClear={state.clearCompared} onSelect={state.selectRoute}
       zIndex={props.compareZIndex} onBringToFront={props.onCompareBringToFront} />}
@@ -40,9 +42,12 @@ export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: Routing
       positionRef={props.positionRef} obstacles={props.obstacles} projection={props.projection} workspaceBounds={props.workspaceBounds}
       route={state.selected} target={state.inspection} state={state.layer} frame={props.frame}
       selectionKey={`routing:${state.selected.id}:${state.inspectionToken}`}
-      towerEdit={state.towerEditRouteId === state.selected.id} addingTower={state.addingTowerRouteId === state.selected.id}
-      onToggleTowerEdit={() => { state.setTowerEditRouteId(state.towerEditRouteId === state.selected!.id ? null : state.selected!.id); state.setAddingTowerRouteId(null); }}
-      onAddTower={() => { state.setTowerEditRouteId(state.selected!.id); state.setAddingTowerRouteId(state.addingTowerRouteId === state.selected!.id ? null : state.selected!.id); }}
+      busy={state.busy} towerEdit={state.towerEditRouteId === state.selected.id} addingTower={state.addingTowerRouteId === state.selected.id}
+      outsideFilter={outsideFilterId === state.selected.id}
+      onToggleTowerEdit={() => { state.towerEditRouteId === state.selected!.id ? state.finishTowerEdit() : state.beginTowerEdit(state.selected!.id); }}
+      onAddTower={() => { state.beginTowerEdit(state.selected!.id); state.setAddingTowerRouteId(state.addingTowerRouteId === state.selected!.id ? null : state.selected!.id); }}
+      onRetry={() => void state.reviewRoutes([state.selected!])}
+      onReview={() => void state.reviewRoutes(state.catalog)}
       compared={state.compared.includes(state.selected.id)} onToggleCompare={() => state.toggleCompared(state.selected!.id)}
       onFavorite={() => void favorites.save(state.selected!)} favoriteSaving={favorites.saving}
       isFavorite={favorites.isFavorite(state.selected)} favoriteDisabled={state.busy || !favorites.ready || props.scene?.read_only === true}

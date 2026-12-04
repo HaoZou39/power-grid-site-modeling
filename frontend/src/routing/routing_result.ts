@@ -3,6 +3,11 @@ import { sameSceneGrid } from "../map/site_frame.js";
 
 export type RoutingObjectives = { tower_count: number; length_3d_m: number; bend_sum_rad: number; crossing_3d_m: number };
 
+/** Filter, sort and corridor focus follow this workspace, not route-object identity. */
+export function routingViewScope(resultLoad: number): number {
+  return resultLoad;
+}
+
 export function routingRouteNumbers(routes: readonly { id: string; number?: number }[], originals: readonly { id: string; original_number: number }[] = []): Record<string, number> {
   const restored = new Map(originals.map((item) => [item.id, item.original_number]));
   return Object.fromEntries(routes.map((route, index) => [route.id, restored.get(route.id) ?? route.number ?? index + 1]));
@@ -24,11 +29,21 @@ export type RoutingSolution = {
   tortuosity_k?: number | null;
   tortuosity_status?: "ok" | "invalid";
   manual_edit_pending_evaluation?: boolean;
+  constraint_review_pending?: boolean;
+  evaluation_error?: string;
 };
 export type RoutingBundle = { schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[] };
 
 export type RoutingSortKey = keyof RoutingObjectives | "tortuosity_k";
 export type RoutingSort = { objective: RoutingSortKey; direction: "ascending" | "descending" };
+
+// Display order is shared by the table and comparison; optimizer objectives stay unchanged.
+export const ROUTING_DISPLAY_FIELDS: readonly { key: Exclude<RoutingSortKey, "bend_sum_rad">; label: string }[] = [
+  { key: "tortuosity_k", label: "绕行系数 K" },
+  { key: "tower_count", label: "新增塔位" },
+  { key: "length_3d_m", label: "线路长度 m" },
+  { key: "crossing_3d_m", label: "跨越长度 m" },
+];
 
 export function routingEndpointNotice(summary: Record<string, unknown> | null): string {
   const names = summary?.unreachable_endpoints;
@@ -74,9 +89,7 @@ export function sortRoutingSolutions(routes: readonly RoutingSolution[], sort: R
 }
 
 function sortValue(route: RoutingSolution, key: RoutingSortKey): number | null {
-  if (key === "tortuosity_k") return routeTortuosity(route).k;
-  const value = route.objectives[key];
-  return Number.isFinite(value) ? value : null;
+  return routingMetricValue(route, key);
 }
 
 export function parseRoutingResult(text: string, sceneName: string, frame: SceneFrameInfo): RoutingBundle {
@@ -198,8 +211,82 @@ function canonicalSaveValue(value: unknown): unknown {
   return value;
 }
 
-export function routingGeometryPending(routes: readonly { manual_edit_pending_evaluation?: boolean }[]): boolean {
-  return routes.some((route) => route.manual_edit_pending_evaluation === true);
+export function routeMetricsPending(route: { manual_edit_pending_evaluation?: boolean; constraint_review_pending?: boolean; evaluation_error?: string }): boolean {
+  return route.manual_edit_pending_evaluation === true || route.constraint_review_pending === true || Boolean(route.evaluation_error);
+}
+
+const LIVE_ROUTING_METRICS = new Set<RoutingSortKey>(["tower_count", "tortuosity_k"]);
+
+/** Tower count and horizontal tortuosity follow the current geometry. Engineering metrics do not survive a pending review. */
+export function routingMetricValue(route: RoutingSolution, key: RoutingSortKey): number | null {
+  if (routeMetricsPending(route) && !LIVE_ROUTING_METRICS.has(key)) return null;
+  if (key === "tortuosity_k") {
+    if (routeMetricsPending(route)) return horizontalTortuosity(route.points);
+    const tortuosity = routeTortuosity(route);
+    return tortuosity.status === "ok" ? tortuosity.k : null;
+  }
+  const value = route.objectives[key];
+  return Number.isFinite(value) ? value : null;
+}
+
+/** Geometry, report and ranking metrics for one route. Pending engineering values stay empty. */
+export function routingCandidateRecord(route: RoutingSolution, originalNumber: number): {
+  data: RoutingSolution; geometry: { points: RoutingSolution["points"] }; metrics: Record<string, number | null>;
+} {
+  const bend = routingMetricValue(route, "bend_sum_rad");
+  return {
+    data: { ...route, number: originalNumber },
+    geometry: { points: route.points.map((point) => ({ ...point })) },
+    metrics: {
+      tower_count: routingMetricValue(route, "tower_count"),
+      length_3d_m: routingMetricValue(route, "length_3d_m"),
+      bend_sum_rad: bend == null ? null : bend * 180 / Math.PI,
+      bend_sum_rad_raw: bend,
+      crossing_3d_m: routingMetricValue(route, "crossing_3d_m"),
+      tortuosity_k: routingMetricValue(route, "tortuosity_k"),
+    },
+  };
+}
+
+export function routingFilterCaseBlocked(routes: readonly { manual_edit_pending_evaluation?: boolean; constraint_review_pending?: boolean; evaluation_error?: string }[]): boolean {
+  return routes.some((route) => routeMetricsPending(route));
+}
+
+export type TrustedRouteReview = { jobId: string; routeIds: string[] };
+
+export function rememberRouteReviews(current: readonly TrustedRouteReview[], jobId: string, routeIds: readonly string[]): TrustedRouteReview[] {
+  const covered = new Set(routeIds);
+  const kept = current.flatMap((item) => {
+    const ids = item.routeIds.filter((id) => !covered.has(id));
+    return ids.length ? [{ jobId: item.jobId, routeIds: ids }] : [];
+  });
+  return routeIds.length ? [...kept, { jobId, routeIds: [...routeIds] }] : kept;
+}
+
+export function dropRouteReview(current: readonly TrustedRouteReview[], routeId: string): TrustedRouteReview[] {
+  return current.flatMap((item) => {
+    const routeIds = item.routeIds.filter((id) => id !== routeId);
+    return routeIds.length ? [{ jobId: item.jobId, routeIds }] : [];
+  });
+}
+
+/** Keep the edited line on the map without treating it as a filter pass. */
+export function protectDisplayedRoutes(computedIds: readonly string[], input: {
+  holding: boolean; selectedId: string | null; retainedIds: readonly string[]; frozenVisibleIds: readonly string[] | null;
+}): { ids: string[]; outsideFilter: boolean } {
+  if (input.holding) {
+    const ids = [...(input.frozenVisibleIds ?? computedIds)];
+    if (input.selectedId && !ids.includes(input.selectedId)) ids.push(input.selectedId);
+    return { ids, outsideFilter: false };
+  }
+  const outsideFilter = input.selectedId != null && !input.retainedIds.includes(input.selectedId);
+  const ids = [...computedIds];
+  if (outsideFilter && input.selectedId && !ids.includes(input.selectedId)) ids.push(input.selectedId);
+  return { ids, outsideFilter };
+}
+
+export function routingGeometryPending(routes: readonly { manual_edit_pending_evaluation?: boolean; constraint_review_pending?: boolean; evaluation_error?: string }[]): boolean {
+  return routes.some((route) => routeMetricsPending(route));
 }
 
 /** Search settings such as population, generations, threads and devices are ignored here. */

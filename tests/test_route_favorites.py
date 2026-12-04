@@ -100,10 +100,22 @@ def test_jobs_and_save_api_capture_server_favorites(tmp_path, monkeypatch):
     assert frozen["existing_power_lines"][0]["id"] == PREFIX + favorite["id"]
     assert app.state.job_service.get_job(created.json()["job_id"]).config == frozen
     captured = []
-    def save_case(catalog, repository, name, task_config, source_id):
+    def save_case(catalog, repository, name, task_config, source_id, *review_args):
         captured.append(task_config)
         return "saved-case", 1
     monkeypatch.setattr("backend.app.api.routes.save_routing_case", save_case)
     saved = client.post("/api/v1/routing-experiments", json={"name": "test", "task": task.model_dump(mode="json"), "source_experiment_id": "source"})
     assert saved.status_code == 201, saved.text
     assert captured[0]["existing_power_lines"] == frozen["existing_power_lines"]
+    app.state.job_service.repository.cancel_job(created.json()["job_id"])
+    from experiments.scene_version import scene_data_version
+    from experiments.scene_store import scene_directory, scenes_root
+    version = scene_data_version(scene_directory(scenes_root(), task.scene_name))
+    review = client.post("/api/v1/jobs", json={"plugin_id": "routing.reevaluate_routes", "config": {
+        **task.model_dump(mode="json"), "expected_revision": version["scene_revision"], "expected_frame_id": version["frame_id"],
+        "routes": [{"id": "route", "number": 1, "points": [
+            {"x": 2, "y": 8, "role": "start"}, {"x": 28, "y": 8, "role": "end"}]}],
+    }})
+    assert review.status_code == 202, review.text
+    assert review.json()["config"]["existing_power_lines"] == frozen["existing_power_lines"]
+    assert review.json()["config"]["expected_revision"] == version["scene_revision"]

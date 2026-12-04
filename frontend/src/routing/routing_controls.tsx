@@ -8,16 +8,22 @@ import type { ReactNode } from "react";
 import { useState } from "react";
 
 type Controls = Pick<RoutingController, "edit" | "computeInventory" | "pick" | "draft" | "busy" | "endpointsLocked" | "resultRead" | "jobId" | "job" | "error" | "notice" |
-  "update" | "beginPick" | "removeRegion" | "removeExistingLine" | "start" | "cancel" | "clearRoutes" | "clearRoutesDisabled" | "routeFavorites">;
+  "update" | "beginPick" | "removeRegion" | "removeExistingLine" | "start" | "cancel" | "clearRoutes" | "clearRoutesDisabled" |
+  "routeFavorites" | "constraintsPending" | "catalog" | "reviewRoutes" | "reviewJob" | "reviewJobId" | "towerEditRouteId" | "sketchPending">;
 
 export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, children }: {
   state: Controls; scene: SceneRecord | null;
   landuseBlocked: boolean; resizeHandle?: ReactNode; children?: ReactNode;
 }) {
   const { edit, computeInventory, pick, draft, busy, endpointsLocked, resultRead, jobId, job, error, notice, update,
-    beginPick, removeRegion, removeExistingLine, start, cancel, clearRoutes, clearRoutesDisabled } = state;
+    beginPick, removeRegion, removeExistingLine, start, cancel, clearRoutes, clearRoutesDisabled,
+    constraintsPending, catalog, reviewRoutes, reviewJob, reviewJobId, towerEditRouteId, sketchPending } = state;
+  const shownJob = reviewJobId ? reviewJob : job;
+  const shownJobId = reviewJobId ?? jobId;
+  const reviewingLines = shownJob?.plugin_id === "routing.reevaluate_routes";
+  const needsReview = constraintsPending || catalog.some((route) => route.manual_edit_pending_evaluation || route.evaluation_error);
   const [minimized, setMinimized] = useState(false);
-  const elapsed = job ? jobElapsedSeconds(job) : null;
+  const elapsed = shownJob ? jobElapsedSeconds(shownJob) : null;
   return <aside className={`hud-panel routing-controls${minimized ? " minimized" : ""}`} aria-label="选线配置">
       {!minimized && resizeHandle}
       <div className="hud-panel-head"><p className="hud-kicker">选线优化</p>
@@ -79,18 +85,20 @@ export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, ch
       </fieldset>
       <div className="routing-actions">
         <button type="button" className="primary" onClick={() => void start()} disabled={busy || !scene?.ready || scene?.read_only === true || landuseBlocked}>开始选线</button>
+        {needsReview && <button type="button" onClick={() => void reviewRoutes(catalog)} disabled={busy || sketchPending || Boolean(towerEditRouteId) || !scene?.ready || scene?.read_only === true || landuseBlocked}>重新评价旧方案</button>}
+        {needsReview && sketchPending && <p className="hud-note" role="status">请先完成或取消当前绘制</p>}
         <button type="button" onClick={clearRoutes} disabled={clearRoutesDisabled}>清空方案</button>
-        {busy && jobId && <button type="button" disabled={job?.status === "cancelling"} onClick={cancel}>
-          {job?.status === "cancelling" ? "等待取消完成…" : "取消选线"}</button>}
+        {busy && shownJobId && <button type="button" disabled={shownJob?.status === "cancelling"} onClick={cancel}>
+          {shownJob?.status === "cancelling" ? "等待取消完成…" : reviewingLines ? "取消评价" : "取消选线"}</button>}
       </div>
       {children}
       {(landuseBlocked || job || error || notice) && <section className="routing-status">
         {landuseBlocked && <p className="hud-note">保存或放弃土地类型修改后，才能开始选线。</p>}
-        {job && <>
-          <p role="status">{JOB_STATUS_LABEL[job.status]} · {Math.round(job.progress * 100)}%
+        {shownJob && <>
+          <p role="status">{reviewingLines ? "正在重新评价已有线路" : JOB_STATUS_LABEL[shownJob.status]} · {Math.round(shownJob.progress * 100)}%
             {elapsed === null ? "" : ` · 已用时 ${formatElapsedTime(elapsed)}`}</p>
-          <div className="build-progress" aria-hidden="true"><span style={{ width: `${Math.round(job.progress * 100)}%` }} /></div>
-          {routingJobDetail(job, error) && <p className="hud-note">{routingJobDetail(job, error)}</p>}
+          <div className="build-progress" aria-hidden="true"><span style={{ width: `${Math.round(shownJob.progress * 100)}%` }} /></div>
+          {routingJobDetail(shownJob, error) && <p className="hud-note">{routingJobDetail(shownJob, error)}</p>}
         </>}
         {resultRead === "loading" && <p className="hud-note" role="status">正在读取选线结果。</p>}
         {error && <p className="error" role="alert">{error}</p>}

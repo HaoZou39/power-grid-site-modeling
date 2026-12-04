@@ -321,6 +321,9 @@ class SaveRoutingExperimentRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     source_experiment_id: str = Field(min_length=1)
     task: dict[str, Any]
+    routes: list[dict[str, Any]] | None = None
+    evaluation_job_id: str | None = None
+    evaluation_job_ids: list[str] = Field(default_factory=list, max_length=64)
 
     @model_validator(mode="after")
     def validate_name(self) -> "SaveRoutingExperimentRequest":
@@ -1118,7 +1121,7 @@ def router() -> APIRouter:
             catalog = experiments(request)
             experiment_id, count = await asyncio.to_thread(
                 save_routing_case, catalog, service(request).repository, payload.name, task,
-                payload.source_experiment_id)
+                payload.source_experiment_id, payload.routes, payload.evaluation_job_id, payload.evaluation_job_ids)
         except ActiveSceneJobs as exc:
             raise _active_scene_jobs_error(exc) from exc
         except (FileNotFoundError, ValueError) as exc:
@@ -1209,9 +1212,11 @@ def router() -> APIRouter:
 
         try:
             config = payload.config
-            if payload.plugin_id == "routing.nsga2":
+            if payload.plugin_id in {"routing.nsga2", "routing.reevaluate_routes"}:
                 from backend.app.infrastructure.route_favorites import with_route_favorites
-                config = await asyncio.to_thread(with_route_favorites, config, request.app.state.route_favorite_repository)
+                from plugins.routing_reevaluation_plugin import ReevaluateRoutesConfig
+                model = ReevaluateRoutesConfig if payload.plugin_id == "routing.reevaluate_routes" else None
+                config = await asyncio.to_thread(with_route_favorites, config, request.app.state.route_favorite_repository, model)
             record = await asyncio.to_thread(
                 service(request).create_job, payload.plugin_id, config
             )

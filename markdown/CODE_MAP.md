@@ -9,7 +9,7 @@
 
 `frontend/src/map/solution_context.ts` 维护方案集合的坐标归属与历史元数据校验，`frontend/src/map/reevaluation_recovery.ts` 维护重评恢复记录与工作区重建；`frontend/src/map/decision_run.ts` 为自动载入和重试共用任务方案读取及坐标校验；重评恢复模块校验重评终态并一次生成更新后的保留和显示方案。完整口径见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md` 5.7。
 
-整轮方案重评入口为 `plugins/reevaluation_plugin.py`，复用现有场景上下文、目标评价和 Jobs；计算占用及短数据锁在 `experiments/scene_lock.py`，输入快照与已发布场景目录描述在 `experiments/scene_store.py`。行为口径见 `markdown/V0_ARCHITECTURE.md`「任务流」。
+整轮方案重评入口为 `plugins/reevaluation_plugin.py`，复用现有场景上下文、目标评价和 Jobs。选线已有线路重评入口为 `plugins/routing_reevaluation_plugin.py`，评价实现在 `experiments/routing_reevaluation.py`，与另存共用，不运行选线搜索。计算占用及短数据锁在 `experiments/scene_lock.py`，输入快照与已发布场景目录描述在 `experiments/scene_store.py`。行为口径见 `markdown/V0_ARCHITECTURE.md`「任务流」。
 
 ```text
 data/                 原始输入文件，只读，不放 Python 代码
@@ -222,7 +222,8 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 - `experiments/coordinate_scene.py`：校验经纬度和边长，调用 masking pipeline，检查四文件，再把现有场景重建接到该 bundle。
 - `masking_pipeline/`：上游流水线源码。`run.py` 是 CLI 和 `run_pipeline`。区域 PBF、DEM、水系面 `water_polygons` 和水系线 `water_lines` 都在 `masking_pipeline/data/regional/`。`extract_admin_boundaries.py` 从区域 PBF 提取区县级和乡镇级行政边界，生成只读显示用的 `admin_boundaries.geojson`。
 - `experiments/launch_site_run.py`：把表单配置交给引导式多目标搜索、CMA-ES 或 Adam 入口，并写入一个实验目录。完成后只写 CSV 和 JSON，不调用四张候选地图或 Pareto 三维 HTML。它读取 `scenes/` 里已构建的数据，不在这次搜索里重建 DEM、道路或需求点。引导式多目标搜索不使用目标权重。`constrained_problem` 是搜索和单点重算共用的场景加约束装配；`evaluate_form_poses` 按同一口径重算搜索之外的位姿，供 `pose-objectives` 接口使用。研究用的 CMA-ES 仍沿项目 `weight_grid_step` 搜索。Adam 仍使用提交的一组权重。`site.prepare_scene` 才负责重新构建场景。
-- `experiments/save_routing_workspace.py`：评价上下文未变时复用来源线路的完整评价；场景、工程约束或几何变化，或来源评价不可靠时，按当前场景重新评价。两种路径都原子发布独立的手动选线案例。
+- `experiments/save_routing_workspace.py`：评价上下文未变时复用来源线路的完整评价；场景、工程约束或几何变化，或来源评价不可靠时，按当前场景重新评价。两种路径都原子发布独立的手动选线案例。重新评价调用 `experiments/routing_reevaluation.py`，不另写一套工程评价。
+- `plugins/routing_reevaluation_plugin.py`：`routing.reevaluate_routes` 固定提交的杆塔坐标。场景锁内对当前场景文件计算哈希并复用基础栅格缓存，不复制场景矩阵；整批只构建一次选线上下文，成功后一次返回。工程违规写入评价结果。
 - `worker/main.py`：独立 worker 进程入口，复用 backend 的 service 和基础设施适配器。进程启动时限制数值库默认线程，并在拿到 worker 锁后写出计算设备清单。
 - `deploy/compose.yaml`：API、worker、Redis、PostgreSQL 和前端的生产形态编排；API 与 worker 共用只读 `data/` 和可写 `scenes/`、`outputs/` 绑定挂载。`deploy/compose.masking.yaml` 只补充 worker 的模型缓存和设备设置。
 - `worker/requirements.txt`：worker 镜像的地理处理和 CPU PyTorch 依赖。API 镜像仍只用 `backend/requirements.txt`，所以 API 启动链（含 `config/project_config.py`）不能在模块顶层导入 PyTorch；`tests/test_project_config.py` 保护这一点。
@@ -301,7 +302,7 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 
 `config/routing_task.py` 是历史回填接口、插件、CLI 与实验共用的任务配置；`plugins/routing_plugin.py` 只适配选线 Jobs，`plugins/schema.py` 为两类插件共用 schema 展开；`experiments/compute_resources.py` 读取 Worker 的 CPU 配额和 CUDA 设备，并在一次选线任务内设置计算线程；`experiments/launch_routing_run.py` 组装独立快照和 CLI，`routing_output.py` 写线路产物。`experiments/routing_three_mode_output.py` 在 `routes.json` 之后写出完整帕累托前沿和筛选方案；筛选去重在 `algorithms/routing/similarity.py`，正式写出不读取 `diagnostics/`。筛选失败时摘要分开记录优化完成、已发布线路、完整前沿和筛选结果。两类实验共用 `output_writer.prepare_output_dir` 和 `staged_experiment`，选线不导入站址启动器。
 
-`frontend/src/routing/routing_edit.ts` 管理接入点、参数和两类区域；`routing_polygon.ts` 校验区域几何，`routing_interaction.ts` 和 `routing_toolbar.ts` 管理绘制与选线工具；`routing_result.ts` 检查线路产物身份、可选逐档指标并排序显示结果，`routing_portfolio.ts` 读取筛选方案和帕累托解；`route_arc.ts` 提供水平弧长参数化，`corridor_groups.ts` 做确定性粗走廊分组，`routing_layer.ts` 将保留成员绘制为按线路条数叠加的走廊宽带和独立塔位热力层，并复用线路、塔基投影；`routing_portfolio.ts` 的 `routingFileRoutes` 为普通保存及 CSV/JSON/PNG 提供统一范围与编号；`routing_result.ts` 的 `routingRouteNumbers` 恢复持久化数字编号，`routing_export.ts` 生成数字编号的线路导出，`routing_hover.ts` 组织悬停指标与档段命中，`routing_detail_card.tsx` 展示点击对象的详情和操作，`routing_compare.ts` 和 `routing_compare_panel.tsx` 管理线路对比归一化、颜色与折线图；`use_routing_controller.ts` 管理任务、历史与过期响应，`routing_recovery.ts` 区分历史任务和本页正在运行的任务，并只按该次自动实验 id 恢复已完成选线；`routing_controls.tsx`、`routing_algorithm_controls.tsx` 和 `routing_results.tsx` 展示状态并发出回调，`routing_workspace.tsx` 只组装控制器和视图。`frontend/src/map/work_panel_resize.tsx` 管理选址与选线共享的工作栏宽度。`frontend/src/agent/routing_context.ts` 组装选线对话上下文，`frontend/src/agent/routing_preference.ts` 保存浏览器侧选线偏好。`map_workspace.tsx` 仅连接模式与地图挂载，`world_map.tsx` 接收线路图层、点击和走廊视角命令，不计算目标。`use_job_polling.ts` 是任务页与选线的共用顺序轮询；404 只标记任务缺失并停止该 id，选线是否提示由控制器区分历史恢复和正在运行。
+`frontend/src/routing/routing_edit.ts` 管理接入点、参数和两类区域；`routing_polygon.ts` 校验区域几何，`routing_interaction.ts` 和 `routing_toolbar.ts` 管理绘制与选线工具；`routing_result.ts` 检查线路产物身份、可选逐档指标并排序显示结果，`routing_portfolio.ts` 读取筛选方案和帕累托解；`route_arc.ts` 提供水平弧长参数化，`corridor_groups.ts` 做确定性粗走廊分组，`routing_layer.ts` 将保留成员绘制为按线路条数叠加的走廊宽带和独立塔位热力层，并复用线路、塔基投影；`routing_portfolio.ts` 的 `routingFileRoutes` 为普通保存及 CSV/JSON/PNG 提供统一范围与编号；`routing_result.ts` 的 `routingRouteNumbers` 恢复持久化数字编号，`routing_export.ts` 生成数字编号的线路导出，CSV 和导出 JSON 的线路点用结果自身网格换成 CGCS2000 六位小数经纬度；后端 routes.json 仍是局部米坐标；`routing_hover.ts` 组织悬停指标与档段命中，`routing_detail_card.tsx` 展示点击对象的详情和操作，`routing_compare.ts` 和 `routing_compare_panel.tsx` 管理线路对比归一化、颜色与折线图；`use_routing_controller.ts` 管理任务、历史与过期响应，`routing_recovery.ts` 区分历史任务和本页正在运行的任务，并只按该次自动实验 id 恢复已完成选线；`routing_controls.tsx`、`routing_algorithm_controls.tsx` 和 `routing_results.tsx` 展示状态并发出回调，`routing_workspace.tsx` 只组装控制器和视图。`frontend/src/map/work_panel_resize.tsx` 管理选址与选线共享的工作栏宽度。`frontend/src/agent/routing_context.ts` 组装选线对话上下文，`frontend/src/agent/routing_preference.ts` 保存浏览器侧选线偏好。`map_workspace.tsx` 仅连接模式与地图挂载，`world_map.tsx` 接收线路图层、点击和走廊视角命令，不计算目标。`use_job_polling.ts` 是任务页与选线的共用顺序轮询；404 只标记任务缺失并停止该 id，选线是否提示由控制器区分历史恢复和正在运行。
 
 `experiments/validate_routing_refactor.py` 记录逐评价、选择及随机流并比较冻结快照/真实矩阵；`tests/test_routing_refactor.py` 验证替换能力、共享预算和分层依赖。`experiments/validate_routing.py` 是显式真实场景验收入口，复核发布线路、数据保全、快照独立、固定 seed 复现和资源用量；`tests/test_routing_agent.py` 保护模式隔离。源代码内容哈希及阶段计时由 `experiments/routing_output.py` 记录。
 
@@ -333,4 +334,4 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 
 ## 线路收藏
 
-`backend/app/infrastructure/route_favorites.py` 保存地理折线，并在 API 提交任务和普通另存时替换收藏快照；`backend/app/api/route_favorites_routes.py` 提供列表、创建与删除。`frontend/src/routing/route_favorites.ts` 负责坐标转换和几何匹配，`use_route_favorites.ts` 管理按场景访问代次隔离的异步读写；选线控制器合并收藏地图图层，候选清空不触及收藏。交互契约见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`「收藏线路」。
+`backend/app/infrastructure/route_favorites.py` 保存地理折线，并在 API 提交选线/重评任务和普通另存时替换收藏快照；`backend/app/api/route_favorites_routes.py` 提供列表、创建与删除。`frontend/src/routing/route_favorites.ts` 负责坐标转换和几何匹配，`use_route_favorites.ts` 管理按场景访问代次隔离的异步读写；选线控制器合并收藏地图图层，候选清空不触及收藏。交互契约见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`「收藏线路」。
