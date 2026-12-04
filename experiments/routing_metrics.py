@@ -2,15 +2,18 @@
 
 import numpy as np
 
-from algorithms.common.four_objective_front import four_objective_front
+from algorithms.routing.pareto import routing_front_indices
+from modeling.routing.types import OBJECTIVE_NAMES
 
 
 def reference_front(fronts):
+    fronts = [np.asarray(front) for front in fronts]
+    width = next((front.shape[1] for front in fronts if front.ndim == 2), len(OBJECTIVE_NAMES))
     fronts = [front for front in fronts if len(front)]
     if not fronts:
-        return np.empty((0, 4))
+        return np.empty((0, width))
     values = np.concatenate(fronts, axis=0)
-    return np.unique(values[four_objective_front(values)], axis=0)
+    return np.unique(values[routing_front_indices(values, np.ones(len(values), dtype=bool))], axis=0)
 
 
 def compare_front(approximation, reference, minimum, scale):

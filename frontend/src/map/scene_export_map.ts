@@ -36,10 +36,12 @@ import {
   withSceneExport,
 } from "./scene_export";
 import type { ExportExtent } from "./scene_export";
+import { syncPowerOverlay } from "./power_line_overlay";
 import { syncRoutingLayer } from "../routing/routing_layer";
 import type { RoutingMapState } from "../routing/routing_layer";
 
 export type WorkspacePaint = {
+  sharedPowerFeatures: GeoJSON.FeatureCollection | null;
   frame: SiteFrame;
   routing: RoutingMapState | null;
   tool: string;
@@ -70,6 +72,7 @@ export type WorkspacePaint = {
 };
 
 export type SceneCaptureRequest = {
+  powerLines: GeoJSON.FeatureCollection | null;
   mode?: "site" | "routing";
   routing?: RoutingMapState | null;
   extent: ExportExtent;
@@ -124,6 +127,7 @@ export function paintWorkspace(map: Map, paint: WorkspacePaint): void {
   syncProtectedFarmlandOverlay(map, paint.protectedFarmlandLayer, paint.frame);
   syncConstructionFeasibilityOverlay(map, paint.feasibilityLayer, paint.frame);
   syncRoadNetwork(map, paint.roadSegments, paint.roadsVisible, paint.frame, paint.roadKinds);
+  syncPowerOverlay(map, paint.sharedPowerFeatures);
   syncAdminBoundaries(map, paint.adminBoundaries, paint.adminBoundariesVisible);
   syncRegionVisibility(map, paint.regionVisibility);
 }
@@ -205,6 +209,7 @@ function paintExport(map: Map, frame: SiteFrame, workspacePaint: WorkspacePaint,
     ? { url: request.feasibility.url, visible: true }
     : null, frame);
   syncRoadNetwork(map, request.roads ? request.roadSegments : workspacePaint.roadSegments, request.roads, frame, request.roads ? request.roadKinds : workspacePaint.roadKinds);
+  syncPowerOverlay(map, request.powerLines);
   syncAdminBoundaries(map, request.adminBoundaryCollection, request.adminBoundaries);
   syncRegionVisibility(map, request.regions);
   syncFavoritePoints(map, request.favorites ? workspacePaint.favoritePoints : [], frame);

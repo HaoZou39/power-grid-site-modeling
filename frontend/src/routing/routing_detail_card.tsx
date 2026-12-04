@@ -8,7 +8,7 @@ import type { SiteFrame } from "../map/site_frame";
 import { useSchemePanel } from "../map/use_scheme_panel";
 import { routingHoverText } from "./routing_hover";
 import type { RoutingInspection, RoutingMapState } from "./routing_layer";
-import { formatFinite, routeMetricsPending, visibleSpanColumns } from "./routing_result";
+import { formatFinite, maxTurnText, routeMetricsPending, visibleSpanColumns } from "./routing_result";
 import type { RoutingSolution } from "./routing_result";
 import { RoutingFavoriteAction } from "./routing_favorite_action";
 
@@ -37,6 +37,7 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
     : { kind: "route", route_id: route.id };
   const detail = routingHoverText(properties, state, frame, target.spanIndex ?? null);
   const routeSummary = target.kind === "route" ? null : routingHoverText({ kind: "route", route_id: route.id }, state, frame);
+  const maxTurn = maxTurnText(route);
   const number = state.routeNumbers?.[route.id];
   const spanSource = routeMetricsPending(route)
     ? route.spans.map((span) => ({ horizontal_m: span.horizontal_m, length_3d_m: null, crossing_3d_m: null }))
@@ -52,7 +53,8 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
     <div className="scheme-card-content">
       <p className="hud-kicker">{target.kind === "tower" ? "塔位信息" : target.kind === "endpoint" ? "接入点信息" : "线路信息"}</p>
       {detail && <p className="routing-inspection-text">{detail}</p>}
-      {routeSummary && <><p className="hud-kicker">线路目标</p><p className="routing-inspection-text">{routeSummary}</p></>}
+      {routeSummary && <><p className="hud-kicker">线路指标</p><p className="routing-inspection-text">{routeSummary}</p></>}
+      {maxTurn && <p>{maxTurn}</p>}
       {towerEdit && <p className="hud-evaluation">结束塔位编辑后重新评价。</p>}
       {route.evaluation_error && <p className="hud-evaluation error">重新评价失败：{route.evaluation_error} <button type="button" onClick={onRetry}>重试</button></p>}
       {!towerEdit && route.constraint_review_pending && <p className="hud-evaluation">当前工程约束已修改，本线路指标待重新评价。 <button type="button" onClick={onReview}>重新评价旧方案</button></p>}

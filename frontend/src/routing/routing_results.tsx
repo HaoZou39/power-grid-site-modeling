@@ -3,7 +3,7 @@ import { captureFilterSnapshot } from "../results/filter_snapshot.js";
 import type { RankingStage } from "../results/ranking_pipeline.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useDraggablePanel } from "../map/use_draggable_panel";
-import { finiteEntries, formatFinite, protectDisplayedRoutes, routeMetricsPending, routingCandidateRecord, routingMetricValue, routingFlowMatchingNotice, routingViewScope, visibleSpanColumns, ROUTING_DISPLAY_FIELDS as TABLE_RANKING_FIELDS } from "./routing_result";
+import { ROUTING_DISPLAY_FIELDS, buildingClearanceText, lineCrossingText, showLineCrossings, finiteEntries, routeRankingValue, protectDisplayedRoutes, routeMetricsPending, routingCandidateRecord, routingMetricValue, routingViewScope, maxTurnText, formatFinite, routeTortuosity, routingFlowMatchingNotice, visibleSpanColumns } from "./routing_result";
 import type { RoutingSolution, RoutingSortKey } from "./routing_result";
 import { FILTERED_EMPTY_MESSAGE, HISTORICAL_FILTER_MESSAGE, LEGACY_PORTFOLIO_MESSAGE, ROUTING_MODES, ROUTING_PAGE_SIZE, routingModeContent } from "./routing_portfolio";
 import type { RoutingDisplayMode, RoutingPortfolio } from "./routing_portfolio";
@@ -22,10 +22,6 @@ import type { SceneFrameInfo } from "../map/site_frame.js";
 
 type Results = Pick<RoutingController, "filterSnapshot" | "resultTask" | "bundle" | "front" | "catalog" | "routeNumbers" | "loadedExperimentId" | "resultLoad" | "resultSummary" | "resultStale" | "constraintsPending" | "selected" | "selectedId" | "compared" | "toggleCompared" | "selectRoute" | "deselectRoute" | "closeInspection" | "towerEditRouteId"
   | "portfolio" | "displayMode" | "setDisplayMode" | "paretoPage" | "setParetoPage" | "routeQuery" | "setRouteQuery">;
-const RANKING_FIELDS: readonly RankingField<RoutingSortKey>[] = [
-  ...TABLE_RANKING_FIELDS,
-  { key: "bend_sum_rad", label: "转角总和 °" },
-];
 const DEFAULT_DETAIL_WIDTH = 400;
 const objectiveText = (value: unknown, digits = 1) => formatFinite(value, digits) || "不可用";
 
@@ -46,6 +42,18 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
     query: state.routeQuery, page: 0, sort: null, pinnedIds: [],
   }) : null, [portfolio, state.displayMode, state.routeQuery]);
   const sourceRoutes = content?.allRoutes ?? (state.filterSnapshot ? state.catalog : front);
+  const legacy = sourceRoutes.some(route => route.objectives && "bend_sum_rad" in route.objectives);
+  const building = sourceRoutes.some(route => route.objectives?.building_clearance_deficit_m !== undefined);
+  const hasCrossings = showLineCrossings(sourceRoutes, state.resultTask?.existing_power_lines, state.bundle?.objective_names);
+  const crossingObjective = state.bundle?.objective_names?.includes("existing_line_crossing_count")
+    || sourceRoutes.some(route => route.objectives && "existing_line_crossing_count" in route.objectives);
+  const defaultMetric = crossingObjective ? "existing_line_crossing_count" : "tortuosity_k";
+  const fields: RankingField<RoutingSortKey>[] = [...ROUTING_DISPLAY_FIELDS];
+  if (building) fields.push({ key: "building_clearance_deficit_m", label: "建筑退距缺口 m" });
+  if (hasCrossings) fields.push({ key: "existing_line_crossing_count", label: "既有线路交叉次数" });
+  fields.push({ key: "min_building_clearance_m", label: "最小建筑净距（m）" });
+  const rankingKeys = fields.map(({ key }) => key);
+  if (legacy) rankingKeys.push("bend_sum_rad");
   const groupable = state.displayMode === "filtered" && sourceRoutes.length > 0;
   // 成员关系属于这次结果。塔位、重评和筛选会换线路对象，但不能因此重新聚类。
   const stableCorridors = useRef<CorridorSnapshot | null>(null);
@@ -80,8 +88,8 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
     displaySort: RankingDisplaySort<RoutingSortKey>; activeMetric: RoutingSortKey; rangeExpanded: boolean;
   }>(resultKey,
     `${state.displayMode}:${focusGroupId ?? "all"}`, {
-      displaySort: state.filterSnapshot?.display_sort as RankingDisplaySort<RoutingSortKey> ?? { key: "tortuosity_k", direction: "ascending" },
-      activeMetric: TABLE_RANKING_FIELDS.some(({ key }) => key === initialMetric) ? initialMetric as RoutingSortKey : "tortuosity_k",
+      displaySort: state.filterSnapshot ? state.filterSnapshot.display_sort as RankingDisplaySort<RoutingSortKey> : { key: defaultMetric, direction: "ascending" },
+      activeMetric: fields.some(({ key }) => key === initialMetric) ? initialMetric as RoutingSortKey : defaultMetric,
       rangeExpanded: false,
     });
   const focusedGroup = groups.find((group) => group.id === focusGroupId)
@@ -101,11 +109,10 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
   const sourceKey = `${state.loadedExperimentId ?? "current"}:${state.displayMode}:${state.routeQuery}:${activeFocusGroupId ?? "all"}:${rankingRoutes.map(routeId).join(",")}`;
   const ranking = useRankingPipeline(rankingRoutes,
     resultKey,
-    RANKING_FIELDS.map(({ key }) => key), routeRankingValue, state.filterSnapshot?.stages as RankingStage<RoutingSortKey>[] | undefined,
+    rankingKeys, routeRankingValue, state.filterSnapshot?.stages as RankingStage<RoutingSortKey>[] | undefined,
     `${state.displayMode}:${activeFocusGroupId ?? "all"}`);
   const hiddenTurnStageIndex = ranking.stages.findIndex(({ key }) => key === "bend_sum_rad");
   const hasHiddenTurnCondition = hiddenTurnStageIndex >= 0 || displaySort?.key === "bend_sum_rad";
-  const visibleMetric = TABLE_RANKING_FIELDS.some(({ key }) => key === activeMetric) ? activeMetric : "tortuosity_k";
   const displayRows = useMemo(() => sortRankingRows(ranking.result.rows, displaySort?.key ?? null,
     displaySort?.direction ?? "ascending", routeRankingValue), [ranking.result.rows, displaySort]);
   const savedCorridors = corridorResult.snapshot
@@ -115,7 +122,9 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
     scene_version: { ...(state.filterSnapshot?.scene_version ?? {}), ...(state.bundle!.data_version ?? {}) },
     scope: { ...(state.filterSnapshot?.scope ?? { display_mode: state.displayMode, query: state.routeQuery }),
       ...(activeFocusGroupId ? { corridor_id: activeFocusGroupId } : {}) },
-    context: { frame: state.bundle!.frame, task: state.resultTask, metric_units: { bend_sum_rad: "degree", bend_sum_rad_raw: "radian" },
+    context: { frame: state.bundle!.frame, task: state.resultTask, objective_names: state.bundle!.objective_names, metric_units: { min_building_clearance_m: "m",
+      ...(hasCrossings ? { existing_line_crossing_count: "次" } : {}),
+      ...(legacy ? { bend_sum_rad: "degree", bend_sum_rad_raw: "radian" } : { max_turn_deg: "degree" }) },
       ...(savedCorridors?.groups.length ? { corridor_grouping: savedCorridors } : {}) },
     }, rankingRoutes.map((route) => ({ id: route.id, original_number: state.routeNumbers[route.id],
       ...routingCandidateRecord(route, state.routeNumbers[route.id]) })),
@@ -319,7 +328,7 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
           onChange={(event) => state.setRouteQuery(event.target.value)} />}
       </div>}
       {corridorResult.error && <p role="status">走廊分组不可用：{corridorResult.error}，已显示原线路列表。</p>}
-      {(resultStale || state.constraintsPending) && <p role="status">{state.constraintsPending ? "当前工程约束已修改，线路指标待重新评价。" : "当前接入点或配置已修改，显示的是修改前的线路结果；请重新选线。"}</p>}
+      {(resultStale || state.constraintsPending) && <p role="status">{state.constraintsPending ? "当前工程约束已修改，线路指标待重新评价。" : "当前接入点、配置或电力线来源已变化。显示的结果使用案例保存时的数据。"}</p>}
       {!activeFocusGroupId && typeof resultSummary?.generation_count === "number" && <p aria-label="选线实际预算">
         实际完成 {resultSummary.generation_count} 代，搜索评价 {String(resultSummary.evaluation_count)} 次（其中初始化 {String(resultSummary.initialization_evaluations)} 次）。
       </p>}
@@ -330,15 +339,15 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
         <button type="button" onClick={clearRanking}>清空筛选</button>
       </div>}
       <table className="ranking-results-table">
-      <colgroup><col style={{ width: 26 }} /><col style={{ width: 58 }} />{TABLE_RANKING_FIELDS.map(({ key }) => <col key={key} />)}</colgroup>
+      <colgroup><col style={{ width: 26 }} /><col style={{ width: 58 }} />{fields.map(({ key }) => <col key={key} />)}</colgroup>
       <thead>
       <tr><th scope="col">对比</th><th scope="col"><div className="routing-number-header"><span>编号</span>
         <label title="地图只显示当前排序结果的前十条，少于十条时按实际条数显示"><input type="checkbox" checked={mapMode === "top-ten"}
           onChange={(event) => setMapMode(event.target.checked ? "top-ten" : groups.length ? "grouped" : "retained")} />只看前十</label></div></th>
-        {TABLE_RANKING_FIELDS.map(({ key, label }) => <th key={key} scope="col"><div className="ranking-header-stack">
+        {fields.map(({ key, label }) => <th key={key} scope="col"><div className="ranking-header-stack">
           <RankingColumnHeader label={label} field={key} sort={displaySort} workflow={ranking}
             onSort={changeColumnSort} />
-          {visibleMetric === key && <RankingRangeHeader field={key} fields={TABLE_RANKING_FIELDS}
+          {activeMetric === key && <RankingRangeHeader field={key} fields={fields} numericUnit={key === "min_building_clearance_m" ? "m" : key === "existing_line_crossing_count" ? "次" : undefined}
             valueOf={routeRankingValue} workflow={ranking} sort={displaySort}
             expanded={active && rangeExpanded} onExpandedChange={setRangeExpanded} />}
         </div></th>)}
@@ -356,6 +365,9 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
             <td>{tortuosityText(route)}</td>
             <td>{objectiveText(route.objectives.tower_count, 0)}</td><td>{routeMetricsPending(route) ? "待评价" : objectiveText(route.objectives.length_3d_m)}</td>
             <td>{routeMetricsPending(route) ? "待评价" : objectiveText(route.objectives.crossing_3d_m)}</td>
+            {building && <td>{routeMetricsPending(route) ? "待评价" : objectiveText(route.objectives.building_clearance_deficit_m)}</td>}
+            {hasCrossings && <td>{lineCrossingText(route)}</td>}
+            <td>{buildingClearanceText(route)}</td>
           </tr>;
         })}
         </tbody></table>
@@ -364,14 +376,30 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
         <span>第 {page + 1} / {pageCount} 页，共 {tableRows.length} 条</span>
         <button type="button" disabled={page + 1 >= pageCount} onClick={() => state.setParetoPage(page + 1)}>下一页</button>
       </div>}
-      {!rows.length && portfolio && state.displayMode === "filtered" && portfolio.counts.filtered === 0 && <p>{FILTERED_EMPTY_MESSAGE}</p>}
+      {!rows.length && portfolio && state.displayMode === "filtered" && portfolio.counts.filtered === 0 && <p>{state.resultTask?.building_clearance_filter_m != null ? `没有通过 ${state.resultTask.building_clearance_filter_m} m 净距门槛和线路筛选的方案，可查看原始帕累托解。` : FILTERED_EMPTY_MESSAGE}</p>}
       {!rows.length && !portfolio && <p>本次预算内未找到可行线路。可调整约束或计算预算后重试。</p>}
+      {selected?.building_clearance && <p>建筑期望退距 {selected.building_clearance.target_m} m。
+        {selected.building_clearance.status === "no_towers" ? "线路没有中间塔。" :
+          selected.building_clearance.status === "no_buildings" ? "场景中没有已识别建筑。" :
+          selected.building_clearance.status === "met" ? "全部塔基均已达标。" :
+          `最近的是第 ${selected.building_clearance.nearest_tower} 基塔，塔基外缘距建筑 ${formatFinite(selected.building_clearance.capped_tower_gaps_m[selected.building_clearance.nearest_tower! - 1], 2)} m。`}
+      </p>}
+      {selected?.terrain_refinement && <div className="hud-note">
+        <p>生成时微调 {selected.terrain_refinement.moved_towers} / {selected.points.length - 2} 基塔。
+          三维线长变化 {formatFinite(selected.terrain_refinement.length_3d_m_delta, 2)} m，
+          跨越长度变化 {formatFinite(selected.terrain_refinement.crossing_3d_m_delta, 2)} m。</p>
+        {selected.terrain_refinement.max_slope_before_deg != null && selected.terrain_refinement.max_slope_after_deg != null && <p>
+          最陡塔基 {formatFinite(selected.terrain_refinement.max_slope_before_deg)}° → {formatFinite(selected.terrain_refinement.max_slope_after_deg)}°。
+        </p>}
+        {selected.terrain_refinement.mean_range_before_m != null && <p>塔基平均高差 {formatFinite(selected.terrain_refinement.mean_range_before_m, 2)} m → {formatFinite(selected.terrain_refinement.mean_range_after_m, 2)} m。</p>}
+      </div>}
+      {selected && maxTurnText(selected) && <p>{maxTurnText(selected)}</p>}
       {selected && (spanColumns.length > 0 || turns.length > 0 || slopes.length > 0) && <details open><summary>当前线路：逐档与塔基指标</summary>
         {spanColumns.length > 0 && <table><thead><tr><th>档</th>{spanColumns.map((column) => <th key={column.key}>{column.label}</th>)}</tr></thead><tbody>
           {selected.spans.map((span, index) => <tr key={index}><td>{index + 1}</td>{spanColumns.map((column) => <td key={column.key}>{formatFinite(span[column.key])}</td>)}</tr>)}
         </tbody></table>}
         {turns.length > 0 && <p>塔位水平转角（°）：{turns.map((item) => `${item.index}：${item.text}`).join("、")}</p>}
-        {slopes.length > 0 && <p>塔基最大坡度（°，仅报告）：{slopes.map((item) => `${item.index}：${item.text}`).join("、")}</p>}
+        {slopes.length > 0 && <p>塔基最大坡度（°）：{slopes.map((item) => `${item.index}：${item.text}`).join("、")}</p>}
       </details>}
       </div>}
       {!minimized && <button type="button" className="panel-resize" aria-label="调整选线结果面板大小" title="拖动调整大小" {...panel.resizeHandleProps}
@@ -405,12 +433,6 @@ function tortuosityText(route: RoutingSolution): string {
 }
 
 function routeId(route: RoutingSolution): string { return route.id; }
-
-function routeRankingValue(route: RoutingSolution, key: RoutingSortKey): number | null {
-  const value = routingMetricValue(route, key);
-  if (value == null) return null;
-  return key === "bend_sum_rad" ? value * 180 / Math.PI : value;
-}
 
 function outsideMode(portfolio: RoutingPortfolio, mode: RoutingDisplayMode, selectedId: string): boolean {
   if (mode === "all") return !portfolio.routes.some((route) => route.id === selectedId);

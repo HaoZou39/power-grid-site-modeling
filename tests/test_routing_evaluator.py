@@ -1,12 +1,11 @@
 from dataclasses import replace
-import math
 
 import numpy as np
 import pytest
 import torch
 
 from modeling.routing.evaluator import RouteEvaluator
-from modeling.routing.geometry import mask_intersection_length
+from modeling.routing.geometry import mask_intersection_length, turn_report
 from modeling.routing.types import Route, RoutingConstraints
 from test_routing_context import make_problem
 
@@ -21,16 +20,37 @@ def test_hand_calculated_spatial_span_and_crossing():
     assert result.is_feasible
     assert result.spans[0]["horizontal_m"] == pytest.approx(5)
     assert result.objectives[1] == pytest.approx(13)
-    assert result.objectives[3] == pytest.approx(5.2)
+    assert result.objectives[2] == pytest.approx(5.2)
 
 
 def test_horizontal_turns_and_local_limit_ignore_dem_rise():
     problem = make_problem(start=(5, 5), end=(15, 15), constraints=RoutingConstraints(20, .4, 89, 0, 0))
     route = Route(np.array([[15, 5]]))
     result = RouteEvaluator(problem).evaluate(route)
-    assert result.objectives[2] == pytest.approx(math.pi / 2)
+    np.testing.assert_allclose(result.objectives, [1, 20, 0])
+    report = turn_report(route.points(problem.start, problem.end))
+    assert report["max_turn_deg"] == pytest.approx(90) and report["max_turn_tower"] == 1
     assert not result.is_feasible
     assert result.violations["turn_excess_rad"] > 0
+
+
+def test_sharper_feasible_route_can_dominate_and_peak_tower_is_one_based():
+    from algorithms.common.pareto import feasible_front_indices
+
+    problem = make_problem(start=(5, 5), end=(15, 5))
+    routes = [Route(np.array([tower])) for tower in ((6, 6), (10, 7))]
+    evaluator = RouteEvaluator(problem)
+    results = [evaluator.evaluate(route) for route in routes]
+    peaks = [turn_report(route.points(problem.start, problem.end)) for route in routes]
+    assert all(row.is_feasible for row in results)
+    assert peaks[0]["max_turn_deg"] > peaks[1]["max_turn_deg"]
+    assert results[0].objectives[1] < results[1].objectives[1]
+    assert feasible_front_indices(np.array([r.objectives for r in results]), [True, True]).tolist() == [0]
+
+    tied = turn_report(np.array([[0, 0], [2, 0], [2, 1], [3, 1]]))
+    assert tied["max_turn_deg"] == 90 and tied["max_turn_tower"] == 1
+    direct = turn_report(np.array([[0, 0], [2, 0]]))
+    assert direct["max_turn_deg"] == 0 and direct["max_turn_tower"] is None
 
 
 def test_circle_touches_closed_cell_but_center_is_outside():
@@ -78,7 +98,7 @@ def test_farmland_and_two_region_types_differ():
     polygon = [[[14, 5], [17, 5], [17, 11], [14, 11]]]
     problem = make_problem(farmland=farmland, no_tower_zones=polygon)
     evaluation = RouteEvaluator(problem).evaluate(empty)
-    assert evaluation.is_feasible and evaluation.objectives[3] == 0
+    assert evaluation.is_feasible and evaluation.objectives[2] == 0
     assert not RouteEvaluator(problem).evaluate(Route(np.array([[15.5, 8.5]]))).is_feasible
     forbidden = make_problem(no_cross_zones=polygon)
     assert not RouteEvaluator(forbidden).evaluate(empty).is_feasible
@@ -117,7 +137,7 @@ def test_padded_batch_ignores_padding_and_slope_only_reports():
     evaluator = RouteEvaluator(make_problem(dem=dem))
     towers = torch.tensor([[[float("nan"), float("nan")]], [[16., 8.]]])
     objectives, violation = evaluator.padded_batch(towers, torch.tensor([0, 1]))
-    assert objectives.shape == (2, 4) and torch.isfinite(objectives).all()
+    assert objectives.shape == (2, 3) and torch.isfinite(objectives).all()
     assert violation.tolist() == [0, 0]
     result = evaluator.evaluate(Route(np.array([[16., 8.]])), report=True)
     assert result.tower_slopes_deg == pytest.approx([45])

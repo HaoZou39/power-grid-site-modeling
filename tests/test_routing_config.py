@@ -11,7 +11,7 @@ from modeling.routing.types import OBJECTIVE_NAMES, Route, RoutingConstraints, R
 
 def test_default_routing_values_have_one_source():
     assert asdict(load_default_config().routing) == json.loads(DEFAULT_CONFIG_PATH.read_text())["routing"]
-    assert OBJECTIVE_NAMES == ("tower_count", "length_3d_m", "bend_sum_rad", "crossing_3d_m")
+    assert OBJECTIVE_NAMES == ("tower_count", "length_3d_m", "crossing_3d_m")
 
 
 @pytest.mark.parametrize("change", [{"devices": []}, {"devices": ["cpu", "cuda:0"]},
@@ -44,6 +44,15 @@ def test_constraints_are_explicit_and_finite(field, value):
     valid = RoutingConstraints(100, 2, 60, 0, 0)
     with pytest.raises(ValueError):
         replace(valid, **{field: value})
+
+
+def test_historical_turn_improvement_threshold_loads_without_becoming_a_current_parameter():
+    from config.routing_task import RoutingParameters
+
+    saved = asdict(load_default_config().routing)
+    saved["pilot"]["core"]["smooth_margin"] = 0.0001
+    parsed = RoutingParameters.model_validate(saved)
+    assert parsed.model_dump() == asdict(load_default_config().routing)
 
 
 def test_zero_tower_route_keeps_endpoints_out_of_genes():

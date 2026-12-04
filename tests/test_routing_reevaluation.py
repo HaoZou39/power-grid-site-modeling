@@ -10,7 +10,7 @@ from experiments.routing_reevaluation import evaluate_submitted_routes, validate
 from experiments.scene_version import scene_data_version
 from modeling.routing.evaluator import RouteEvaluator
 from modeling.routing.types import Route
-from tests.test_routing_context import make_problem
+from test_routing_context import make_problem
 
 
 def _task(frame):
@@ -44,8 +44,10 @@ def test_reports_match_the_exact_evaluator_including_infeasible_geometry():
         assert report["is_feasible"] is expected.is_feasible
         assert report["objectives"]["tower_count"] == expected.objectives[0]
         np.testing.assert_allclose(
-            [report["objectives"][name] for name in ("length_3d_m", "bend_sum_rad", "crossing_3d_m")],
-            expected.objectives[1:], rtol=0, atol=1e-8)
+            [report["objectives"][name] for name in problem.objective_names],
+            expected.objectives, rtol=0, atol=1e-8)
+        assert set(report["objectives"]) == set(problem.objective_names)
+        assert "min_building_clearance_m" in report and "max_turn_deg" in report
         assert report["violations"] == expected.violations
         assert report["spans"] == expected.spans
         assert report["tower_slopes_deg"] == [float(value) for value in expected.tower_slopes_deg]

@@ -3,8 +3,9 @@
 import math
 
 import numpy as np
-from shapely.geometry import LineString, Point
+from shapely.geometry import LineString, MultiLineString, Point, box
 
+from .line_crossings import reference_crossings
 from .clearance import center_distance, zone_mask
 from .geometry import DISTANCE_TOL_M, box_gap, mask_intersection_length
 
@@ -77,19 +78,37 @@ def tower_hits_existing_line(point, problem) -> bool:
                for line in problem.existing_lines)
 
 
-def overlay_existing_lines(problem, records, buffer_m):
+def overlay_existing_lines(problem, records, buffer_m, *, imported=()):
     """Copy the crossing mask and OR in this task's buffer. Base rasters are not written."""
     from dataclasses import replace
 
     width = existing_line_buffer_m(buffer_m)
     lines = existing_lines(records, problem.frame)
+    sources = [None] * len(lines)
+    imported_lines = []
+    for record in imported:
+        parts = [part["points"] for part in record["parts"]]
+        imported_lines.append(LineString(parts[0]) if len(parts) == 1 else MultiLineString(parts))
+        sources.append({key: record[key] for key in ("dataset_id", "version", "name", "record_id")})
+    lines += tuple(imported_lines)
     if not lines:
         if not problem.existing_lines and problem.existing_line_buffer_m == width:
             return problem
         return replace(problem, existing_lines=(), existing_line_mask=None,
-                       existing_line_distance=None, existing_line_buffer_m=width)
+                       existing_line_distance=None, existing_line_buffer_m=width, existing_line_sources=())
     shape = problem.dem.shape
-    center = zone_mask(lines, shape)
+    # Rasterio assigns a line on the right/bottom edge to the next cell.
+    rows, columns = shape
+    padded = zone_mask(lines, (rows + 1, columns + 1))
+    padded[:, -2] |= padded[:, -1]
+    padded[-2, :] |= padded[-1, :]
+    center = padded[:-1, :-1]
+    domain = box(0, 0, columns, rows)
+    if any(not domain.covers(line) for line in imported_lines):
+        # A path to any external point passes this boundary. Only the conservative
+        # prefilter sees these cells; exact checks use the original centerlines.
+        center[[0, -1], :] = True
+        center[:, [0, -1]] = True
     distance = None if not center.any() else readonly_distance(center)
     if width == 0:
         band = None
@@ -106,28 +125,13 @@ def overlay_existing_lines(problem, records, buffer_m):
             band = None
             crossing = problem.crossing_mask
     return replace(problem, crossing_mask=crossing, existing_lines=lines, existing_line_mask=band,
-                   existing_line_distance=distance, existing_line_buffer_m=width)
+                   existing_line_distance=distance, existing_line_buffer_m=width, existing_line_sources=tuple(sources))
 
 
 def readonly_distance(mask):
     field = center_distance(mask)
     field.flags.writeable = False
     return field
-
-
-def _marks(geometry, found):
-    if geometry.is_empty:
-        return
-    kind = geometry.geom_type
-    if kind == "Point":
-        found.append({"x": float(geometry.x), "y": float(geometry.y)})
-    elif kind == "LineString":
-        # One collinear overlap is one crossing, marked at its midpoint.
-        middle = geometry.interpolate(0.5, normalized=True)
-        found.append({"x": float(middle.x), "y": float(middle.y)})
-    elif kind in {"MultiPoint", "MultiLineString", "GeometryCollection"}:
-        for part in geometry.geoms:
-            _marks(part, found)
 
 
 def existing_line_report(problem, points, elevations) -> dict:
@@ -149,9 +153,6 @@ def existing_line_report(problem, points, elevations) -> dict:
                 continue
             planar = mask_intersection_length(start, end, mask)
             length += math.hypot(horizontal, float(z1 - z0)) * planar / horizontal
-    found = []
-    route = LineString(points)
-    for line in problem.existing_lines:
-        _marks(route.intersection(line), found)
+    found = reference_crossings(points, problem.existing_lines, markers=True, sources=problem.existing_line_sources)
     return {"existing_line_crossing_length_m": float(length), "existing_line_crossing_count": len(found),
             "existing_line_crossings": found}

@@ -124,11 +124,22 @@ def turn_angles(points: np.ndarray) -> np.ndarray:
     return np.arctan2(np.abs(cross), dot)
 
 
+def turn_report(points: np.ndarray) -> dict:
+    angles = np.degrees(turn_angles(points))
+    peak = int(np.argmax(angles)) if angles.size else None
+    return {"turns_deg": angles, "max_turn_deg": float(angles[peak]) if peak is not None else 0.0,
+            "max_turn_tower": peak + 1 if peak is not None else None}
+
+
+def slope_degrees(dem: np.ndarray) -> np.ndarray:
+    dy, dx = np.gradient(np.asarray(dem, dtype=float))
+    return np.degrees(np.arctan(np.hypot(dx, dy)))
+
+
 def footprint_slope(dem: np.ndarray, rows: np.ndarray, cols: np.ndarray) -> float:
     if not len(rows):
         return float("nan")
     top, bottom = max(0, int(rows.min()) - 1), min(dem.shape[0], int(rows.max()) + 2)
     left, right = max(0, int(cols.min()) - 1), min(dem.shape[1], int(cols.max()) + 2)
-    dy, dx = np.gradient(np.asarray(dem[top:bottom, left:right], dtype=float))
-    slope = np.degrees(np.arctan(np.hypot(dx, dy)))
+    slope = slope_degrees(dem[top:bottom, left:right])
     return float(np.max(slope[rows - top, cols - left]))

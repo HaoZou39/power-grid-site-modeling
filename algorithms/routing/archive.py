@@ -2,17 +2,15 @@
 
 import time
 import numpy as np
-from algorithms.common.pareto import feasible_front_indices
+from config.project_config import load_default_config
 from modeling.routing.evaluator import RouteEvaluator, tower_cache_budget
-from modeling.routing.types import OBJECTIVE_NAMES
+from modeling.routing.types import BUILDING_DEFICIT, EXISTING_LINE_CROSSINGS
+from .pareto import routing_front_indices
+from .similarity import similar_building_deficits
 from .types import RoutingResult
 
 
-def _pareto_indices(objectives, feasible):
-    return feasible_front_indices(objectives, feasible).tolist()
-
-
-def merge_similar_front(routes, evaluations, pareto, distance_m):
+def merge_similar_front(routes, evaluations, pareto, distance_m, building_tolerance=None, objective_names=()):
     """Keep objective extrema, then add balanced representatives of geometrically distinct routes."""
     if not pareto:
         return []
@@ -23,13 +21,19 @@ def merge_similar_front(routes, evaluations, pareto, distance_m):
     order = np.argsort(score, kind="stable")
     anchors = {pareto[order[np.flatnonzero(values[order, column] == minimum[column])[0]]]
                for column in np.flatnonzero(span > 0)}
+    count_col = objective_names.index(EXISTING_LINE_CROSSINGS) if EXISTING_LINE_CROSSINGS in objective_names else None
+    deficit_col = objective_names.index(BUILDING_DEFICIT) if BUILDING_DEFICIT in objective_names else -1
     kept = sorted(anchors)
     for position in order:
         index = pareto[position]
         if index in anchors:
             continue
         towers = routes[index].towers
+        deficit = values[position, deficit_col]
         if not any(len(routes[j].towers) == len(towers)
+                   and (count_col is None or values[position, count_col] == evaluations[j].objectives[count_col])
+                   and (building_tolerance is None or similar_building_deficits(
+                       deficit, evaluations[j].objectives[deficit_col], building_tolerance))
                    and np.all(np.linalg.norm(routes[j].towers - towers, axis=1) <= distance_m) for j in kept):
             kept.append(index)
     return sorted(kept)
@@ -43,10 +47,10 @@ def archive_result(problem, config, budget, bounds, expansions, generation,
         unique.setdefault(route.towers.tobytes(), (route, value, index + 1, recorded_times[index]))
     routes = [item[0] for item in unique.values()]
     evaluations = [item[1] for item in unique.values()]
-    objectives = np.array([value.objectives for value in evaluations], dtype=float).reshape(-1, len(OBJECTIVE_NAMES))
+    objectives = np.array([value.objectives for value in evaluations], dtype=float).reshape(-1, len(problem.objective_names))
     feasible = np.array([value.is_feasible for value in evaluations], dtype=bool)
     # Search decisions stay on the search evaluator. Only the reported front is checked on CPU.
-    pareto = _pareto_indices(objectives, feasible)
+    pareto = routing_front_indices(objectives, feasible).tolist()
     report("validation", "正在用 CPU 精确评价器复核最终帕累托线路")
     started = time.perf_counter()
     reference = RouteEvaluator(problem).cache_geometry_checks(tower_cache_budget(problem, config.context_cache_mib))
@@ -63,12 +67,14 @@ def archive_result(problem, config, budget, bounds, expansions, generation,
                 raise RuntimeError("final routing validation disagrees with search evaluation")
             evaluations[index] = checked.compact()
             objectives[index] = checked.objectives
-        pareto = _pareto_indices(objectives, feasible)
+        pareto = routing_front_indices(objectives, feasible).tolist()
         pending = [i for i in pareto if i not in seen]
     execution["validation_s"] = time.perf_counter() - started
     execution["validated_routes"] = len(seen)
     started = time.perf_counter()
-    published = merge_similar_front(routes, evaluations, pareto, config.front_merge_distance_m)
+    tolerance = (load_default_config().routing_result.building_clearance_merge_tolerance_m
+                 if problem.building_clearance_target_m is not None else None)
+    published = merge_similar_front(routes, evaluations, pareto, config.front_merge_distance_m, tolerance, problem.objective_names)
     execution["archive_s"] = time.perf_counter() - started
     return RoutingResult(routes, evaluations, pareto, len(records), bounds.lower, bounds.initial_upper,
                          bounds.upper, expansions, budget.stop_reason, generation, initialization_evaluations, execution,

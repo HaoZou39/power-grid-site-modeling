@@ -60,6 +60,8 @@ export type JobRecord = Omit<GeneratedJobRecord, "status" | "result" | "error"> 
   error: Record<string, unknown> | null;
 };
 
+import type { PowerDataset, PowerPreview, PowerLayer } from "./map/power_lines";
+
 export class ApiRequestError extends Error {
   readonly status: number;
   readonly code: string | null;
@@ -74,12 +76,13 @@ export class ApiRequestError extends Error {
   }
 }
 
-function errorParts(body: { detail?: { message?: string; code?: string; scene_revision?: string } | { msg?: string }[] }, status: number): {
+function errorParts(body: { detail?: string | { message?: string; code?: string; scene_revision?: string } | { msg?: string }[] }, status: number): {
   message: string;
   code: string | null;
   sceneRevision: string | null;
 } {
   const detail = body.detail;
+  if (typeof detail === "string") return { message: detail, code: null, sceneRevision: null };
   if (Array.isArray(detail)) {
     const text = detail.map((item) => item.msg).filter(Boolean).join("；");
     return { message: text || `请求失败 (${status})`, code: null, sceneRevision: null };
@@ -100,7 +103,7 @@ function errorDetail(body: Parameters<typeof errorParts>[0], status: number): st
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
-  if (!headers.has("Content-Type")) {
+  if (!headers.has("Content-Type") && !(init?.body instanceof FormData)) {
     headers.set("Content-Type", "application/json");
   }
   const response = await fetch(path, {
@@ -169,7 +172,7 @@ export const resolveRoutingParameters = (algorithm: Record<string, unknown>) =>
     method: "POST", body: JSON.stringify(algorithm),
   });
 
-export const saveRoutingExperiment = (body: { name: string; source_experiment_id: string; task: Record<string, unknown>; routes?: unknown[]; evaluation_job_id?: string | null; evaluation_job_ids?: string[] }) =>
+export const saveRoutingExperiment = (body: { name: string; source_experiment_id: string; task: Record<string, unknown>; edited_towers?: Record<string, number[][]>; retained_route_ids?: string[]; routes?: unknown[]; evaluation_job_id?: string | null; evaluation_job_ids?: string[] }) =>
   request<{ id: string; name: string; solution_count: number }>("/api/v1/routing-experiments", {
     method: "POST", body: JSON.stringify(body),
   });
@@ -418,6 +421,28 @@ export const getRoadSegments = (sceneId: string) =>
     `/api/v1/scenes/${encodeURIComponent(sceneId)}/road-segments`,
   );
 
+export const getPowerDatasets = () => request<{ items: PowerDataset[] }>("/api/v1/power-line-datasets");
+export const previewPowerDataset = (body: FormData) => request<PowerPreview>("/api/v1/power-line-datasets/preview", { method: "POST", body });
+export const confirmPowerDataset = (token: string) =>
+  request<PowerDataset>("/api/v1/power-line-datasets/confirm", { method: "POST", body: JSON.stringify({ token }) });
+export function getScenePowerLines(scene: string, reach: number, preview: string | null, signal?: AbortSignal) {
+  const query = new URLSearchParams({ reach_m: String(reach) });
+  if (preview) query.set("preview_id", preview);
+  return request<PowerLayer>(`/api/v1/scenes/${encodeURIComponent(scene)}/power-lines?${query}`, { signal });
+}
+export const choosePowerSource = (scene: string, id: string, reach: number) =>
+  request<PowerLayer>(`/api/v1/scenes/${encodeURIComponent(scene)}/power-lines/source`, {
+    method: "PUT", body: JSON.stringify({ dataset_id: id, reach_m: reach }),
+  });
+
+import type { ClusterState, ClusterPreview } from "./routing/building_cluster_types";
+const clusterPath = (scene: string) => `/api/v1/scenes/${encodeURIComponent(scene)}/building-clusters`;
+export const getBuildingClusters = (scene: string, signal?: AbortSignal) => request<ClusterState>(clusterPath(scene), { signal });
+export const previewBuildingClusters = (scene: string, gap_m?: number, min_coverage?: number) =>
+  request<ClusterPreview>(clusterPath(scene) + "/preview", { method: "POST", body: JSON.stringify({ gap_m, min_coverage }) });
+export const publishBuildingClusters = (scene: string, generation: string, expected_revision: string | null, ids: string[]) =>
+  request<ClusterState>(clusterPath(scene) + "/selection", { method: "PUT", body: JSON.stringify({ generation, expected_revision, ids }) });
+
 export type AdminBoundaryCollection = GeoJSON.FeatureCollection & { source?: string };
 
 export const getAdminBoundaries = (sceneId: string) =>
@@ -547,6 +572,12 @@ export const postSoftwareUpdate = (password: string) =>
   });
 
 /** Read an artifact body as text. The URL must come from the experiment manifest. */
+export function fetchRoutingArtifactText(url: string): Promise<string> {
+  const target = new URL(url, window.location.href);
+  target.searchParams.set("routing_table", "true");
+  return fetchArtifactText(target.href);
+}
+
 export async function fetchArtifactText(url: string): Promise<string> {
   const response = await fetch(url);
   if (!response.ok) {

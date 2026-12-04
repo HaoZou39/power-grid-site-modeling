@@ -41,5 +41,6 @@ def test_pilot_tensor_explanation_and_execution_limits_are_in_the_local_prompt()
     assert f"默认种群 {routing.popsize}、默认迭代 {routing.max_generations} 代" in text
     assert "搜索跑满迭代次数后停止" in text and "初始化不计入代数" in text
     assert "在最大档距内无法落塔" in text and "任务正常完成并保存空线路" in text
-    assert "四目标各自的最优代表" in text
+    assert "保留各目标的最优代表" in text
+    assert "第四个目标为最不利中间塔的退距缺口" in text and "所有塔达标即为零" in text
     assert "运行状态随现有轮询显示从任务提交起计算的已用时" in text

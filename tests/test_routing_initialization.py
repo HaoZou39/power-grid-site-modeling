@@ -24,7 +24,7 @@ def test_references_can_cross_water_and_avoid_only_no_cross_zone():
     evaluator = RouteEvaluator(make_problem(landuse=landuse, constraints=RoutingConstraints(10, .4, 90, 0, 0)))
     initial = initialize_routes(evaluator, config, np.random.default_rng(config.seed), evaluator.evaluate)
     assert initial.valid_references > 0
-    assert any(evaluator.evaluate(route).is_feasible and evaluator.evaluate(route).objectives[3] > 0 for route in initial.routes)
+    assert any(evaluator.evaluate(route).is_feasible and evaluator.evaluate(route).objectives[2] > 0 for route in initial.routes)
     evaluator = RouteEvaluator(make_problem(no_cross_zones=[[[14, 5], [17, 5], [17, 11], [14, 11]]]))
     initial = initialize_routes(evaluator, config, np.random.default_rng(config.seed), evaluator.evaluate)
     assert initial.valid_references > 0
@@ -35,7 +35,7 @@ def test_pruning_does_not_discard_a_crossing_tradeoff():
     evaluator = RouteEvaluator(make_problem(landuse=landuse))
     route = Route(np.array([[16., 15.]]))
     result = evaluator.evaluate(route)
-    assert result.is_feasible and result.objectives[3] == 0
+    assert result.is_feasible and result.objectives[2] == 0
     pruned, _ = prune_reference(route, result, evaluator.evaluate, evaluator.problem)
     assert len(pruned.towers) == 1
 

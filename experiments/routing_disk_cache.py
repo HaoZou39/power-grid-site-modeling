@@ -8,6 +8,7 @@ import logging
 import os
 import shutil
 import uuid
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -41,6 +42,20 @@ def entry_digest(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
+@contextmanager
+def build_lock(scene: Path | None, key: str | None):
+    """A missing or unwritable optional cache must not prevent using the snapshot."""
+    with ExitStack() as stack:
+        locked = False
+        if scene is not None and key is not None:
+            try:
+                stack.enter_context(file_lock(_lock(scene, entry_digest(key) + ".build"), blocking=True, timeout=None))
+                locked = True
+            except (OSError, SceneBusyError) as exc:
+                _LOGGER.warning("选线磁盘缓存锁不可用，将直接使用任务快照 %s (%s)", scene.name, exc)
+        yield locked
+
+
 def load_derived(scene: Path, key: str) -> dict[str, np.ndarray | None] | None:
     entry = _entry(scene, key)
     if not (entry / "manifest.json").is_file():
@@ -63,7 +78,8 @@ def save_derived(scene: Path, key: str, rasters: dict) -> None:
     if not scene.is_dir():
         return
     try:
-        _save(scene, key, rasters)
+        with file_lock(_lock(scene, "writer"), blocking=True, timeout=None):
+            _save(scene, key, rasters)
     except Exception as exc:
         _LOGGER.warning("选线派生栅格未写入磁盘缓存：%s (%s)", scene.name, exc)
 
@@ -88,13 +104,11 @@ def _save(scene: Path, key: str, rasters: dict) -> None:
     root = scene / ".routing_cache"
     root.mkdir(exist_ok=True)
     _drop_stale_partials(root)
-    _evict(root, needed)
-    if _usage(root) + needed > DISK_BUDGET_BYTES:
-        _LOGGER.warning("选线磁盘缓存预算被占用中的条目占满，本次不写入")
-        return
     if shutil.disk_usage(root).free < needed + DISK_FREE_RESERVE_BYTES:
-        _LOGGER.warning("磁盘剩余空间不足，选线派生栅格不写入缓存")
-        return
+        _evict(root, needed)
+        if shutil.disk_usage(root).free < needed + DISK_FREE_RESERVE_BYTES:
+            _LOGGER.warning("磁盘剩余空间不足，选线派生栅格不写入缓存")
+            return
     partial = root / f".partial-{uuid.uuid4().hex}"
     with file_lock(_lock(scene, partial.name), blocking=True, timeout=None):
         partial.mkdir()
@@ -123,6 +137,13 @@ def _save(scene: Path, key: str, rasters: dict) -> None:
                 if _complete(destination, key):
                     shutil.rmtree(partial)
                     return
+                size = sum(path.stat().st_size for path in partial.iterdir())
+                if size <= DISK_BUDGET_BYTES:
+                    _evict(root, size)
+                if size + _usage(root) > DISK_BUDGET_BYTES or shutil.disk_usage(root).free < DISK_FREE_RESERVE_BYTES:
+                    _LOGGER.warning("选线磁盘缓存没有足够空间发布完整条目")
+                    shutil.rmtree(partial)
+                    return
                 if destination.exists():
                     shutil.rmtree(destination)
                 os.replace(partial, destination)
@@ -134,7 +155,7 @@ def _save(scene: Path, key: str, rasters: dict) -> None:
 
 def _read_entry(entry: Path, key: str) -> dict[str, np.ndarray | None] | None:
     manifest = json.loads((entry / "manifest.json").read_text(encoding="utf-8"))
-    if manifest.get("format") != FORMAT or manifest.get("algorithm") != ALGORITHM or manifest.get("key") != key:
+    if not isinstance(manifest, dict) or manifest.get("format") != FORMAT or manifest.get("algorithm") != ALGORITHM or manifest.get("key") != key:
         return None
     specs = manifest.get("arrays")
     if not isinstance(specs, dict) or set(specs) != set(DERIVED_FIELDS):
@@ -145,9 +166,11 @@ def _read_entry(entry: Path, key: str) -> dict[str, np.ndarray | None] | None:
         spec = specs[name]
         path = entry / f"{name}.npy"
         if spec is None:
+            if name not in ("blocked_distance", "missing_distance") or path.exists():
+                return None
             loaded[name] = None
             continue
-        if not path.is_file() or _sha256(path) != spec.get("sha256"):
+        if not isinstance(spec, dict) or not path.is_file() or _sha256(path) != spec.get("sha256"):
             return None
         array = np.load(path, allow_pickle=False)
         if [int(size) for size in array.shape] != spec.get("shape") or array.dtype.str != spec.get("dtype"):
@@ -164,7 +187,8 @@ def _read_entry(entry: Path, key: str) -> dict[str, np.ndarray | None] | None:
 
 
 def _evict(root: Path, needed: int) -> None:
-    entries = [path for path in root.iterdir() if path.is_dir() and (path / "manifest.json").is_file()]
+    entries = [path for path in root.iterdir()
+               if not path.name.startswith(".") and path.is_dir() and (path / "manifest.json").is_file()]
     entries.sort(key=lambda path: path.stat().st_mtime)
     for entry in entries:
         if _usage(root) + needed <= DISK_BUDGET_BYTES:
@@ -190,7 +214,7 @@ def _complete(entry: Path, key: str) -> bool:
         manifest = json.loads((entry / "manifest.json").read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return False
-    return manifest.get("format") == FORMAT and manifest.get("algorithm") == ALGORITHM and manifest.get("key") == key
+    return isinstance(manifest, dict) and manifest.get("format") == FORMAT and manifest.get("algorithm") == ALGORITHM and manifest.get("key") == key
 
 
 def _usage(root: Path) -> int:

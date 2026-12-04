@@ -26,7 +26,7 @@ class TensorRunState:
 
     def pending(self, routes):
         xy = routes.xy
-        return TensorPopulation(routes, TensorEvaluationBatch(xy.new_full((len(routes), 4), torch.inf),
+        return TensorPopulation(routes, TensorEvaluationBatch(xy.new_full((len(routes), len(self.problem.objective_names)), torch.inf),
             xy.new_full((len(routes), 8), torch.inf), xy.new_full((len(routes),), torch.inf)),
             torch.full((len(routes),), -1, device=xy.device, dtype=torch.long))
 
@@ -86,6 +86,6 @@ class TensorRunState:
 
     def from_candidates(self, candidates):
         return TensorPopulation(TowerBatch.from_routes([c.route for c in candidates], self.device),
-            TensorEvaluationBatch.from_records([c.evaluation for c in candidates], self.device),
+            TensorEvaluationBatch.from_records([c.evaluation for c in candidates], self.device, len(self.problem.objective_names)),
             torch.tensor([c.evaluation_index for c in candidates], device=self.device))
 

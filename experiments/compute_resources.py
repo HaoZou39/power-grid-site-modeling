@@ -11,6 +11,8 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
+from config.project_config import load_default_config
+
 # Numba's ceiling is fixed at import. The others follow the active job size.
 _CEILING_ENV = "NUMBA_NUM_THREADS"
 _RUNTIME_ENV = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
@@ -22,7 +24,7 @@ _NATIVE = (
     ("mkl", "mkl_set_num_threads"),
     ("openblas", "openblas_set_num_threads"),
 )
-_DEFAULT_THREADS = 16
+_DEFAULT_THREADS = load_default_config().routing.cpu_threads
 _LOCK = threading.Lock()
 _INVENTORY = None
 _INTEROP_READY = False

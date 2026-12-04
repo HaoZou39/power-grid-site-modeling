@@ -35,7 +35,7 @@ def test_default_routing_uses_full_pilot_mainline():
 def test_default_mainline_runs_astar_rrt_elite_and_global_phases():
     from algorithms.routing.search import routing_search
     base = load_default_config().routing
-    config = replace(base, popsize=4, max_generations=2, max_evaluations=256, reference_count=2,
+    config = replace(base, devices=["cpu"], popsize=4, max_generations=2, max_evaluations=256, reference_count=2,
                      navigation_step_m=4, expansion_interval=1)
     problem = make_problem()
     problem = replace(problem, constraints=replace(problem.constraints, max_span_m=10.))

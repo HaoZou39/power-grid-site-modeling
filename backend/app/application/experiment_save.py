@@ -109,6 +109,8 @@ def save_routing_case(
     name: str,
     task_config: dict[str, Any],
     source_id: str,
+    edited_towers: dict[str, list[tuple[float, float]]] | None = None,
+    retained_route_ids: list[str] | None = None,
     routes: list[dict[str, Any]] | None = None,
     evaluation_job_id: str | None = None,
     evaluation_job_ids: list[str] | None = None,
@@ -124,7 +126,7 @@ def save_routing_case(
         source_name = "filter_snapshot.json" if record.summary.get("case_kind") == "filter_result" else "routes.json"
         source, _ = catalog.resolve_artifact(source_id, source_name)
         if routes is None:
-            return save_routing_workspace(catalog.root, name, task, source)
+            return save_routing_workspace(catalog.root, name, task, source, edited_towers, retained_route_ids)
         job_ids = []
         for job_id in [*(evaluation_job_ids or []), evaluation_job_id]:
             if job_id and job_id not in job_ids:

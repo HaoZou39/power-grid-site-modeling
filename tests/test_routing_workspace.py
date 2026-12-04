@@ -212,7 +212,7 @@ def test_zero_tower_route_is_valid(routing_workspace):
 def complete_route(route_id, number, *, pareto=False):
     points = [(2, 8), (10, 8), (28, 8)]
     return {"id": route_id, "number": number, "objectives": {"tower_count": 1.0, "length_3d_m": 12345.6,
-        "bend_sum_rad": 0.2, "crossing_3d_m": 3.5}, "is_feasible": True, "is_pareto": pareto,
+        "crossing_3d_m": 3.5}, "max_turn_deg": 0., "max_turn_tower": 1, "is_feasible": True, "is_pareto": pareto,
         "violations": {name: 0.0 for name in VIOLATION_NAMES}, "existing_line_crossing_length_m": 1.5,
         "existing_line_crossing_count": 0, "existing_line_crossings": [],
         "points": [{"x": x, "y": y, "z": 4.0, "role": role} for (x, y), role in zip(points, ("start", "tower", "end"))],
@@ -243,6 +243,56 @@ def install_trusted(scene, source, task, routes, *, manifest=True):
     return version
 
 
+def test_archived_clearance_uses_each_geometry_and_the_original_landuse(routing_workspace):
+    client, _, scene, source, task = routing_workspace
+    raw = complete_route("r1", 1)
+    moved = {**raw, "points": [raw["points"][0], {**raw["points"][1], "x": 15.5}, raw["points"][2]]}
+    raw["terrain_variant"] = moved
+    pending = {**moved, "id": "edited", "manual_edit_pending_evaluation": True}
+    version = install_trusted(scene, source, task, [raw, pending])
+    path = source / "routes_all_pareto.json"
+    document = json.loads(path.read_text())
+    document["screened_routes"] = [moved]
+    path.write_text(json.dumps(document))
+    original = path.read_bytes()
+    land = np.zeros((32, 32), np.uint8)
+    land[8, 31] = 2
+    np.save(scene / "landuse_1m.npy", land)
+    url = f"/api/v1/experiments/{source.name}/artifacts/{path.name}"
+    def table():
+        response = client.get(url, params={"routing_table": True})
+        assert response.status_code == 200, response.text
+        return response.json()
+    viewed = table()
+    key = "min_building_clearance_m"
+    assert viewed["routes"][0][key] == pytest.approx(20.6)
+    assert viewed["routes"][0]["terrain_variant"][key] == viewed["screened_routes"][0][key] == pytest.approx(15.1)
+    assert key not in viewed["routes"][1]
+    metadata = json.loads((scene / "data_metadata.json").read_text())
+    (scene / "data_metadata.json").write_text(json.dumps({**metadata, "scene_revision": "new"}))
+    assert key not in table()["routes"][0]
+    snapshot = source / "scene_snapshot"
+    snapshot.mkdir()
+    np.save(snapshot / "landuse_1m.npy", land)
+    (snapshot / "data_metadata.json").write_text(json.dumps({"scene_id": scene.name, "data_version": version}))
+    assert table()["routes"][0][key] == pytest.approx(20.6)
+    assert path.read_bytes() == client.get(url).content == original
+
+    case = source.parent / "archived-filter"
+    case.mkdir()
+    (case / "run_summary.json").write_text('{"problem_type":"routing"}')
+    archived = {"problem_type": "routing", "scene_name": scene.name, "scene_version": version,
+                "source_experiment_id": source.name, "context": {"task": task},
+                "candidates": [{"data": moved, "metrics": {}}]}
+    artifact = case / "filter_snapshot.json"
+    artifact.write_text(json.dumps(archived))
+    restored = client.get(f"/api/v1/experiments/{case.name}/artifacts/{artifact.name}?routing_table=true")
+    assert restored.status_code == 200, restored.text
+    candidate = restored.json()["candidates"][0]
+    assert candidate["data"][key] == candidate["metrics"][key] == pytest.approx(15.1)
+    assert json.loads(artifact.read_text()) == archived
+
+
 def forbid_reevaluation(monkeypatch):
     def rejected(*_args, **_kwargs):
         raise AssertionError("fast save must not rebuild or re-evaluate")
@@ -257,6 +307,7 @@ def test_fast_save_reuses_filtered_evaluations(routing_workspace, monkeypatch):
     routes = [complete_route(f"route-{index + 1:06d}", index + 1, pareto=index == 0) for index in range(290)]
     version = install_trusted(scene, source, task, routes)
     forbid_reevaluation(monkeypatch)
+    monkeypatch.setattr("experiments.save_routing_workspace.routing_front_indices", lambda *_: pytest.fail("unchanged full set rebuilt Pareto"))
     changed = json.loads(json.dumps(task))
     changed["algorithm"]["popsize"] = 32
     changed["algorithm"]["max_generations"] = 3
@@ -273,6 +324,7 @@ def test_fast_save_reuses_filtered_evaluations(routing_workspace, monkeypatch):
     assert saved["routes"][0]["is_pareto"] is False
     assert saved["routes"][0]["objectives"]["length_3d_m"] == 12345.6
     assert saved["routes"][0]["tortuosity_k"] == 1.25
+    assert saved["routes"][0]["min_building_clearance_m"] is None
     assert saved["routes"][0]["points"][1] == {"x": 10, "y": 8, "z": 4.0, "role": "tower"}
     assert saved["data_version"] == version
     summary = json.loads((case / "run_summary.json").read_text(encoding="utf-8"))
@@ -400,6 +452,86 @@ def test_legacy_and_explicit_cases_are_listed(routing_workspace):
     assert {item["id"] for item in client.get("/api/v1/experiments?cases_only=true").json()} == {
         "legacy-site", "legacy-routing", "future-routing"}
 
+def test_refined_case_uses_moved_towers_and_preserves_generation_report(routing_workspace):
+    client, root, _, source, task = routing_workspace
+    manifest = install_filtered_portfolio(source)
+    manifest["terrain_refinement"] = {"seconds": 1}
+    (source / "routing_portfolio_manifest.json").write_text(json.dumps(manifest))
+    path = source / "routes_all_pareto.json"
+    document = json.loads(path.read_text())
+    for raw in document["routes"]:
+        if raw["id"] in manifest["filtered_route_ids"]:
+            points = [dict(p) for p in raw["points"]]
+            points[1]["y"] += 1
+            raw["terrain_variant"] = {**raw, "points": points, "terrain_refinement": {"moved_towers": 1}}
+    path.write_text(json.dumps(document))
+    res = save(client, source.name, task)
+    assert res.status_code == 201, res.text
+    actual = json.loads((root / res.json()["id"] / "routes.json").read_text())["routes"]
+    assert [r["id"] for r in actual] == manifest["filtered_route_ids"]
+    assert all(r["points"][1]["y"] == 9 and r["is_feasible"] and r["terrain_refinement"]["moved_towers"] == 1 for r in actual)
+
+
+def test_save_uses_submitted_edits_and_rechecks_objective_identity(routing_workspace):
+    client, root, scene, source, task = routing_workspace
+    land = np.zeros((32, 32), np.uint8)
+    land[9, 31] = 2
+    np.save(scene / "landuse_1m.npy", land)
+    original = {**complete_route("r", 1), "min_building_clearance_m": 20.6}
+    install_trusted(scene, source, task, [original])
+    def save_edits(towers, parameters):
+        response = client.post("/api/v1/routing-experiments", json={
+            "name": "edited", "source_experiment_id": source.name, "task": parameters, "edited_towers": towers})
+        assert response.status_code == 201, response.text
+        case = root / response.json()["id"]
+        return json.loads((case / "routes.json").read_text()), json.loads((case / "run_summary.json").read_text())
+    result, info = save_edits({"r": [[10, 9], [18, 9]]}, task)
+    row = result["routes"][0]
+    assert info["evaluation_path"] == "reevaluation" and row["objectives"]["tower_count"] == 2
+    assert [(p["x"], p["y"]) for p in row["points"][1:-1]] == [(10, 9), (18, 9)]
+    assert row["min_building_clearance_m"] == pytest.approx(12.6)
+    assert row["objectives"]["length_3d_m"] != original["objectives"]["length_3d_m"]
+    assert not row.get("manual_edit_pending_evaluation") and "terrain_refinement" not in row
+    result, info = save_edits({}, {**task, "building_clearance_target_m": 3})
+    assert info["evaluation_path"] == "reevaluation" and info["objective_names"][-1] == "building_clearance_deficit_m"
+    assert result["routes"][0]["building_clearance"]["target_m"] == 3
+    original["objectives"]["bend_sum_rad"] = .25
+    install_trusted(scene, source, task, [original])
+    result, info = save_edits({}, task)
+    assert info["evaluation_path"] == "reevaluation" and "bend_sum_rad" not in result["routes"][0]["objectives"]
+
+
+@pytest.mark.parametrize("stored_count", [None, 3])
+def test_save_rechecks_legacy_and_inconsistent_crossing_objectives(routing_workspace, stored_count):
+    client, root, scene, source, task = routing_workspace
+    task.update(existing_power_lines=[{"id": "line", "points": [[14, 7], [14, 9]]}], existing_line_crossing_buffer_m=0)
+    route = complete_route("r", 7)
+    if stored_count is not None:
+        route["objectives"]["existing_line_crossing_count"] = stored_count
+    install_trusted(scene, source, task, [route])
+    response = save(client, source.name, task)
+    assert response.status_code == 201, response.text
+    case = root / response.json()["id"]
+    summary = json.loads((case / "run_summary.json").read_text())
+    row = json.loads((case / "routes.json").read_text())["routes"][0]
+    assert summary["evaluation_path"] == "reevaluation"
+    assert summary["objective_names"][-1] == "existing_line_crossing_count"
+    assert row["number"] == 7 and row["existing_line_crossing_count"] == row["objectives"]["existing_line_crossing_count"] == 1
+    assert row["existing_line_crossing_length_m"] == 0
+
+
+def test_workspace_save_excludes_erased_routes_and_checks_requested_ids(routing_workspace):
+    client, root, scene, source, task = routing_workspace
+    install_trusted(scene, source, task, [complete_route("first", 1), complete_route("second", 2)])
+    body = {"name": "subset", "source_experiment_id": source.name, "task": task}
+    for ids in ([], ["unknown"], ["second", "second"]):
+        assert client.post("/api/v1/routing-experiments", json={**body, "retained_route_ids": ids}).status_code == 422
+    response = client.post("/api/v1/routing-experiments", json={**body, "retained_route_ids": ["second"]})
+    assert response.status_code == 201, response.text
+    case = root / response.json()["id"]
+    routes = json.loads((case / "routes.json").read_text())["routes"]
+    assert [(r["id"], r["number"], r["is_pareto"]) for r in routes] == [("second", 2, True)]
+    assert json.loads((case / "run_summary.json").read_text())["evaluation_path"] == "fast_save"
 
 def _review_payload(task, version, route):
     return {"data_version": version, "evaluation": task, "routes": [route]}
@@ -436,7 +568,8 @@ def test_missing_review_payload_evaluates_only_that_route(routing_workspace, mon
 
     def evaluate(_problem, routes):
         seen.append([route["id"] for route in routes])
-        evaluated = json.loads(json.dumps(routes))
+        assert set(routes[0]) == {"id", "number", "points"}
+        evaluated = [{**complete_route(item["id"], item["number"]), "points": item["points"]} for item in routes]
         evaluated[0]["objectives"]["length_3d_m"] = 1.0
         return evaluated, 0.0
 

@@ -47,8 +47,11 @@ class ReevaluateRoutesPlugin:
     version = "0.1.0"
 
     def describe(self):
+        schema = plugin_schema(ReevaluateRoutesConfig)
+        for key in ("building_cluster_zones", "shared_power_lines"):
+            schema["properties"].pop(key)
         return PluginSpec(self.id, self.version, "evaluation", "重新评价已有线路",
-                          "固定已有杆塔坐标，按当前工程约束重新评价，不搜索。", plugin_schema(ReevaluateRoutesConfig))
+                          "固定已有杆塔坐标，按当前工程约束重新评价，不搜索。", schema)
 
     def validate_config(self, config):
         ReevaluateRoutesConfig.model_validate(config)
@@ -71,7 +74,7 @@ class ReevaluateRoutesPlugin:
         scene = scene_directory(scenes_root(), task.scene_name)
         with scene_write_lock(task.scene_name, scene.parent, blocking=True):
             ensure_scene_readable(scene)
-            metadata = evaluation_metadata(scene, json.loads((scene / "data_metadata.json").read_text(encoding="utf-8")))
+            metadata = evaluation_metadata(scene, json.loads((scene / "data_metadata.json").read_text(encoding="utf-8")), task)
             version = metadata["data_version"]
             if version.get("scene_revision") != parsed.expected_revision or version.get("frame_id") != parsed.expected_frame_id:
                 raise ValueError("场景版本或坐标网格已变化，请刷新后重新评价。")
@@ -93,6 +96,7 @@ class ReevaluateRoutesPlugin:
         return PluginResult("succeeded", {"route_count": len(saved), "feasible_count": feasible}, {
             "clearance_status": "净空未校核", "pareto_scope": "submitted_candidates",
             "data_version": version, "frame": frame, "routes": saved,
-            "evaluation": {key: task.model_dump()[key] for key in EVALUATION_FIELDS},
+            **({"shared_power_layer": metadata["shared_power_snapshot"]["layer"]} if task.shared_power_lines else {}),
+            "objective_names": list(problem.objective_names), "evaluation": task.model_dump(include=set(EVALUATION_FIELDS)),
             "timings": {"context_s": context_s, "evaluate_s": evaluate_s, "pareto_s": pareto_s,
                         "cache_hit": bool(cache_report.get("hit")), "cache_level": cache_report.get("level")}})

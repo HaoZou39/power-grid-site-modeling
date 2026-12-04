@@ -21,6 +21,8 @@ const submitted: Record<string, unknown>[] = [];
 let submittedJob: Record<string, unknown> | null = null;
 window.fetch = async (input, init) => {
   const url = String(input), method = init?.method ?? "GET";
+  if (url.endsWith("/building-clusters")) return Response.json({ pin: null, needs_review: false, revision: null, defaults: {} });
+  if (url.includes("/power-lines?")) return Response.json({ status: "empty_catalog", pin: null, selected: null, sources: [], features: { type: "FeatureCollection", features: [] } });
   if (url.endsWith("/jobs") && method === "POST") {
     const payload = JSON.parse(String(init?.body));
     submitted.push(payload.config);
@@ -135,9 +137,10 @@ async function run() {
   check(!document.querySelector('[aria-label="已启用选线机制"]'), "界面不应显示机制列表");
   prepareStart = async () => { throw new Error("模拟土地保存失败"); };
   flushSync(() => root.render(<Harness key="start" sceneId="start" />));
-  await until(() => controller.routeFavorites.ready && Boolean(controller.computeInventory) && Object.keys(controller.edit.algorithm).length > 0);
+  await until(() => controller.routeFavorites.ready && !controller.clusters.blocked && !controller.sharedPower.blocked && Boolean(controller.computeInventory) && Object.keys(controller.edit.algorithm).length > 0);
   flushSync(() => controller.update(controller.edit.picked("start", { x: 2, y: 8 }, frame).picked("end", { x: 28, y: 8 }, frame)
-    .copy({ values: { max_span_m: "30", tower_radius_m: "1", max_turn_deg: "90", road_setback_m: "0", highway_setback_m: "0" }, existingLineBuffer: "0" })));
+    .copy({ values: { max_span_m: "30", tower_radius_m: "1", max_turn_deg: "90", road_setback_m: "0", highway_setback_m: "0" }, existingLineBuffer: "0" }).algorithmParameter("devices", ["cpu"])));
+  await until(() => !controller.clusters.blocked && !controller.sharedPower.blocked && !controller.busy);
   await controller.start();
   await until(() => controller.error.includes("模拟土地保存失败"));
   check(submitted.length === 0, "土地保存失败不得提交选线");

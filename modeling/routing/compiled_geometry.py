@@ -130,20 +130,56 @@ def project_clearance_points(xs, ys, rings, blocked_distance, missing_distance, 
     return out_x, out_y, found_rings
 
 
+@njit(inline="always")
+def _disk_window(x, y, radius, height, width):
+    limit = radius + 32 * np.finfo(np.float64).eps * max(1., abs(x), abs(y), radius)
+    return (limit * limit, max(0, math.ceil(y - limit) - 1), min(height, math.floor(y + limit) + 1),
+            max(0, math.ceil(x - limit) - 1), min(width, math.floor(x + limit) + 1))
+
+
+@njit(inline="always")
+def _disk_hits_cell(x, y, row, col, limit2):
+    dx = x - min(max(x, col), col + 1)
+    dy = y - min(max(y, row), row + 1)
+    return dx * dx + dy * dy <= limit2
+
+
 @njit(cache=True, nogil=True)
 def tower_flags(dem, blocked, x, y, radius):
     height, width = dem.shape
-    limit = radius + 32 * np.finfo(np.float64).eps * max(1., abs(x), abs(y), radius)
+    limit2, top, bottom, left, right = _disk_window(x, y, radius, height, width)
     outside = not (radius <= x <= width - radius and radius <= y <= height - radius)
     hit, missing = False, not math.isfinite(dem_value(dem, x, y))
-    for row in range(max(0, math.ceil(y - limit) - 1), min(height - 1, math.floor(y + limit)) + 1):
-        for col in range(max(0, math.ceil(x - limit) - 1), min(width - 1, math.floor(x + limit)) + 1):
-            dx = x - min(max(x, col), col + 1)
-            dy = y - min(max(y, row), row + 1)
-            if dx * dx + dy * dy <= limit * limit:
+    for row in range(top, bottom):
+        for col in range(left, right):
+            if _disk_hits_cell(x, y, row, col, limit2):
                 hit |= blocked[row, col]
                 missing |= not math.isfinite(dem[row, col])
     return outside, hit, missing
+
+
+@njit(cache=True, nogil=True)
+def terrain_extrema(sites, radius, elevations, blocked, slopes, row0, col0):
+    """In-bounds centers, one padded slope tile; exclude blocked or missing footprint cells."""
+    scores = np.full((len(sites), 2), np.inf)
+    for i, (x, y) in enumerate(sites):
+        limit2, top, bottom, left, right = _disk_window(x, y, radius, blocked.shape[0], blocked.shape[1])
+        low, high, peak = np.inf, -np.inf, 0.
+        valid = True
+        for row in range(top, bottom):
+            for col in range(left, right):
+                if _disk_hits_cell(x, y, row, col, limit2):
+                    z = elevations[row - row0, col - col0]
+                    if blocked[row, col] or not math.isfinite(z):
+                        valid = False
+                        break
+                    low, high = min(low, z), max(high, z)
+                    peak = np.maximum(peak, slopes[row - row0, col - col0])
+            if not valid:
+                break
+        if valid:
+            scores[i, 0], scores[i, 1] = peak, high - low
+    return scores
 
 
 @njit(cache=True, nogil=True)
@@ -190,7 +226,6 @@ def evaluate_route(points, dem, blocked, crossing, radius, max_span, max_turn):
     values = np.zeros(8)
     elevations = np.empty(len(points))
     spans = np.zeros((len(points) - 1, 3))
-    turns = np.zeros(count)
     tower_hits = np.zeros(count, dtype=np.bool_)
     for i in range(len(points)):
         elevations[i] = dem_value(dem, points[i, 0], points[i, 1])
@@ -227,11 +262,10 @@ def evaluate_route(points, dem, blocked, crossing, radius, max_span, max_turn):
             # A zero span is invalid geometry; signed zero must not add a pi turn.
             angle = 0. if distance == 0 or previous_length == 0 else math.atan2(
                 abs(a[0] * b[1] - a[1] * b[0]), a[0] * b[0] + a[1] * b[1])
-            turns[i - 1] = angle
             if angle - max_turn > 1e-12:
                 values[6] += angle - max_turn
-    objectives = np.array([float(count), spans[:, 1].sum(), turns.sum(), spans[:, 2].sum()])
-    for i in range(4):
+    objectives = np.array([float(count), spans[:, 1].sum(), spans[:, 2].sum()])
+    for i in range(len(objectives)):
         if not math.isfinite(objectives[i]):
             objectives[i] = math.inf
     return objectives, values, elevations, spans, tower_hits
@@ -241,7 +275,7 @@ def evaluate_route(points, dem, blocked, crossing, radius, max_span, max_turn):
 def evaluate_routes_compact(towers, counts, start, end, dem, blocked, crossing,
                             radius, max_span, max_turn):
     """Evaluate packed variable-length routes in parallel without reports."""
-    objectives = np.empty((len(towers), 4), dtype=np.float64)
+    objectives = np.empty((len(towers), 3), dtype=np.float64)
     values = np.empty((len(towers), 8), dtype=np.float64)
     for index in prange(len(towers)):
         count = counts[index]

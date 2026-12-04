@@ -100,7 +100,7 @@ def test_jobs_and_save_api_capture_server_favorites(tmp_path, monkeypatch):
     assert frozen["existing_power_lines"][0]["id"] == PREFIX + favorite["id"]
     assert app.state.job_service.get_job(created.json()["job_id"]).config == frozen
     captured = []
-    def save_case(catalog, repository, name, task_config, source_id, *review_args):
+    def save_case(catalog, repository, name, task_config, source_id, **review_args):
         captured.append(task_config)
         return "saved-case", 1
     monkeypatch.setattr("backend.app.api.routes.save_routing_case", save_case)

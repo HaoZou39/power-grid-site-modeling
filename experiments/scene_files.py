@@ -43,7 +43,7 @@ def scene_directory(root: str | Path, scene_name: str) -> Path:
     """Resolve one scene directory and refuse path escape."""
 
     name = scene_name.strip()
-    if not name or name in {".", ".."} or any(separator in name for separator in ("/", "\\")):
+    if not name or name in {".", "..", ".power-lines"} or any(separator in name for separator in ("/", "\\")):
         raise ValueError("scene_name must be a single directory name")
     base = scenes_root(root).expanduser().resolve()
     path = (base / name).resolve()

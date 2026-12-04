@@ -26,6 +26,7 @@ class PilotTensorGeometry:
         self.geometry, self.config = geometry, config
         self.core = config.pilot.core
         self.problem = geometry.problem
+        self.tower_geometries = (*self.problem.no_tower_zones, *self.problem.existing_lines)
         self.device = geometry.evaluator.device
         self.scale = self.problem.constraints.max_span_m / self.core.reference_max_step
         self._clearance = None
@@ -36,24 +37,23 @@ class PilotTensorGeometry:
     @torch.no_grad()
     def clearance(self, points):
         if self._clearance is None:
-            field = tower_clearance(self.problem)
-            self._clearance = False
-            if field is not None:
-                require_workspace(self.device, field.nbytes, self.geometry.evaluator.config.gpu_memory_budget_mib)
-                self._clearance = torch.tensor(field, device=self.device)
+            evaluator = self.geometry.evaluator
+            self._clearance = tuple(field for field in (evaluator.blocked_distance, evaluator.missing_distance)
+                                    if field.ndim == 2)
         radius = self.problem.constraints.tower_radius_m
         x, y = points.unbind(-1)
         margin = torch.stack((x, y, self.problem.frame.width - x, self.problem.frame.height - y), -1).amin(-1) - radius
-        if self._clearance is not False:
+        if self._clearance:
             columns = x.floor().long().clamp(0, self.problem.frame.width - 1)
             rows = y.floor().long().clamp(0, self.problem.frame.height - 1)
-            margin = margin.minimum(self._clearance[rows, columns].double() - radius)
-        if self.problem.no_tower_zones and len(points):
+            for field in self._clearance:
+                margin = margin.minimum(field[rows, columns].double() - radius)
+        if self.tower_geometries and len(points):
             xy = points.detach().cpu().numpy()
             base = margin.detach().cpu().numpy()
             zone_margin = np.full(len(xy), np.inf)
             x, y = xy[:, 0], xy[:, 1]
-            for zone in self.problem.no_tower_zones:
+            for zone in self.tower_geometries:
                 minx, miny, maxx, maxy = zone.bounds
                 gap = np.hypot(np.maximum(np.maximum(minx - x, 0), x - maxx),
                                np.maximum(np.maximum(miny - y, 0), y - maxy))
@@ -104,12 +104,12 @@ class PilotTensorGeometry:
             rows = np.clip(np.floor(xy[:, 1]).astype(np.int64), 0, field.shape[0] - 1)
             cols = np.clip(np.floor(xy[:, 0]).astype(np.int64), 0, field.shape[1] - 1)
             clearance = field[rows, cols].astype(np.float64) + FIELD_BASE_SLACK_M
-        affected = search_squares_meet(xy, reach_m, radius, edge, self.problem.no_tower_zones, clearance)
+        affected = search_squares_meet(xy, reach_m, radius, edge, self.tower_geometries, clearance)
         return torch.tensor(affected, device=points.device)
 
     @torch.no_grad()
     def project(self, points, radii, *, prefer_clearance=0.):
-        if not len(points) or not self.problem.no_tower_zones:
+        if not len(points) or not self.tower_geometries:
             return self._project_table(points, radii, prefer_clearance=prefer_clearance)
         radii_t, reach = self._search_reach(points, radii)
         affected = self._zone_can_change_projection(points, reach)

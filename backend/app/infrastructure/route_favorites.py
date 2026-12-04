@@ -53,10 +53,11 @@ def scene_routing_frame(scene_id):
 def with_route_favorites(config, repository, config_model=None):
     """Replace historic favorite snapshots, then freeze current geometry in task config."""
     from config.routing_task import RoutingRunConfig
-    config = (config_model or RoutingRunConfig).model_validate(config).model_dump(mode="json")
-    scene_id = config["scene_name"]
+    parsed = (config_model or RoutingRunConfig).model_validate(config)
+    # Only replace line geometry. Omitted source pins and algorithm parameters carry meaning at submission.
+    scene_id = parsed.scene_name
     favorites = repository.list_for_scene(scene_id)
-    lines = [line for line in config.get("existing_power_lines", []) if not line["id"].startswith(PREFIX)]
+    lines = [line.model_dump(mode="json") for line in parsed.existing_power_lines if not line.id.startswith(PREFIX)]
     if favorites:
         frame = scene_routing_frame(scene_id)
         for favorite in favorites:

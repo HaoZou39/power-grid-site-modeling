@@ -23,7 +23,7 @@ def routing_task(tmp_path, monkeypatch, **overrides):
     start, end = frame.to_wgs84([2, 8]), frame.to_wgs84([28, 8])
     base = load_default_config().routing
     config = replace(base, search_strategy="standard", pilot=replace(base.pilot, enabled_mechanisms=[], initialization_mode="legacy"),
-                     evaluation_backend="compiled_cpu", popsize=8, max_generations=2, max_evaluations=32, reference_count=2, expansion_interval=1)
+                     evaluation_backend="compiled_cpu", devices=["cpu"], popsize=8, max_generations=2, max_evaluations=32, reference_count=2, expansion_interval=1)
     data = {"scene_name": scene.name, "experiment_name": "routing-check", "start": dict(zip(["lng", "lat"], start)),
         "end": dict(zip(["lng", "lat"], end)), "max_span_m": 30, "tower_radius_m": .4,
         "max_turn_deg": 90, "road_setback_m": 0, "highway_setback_m": 0, "algorithm": asdict(config)}
@@ -55,7 +55,8 @@ def test_run_roundtrip_and_independent_input_snapshot(tmp_path, monkeypatch):
     assert 0 < summary["initialization_evaluations"] < summary["evaluation_count"]
     assert routes["routes"][0]["points"][0]["role"] == "start"
     straight = next(route for route in routes["routes"] if route["objectives"]["tower_count"] == 0)
-    assert straight["existing_line_crossing_count"] == 1
+    assert routes["objective_names"] == summary["objective_names"] == ["tower_count", "length_3d_m", "crossing_3d_m", "existing_line_crossing_count"]
+    assert straight["existing_line_crossing_count"] == straight["objectives"]["existing_line_crossing_count"] == 1
     assert straight["existing_line_crossings"][0] == pytest.approx({"x": 15, "y": 8})
     assert straight["existing_line_crossing_length_m"] == pytest.approx(4)
     assert len(routes["routes"]) == summary["n_solutions"]

@@ -14,6 +14,7 @@ from config.project_config import DEFAULT_CONFIG_PATH, load_project_config
 from data_tools.io_utils import write_json
 from experiments import protected_farmland as farmland_tool
 from experiments.coordinate_scene import scene_write_lock
+from experiments.import_retention import preview_directory
 from experiments.import_road_shapefile import RoadImportConfig, _road_signature, preview_road_source
 from experiments.scene_store import (
     ROAD_PRODUCT_FILES, SCENE_METADATA, _resolve_source_path, _validate_road_arrays,
@@ -25,12 +26,6 @@ from experiments.scene_publication import publish_road_bundle
 
 ROAD_SOURCE = "road_source_wgs84.geojson"
 FARMLAND_FILES = (farmland_tool.MASK_NAME, farmland_tool.OVERLAY_NAME, farmland_tool.META_NAME)
-
-
-def preview_directory(scene: Path, token: str) -> Path:
-    if len(token) != 32 or any(c not in '0123456789abcdef' for c in token):
-        raise farmland_tool.FarmlandImportError('预览令牌无效，请重新预览', 404)
-    return scene.parent / '.import-previews' / scene.name / token
 
 
 def _farmland_signature(scene: Path):

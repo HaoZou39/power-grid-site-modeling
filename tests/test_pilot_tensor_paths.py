@@ -177,3 +177,27 @@ def test_valid_projection_never_builds_a_clearance_field_and_empty_paths_work():
         assert len(geometry.sanitize(empty)) == 0
     finally:
         engine.close()
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_existing_line_alone_changes_projection_and_clearance(device):
+    from modeling.routing.existing_lines import overlay_existing_lines
+
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    p = make_problem()
+    p = replace(p, constraints=replace(p.constraints, max_span_m=40., tower_radius_m=2.))
+    p = overlay_existing_lines(p, [{"id": "line", "points": [[5, 16], [27, 16]]}], 0.)
+    state = state_for(p)
+    engine = TensorRouteEvaluator(p, native_config(device))
+    geometry = PilotTensorGeometry(TensorRouteGeometry(engine), state.config)
+    xy = torch.tensor([[16., 16.], [16., 17.], [5., 4.]], dtype=torch.float64, device=device)
+    try:
+        np.testing.assert_allclose(geometry.clearance(xy).cpu(), [state.clearance(q) for q in xy.cpu().numpy()])
+        for bias in (0., state.core.vns_clearance_bias):
+            actual = geometry.project(xy, 8., prefer_clearance=bias).cpu().numpy()
+            expected = [state.project(q, 8., prefer_clearance=bias) for q in xy.cpu().numpy()]
+            np.testing.assert_array_equal(actual, expected)
+            assert all(state.adapter.tower_allowed(q) for q in actual)
+    finally:
+        engine.close()

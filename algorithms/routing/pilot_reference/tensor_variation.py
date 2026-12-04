@@ -276,8 +276,7 @@ def smooth(current, state, window):
         for moved in (previous + state.core.smooth_previous_fraction * (center - previous),
                       center + state.core.smooth_next_fraction * (following - center)):
             if not remaining:
-                return _fold_trials(current, candidates, selections, state, window, "smooth", target=2,
-                                    margin=state.core.smooth_margin)
+                return _fold_trials(current, candidates, selections, state, window, "smooth")
             moved = state.geometry.project(moved, projection, prefer_clearance=state.core.smooth_clearance_bias)
             candidate = state.geometry.deduplicate(_replace(routes, index, moved))
             allowed = geometry.paths_after_move(candidate, index, position < routes.counts,
@@ -285,8 +284,7 @@ def smooth(current, state, window):
             selected, remaining = _budgeted(allowed, remaining)
             candidates.append(candidate)
             selections.append(selected)
-    return _fold_trials(current, candidates, selections, state, window, "smooth", target=2,
-                        margin=state.core.smooth_margin)
+    return _fold_trials(current, candidates, selections, state, window, "smooth")
 
 
 def encode_candidate(best, hint, bounds, state):

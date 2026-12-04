@@ -9,7 +9,7 @@ import type { SchemePanelPlacement } from "../map/use_scheme_panel";
 import type { RoutingController, RoutingWorkspaceProps } from "./use_routing_controller";
 import "./routing.css";
 
-export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: RoutingController; resizeHandle?: ReactNode; children?: ReactNode;
+export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: RoutingController; buildingMaskControl: ReactNode; resizeHandle?: ReactNode; children?: ReactNode;
   obstacles: readonly SchemeScreenRect[] | null;
   positionRef: RefObject<SchemePanelPlacement | null>;
   projection: SchemeProjection | null; workspaceBounds: WorkspaceBounds | null;
@@ -17,15 +17,14 @@ export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: Routing
   const { state } = props;
   const favorites = state.routeFavorites;
 
-
   const [outsideFilterId, setOutsideFilterId] = useState<string | null>(null);
   return <div style={{ display: props.active ? "contents" : "none" }}>
-    <RoutingControls state={state} scene={props.scene} landuseBlocked={props.landuseBlocked} landuseStartBlocked={props.landuseStartBlocked} resizeHandle={props.resizeHandle}>{props.children}</RoutingControls>
+    <RoutingControls buildingMaskControl={props.buildingMaskControl} state={state} scene={props.scene} landuseBlocked={props.landuseBlocked} landuseStartBlocked={props.landuseStartBlocked} resizeHandle={props.resizeHandle}>{props.children}</RoutingControls>
     {state.bundle && <RoutingResults key={state.resultLoad} active={props.active} state={state}
       sceneName={props.scene?.title ?? "当前场景"} frame={props.scene?.frame ?? null}
       onDisplayedRoutesChange={props.onDisplayedRoutesChange} onCorridorViewChange={props.onCorridorViewChange}
       onFilterSourceChange={props.onFilterSourceChange} onOutsideFilterChange={setOutsideFilterId} />}
-    {props.active && state.compared.length > 0 && <RoutingComparePanel routes={state.catalog} routeNumbers={state.routeNumbers} compared={state.compared}
+    {props.active && state.compared.length > 0 && <RoutingComparePanel routes={state.catalog} existingLines={state.resultTask?.existing_power_lines} routeNumbers={state.routeNumbers} compared={state.compared}
       stale={state.resultStale} onClear={state.clearCompared} onSelect={state.selectRoute}
       zIndex={props.compareZIndex} onBringToFront={props.onCompareBringToFront} />}
     {props.active && props.frame && state.selected && state.inspection && state.layer && <RoutingDetailCard

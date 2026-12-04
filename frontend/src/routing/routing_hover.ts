@@ -1,6 +1,6 @@
 import type { LocalPoint, SiteFrame } from "../map/site_frame.js";
 import type { RoutingMapState } from "./routing_layer.js";
-import { finiteNumber, formatFinite, routeMetricsPending, routeTortuosity } from "./routing_result.js";
+import { lineCrossingText, routeMetricsPending, finiteNumber, formatFinite, routeTortuosity } from "./routing_result.js";
 import type { RoutingSolution } from "./routing_result.js";
 
 type ScreenPoint = { x: number; y: number };
@@ -42,13 +42,14 @@ export function routingHoverText(properties: Record<string, unknown>, state: Rou
       `新增塔位 ${finiteNumber(o.tower_count) === null ? "不可用" : formatFinite(o.tower_count, 0)} 座`,
       metric("线路长度", o.length_3d_m, " m") || "线路长度不可用",
       metric("跨越长度", o.crossing_3d_m, " m") || "跨越长度不可用",
+      ...(o.building_clearance_deficit_m === undefined ? [] : [metric("建筑退距缺口", o.building_clearance_deficit_m, " m")]),
     ];
     const { existing_line_crossing_length_m: existingLength, existing_line_crossing_count: existingCount } = route;
     const existing = state.existingLines?.length || existingLength || existingCount
-      ? [metric("既有线路影响带", existingLength, " m"), existingCount == null ? "" : `既有线路平面交叉 ${existingCount} 次`]
+      ? [metric("既有线路影响带", existingLength, " m"), existingCount == null ? `既有线路平面交叉 ${lineCrossingText(route)}` : `既有线路平面交叉 ${existingCount} 次`]
         .filter(Boolean).join(" · ")
       : "";
-    return `${label}${route.is_feasible ? "" : " · 不可行"}\n${objectives[0]} · ${objectives[1]}\n${objectives[2]} · ${objectives[3]}${existing ? `\n${existing}` : ""}${detail}${stale}`;
+    return `${label}${route.is_feasible ? "" : " · 不可行"}\n${objectives[0]} · ${objectives[1]}\n${objectives.slice(2).filter(Boolean).join(" · ")}${existing ? `\n${existing}` : ""}${detail}${stale}`;
   }
   if (properties.kind === "endpoint" && (properties.endpoint === "start" || properties.endpoint === "end")) {
     const point = state[properties.endpoint];
@@ -61,9 +62,16 @@ export function routingHoverText(properties: Record<string, unknown>, state: Rou
   if (!point || point.role !== "tower") return null;
   const index = route.points.slice(0, properties.point_index).filter((item) => item.role === "tower").length;
   const location = frame.localToLngLat(point);
+  if (routeMetricsPending(route)) return `${label} · 塔位 ${index + 1}\n经度 ${location.lng.toFixed(7)}° · 纬度 ${location.lat.toFixed(7)}°\n工程指标待重新评价`;
   const elevation = metric("地面高程", point.z, " m");
   const turn = metric("水平转角", route.turns_deg[index], "°");
   const slope = metric("塔基最大坡度", route.tower_slopes_deg[index], "°");
-  const metrics = [elevation, turn, slope].filter(Boolean);
+  const terrain = route.terrain_refinement;
+  const range = terrain ? `生成时塔基高差 ${terrain.tower_ranges_before_m[index].toFixed(2)} → ${terrain.tower_ranges_after_m[index].toFixed(2)} m` : "";
+  const report = route.building_clearance;
+  const gap = report?.capped_tower_gaps_m[index];
+  const setback = gap === undefined || !report ? "" : report.status === "no_buildings" ? "无已识别建筑" :
+    gap >= report.target_m ? `距建筑 ≥ ${report.target_m} m` : metric("距建筑", gap, " m");
+  const metrics = [elevation, turn, slope, range, setback].filter(Boolean);
   return `${label} · 塔位 ${index + 1}\n经度 ${location.lng.toFixed(7)}° · 纬度 ${location.lat.toFixed(7)}°${metrics.length ? `\n${metrics.join(" · ")}` : ""}${stale}`;
 }

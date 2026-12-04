@@ -744,3 +744,6 @@ pre { overflow: auto; padding: 14px; background: #f4f8f9; border-radius: 10px; f
 .cad-layer-list { display: grid; gap: 8px; max-height: 280px; overflow-y: auto; margin: 0; }
 .cad-layer-list label { display: grid; grid-template-columns: minmax(0, 1fr) 130px; gap: 10px; align-items: center; }
 .cad-layer-list span { overflow-wrap: anywhere; }
+
+.layer-swatch.power-lines { border: 0; height: 3px; background: #f09531; }
+.power-line-details { white-space: pre-line; overflow-wrap: anywhere; max-height: 45vh; overflow: auto; padding: 4px 10px 4px 0; color: #21303a; line-height: 1.45; }

@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import cached_property
+import math
 from typing import Sequence
 
 import numpy as np
 from shapely.geometry import Polygon
 
 from modeling.road_control import highway_building_buffer, rasterize_osm_centerlines, road_building_buffer
+from .building_clearance import BuildingIndex
 from .clearance import center_distance
-from .types import RoutingConstraints, RoutingFrame
+from .line_crossings import LineCrossingIndex
+from .types import RoutingConstraints, RoutingFrame, routing_objective_names
 
 
 def readonly(array: np.ndarray) -> np.ndarray:
@@ -62,6 +66,39 @@ class RoutingProblem:
     existing_line_mask: np.ndarray | None = None
     existing_line_distance: np.ndarray | None = None
     existing_line_buffer_m: float = 0.0
+    building_clearance_target_m: float | None = None
+    cached_buildings: BuildingIndex | None = field(default=None, repr=False, compare=False)
+    building_clearance_filter_m: float | None = None
+    existing_line_sources: tuple = ()
+
+    def __post_init__(self):
+        if self.building_clearance_target_m is not None and self.building_clearance_filter_m is not None:
+            raise ValueError("building clearance modes are mutually exclusive")
+        target = self.clearance_distance
+        if target is not None and (isinstance(target, bool) or not math.isfinite(target) or target <= 0):
+            raise ValueError("building clearance distance must be positive and finite")
+
+    @property
+    def clearance_distance(self):
+        return self.building_clearance_filter_m if self.building_clearance_filter_m is not None else self.building_clearance_target_m
+
+    @property
+    def objective_names(self):
+        return routing_objective_names(self.building_clearance_target_m, self.existing_lines)
+
+    @cached_property
+    def line_crossings(self):
+        return LineCrossingIndex(self.existing_lines) if self.existing_lines else None
+
+    @property
+    def building_index(self):
+        return self.report_building_index if self.clearance_distance is not None else None
+
+    @cached_property
+    def report_building_index(self):
+        if self.cached_buildings is not None and self.cached_buildings.landuse is self.landuse:
+            return self.cached_buildings
+        return BuildingIndex(self.landuse)
 
 
 def needs_exact_tower(problem: RoutingProblem) -> bool:
@@ -82,6 +119,8 @@ def build_routing_problem(
     *,
     no_tower_zones: Sequence = (),
     no_cross_zones: Sequence = (),
+    building_clearance_target_m: float | None = None,
+    building_clearance_filter_m: float | None = None,
 ) -> RoutingProblem:
     shape = (frame.height, frame.width)
     if dem.shape != shape or landuse.shape != shape:
@@ -112,5 +151,6 @@ def build_routing_problem(
         readonly(dem), readonly(landuse), readonly(road), readonly(blocked), readonly(crossing),
         mask_distance(blocked), mask_distance(~np.isfinite(dem)),
         readonly(start_point.copy()), readonly(end_point.copy()), frame, constraints,
-        polygons(no_tower_zones), polygons(no_cross_zones),
+        polygons(no_tower_zones), polygons(no_cross_zones), building_clearance_target_m=building_clearance_target_m,
+        building_clearance_filter_m=building_clearance_filter_m,
     )

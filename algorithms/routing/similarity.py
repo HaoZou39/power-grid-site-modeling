@@ -12,7 +12,9 @@ import math
 import numpy as np
 from numba import njit, prange
 
-A5_TOLERANCE = (0.0, 30.0, 3.0, 10.0)
+from modeling.routing.types import BUILDING_DEFICIT, EXISTING_LINE_CROSSINGS, OBJECTIVE_NAMES
+
+A5_TOLERANCE = (0.0, 30.0, 10.0)
 GEO_M = 20.0
 HAUSDORFF_DEFINITION = "vertex_then_sample_2m_pairs_le_52"
 
@@ -23,16 +25,39 @@ def normalized_sum(objectives: np.ndarray) -> np.ndarray:
     return ((objectives - objectives.min(axis=0)) / scale).sum(axis=1)
 
 
-def _within_tolerance(delta: np.ndarray) -> bool:
-    return all(abs(float(delta[column])) <= A5_TOLERANCE[column] for column in range(4))
+def similar_building_deficits(left: float, right: float, tolerance: float) -> bool:
+    return (left == 0) == (right == 0) and abs(left - right) <= tolerance
+
+
+def _objective_tolerances(width, names, building_tolerance):
+    if not names:
+        # Archived pre-engineering A5 inputs include a bend (degrees) before crossing length.
+        legacy_bend = width - int(building_tolerance is not None) == 4
+        names = (*OBJECTIVE_NAMES[:2], "bend_sum_rad", OBJECTIVE_NAMES[2]) if legacy_bend else OBJECTIVE_NAMES
+        if building_tolerance is not None:
+            names = (*names, BUILDING_DEFICIT)
+    limits = dict(zip(OBJECTIVE_NAMES, A5_TOLERANCE))
+    limits.update({"bend_sum_rad": 3., EXISTING_LINE_CROSSINGS: 0., BUILDING_DEFICIT: building_tolerance})
+    if len(names) != width or any(limits.get(key) is None for key in names):
+        raise ValueError("A5 tolerances must cover the routing objective layout")
+    deficit = names.index(BUILDING_DEFICIT) if BUILDING_DEFICIT in names else None
+    return tuple(limits[key] for key in names), deficit
+
+
+def _within_tolerance(left, right, limits, deficit) -> bool:
+    if deficit is not None and (left[deficit] == 0) != (right[deficit] == 0):
+        return False
+    return all(abs(float(a - b)) <= limit for a, b, limit in zip(left, right, limits, strict=True))
 
 
 def a5_keep(
     distance: np.ndarray,
     objectives: np.ndarray,
     forced: list[int],
+    building_tolerance=None, objective_names=(),
 ) -> tuple[list[int], dict[int, int]]:
     """Greedy A5. A route is compared only with routes already kept."""
+    limits, deficit = _objective_tolerances(objectives.shape[1], objective_names, building_tolerance)
     score = normalized_sum(objectives)
     order = [int(index) for index in np.argsort(score, kind="stable")]
     forced_set = set(forced)
@@ -46,8 +71,7 @@ def a5_keep(
             hits = []
             for other in kept:
                 gap = float(distance[index, other])
-                delta = objectives[index] - objectives[other]
-                if gap <= GEO_M and _within_tolerance(delta):
+                if gap <= GEO_M and _within_tolerance(objectives[index], objectives[other], limits, deficit):
                     hits.append((gap, other))
             if hits:
                 match = min(hits)[1]
@@ -58,11 +82,12 @@ def a5_keep(
     return kept, assignment
 
 
-def member_accepts_representative(member: int, representative: int, objectives: np.ndarray, distance: np.ndarray) -> bool:
+def member_accepts_representative(member: int, representative: int, objectives: np.ndarray, distance: np.ndarray, building_tolerance=None, objective_names=()) -> bool:
     if member == representative:
         return True
     gap = float(distance[member, representative])
-    return gap <= GEO_M and _within_tolerance(objectives[member] - objectives[representative])
+    limits, deficit = _objective_tolerances(objectives.shape[1], objective_names, building_tolerance)
+    return gap <= GEO_M and _within_tolerance(objectives[member], objectives[representative], limits, deficit)
 
 
 def tangent_normal(polyline: np.ndarray, index: int) -> tuple[np.ndarray, np.ndarray]:

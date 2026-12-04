@@ -29,6 +29,7 @@ export type RoutingPortfolio = {
   status: "complete" | "legacy_published_only" | "failed";
   message: string | null;
   routes: RoutingSolution[];
+  refinedCatalog?: RoutingSolution[];
   groups: RoutingGroup[];
   filteredRouteIds: string[] | null;
   maxTortuosity: number | null;
@@ -44,7 +45,7 @@ export const DEFAULT_ROUTING_MODE: RoutingDisplayMode = "filtered";
 
 /** All four file actions use this recorded subset, never the current table or map view. */
 export function routingFileRoutes(portfolio: RoutingPortfolio | null, published: readonly RoutingSolution[]): RoutingSolution[] {
-  const source = portfolio?.status === "complete" ? portfolio.routes : published;
+  const source = portfolio?.status === "complete" ? (portfolio.refinedCatalog ?? portfolio.routes) : published;
   const ids = !portfolio || portfolio.status === "legacy_published_only" ? published.map((route) => route.id)
     : portfolio.status === "complete" ? portfolio.filteredRouteIds ?? [] : [];
   const numbers = routingRouteNumbers(source);
@@ -80,6 +81,8 @@ export function parseRoutingPortfolio(
     filtered_count?: number | null;
     filtered_route_ids?: string[];
     max_tortuosity?: number | null;
+    clearance_screen?: { threshold_m: number };
+    terrain_refinement?: { seconds: number };
   };
   if (manifest.schema_version !== 1) throw new Error("结果清单版本无法读取。");
   if (manifest.status !== "complete") {
@@ -95,7 +98,14 @@ export function parseRoutingPortfolio(
   const bundle = parseRoutingResult(allText, sceneName, frame);
   const groups = groupsText ? (JSON.parse(groupsText) as { groups?: RoutingGroup[] }).groups ?? [] : [];
   const routes = bundle.routes;
-  const ids = new Set(routes.map((route) => route.id));
+  let catalog = routes;
+  if (manifest.clearance_screen) {
+    if (!Array.isArray(bundle.screened_routes) || manifest.clearance_screen.threshold_m !== bundle.building_clearance_filter_m) {
+      throw new Error("建筑净距筛选产物缺失或门槛不一致。");
+    }
+    catalog = parseRoutingResult({ ...bundle, routes: bundle.screened_routes }, sceneName, frame).routes;
+  }
+  const ids = new Set(catalog.map((route) => route.id));
   const seen = new Set<string>();
   for (const group of groups) {
     if (!ids.has(group.representative_route_id) || group.member_count !== group.member_route_ids.length) {
@@ -117,11 +127,28 @@ export function parseRoutingPortfolio(
     }
     if (manifest.filtered_count !== filteredRouteIds.length) throw new Error("筛选数量与清单不一致。");
   }
+  let refinedCatalog: RoutingSolution[] | undefined;
+  if (manifest.terrain_refinement !== undefined) {
+    if (!filteredRouteIds) throw new Error("塔基微调缺少对应的筛选清单。");
+    const required = new Set(filteredRouteIds);
+    const refined = catalog.map((route: RoutingSolution & { terrain_variant?: RoutingSolution }) => {
+      const variant = route.terrain_variant;
+      delete route.terrain_variant;
+      if (manifest.clearance_screen || required.has(route.id)) {
+        if (!variant || variant.id !== route.id || !variant.is_feasible || !variant.terrain_refinement
+          || variant.points?.length !== route.points.length) throw new Error("筛选线路的塔基微调产物不完整。");
+        return { ...variant, number: route.number };
+      }
+      if (variant) throw new Error("额外的微调线路无法对应筛选清单。");
+      return route;
+    });
+    refinedCatalog = parseRoutingResult({ ...bundle, routes: refined }, sceneName, frame).routes;
+  }
   const maxTortuosity = typeof manifest.max_tortuosity === "number" && Number.isFinite(manifest.max_tortuosity) ? manifest.max_tortuosity : null;
   return {
     status: "complete",
     message: null,
-    routes, groups, filteredRouteIds, maxTortuosity,
+    routes, refinedCatalog, groups, filteredRouteIds, maxTortuosity,
     counts: { all: routes.length, filtered: filteredRouteIds ? filteredRouteIds.length : null },
   };
 }
@@ -161,10 +188,11 @@ export function routingModeContent(
   mode: RoutingDisplayMode,
   options: { query: string; page: number; sort: RoutingSort | null; pinnedIds: readonly string[] },
 ) {
-  const byId = new Map(portfolio.routes.map((route) => [route.id, route]));
+  const catalog = mode === "filtered" ? portfolio.refinedCatalog ?? portfolio.routes : portfolio.routes;
+  const byId = new Map(catalog.map((route) => [route.id, route]));
   const query = options.query.trim();
   const numberQuery = /^(?:线路\s*)?(\d+)$/.exec(query);
-  const numbers = routingRouteNumbers(portfolio.routes);
+  const numbers = routingRouteNumbers(catalog);
   const source = mode === "filtered"
     ? (portfolio.filteredRouteIds ?? []).flatMap((id) => {
       const route = byId.get(id);

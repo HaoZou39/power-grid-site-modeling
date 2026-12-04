@@ -101,15 +101,17 @@ Switching between site and routing hides the inactive distribution portal and
 preserves range values, rounds and map settings. Grid identity tests accept changed
 revision metadata and JSON key order, while rejecting changed CRS, transform or dimensions.
 It also checks the visible expanded histogram, dark-theme button contrast, stable slider position,
-load order with active filters, and record edit/remove/reorder/
-undo/clear controls at the default and wider panel widths. With Vite running, use
+load order with active filters, and the site recorder’s edit, remove, reorder, undo and clear controls. Routing has undo and clear controls above the table. The two panel widths cover independent corridor filters, stable route numbers and restoration of the active view. With Vite running, use
 `node tests/ranking_browser.mjs "<Chromium executable>" http://127.0.0.1:5176`
 from `frontend/`. Each run uses and removes its own temporary browser profile.
 
 Append `--routing-layout` to run the routing layout check without the fixture's
-fixed panel sizes. It checks right-edge alignment on entry and view switches,
+fixed panel sizes for historical results and for routes with both optional objectives.
+It checks right-edge alignment on entry and view switches,
 the initial 400 CSS-pixel detail width, title/table clipping, separate remembered
 overview/detail widths, manual resizing, and alignment after a workspace resize.
+The ranking fixture also restores and clears an archived turn-angle filter, and
+round-trips inclusive crossing-count limits through a saved case.
 `npm run test:routing` also checks that the comparison uses tortuosity rather than
 turn angles and that the detail summary preserves the table's metric order and
 existing-line/span information.
@@ -365,7 +367,7 @@ the result in `markdown/EXPERIMENT_LOG.md`. Case format and scoring are in
 
 ## Origin-change cache checks
 
-Compare reused fields with uncached builds for every grid cell and reconstructed route. Require exact equality for lengths, rise, gate ownership, reachability and predecessors. Cover both movement modes, multiple elevation weights, off-road origins, origin removal and disconnected road components. Cache hits must skip grid expansion; changes to scene inputs, constraints, movement mode or elevation weight must invalidate the cache. Corrupt settlement orders must be rejected and rebuilt.
+Compare reused fields with uncached builds for every grid cell and reconstructed route. Require exact equality for lengths, rise, gate ownership, reachability and predecessors. Cover both movement modes, multiple elevation weights, off-road origins, origin removal and disconnected road components. Cache hits must skip grid expansion; changes to scene inputs, constraints, movement mode or elevation weight must invalidate the cache. Corrupt settlement orders must be rejected and rebuilt. Include gate coordinates that flatten to the expected root but lie outside its row. Compare indexed access-road contacts with exhaustive projection for rounded-distance ties, reversed or point segments, and gates at or beyond the query boundary.
 
 ```bash
 python -m experiments.validate_haul_origin_cache --reference-commit b54dcaf --output-dir outputs/validate-haul-origin-cache
@@ -396,7 +398,7 @@ The comparison uses paired seeds and unchanged search/scene settings. It records
 
 ## Tensor NSGA-II checks
 
-`tests/test_tensor_nsga2.py` compares constrained dominance, ranks, crowding and survivor selection against an independent scalar reference on CPU and CUDA. Fixtures include equal objectives, zero spans, complete chains, tradeoffs, feasible candidates and tied positive violations. Fixed random inputs check that batched tournaments, arithmetic crossover and Gaussian mutation preserve the operator definitions; repeated runs check the local torch generator. Ranking runs with both a tiny `TILE_PAIRS` and the default value, so the tiled dominance counts must give the same ranks as one full block.
+`tests/test_tensor_nsga2.py` compares constrained dominance, ranks, crowding and survivor selection against an independent scalar reference on CPU and CUDA. Fixtures include equal objectives, zero spans, complete chains, tradeoffs, feasible candidates and tied positive violations. The selection cutoff must send every tied candidate to ranking in its original order. Fixed random inputs check that batched tournaments, arithmetic crossover and Gaussian mutation preserve the operator definitions; repeated runs check the local torch generator. Ranking runs with both a tiny `TILE_PAIRS` and the default value, so the tiled dominance counts must give the same ranks as one full block.
 
 `tests/test_search_guide.py::test_chunked_guidance_matches_one_batch` runs the Adam guide once with `guide_batch_size` equal to the population and once with a small block, and requires the same final raw poses. `tests/test_guided_batch_plan.py` checks the one-shot batch plan: footprint windows, simulated free memory, a hard failure when one candidate does not fit, CPU skipping the CUDA query, identical results across batch sizes, and the plan written back onto `resolved_config.json`.
 
@@ -498,19 +500,21 @@ Browser acceptance uses a temporary pinned Playwright installation outside the r
 
 `test_routing_plugin.py` and `test_routing_output.py` exercise the existing job service, strict schemas, scene-busy rejection, independent input snapshots, history roundtrips, cancellation and publication. Shared site schema and publication regressions run alongside them. Real routing runs and memory measurements belong to the later explicit validation entry, not pytest.
 
-Routing frontend contracts run with `npm --prefix frontend run test:routing`. They check coordinate entry, distinct region serialization, open existing-line polylines, resolved task roundtrips, budget-to-generation bounds, explicit algorithm-default restoration, scene/grid identity and map geometry without calling an optimizer. `test_existing_power_lines.py` checks that absent lines leave the four objectives unchanged, tower rejection follows the centerline and tower radius, the crossing buffer changes only `crossing_3d_m`, and the reference, compiled and tensor evaluators agree. Existing gesture tests additionally verify routing clicks cannot erase site objects. Browser acceptance uses an isolated real API/Worker with a synthetic 400 m UTM scene and actual MapLibre rendering, then submits, verifies actual generation counts, reloads, reopens history and cancels another run.
+Building clearance tests in `tests/test_routing_building_clearance.py` compare the closed-cell oracle with CPU, CUDA and multi-device batches, including padding and empty routes. They also exercise Pareto selection, threshold-aware grouping, terrain movement, snapshot cache reuse and reopening a saved job. Real-scene comparisons use the same frozen inputs and seed for each threshold, measure the minimum tower-edge distance on the final displayed geometry and time the full job through publication.
+
+Routing frontend contracts run with `npm --prefix frontend run test:routing`. They check coordinate entry, distinct region serialization, open existing-line polylines, resolved task roundtrips, budget-to-generation bounds, explicit algorithm-default restoration, scene/grid identity and map geometry without calling an optimizer. `test_existing_power_lines.py` checks that absent lines preserve all three routing objectives, tower rejection follows the centerline and tower radius, the crossing buffer changes only `crossing_3d_m`, and the reference, compiled and tensor evaluators agree. Existing gesture tests additionally verify routing clicks cannot erase site objects. Browser acceptance uses an isolated real API/Worker with a synthetic 400 m UTM scene and actual MapLibre rendering, then submits, verifies actual generation counts, reloads, reopens history and cancels another run.
 
 `test_routing_context_cache.py` also keeps contexts and the raster cache alive
 while renaming and deleting their snapshot directories. Cached and uncached
 rasters must remain readable, read-only, and free of file-backed `np.memmap`
 bases. This protects Windows publication and cancellation from retained file
-handles. `test_routing_output.py` checks successful publication and cancellation
+handles. The same suite alternates landuse snapshots through the disk cache, checks that each building index uses the current landuse array, and rebuilds from the snapshot when a manifest or cache directory is unusable. `test_routing_output.py` checks successful publication and cancellation
 preserving old results; JSON fixtures and assertions use explicit UTF-8.
 `test_experiment_output_writer.py` verifies that a failed temporary-directory
 cleanup records its own cause without replacing the original search error, and
 that cleanup failures without an earlier error remain visible.
 
-Browser recovery acceptance also restores an expired saved job ID: a temporary 503 must retry, then a real 404 must stop polling, clear only the matching saved job, unlock inputs/history and retain any displayed result. Compare two saved routes on the same map and verify the selected route's per-span table.
+Browser recovery acceptance also restores an expired saved job ID: a temporary 503 must retry, then a real 404 must stop polling, clear only the matching saved job, unlock inputs/history and retain any displayed result. With a completed experiment ID and an expired job ID for the same scene, reload the page against a fresh API and verify the matching experiment is restored. Edit a tower, save the selection and reopen the case to check its new coordinates. Compare two saved routes on the same map and verify the selected route's per-span table.
 
 `test_routing_agent.py` checks routing-mode isolation with a scripted model: no site evaluation, ranking or proposal tools are available, and server validation rejects site edits. `test_routing_output.py` also rejects a registered farmland layer whose mask is missing.
 
@@ -538,6 +542,8 @@ The first measured repeat has `reproduced: null` because no comparison exists ye
 
 
 ## Routing corridor grouping
+
+When dragging a tower in a focused corridor, convert the final mouse position to local metres using the map transform before the drag. The edited point must land within 1.5 screen pixels, with no automatic camera motion during the drag. Save the edited selection as an ordinary case, reopen it, and compare the stored and exported tower coordinates and evaluated metrics.
 
 The frontend `npm run test:routing` checks deterministic robust point-to-path corridor grouping, local-detour tolerance, the six-group cap, large-input safety, versioned saved-group validation, overview-only density bands, padded corridor coverage of source towers, and distinct focused and muted map styles after global filtering. `tests/ranking_browser.mjs` checks that the corridor switcher remains visible and changes map focus for current and saved routing results at both widths. `tsc -b` checks the routing UI wiring; grouping runs only after result loading and does not change optimization, A5 output, or the saved route set.
 
@@ -653,6 +659,12 @@ invalid bounds and empty candidates. An isolated subprocess checks that the snap
 writer does not load modeling or PyTorch.
 
 Routing workspace save checks cover selecting the recorded filtered-route IDs from the complete Pareto geometry file, preserving their order and routes absent from the old published set, and rejecting empty or invalid lists without fallback. Frontend checks keep all four ordinary file actions on that same list, check PNG geometry membership, match numeric CSV/JSON identifiers to the table, and preserve persisted numbers across reopening, sorting, view switches and restored snapshots. Backend cases retain the same numbers in routes.json and both CSV tables.
+
+## Shared power-line imports
+
+Run `tests/test_shared_power_lines.py` for ZIP validation, version conflicts, scene source selection, job admission, snapshot replay and ordinary case saves. The geometric fixtures cover an outside centerline, disconnected parts, duplicate contacts within one source record, zero-width buffers, voltage labels and cable-only scenes. Compare reference, compiled CPU and tensor evaluators on the same routes. Use the real archive separately to check catalog totals, scene hit counts and map inspection. Use `experiments.validate_routing --repeat` with a fixed task to compare the published routes byte for byte.
+
+`tests/test_building_clusters.py` covers dense patches, isolated sheds, sparse chains, interior holes, barrier separation, non-divisible scene edges, stale review conflicts, pinned job geometry and exact span/tower checks. For a release, compare two real routing jobs with identical endpoints and search settings before and after confirming one candidate. Check every feasible route against the reviewed polygon and inspect the overlay on registered scene imagery.
 
 ## Route favorites
 

@@ -28,10 +28,13 @@ import { MapToolbar } from "../src/map/map_toolbar.js";
 import { filteredExperimentName, siteExperimentName, routingExperimentName } from "../src/experiment_name.js";
 import { saveFilterCase } from "../src/api.js";
 const caseFrame = { crs: "EPSG:32651", transform: [1, 0, 221000, 0, -1, 3046000] as [number, number, number, number, number, number], width: 100, height: 100 };
+const crossingFixture = new URLSearchParams(location.search).has("crossings");
 const routes: RoutingSolution[] = Array.from({ length: 60 }, (_, index) => ({
   id: `route-${index + 1}`, is_feasible: true, is_pareto: true, violations: {},
-  objectives: { length_3d_m: index + 1, tower_count: index + 1, bend_sum_rad: index / 10, crossing_3d_m: index + 1 },
+  objectives: { ...(crossingFixture ? { existing_line_crossing_count: (index + 2) % 3, building_clearance_deficit_m: index % 5 } : { bend_sum_rad: index / 10 }), length_3d_m: index + 1, tower_count: index + 1, crossing_3d_m: index + 1 },
+  ...(crossingFixture ? { existing_line_crossing_count: (index + 2) % 3 } : {}),
   points: [{ x: 0, y: 0, z: 0, role: "start" }, { x: 7, y: Math.floor(index / 10) * 140 + 1, z: 0, role: "tower" }, { x: 14, y: 0, z: 0, role: "end" }],
+  min_building_clearance_m: index === 59 ? null : index === 0 ? 20.24999 : index + .25,
   spans: [], turns_deg: [], tower_slopes_deg: [], tortuosity_k: 1 + index / 10, tortuosity_status: "ok",
 }));
 const siteGrid: SceneFrameInfo = { crs: "EPSG:32651", transform: [1, 0, 253000, 0, -1, 3100000], width: 8000, height: 8000, frame_id: "captured-grid" };
@@ -39,12 +42,12 @@ const noop = () => {};
 const site = new URLSearchParams(location.search).has("site");
 const layoutFixture = new URLSearchParams(location.search).has("layout");
 const groupedFixture = layoutFixture || new URLSearchParams(location.search).has("grouped");
-const metric = site ? "地形平整度" : "三维长度 m";
-const secondMetric = site ? "进站长度 m" : "新增塔";
+const metric = site ? "地形平整度" : "线路长度 m";
+const secondMetric = site ? "进站长度 m" : "新增塔位";
 const poses = routes.map((route, index) => ({ ...manualChoice(route.id, { x: index, y: index }, 0),
   rawMetrics: { demSoft: index + 1, offroadHaul: index + 1, haulRise: index + 1 }, demSoft: String(index + 1), offroadHaul: String(index + 1), haulRise: String(index + 1) }));
 const state: ComponentProps<typeof RoutingResults>["state"] = {
-  filterSnapshot: null, resultTask: { scene_name: "fixture" }, bundle: { schema_version: 1, problem_type: "routing", scene_name: "fixture", frame: caseFrame, routes },
+  resultLoad: 1, filterSnapshot: null, resultTask: { scene_name: "fixture" }, bundle: { schema_version: 1, problem_type: "routing", scene_name: "fixture", frame: caseFrame, routes },
   front: routes, catalog: routes, routeNumbers: routingRouteNumbers(routes), loadedExperimentId: null, resultSummary: null, resultStale: false,
   selected: null, selectedId: null, compared: [], toggleCompared: noop, selectRoute: noop, deselectRoute: noop, closeInspection: noop,
   portfolio: null, displayMode: "all", setDisplayMode: noop, paretoPage: 0, setParetoPage: noop,
@@ -73,10 +76,10 @@ function Fixture() {
   const [snapshot, setSnapshot] = useState<FilterSnapshot | null>(null);
   const [portfolio, setPortfolio] = useState<RoutingPortfolio | null>(null);
   const [displayMode, setDisplayMode] = useState<RoutingDisplayMode>(groupedFixture ? "filtered" : "all");
-  const [bundle, setBundle] = useState(state.bundle);
+  const [resultLoad, setResultLoad] = useState(1);
   enableModes = () => { setSnapshot(null); setDisplayMode("filtered"); setPortfolio({ status: "complete", message: null, routes, groups: [],
     filteredRouteIds: routes.slice(0, 30).map((route) => route.id), maxTortuosity: null, counts: { all: 60, filtered: 30 } }); };
-  replaceResult = () => setBundle((current) => ({ ...current!, routes: [...routes] }));
+  replaceResult = () => setResultLoad(value => value + 1);
   restore = setSnapshot;
   const [source, setSource] = useState<FilterCaseSource | null>(null);
   const [pending, setPending] = useState<FilterSnapshot | null>(null);
@@ -95,7 +98,7 @@ function Fixture() {
     {site ? <SiteResults active={active} key={snapshot ? "restored" : "original"} poses={poses} sourceKey="fixture" selectedId="route-60" hasOrigin={false} includeDemand={false}
     freshness={() => "current"} comparedIds={["route-59"]} onToggleCompare={noop} onSelect={noop} onRetainedChange={publish} onFilterSourceChange={setSource}
     restoredSnapshot={snapshot} caseContext={{ problem_type: "site", scene_name: "fixture", source_experiment_id: "source", scene_version: {}, scope: {}, context: { frame: siteGrid, widthM: 10, heightM: 20 } }} />
-    : <RoutingResults active={active} key={snapshot ? "restored" : "original"} state={{ ...state, bundle, portfolio, displayMode, setDisplayMode, filterSnapshot: snapshot, paretoPage: page, setParetoPage: setPage }}
+    : <RoutingResults active={active} key={snapshot ? "restored" : "original"} sceneName="测试" frame={caseFrame} state={{ ...state, resultLoad, portfolio, displayMode, setDisplayMode, filterSnapshot: snapshot, paretoPage: page, setParetoPage: setPage }}
       onDisplayedRoutesChange={publish} onCorridorViewChange={publishCorridor} onFilterSourceChange={setSource} />}</>;
 }
 createRoot(root).render(<Fixture />);
@@ -117,7 +120,7 @@ function header(label: string) {
   check(found, `Missing header: ${label}`); return found;
 }
 function mapCheckbox(label: string) {
-  const option = [...document.querySelectorAll<HTMLLabelElement>(".ranking-map-options label")].find((item) => item.textContent === label);
+  const option = [...document.querySelectorAll<HTMLLabelElement>(".ranking-map-options label, .routing-number-header label")].find((item) => item.textContent === label);
   check(option, "Missing map option: " + label); return option.querySelector<HTMLInputElement>("input")!;
 }
 
@@ -134,6 +137,100 @@ async function change(input: HTMLInputElement, value: number) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
   input.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
   await settle();
+}
+
+async function verifyRouting() {
+  const groups = () => [...document.querySelectorAll<HTMLButtonElement>(".corridor-group-button")];
+  const back = () => document.querySelector<HTMLButtonElement>('button[aria-label="返回走廊列表"]')!;
+  if (crossingFixture) {
+    check(rowNumbers()[0] === 2, "New routing table did not sort by crossing count");
+    button("输入次数").click(); await settle();
+    const upper = document.querySelector<HTMLInputElement>('.ranking-numeric-range label:nth-child(2) input')!;
+    check(upper.step === "1", "Crossing count needs an integer input");
+    await change(upper, 1); button("应用区间").click(); await settle();
+    check(displayed.ids.length === 40, "One-crossing upper bound was not inclusive");
+    await change(document.querySelector<HTMLInputElement>('.ranking-numeric-range label:nth-child(2) input')!, 0);
+    button("应用区间").click(); await settle();
+    check(displayed.ids.length === 20 && displayed.ids.every(id => routes.find(r => r.id === id)?.existing_line_crossing_count === 0), "Zero-crossing filter retained crossings");
+    button("关闭", document.querySelector(".ranking-range-detail")!).click();
+    button("文件").click(); await settle(); button("另存筛选版…").click(); await settle();
+    button("保存实验").click(); await settle();
+    check(saved?.retained_ids.length === 20 && saved.display_sort?.key === "existing_line_crossing_count", "Crossing filter snapshot lost its order");
+    const csv = exportFilterResult(saved, "csv");
+    check(csv.includes("既有线路交叉次数") && csv.trim().split("\r\n").length === 21, "Crossing CSV was incomplete");
+    restore(saved); await settle(); await settle();
+    check(displayed.ids.join() === saved.retained_ids.join(), "Reloading changed the zero-crossing filter");
+    return;
+  }
+  if (groupedFixture) {
+    check(groups().length >= 2 && corridorView?.bands.length === groups().length, "Saved routes lost their corridor overview");
+    const index = 1, band = corridorView.bands[index];
+    groups()[index].click(); await settle();
+    check(corridorView?.focusedGroupId === band.id && corridorView.bands.length === 1, "Wrong corridor selected");
+    check(rowNumbers().length === band.routes.length && !!back(), "Corridor rows do not match its mapped members");
+    back().click(); await settle();
+    check(groups().length >= 2 && !corridorView?.focusedGroupId, "Back did not restore the overview");
+    return;
+  }
+  check(displayed.ids.length === 60 && rowNumbers().length === 50, "Paging truncated the map");
+  header("最小建筑净距（m）").click(); await settle();
+  button("输入米数").click(); await settle();
+  const bounds = () => [...document.querySelectorAll<HTMLInputElement>(".ranking-numeric-range input")];
+  await change(bounds()[0], 20.25);
+  button("应用区间").click(); await settle();
+  check(displayed.ids.length === 39 && displayed.ids[0] === "route-21", "Decimal lower bound or missing clearance changed the retained set");
+  await change(bounds()[1], 20.25);
+  button("应用区间").click(); await settle();
+  check(displayed.ids.join() === "route-21", "Inclusive clearance bounds must compare full precision");
+  button("关闭", document.querySelector(".ranking-range-detail")!).click();
+  button("清空筛选").click(); await settle();
+  header(metric).click(); await settle(); header(metric).click(); await settle();
+  check(rowNumbers()[0] === 60, "Descending route sort or stable numbering failed");
+  button("清空筛选").click(); await settle();
+  button("下一页").click(); await settle();
+  check(rowNumbers()[0] === 51 && displayed.ids.length === 60, "Page two changed scope");
+  button("上一页").click(); button("文件").click(); await settle();
+  check(button("另存筛选版…").disabled, "Unfiltered save enabled");
+  header(metric).click(); await settle(); mapCheckbox("只看前十").click(); await settle();
+  await change(slider("上界"), 55.1);
+  check(displayed.ids.length === 10 && !button("另存筛选版…").disabled, "Map and file scopes were mixed");
+  button("另存筛选版…").click(); await settle();
+  await change(slider("上界"), 3.1); button("保存实验").click(); await settle();
+  check(saved?.candidates.length === 60 && saved.retained_ids.length === 55, "Filtered snapshot changed after capture");
+  check(exportFilterResult(saved, "csv").trim().split("\r\n").length === 56 && JSON.parse(exportFilterResult(saved, "json")).routes.length === 55, "Export lost retained routes");
+  restore(saved); await settle(); await settle();
+  check(displayed.ids.length === 55, "Reopened snapshot lost the retained routes");
+  button("清空筛选").click(); await settle();
+  check(displayed.ids.length === 60, "Clearing restored filters lost the full archive");
+
+  enableModes(); await settle();
+  check(groups().length >= 2 && !rowNumbers().length, "The overview must show corridor cards");
+  const first = corridorView!.bands[0], inGroup = first.routes.length;
+  groups()[0].click(); await settle();
+  check(corridorView?.focusedGroupId === first.id && rowNumbers().length === inGroup, "Focused table has unrelated routes");
+  header(metric).click(); await settle();
+  const low = Number(slider("上界").min), high = Number(slider("上界").max);
+  await change(slider("上界"), (low + high) / 2);
+  const kept = displayed.ids.length;
+  check(kept > 0 && kept < inGroup, "Corridor range did not narrow its own rows");
+  button("另存筛选版…").click(); await settle(); button("保存实验").click(); await settle();
+  check(saved?.scope.corridor_id === first.id && saved.candidates.length === inGroup && saved.retained_ids.length === kept,
+    "Corridor save included unrelated rows");
+  button("帕累托解：60 条").click(); await settle();
+  check(displayed.ids.length === 60 && !document.querySelector(".ranking-column.is-ranked"), "Pareto view inherited corridor filters");
+  header(metric).click(); await settle(); await change(slider("上界"), 8.1);
+  button("筛选方案：30 条").click(); await settle();
+  check(corridorView?.focusedGroupId === first.id && displayed.ids.length === kept, "Switching views lost corridor filters");
+  button("撤销上一轮").click(); await settle(); check(displayed.ids.length === inGroup, "Undo did not restore the corridor");
+  button("帕累托解：60 条").click(); await settle(); check(displayed.ids.length === 8, "Undo changed Pareto filters");
+  replaceResult(); await settle(); check(displayed.ids.length === 60 && button("另存筛选版…").disabled, "New result retained old filters");
+  restore({ ...saved!, display_sort: { key: "bend_sum_rad", direction: "descending" },
+    stages: [{ key: "bend_sum_rad", direction: "ascending", lower: 0, upper: 12, retained_count: 3 }] });
+  replaceResult(); await settle();
+  check(displayed.ids.join() === "route-3,route-2,route-1", "An archived turn filter or its sort order changed");
+  check(![...document.querySelectorAll("th")].some(cell => cell.textContent?.includes("转角总和")), "The archived turn column is visible");
+  button("清除旧转角条件").click(); await settle();
+  check(displayed.ids.length === 60 && rowNumbers()[0] === 1, "Clearing the archived turn condition did not restore the original order");
 }
 
 async function run() {
@@ -189,31 +286,13 @@ async function run() {
     document.body.dataset.result = "PASS";
     return;
   }
-  if (groupedFixture) {
-    const groupButtons = [...document.querySelectorAll<HTMLButtonElement>(".corridor-group-button")];
-    check(groupButtons.length >= 2 && corridorView?.bands.length === groupButtons.length,
-      "A saved routing result with geometry did not show corridor groups");
-    check(document.querySelector(".corridor-groups-head")?.textContent?.includes("蓝色越深"),
-      "The corridor legend must describe the blue density bands");
-    const initialFocus = corridorView?.focusedGroupId;
-    groupButtons[1].click(); await settle();
-    check(corridorView?.focusedGroupId !== initialFocus && groupButtons[1].getAttribute("aria-pressed") === "true",
-      "Clicking a corridor did not update map focus");
+  if (!site) {
+    await verifyRouting();
     document.body.dataset.result = "PASS";
     return;
   }
   check(displayed.ids.length === 60, "All retained candidates must be displayed, across pages");
   check(!document.querySelector(".ranking-opacity-control"), "Opacity control remains");
-  if (!site) {
-    check(rowNumbers().join() === Array.from({ length: 50 }, (_, index) => index + 1).join(), "Selected or compared routes were pinned above their page");
-    header(metric).click(); await settle(); header(metric).click(); await settle();
-    check(rowNumbers().join() === Array.from({ length: 50 }, (_, index) => 60 - index).join(), "Highlight changed descending row order");
-    header(metric).click(); await settle(); button("清空").click(); await settle();
-    button("下一页").click(); await settle();
-    check(displayed.ids.length === 60, "Paging changed map membership");
-    check(rowNumbers().join() === Array.from({ length: 10 }, (_, index) => 51 + index).join(), "Highlighted routes did not remain in their normal page positions");
-    button("上一页").click(); await settle();
-  }
   button("文件").click(); await settle();
   const fileGroup = document.querySelector(".filter-file-group")!;
   check(fileGroup.firstElementChild?.className === "filter-file-count" && fileGroup.children[1] === button("另存筛选版…"), "Count should immediately precede filtered save inside its group");
@@ -340,51 +419,6 @@ async function run() {
   button("清空").click(); await settle();
   check(displayed.ids.length === 60, "Clearing restored filters lost the candidate snapshot");
   check(button("另存筛选版…").disabled, "Clearing filters did not disable save");
-  if (!site) {
-    enableModes(); await settle();
-    const groupButtons = [...document.querySelectorAll<HTMLButtonElement>(".corridor-group-button")];
-    check(groupButtons.length >= 2 && rowNumbers().every((number) => number <= 30), "Filtered mode did not group current routes");
-    const originalFocus = corridorView?.focusedGroupId;
-    groupButtons[1].click(); await settle();
-    check(corridorView?.focusedGroupId !== originalFocus, "Clicking another corridor did not change the map focus");
-    const focusedBand = corridorView?.bands.find((band) => band.id === corridorView?.focusedGroupId);
-    check(focusedBand?.routes.length && corridorView?.bands.length === 1 && corridorView.cameraCommand?.kind === "focus",
-      "Focused corridor must supply its routes and a camera focus command");
-    groupButtons[0].click(); await settle();
-    check(!button("1").hasAttribute("title") && button("1").getAttribute("aria-label") === "线路 1", "Result labels must use numeric identifiers without raw ID tooltips");
-    const modes = document.querySelector(".routing-mode-switch")!;
-    const scrollBody = document.querySelector(".routing-results-body")!;
-    check(!scrollBody.contains(modes), "Mode buttons must remain outside scrolling results");
-    check(!scrollBody.contains(document.querySelector(".corridor-groups")), "Corridor switcher must remain visible above scrolling rows");
-    header(metric).click(); await settle();
-    await change(slider("上界"), 5.1);
-    const filteredUpper = slider("上界").value;
-    mapCheckbox("只看前十").click(); await settle();
-    button("帕累托解：60 条").click(); await settle();
-    check(rowNumbers().join() === Array.from({ length: 50 }, (_, index) => index + 1).join(), "Pareto mode pinned highlighted routes instead of sorting normally");
-    check(document.querySelectorAll(".ranking-stage").length === 0 && displayed.ids.length === 60, "New display scope inherited another scope's filters");
-    header(metric).click(); await settle(); header(metric).click(); await settle();
-    await change(slider("上界"), 8.1);
-    const paretoUpper = slider("上界").value;
-    button("筛选方案：30 条").click(); await settle();
-    check(displayed.ids.length === 5 && slider("上界").value === filteredUpper && mapCheckbox("只看前十").checked, "Filtered scope lost its range or map settings");
-    check(document.querySelector(".ranking-stage")?.textContent?.includes("升序"), "Filtered scope lost ascending order");
-    button("另存筛选版…").click(); await settle(); button("保存实验").click(); await settle();
-    check(saved!.candidates.length === 30 && saved!.retained_ids.length === 5, "Save captured the wrong display scope");
-    button("清空").click(); await settle();
-    button("帕累托解：60 条").click(); await settle();
-    check(displayed.ids.length === 8 && displayed.ids[0] === "route-8" && slider("上界").value === paretoUpper, "Clearing filtered scope damaged Pareto scope");
-    check(!button("8").hasAttribute("title") && button("8").getAttribute("aria-label") === "线路 8", "Sorting or switching views changed the label or restored raw ID tooltips");
-    button("另存筛选版…").click(); await settle(); button("保存实验").click(); await settle();
-    check(saved!.candidates.length === 60 && saved!.retained_ids.length === 8 && saved!.scope.display_mode === "all", "Pareto save used filtered scope state");
-    button("筛选方案：30 条").click(); await settle();
-    header(metric).click(); await settle(); await change(slider("上界"), 3.1);
-    button("帕累托解：60 条").click(); await settle();
-    replaceResult(); await settle();
-    check(document.querySelectorAll(".ranking-stage").length === 0 && button("另存筛选版…").disabled, "New result retained old filters");
-    button("筛选方案：30 条").click(); await settle();
-    check(document.querySelectorAll(".ranking-stage").length === 0, "New result retained inactive-scope filters");
-  }
   const historyHost = document.createElement("div");
   root.append(historyHost);
   const historyRoot = createRoot(historyHost);

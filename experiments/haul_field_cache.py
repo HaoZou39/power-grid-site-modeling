@@ -18,9 +18,10 @@ from time import perf_counter
 from typing import Any
 
 import numpy as np
+from numba import njit
 
 from modeling.construction_cost import ApproachGrid
-from modeling.haul_field import HaulField, access_barrier_mask, bind_haul_origin, build_haul_field
+from modeling.haul_field import PREDECESSOR_OFFSETS, HaulField, access_barrier_mask, bind_haul_origin, build_haul_field
 from modeling.logistics_cost import RoadNetwork, RoadOriginRoutes
 
 
@@ -458,32 +459,46 @@ def _load_field(
 
 def _check_access_order(arrays: dict[str, np.ndarray], shape: tuple[int, ...], diagonal: bool) -> None:
     order = arrays["access_order"]
-    reachable = arrays["reachable"].ravel()
-    if order.ndim != 1 or len(order) != np.count_nonzero(reachable) or np.any(order < 0) or np.any(order >= reachable.size):
+    if order.ndim != 1:
         raise ValueError("cached settlement order has the wrong shape or range")
-    rank = np.full(reachable.size, -1, dtype=np.int32)
-    rank[order] = np.arange(len(order), dtype=np.int32)
-    if not np.array_equal(rank >= 0, reachable):
-        raise ValueError("cached settlement order does not cover reachable cells exactly")
-    owner = arrays["gate_owner"].ravel()
-    if np.any(owner[order] < 0) or np.any(owner[order] >= len(arrays["gate_cells"])):
-        raise ValueError("cached gate ownership is invalid")
-    codes = arrays["predecessor"].ravel()[order]
-    if np.any(codes < 1) or np.any(codes > (9 if diagonal else 5)):
-        raise ValueError("cached predecessor codes are invalid")
-    roots = order[codes == 1]
-    gate_cells = arrays["gate_cells"][owner[roots]]
-    if np.any(roots != gate_cells[:, 0] * shape[1] + gate_cells[:, 1]) or not np.all(arrays["gate_reachable"][owner[order]]):
-        raise ValueError("cached roots do not match reachable gates")
-    cells, codes = order[codes != 1], codes[codes != 1]
-    dr = np.asarray([0, 0, -1, 1, 0, 0, -1, -1, 1, 1])[codes]
-    dc = np.asarray([0, 0, 0, 0, -1, 1, -1, 1, -1, 1])[codes]
-    rows, cols = cells // shape[1] + dr, cells % shape[1] + dc
-    if np.any(rows < 0) or np.any(rows >= shape[0]) or np.any(cols < 0) or np.any(cols >= shape[1]):
-        raise ValueError("cached predecessors leave the grid")
-    parents = rows * shape[1] + cols
-    if np.any(rank[parents] < 0) or np.any(rank[parents] >= rank[cells]) or np.any(owner[parents] != owner[cells]):
-        raise ValueError("cached settlement order does not follow predecessors")
+    _validate_predecessors(order, arrays["reachable"].ravel(), arrays["gate_owner"].ravel(),
+                           arrays["predecessor"].ravel(), arrays["gate_cells"],
+                           arrays["gate_reachable"], shape[0], shape[1], diagonal)
+
+
+@njit(cache=True)
+def _validate_predecessors(order, reachable, owners, codes, gate_cells, gate_reachable, height, width, diagonal):
+    if len(order) != np.count_nonzero(reachable):
+        raise ValueError("cached settlement order has the wrong shape or range")
+    # A valid parent has already been visited. The visit count also proves complete coverage.
+    seen = np.zeros(len(reachable), dtype=np.bool_)
+    max_code = 9 if diagonal else 5
+    for cell in order:
+        if cell < 0 or cell >= len(reachable):
+            raise ValueError("cached settlement order has the wrong shape or range")
+        if seen[cell] or not reachable[cell]:
+            raise ValueError("cached settlement order does not cover reachable cells exactly")
+        gate = owners[cell]
+        if gate < 0 or gate >= len(gate_cells):
+            raise ValueError("cached gate ownership is invalid")
+        code = codes[cell]
+        if code < 1 or code > max_code:
+            raise ValueError("cached predecessor codes are invalid")
+        row, col = cell // width, cell % width
+        if not gate_reachable[gate]:
+            raise ValueError("cached roots do not match reachable gates")
+        if code == 1:
+            if gate_cells[gate, 0] != row or gate_cells[gate, 1] != col:
+                raise ValueError("cached roots do not match reachable gates")
+        else:
+            dr, dc = PREDECESSOR_OFFSETS[code]
+            parent_row, parent_col = row + dr, col + dc
+            if parent_row < 0 or parent_row >= height or parent_col < 0 or parent_col >= width:
+                raise ValueError("cached predecessors leave the grid")
+            parent = parent_row * width + parent_col
+            if not seen[parent] or owners[parent] != gate:
+                raise ValueError("cached settlement order does not follow predecessors")
+        seen[cell] = True
 
 
 def _discard_cache_entry(root: Path, target: Path) -> None:

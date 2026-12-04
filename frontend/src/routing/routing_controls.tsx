@@ -1,19 +1,21 @@
 import type { SceneRecord } from "../api";
 import { formatElapsedTime, jobElapsedSeconds, JOB_STATUS_LABEL } from "../run_status";
 import { ROUTING_FIELD_LABELS } from "./routing_edit";
+import { powerLayerLabel } from "../map/power_lines";
+import { BuildingClusterPanel } from "./building_cluster_panel";
 import { RoutingAlgorithmControls } from "./routing_algorithm_controls";
 import type { RoutingEdit, RoutingFields } from "./routing_edit";
 import type { RoutingController } from "./use_routing_controller";
 import type { ReactNode } from "react";
 import { useState } from "react";
 
-type Controls = Pick<RoutingController, "edit" | "computeInventory" | "pick" | "draft" | "busy" | "endpointsLocked" | "resultRead" | "jobId" | "job" | "error" | "notice" |
+type Controls = Pick<RoutingController, "edit" | "clusters" | "beginClusterReview" | "sharedPower" | "computeInventory" | "pick" | "draft" | "busy" | "endpointsLocked" | "resultRead" | "jobId" | "job" | "error" | "notice" |
   "update" | "beginPick" | "removeRegion" | "removeExistingLine" | "start" | "cancel" | "clearRoutes" | "clearRoutesDisabled" |
   "routeFavorites" | "constraintsPending" | "catalog" | "reviewRoutes" | "reviewJob" | "reviewJobId" | "towerEditRouteId" | "sketchPending">;
 
-export function RoutingControls({ state, scene, landuseBlocked, landuseStartBlocked = landuseBlocked, resizeHandle, children }: {
+export function RoutingControls({ state, scene, landuseBlocked, landuseStartBlocked = landuseBlocked, resizeHandle, buildingMaskControl, children }: {
   state: Controls; scene: SceneRecord | null;
-  landuseBlocked: boolean; landuseStartBlocked?: boolean; resizeHandle?: ReactNode; children?: ReactNode;
+  landuseBlocked: boolean; landuseStartBlocked?: boolean; buildingMaskControl: ReactNode; resizeHandle?: ReactNode; children?: ReactNode;
 }) {
   const { edit, computeInventory, pick, draft, busy, endpointsLocked, resultRead, jobId, job, error, notice, update,
     beginPick, removeRegion, removeExistingLine, start, cancel, clearRoutes, clearRoutesDisabled,
@@ -31,6 +33,7 @@ export function RoutingControls({ state, scene, landuseBlocked, landuseStartBloc
           onClick={() => setMinimized((current) => !current)}>{minimized ? "▢" : "–"}</button></div>
       {!minimized && <div className="hud-panel-body">
       <fieldset disabled={busy || !scene?.ready || scene.read_only === true}>
+        <BuildingClusterPanel buildingMaskControl={buildingMaskControl} clusters={state.clusters} beginReview={state.beginClusterReview} locked={landuseBlocked || busy} />
         {(["start", "end"] as const).map((which) => <section key={which} className="routing-connection">
           <div className="routing-connection-head">
             <strong>{which === "start" ? "起点" : "终点"} · 固定接入点</strong>
@@ -51,11 +54,24 @@ export function RoutingControls({ state, scene, landuseBlocked, landuseStartBloc
             </label>)}
           </div>
           <p className="hud-note">道路控制距离同时影响塔基避让与跨越长度。</p>
+          <label>建筑净距
+            <select value={edit.clearanceMode} onChange={event => update(edit.copy({
+              buildingClearanceMode: event.target.value as "off" | "objective" | "filter",
+            }))}>
+              <option value="off">关闭</option><option value="objective">作为第四目标</option><option value="filter">搜索后筛选</option>
+            </select>
+          </label>
+          {edit.clearanceMode !== "off" && <label>{edit.clearanceMode === "filter" ? "逐塔净距门槛（m）" : "建筑期望退距（m）"}
+            <input type="number" min="0" step="any" value={edit.buildingClearance ?? ""}
+              onChange={event => update(edit.copy({ buildingClearance: event.target.value }))} />
+          </label>}
+          {edit.clearanceMode === "objective" && <p className="hud-note">按离建筑最近的一基新增塔计算，达到期望净距时缺口为零。</p>}
+          {edit.clearanceMode === "filter" && <p className="hud-note">搜索完成后筛选每基新增塔都达标的路线，精修后再次核对。</p>}
           <label>既有线路跨越影响距离（m）
             <input aria-label="既有线路跨越影响距离（m）" value={edit.existingLineBuffer}
               onChange={(event) => update(edit.copy({ existingLineBuffer: event.target.value }))} />
           </label>
-          <p className="hud-note">该距离是既有线路中心线两侧的跨越影响带，计入跨越长度。0 m 时不增加这段长度，也不把影响带当成禁落塔区。</p>
+          <p className="hud-note">该距离控制中心线两侧计入跨越长度的范围。绘有既有线路时，搜索也尽量减少与中心线的平面交叉次数，影响距离为 0 m 时仍计次。</p>
         </section>
         <div className="routing-adjust">
           <div className="hud-actions"><button type="button" disabled={endpointsLocked} aria-pressed={pick === "adjust-endpoints"} onClick={() => beginPick("adjust-endpoints")}>调整起终点</button></div>
@@ -91,11 +107,12 @@ export function RoutingControls({ state, scene, landuseBlocked, landuseStartBloc
             <button type="button" onClick={() => removeExistingLine(line.id)}>删除</button>
           </div>)}
         </div>
+        <p className="hud-note" aria-label="本次选线电力线来源">{state.sharedPower.error || powerLayerLabel(state.sharedPower.layer)}</p>
         <RoutingAlgorithmControls edit={edit} update={update} budget={routingBudget(edit)} inventory={computeInventory} />
       </fieldset>
       <div className="routing-actions">
-        <button type="button" className="primary" onClick={() => void start()} disabled={busy || !scene?.ready || scene?.read_only === true || landuseStartBlocked}>开始选线</button>
-        {needsReview && <button type="button" onClick={() => void reviewRoutes(catalog)} disabled={busy || sketchPending || Boolean(towerEditRouteId) || !scene?.ready || scene?.read_only === true || landuseBlocked}>重新评价旧方案</button>}
+        <button type="button" className="primary" onClick={() => void start()} disabled={busy || !scene?.ready || scene?.read_only === true || landuseStartBlocked || state.sharedPower.blocked || state.clusters.blocked || !state.routeFavorites.ready || state.routeFavorites.saving}>开始选线</button>
+        {needsReview && <button type="button" onClick={() => void reviewRoutes(catalog)} disabled={busy || sketchPending || Boolean(towerEditRouteId) || !scene?.ready || scene?.read_only === true || landuseBlocked || state.sharedPower.blocked || state.clusters.blocked || !state.routeFavorites.ready || state.routeFavorites.saving}>重新评价旧方案</button>}
         {needsReview && sketchPending && <p className="hud-note" role="status">请先完成或取消当前绘制</p>}
         <button type="button" onClick={clearRoutes} disabled={clearRoutesDisabled}>清空方案</button>
         {busy && shownJobId && <button type="button" disabled={shownJob?.status === "cancelling"} onClick={cancel}>

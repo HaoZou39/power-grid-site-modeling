@@ -18,6 +18,8 @@ from config.project_config import RoutingConfig
 from experiments.output_writer import prepare_output_dir, staged_experiment
 from experiments.protected_farmland import MASK_NAME as FARMLAND_MASK, META_NAME as FARMLAND_METADATA
 from experiments.routing_output import write_routing_json, write_routing_outputs
+from experiments.building_cluster_zones import bind_building_clusters
+from experiments.power_line_catalog import bind_task, snapshot_for_task, snapshot_records
 from experiments.scene_lock import scene_write_lock
 from experiments.scene_store import ensure_scene_readable, scene_directory, scenes_root
 from experiments.scene_version import scene_data_version
@@ -28,7 +30,7 @@ from modeling.routing.types import RoutingConstraints, RoutingFrame
 INPUT_FILES = ("dem_1m.npy", "landuse_1m.npy", "road_segments_local.npy", "road_segment_kind.npy")
 
 
-def snapshot_routing_scene(scene_name: str, destination: Path, *, flow_task=None, rgb_cache_report=None) -> dict:
+def snapshot_routing_scene(scene_name: str, destination: Path, *, flow_task=None, rgb_cache_report=None, power_task=None) -> dict:
     scene = scene_directory(scenes_root(), scene_name)
     destination.mkdir()
     with scene_write_lock(scene_name, scene.parent, blocking=True):
@@ -53,12 +55,14 @@ def snapshot_routing_scene(scene_name: str, destination: Path, *, flow_task=None
             if rgb_digest is not None:
                 hashes[FLOW_RGB] = rgb_digest
         metadata = {**metadata, "scene_id": scene_name, "data_version": scene_data_version(scene, metadata), "input_hashes": hashes}
+        if power_task is not None:
+            metadata.update(snapshot_for_task(scene, power_task, metadata))
         write_routing_json(destination / "data_metadata.json", metadata)
         ensure_scene_readable(scene)
     return metadata
 
 
-def evaluation_metadata(directory: Path, metadata: dict) -> dict:
+def evaluation_metadata(directory: Path, metadata: dict, task) -> dict:
     """Attach file hashes so a live scene can reuse the raster cache. The scene files are not copied."""
     metadata = dict(metadata)
     metadata.setdefault("scene_id", directory.name)
@@ -72,6 +76,7 @@ def evaluation_metadata(directory: Path, metadata: dict) -> dict:
     for name in names:
         with (directory / name).open("rb") as stream:
             hashes[name] = hashlib.file_digest(stream, "sha256").hexdigest()
+    metadata.update(snapshot_for_task(directory, task, metadata))
     metadata["input_hashes"] = hashes
     metadata["data_version"] = scene_data_version(directory, metadata)
     return metadata
@@ -79,8 +84,7 @@ def evaluation_metadata(directory: Path, metadata: dict) -> dict:
 
 def problem_from_snapshot(directory: Path, task, metadata: dict, *, cache_report: dict | None = None):
     from experiments.routing_context_cache import RASTER_CACHE
-    from experiments.routing_disk_cache import ALGORITHM, FORMAT, cache_scene, discard_derived, entry_digest, load_derived, save_derived
-    from experiments.scene_lock import file_lock
+    from experiments.routing_disk_cache import ALGORITHM, FORMAT, build_lock, cache_scene, discard_derived, load_derived, save_derived
     frame = RoutingFrame.from_metadata(metadata)
     farmland = directory / "protected_farmland_mask_1m.npy"
     constraints = RoutingConstraints(task.max_span_m, task.tower_radius_m, task.max_turn_deg, task.road_setback_m, task.highway_setback_m)
@@ -95,10 +99,9 @@ def problem_from_snapshot(directory: Path, task, metadata: dict, *, cache_report
                       "highway_setback": task.highway_setback_m, "context_algorithm": ALGORITHM,
                       "cache_format": FORMAT}, sort_keys=True) if hashes else None
     max_bytes = task.algorithm.context_cache_mib * 1024**2
-    scene = cache_scene(metadata)
-    disk_ok = key is not None and max_bytes > 0 and scene is not None
+    scene = cache_scene(metadata) if key is not None and max_bytes > 0 else None
 
-    def resolve():
+    def resolve(disk_ok):
         found = RASTER_CACHE.peek(key, max_bytes)
         if found is not None:
             return found[0], True, found[1], "memory"
@@ -112,9 +115,7 @@ def problem_from_snapshot(directory: Path, task, metadata: dict, *, cache_report
                     discard_derived(scene, key)
                 else:
                     rasters = {"dem": dem, "landuse": landuse, **derived}
-                    size = sum(array.nbytes for array in rasters.values() if array is not None)
-                    if size <= max_bytes:
-                        RASTER_CACHE.remember(key, max_bytes, rasters)
+                    size = RASTER_CACHE.remember(key, max_bytes, rasters)
                     return rasters, True, size, "disk"
         def build():
             # Cached rasters must not keep snapshot files mapped across rename/delete on Windows.
@@ -131,16 +132,21 @@ def problem_from_snapshot(directory: Path, task, metadata: dict, *, cache_report
             save_derived(scene, key, rasters)
         return rasters, hit, size, "memory" if hit else "build"
 
-    if disk_ok:
-        with file_lock(scene / ".routing_cache" / ".locks" / f"{entry_digest(key)}.build.lock", blocking=True, timeout=None):
-            rasters, hit, size, level = resolve()
-    else:
-        rasters, hit, size, level = resolve()
+    with build_lock(scene, key) as disk_ok:
+        rasters, hit, size, level = resolve(disk_ok)
+    buildings = RASTER_CACHE.building_index(rasters["landuse"], max_bytes) if task.building_clearance_target_m or task.building_clearance_filter_m else None
     if cache_report is not None:
         cache_report.update(hit=hit, raster_bytes=size, level=level)
+    clusters = task.building_cluster_zones
+    if clusters and clusters.source != (metadata.get("data_version") or scene_data_version(directory, metadata)):
+        raise ValueError("楼群禁跨区与评价场景的网格或数据版本不一致。")
+    zones = tuple(zone.polygon() for zone in clusters.zones) if clusters else ()
     problem = RoutingProblem(**rasters, start=readonly(start), end=readonly(end), frame=frame, constraints=constraints,
-                             no_tower_zones=polygons(task.no_tower_zones), no_cross_zones=polygons(task.no_cross_zones))
-    return overlay_existing_lines(problem, task.existing_power_lines, task.existing_line_crossing_buffer_m)
+                             no_tower_zones=polygons(task.no_tower_zones) + zones, no_cross_zones=polygons(task.no_cross_zones) + zones,
+                             building_clearance_target_m=task.building_clearance_target_m,
+                             building_clearance_filter_m=task.building_clearance_filter_m, cached_buildings=buildings)
+    return overlay_existing_lines(problem, task.existing_power_lines, task.existing_line_crossing_buffer_m,
+                                  imported=snapshot_records(metadata, task))
 
 
 def launch_routing_run(task, reporter, *, output_root: str | Path | None = None) -> Path:
@@ -160,6 +166,15 @@ def _launch_routing_run(task, reporter, output_root, routing_search, thread_repo
         snapshot = staged / "scene_snapshot"
         rgb_cache_report = {}
         flow_options = {"flow_task": task, "rgb_cache_report": rgb_cache_report} if task.algorithm.flow_matching.mode != "off" else {}
+        if not {"building_cluster_zones", "shared_power_lines"} <= task.model_fields_set:
+            scene = scene_directory(scenes_root(), task.scene_name)
+            with scene_write_lock(task.scene_name, scene.parent, blocking=True):
+                if "shared_power_lines" not in task.model_fields_set:
+                    task = bind_task(scene, task)
+                if "building_cluster_zones" not in task.model_fields_set:
+                    task = bind_building_clusters(scene, task)
+        if task.shared_power_lines is not None:
+            flow_options["power_task"] = task
         metadata = snapshot_routing_scene(task.scene_name, snapshot, **flow_options)
         snapshot_s = time.perf_counter() - started
         reporter(.1, "context", "正在构建道路控制范围与选线上下文（CPU）")
@@ -167,6 +182,8 @@ def _launch_routing_run(task, reporter, output_root, routing_search, thread_repo
         problem = problem_from_snapshot(staged / "scene_snapshot", task, metadata, cache_report=cache_report)
         context_s = time.perf_counter() - started - snapshot_s
         form = {**task.model_dump(), "experiment_name": output_dir.name}
+        if "shared_power_snapshot" in metadata:
+            form["shared_power_layer"] = metadata["shared_power_snapshot"]["layer"]
         threads = thread_report()
         write_routing_json(staged / "resolved_config.json", {**form, "output_dir": str(output_dir),
             "start_local": problem.start, "end_local": problem.end,
@@ -205,12 +222,18 @@ def _launch_routing_run(task, reporter, output_root, routing_search, thread_repo
 
 def main() -> None:
     import argparse
-    from config.routing_task import RoutingRunConfig
+    from config.routing_task import RoutingRunConfig, new_routing_task
+    from experiments.compute_resources import compute_inventory
     parser = argparse.ArgumentParser(description="Run routing from a prepared scene and explicit connection points")
     parser.add_argument("--config", required=True, type=Path, help="Routing task JSON")
     parser.add_argument("--output-root", type=Path)
     args = parser.parse_args()
-    task = RoutingRunConfig.model_validate(json.loads(args.config.read_text(encoding="utf-8")))
+    raw = json.loads(args.config.read_text(encoding="utf-8"))
+    if raw.get("shared_power_lines") is None:
+        raw.pop("shared_power_lines", None)  # A new CLI task resolves the active scene sources.
+    if raw.get("building_cluster_zones") is None:
+        raw.pop("building_cluster_zones", None)
+    task = RoutingRunConfig.model_validate(new_routing_task(raw, compute_inventory()))
     directory = launch_routing_run(task, lambda p, stage, message: print(f"{p:.0%} {stage}: {message}", flush=True), output_root=args.output_root)
     print(directory)
 

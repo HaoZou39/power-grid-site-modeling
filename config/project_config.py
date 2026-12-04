@@ -14,7 +14,25 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True)
+class BuildingClusterConfig:
+    cell_m: int
+    gap_m: float
+    min_patches: int
+    min_patch_m2: float
+    min_coverage: float
+    min_neighborhood_coverage: float
+
+    def __post_init__(self):
+        if type(self.cell_m) is not int or self.cell_m < 1 or type(self.min_patches) is not int or self.min_patches < 2:
+            raise ValueError("building cluster cell and patch counts must be positive integers (at least two patches)")
+        if (not 0 < self.gap_m <= 100 or not 0 < self.min_coverage <= 1 or not 0 < self.min_neighborhood_coverage <= 1
+                or not math.isfinite(self.min_patch_m2) or self.min_patch_m2 <= 0):
+            raise ValueError("invalid building cluster gap, coverage or minimum patch area")
+
+
+@dataclass(frozen=True)
 class DataConfig:
+    building_clusters: BuildingClusterConfig
     dem_path: Path
     landuse_path: Path
     osm_roads_path: Path
@@ -113,7 +131,6 @@ class PilotCoreConfig:
     sparse_min_elites: int
     local_include_rest: bool
     shorten_margin: float
-    smooth_margin: float
     smooth_max_points: int
     smooth_previous_fraction: float
     smooth_next_fraction: float
@@ -464,6 +481,13 @@ class RoutingResultConfig:
     """结果展示筛选。不参与选线搜索、硬约束或帕累托支配。"""
 
     max_tortuosity: float
+    building_clearance_merge_tolerance_m: float
+    terrain_step_m: list[float]
+    terrain_directions: int
+    terrain_expansion_stages_m: list[list[float]]
+    terrain_expansion_directions: int
+    terrain_passes: int
+    terrain_cache_sites: int
     corridor_max_groups: int
     corridor_sample_points: int
     corridor_similarity_percentile: float
@@ -471,6 +495,22 @@ class RoutingResultConfig:
     corridor_visual_padding_m: float
 
     def __post_init__(self) -> None:
+        tolerance = self.building_clearance_merge_tolerance_m
+        if type(tolerance) not in (int, float) or not math.isfinite(tolerance) or tolerance < 0:
+            raise ValueError("building clearance merge tolerance must be finite and nonnegative")
+        if not isinstance(self.terrain_expansion_stages_m, list):
+            raise ValueError("routing_result.terrain_expansion_stages_m requires a list of stages")
+        previous = 0.
+        for stage in [self.terrain_step_m, *self.terrain_expansion_stages_m]:
+            if not isinstance(stage, list) or not stage:
+                raise ValueError("each terrain stage requires at least one distance")
+            for distance in stage:
+                if type(distance) not in (int, float) or not math.isfinite(distance) or distance <= previous:
+                    raise ValueError("terrain distances must increase across all stages")
+                previous = distance
+        for name, minimum in (("terrain_directions", 3), ("terrain_expansion_directions", 3), ("terrain_passes", 1), ("terrain_cache_sites", 0)):
+            if type(getattr(self, name)) is not int or getattr(self, name) < minimum:
+                raise ValueError(f"routing_result.{name} must be an integer >= {minimum}")
         if isinstance(self.max_tortuosity, bool) or not isinstance(self.max_tortuosity, (int, float)) or not math.isfinite(self.max_tortuosity) or self.max_tortuosity <= 0:
             raise ValueError("routing_result.max_tortuosity must be a finite number > 0")
         if isinstance(self.corridor_max_groups, bool) or not isinstance(self.corridor_max_groups, int) or self.corridor_max_groups < 1:
@@ -552,6 +592,8 @@ class ProjectConfig:
     cma_es: CMAESConfig
     guided_search: GuidedSearchConfig
     routing: RoutingConfig
+    routing_building_clearance_target_m: float | None
+    routing_building_clearance_filter_m: float | None
     routing_result: RoutingResultConfig
     multistart_adam: MultiStartAdamConfig
     vae_like_multihead: VAELikeMultiheadConfig
@@ -575,7 +617,8 @@ def load_project_config(path: str | Path) -> ProjectConfig:
     scene_name = raw["default_scene"]
     if not isinstance(scene_name,str) or not scene_name.strip() or scene_name in {".",".."} or "/" in scene_name or "\\" in scene_name:
         raise ValueError("default_scene must be a single scene name")
-    data_raw = raw["data"]
+    data_raw = dict(raw["data"])
+    data_raw["building_clusters"] = BuildingClusterConfig(**data_raw["building_clusters"])
     if "display_max_size_px" in data_raw and (
         type(data_raw["display_max_size_px"]) is not int or data_raw["display_max_size_px"] <= 0
     ):
@@ -603,6 +646,12 @@ def load_project_config(path: str | Path) -> ProjectConfig:
         raise ValueError(f"modeling.device must be cuda or cuda:<index>, got {modeling.device!r}")
     if raw["routing"].get("flow_matching") is None:
         raise ValueError("project routing.flow_matching requires a policy profile")
+    for field in ("routing_building_clearance_target_m", "routing_building_clearance_filter_m"):
+        value = raw[field]
+        if value is not None and (type(value) not in (int, float) or not math.isfinite(value) or value <= 0):
+            raise ValueError(f"{field} must be null or a finite positive number")
+    if raw["routing_building_clearance_target_m"] is not None and raw["routing_building_clearance_filter_m"] is not None:
+        raise ValueError("routing building clearance modes are mutually exclusive")
     quick = raw["routing_quick_generations"]
     if type(quick) is not int or not 1 <= quick < raw["routing"]["max_generations"]:
         raise ValueError("routing_quick_generations must be positive and below the default generation count")
@@ -615,6 +664,8 @@ def load_project_config(path: str | Path) -> ProjectConfig:
         cma_es=CMAESConfig(**raw["cma_es"]),
         guided_search=GuidedSearchConfig(**raw["guided_search"]),
         routing=RoutingConfig(**raw["routing"]),
+        routing_building_clearance_target_m=raw["routing_building_clearance_target_m"],
+        routing_building_clearance_filter_m=raw["routing_building_clearance_filter_m"],
         routing_result=RoutingResultConfig(**raw["routing_result"]),
         multistart_adam=MultiStartAdamConfig(**raw["multistart_adam"]),
         vae_like_multihead=VAELikeMultiheadConfig(**vae_raw),

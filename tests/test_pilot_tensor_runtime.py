@@ -70,7 +70,7 @@ def test_tensor_window_evaluates_duplicate_routes_once_but_records_each_request(
 
         def evaluate_tensors(self, batch):
             self.calls.append(len(batch))
-            objectives = torch.arange(len(batch) * 4, dtype=torch.float64).reshape(-1, 4)
+            objectives = torch.arange(len(batch) * 3, dtype=torch.float64).reshape(-1, 3)
             violations = torch.zeros((len(batch), 8), dtype=torch.float64)
             return TensorEvaluationBatch(objectives, violations, torch.zeros(len(batch), dtype=torch.float64))
 
@@ -106,7 +106,7 @@ def test_native_budget_deduplicates_before_cpu_route_conversion(monkeypatch):
     class Evaluator:
         def evaluate_tensors(self, selected):
             calls.append(("native", len(selected)))
-            objectives = torch.arange(len(selected) * 4, dtype=torch.float64).reshape(-1, 4)
+            objectives = torch.arange(len(selected) * 3, dtype=torch.float64).reshape(-1, 3)
             violations = torch.zeros((len(selected), 8), dtype=torch.float64)
             return TensorEvaluationBatch(objectives, violations, torch.zeros(len(selected), dtype=torch.float64))
 

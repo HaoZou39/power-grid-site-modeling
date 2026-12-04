@@ -1,7 +1,7 @@
 import { siteFrameFromInfo } from "../map/site_frame.js";
 import type { SceneFrameInfo } from "../map/site_frame.js";
 import type { RoutingBundle, RoutingSolution } from "./routing_result.js";
-import { routeMetricsPending, routingRouteNumbers } from "./routing_result.js";
+import { lineCrossingText, routeMetricsPending, routingRouteNumbers, showLineCrossings } from "./routing_result.js";
 
 const GEOGRAPHIC_CRS = "EPSG:4490 CGCS2000 (WGS84 values used without datum shift)";
 
@@ -39,17 +39,23 @@ function geographicPoint(frame: ReturnType<typeof siteFrameFromInfo>, point: Rou
   return { longitude_deg: Number(lng.toFixed(6)), latitude_deg: Number(lat.toFixed(6)), z: point.z, role: point.role };
 }
 
-export function routingCsv(bundle: RoutingBundle): string {
+export function routingCsv(bundle: RoutingBundle, task?: Record<string, unknown>): string {
   const frame = routingExportFrame(bundle?.frame);
-  const rows: unknown[][] = [["线路编号", "可行性", "Pareto", "新增塔数", "三维长度(m)", "水平曲折(°)", "跨越长度(m)", "线路点(CGCS2000经纬度JSON)"]];
+  const legacy = bundle.routes.some(route => route.objectives && "bend_sum_rad" in route.objectives);
+  const crossings = showLineCrossings(bundle.routes, task?.existing_power_lines, bundle.objective_names);
+  const fourth = bundle.routes.some(route => "building_clearance_deficit_m" in route.objectives);
+  const building = fourth || bundle.building_clearance_filter_m != null || bundle.routes.some(route => route.building_clearance);
+  const rows: unknown[][] = [["线路编号", "可行性", "Pareto", "新增塔数", "三维长度(m)", ...(legacy ? ["水平曲折(°)"] : ["最大单塔转角(°)", "最大转角塔号"]), "跨越长度(m)", ...(building ? [fourth ? "期望建筑退距(m)" : "筛选建筑净距(m)", ...(fourth ? ["最大退距缺口(m)"] : []), "退距状态", "最近塔号"] : []), ...(crossings ? ["既有线路交叉次数"] : []), "最小建筑净距(m)", "线路点(CGCS2000经纬度JSON)"]];
   const numbers = routingRouteNumbers(bundle.routes);
   for (const route of bundle.routes) {
     const pending = routeMetricsPending(route);
     rows.push([numbers[route.id], pending ? "待评价" : route.is_feasible ? "可行" : "不可行", pending ? "待评价" : route.is_pareto ? "是" : "否",
       route.objectives?.tower_count ?? "", pending ? "待评价" : route.objectives?.length_3d_m ?? "",
-      pending ? "待评价" : Number.isFinite(route.objectives?.bend_sum_rad) ? route.objectives.bend_sum_rad * 180 / Math.PI : "",
-      pending ? "待评价" : route.objectives?.crossing_3d_m ?? "",
-      JSON.stringify(route.points.map((point) => geographicPoint(frame, point)))]);
+      ...(legacy ? [pending ? "待评价" : typeof route.objectives?.bend_sum_rad === "number" ? route.objectives.bend_sum_rad * 180 / Math.PI : ""]
+        : [pending ? "待评价" : route.max_turn_deg ?? "", pending ? "待评价" : route.max_turn_tower ?? ""]),
+      pending ? "待评价" : route.objectives?.crossing_3d_m ?? "", ...(building ? [pending ? "待评价" : route.building_clearance?.target_m ?? "", ...(fourth ? [pending ? "待评价" : route.objectives?.building_clearance_deficit_m ?? ""] : []),
+        pending ? "待评价" : route.building_clearance?.status ?? "", pending ? "待评价" : route.building_clearance?.nearest_tower ?? ""] : []),
+      ...(crossings ? [lineCrossingText(route)] : []), pending ? "待评价" : route.min_building_clearance_m ?? "", JSON.stringify(route.points.map((point) => geographicPoint(frame, point)))]);
   }
   return "\ufeff" + rows.map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")).join("\r\n") + "\r\n";
 }

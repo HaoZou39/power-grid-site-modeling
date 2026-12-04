@@ -5,7 +5,7 @@ import type { RoutingSolution } from "./routing_result";
 import { favoriteGeometry, localFavorite, sameFavoriteGeometry } from "./route_favorites";
 import type { RouteFavorite } from "./route_favorites";
 
-export function useRouteFavorites(sceneId: string | undefined, frame: SiteFrame | null, changed: () => void) {
+export function useRouteFavorites(sceneId: string | undefined, frame: SiteFrame | null) {
   const [records, setRecords] = useState<RouteFavorite[]>([]);
   const [loadedScene, setLoadedScene] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -37,7 +37,7 @@ export function useRouteFavorites(sceneId: string | undefined, frame: SiteFrame 
     if (!ready || writing.current) { setError("收藏尚未加载完成或正在保存，请稍后重试。"); return; }
     const token = generation.current;
     writing.current = true; setSaving(true); setError("");
-    try { await action(); if (generation.current === token) changed(); }
+    try { await action(); }
     catch (reason) { if (generation.current === token) setError(String(reason instanceof Error ? reason.message : reason)); }
     finally { if (generation.current === token) { writing.current = false; setSaving(false); } }
   }

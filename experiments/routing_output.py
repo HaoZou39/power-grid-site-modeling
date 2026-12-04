@@ -16,11 +16,12 @@ import torch
 from algorithms.routing.types import RoutingResult
 from experiments.auto_result_retention import auto_marker_fields
 from experiments.output_writer import write_csv
+from modeling.routing.types import EXISTING_LINE_CROSSINGS
 from modeling.routing.context import RoutingProblem
 from modeling.routing.evaluator import RouteEvaluator, tower_cache_budget
 from modeling.routing.existing_lines import existing_line_report
-from modeling.routing.geometry import turn_angles
-from modeling.routing.types import OBJECTIVE_NAMES
+from modeling.routing.geometry import turn_report
+from modeling.routing.building_clearance import clearance_report
 
 
 def json_safe(value):
@@ -46,14 +47,26 @@ def build_route_report(problem: RoutingProblem, result: RoutingResult, index: in
     evaluation = evaluator.evaluate(route, report=saved.is_feasible)
     if evaluation.is_feasible != saved.is_feasible or not np.allclose(evaluation.objectives, saved.objectives, rtol=1e-10, atol=1e-8):
         raise RuntimeError("routing output disagrees with search validation")
+    return evaluated_route_report(problem, route, evaluation, f"route-{index + 1:06d}", is_pareto=True, saved=saved)
+
+
+def evaluated_route_report(problem, route, evaluation, route_id, *, is_pareto, saved=None):
+    saved = evaluation if saved is None else saved
     points = route.points(problem.start, problem.end)
-    return json_safe({"id": f"route-{index + 1:06d}", "objectives": dict(zip(OBJECTIVE_NAMES, saved.objectives)),
-        "is_feasible": saved.is_feasible, "is_pareto": True, "violations": saved.violations,
-        **existing_line_report(problem, points, evaluation.elevations),
+    objectives = dict(zip(problem.objective_names, saved.objectives, strict=True))
+    lines = existing_line_report(problem, points, evaluation.elevations)
+    if EXISTING_LINE_CROSSINGS in objectives:
+        if objectives[EXISTING_LINE_CROSSINGS] != lines[EXISTING_LINE_CROSSINGS]:
+            raise RuntimeError("existing-line objective disagrees with reported geometry")
+        objectives[EXISTING_LINE_CROSSINGS] = lines[EXISTING_LINE_CROSSINGS]
+    return json_safe({"id": route_id, "objectives": objectives,
+        "is_feasible": saved.is_feasible, "is_pareto": is_pareto, "violations": saved.violations,
+        **clearance_report(problem, route.towers),
+        **lines,
         "points": [{"x": point[0], "y": point[1], "z": z,
             "role": "start" if i == 0 else "end" if i == len(points) - 1 else "tower"}
             for i, (point, z) in enumerate(zip(points, evaluation.elevations))],
-        "spans": evaluation.spans, "turns_deg": np.degrees(turn_angles(points)),
+        "spans": evaluation.spans, **turn_report(points),
         "tower_slopes_deg": evaluation.tower_slopes_deg})
 
 
@@ -64,14 +77,12 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
 
     def solution_record(index):
         evaluation = result.evaluations[index]
-        return json_safe({"route_id": f"route-{index + 1:06d}", **dict(zip(OBJECTIVE_NAMES, evaluation.objectives)),
-            "is_feasible": evaluation.is_feasible, "is_pareto": True, **evaluation.violations})
+        return json_safe({"route_id": f"route-{index + 1:06d}", **reports[index]["objectives"],
+            "min_building_clearance_m": reports[index]["min_building_clearance_m"], "is_feasible": evaluation.is_feasible, "is_pareto": True, **evaluation.violations})
 
-    records = [solution_record(i) for i in published]
-    fields = list(records[0]) if records else ["route_id", *OBJECTIVE_NAMES, "is_feasible", "is_pareto"]
-    write_csv(directory / "solutions.csv", records, fields)
-    write_csv(directory / "pareto_solutions.csv", records, fields)
     header = {"schema_version": 1, "problem_type": "routing", "scene_name": form["scene_name"],
+              "objective_names": problem.objective_names, "building_clearance_target_m": problem.building_clearance_target_m,
+              "building_clearance_filter_m": problem.building_clearance_filter_m,
               "frame": asdict(problem.frame), "data_version": metadata["data_version"]}
     evaluator = RouteEvaluator(problem).cache_geometry_checks(tower_cache_budget(problem, form["algorithm"]["context_cache_mib"]))
     reports = {}
@@ -85,6 +96,10 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
                 stream.write(',\n')
             json.dump(reports[index], stream, ensure_ascii=False, allow_nan=False)
         stream.write('\n]}\n')
+    records = [solution_record(i) for i in published]
+    fields = list(records[0]) if records else ["route_id", *problem.objective_names, "min_building_clearance_m", "is_feasible", "is_pareto"]
+    write_csv(directory / "solutions.csv", records, fields)
+    write_csv(directory / "pareto_solutions.csv", records, fields)
     repository = Path(__file__).resolve().parents[1]
     commit = os.getenv("SOURCE_REVISION")
     if commit is None and (repository / ".git").exists():
@@ -101,7 +116,8 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
     write_routing_json(directory / "run_summary.json", {"schema_version": 1, "problem_type": "routing",
         "algorithm": "routing_nsga2", "scene_name": form["scene_name"], "experiment_name": form["experiment_name"],
         **auto_marker_fields(form["scene_name"], "routing"),
-        "objective_names": OBJECTIVE_NAMES, "n_candidates": len(result.routes),
+        "building_clearance_target_m": problem.building_clearance_target_m,
+              "building_clearance_filter_m": problem.building_clearance_filter_m, "objective_names": problem.objective_names, "n_candidates": len(result.routes),
         "n_feasible": sum(value.is_feasible for value in result.evaluations), "n_pareto": len(result.pareto_indices),
         "n_solutions": len(published), "no_feasible_solution": not published, "tower_count_lower": result.lower,
         "initial_tower_upper": result.initial_upper, "final_tower_upper": result.final_upper,

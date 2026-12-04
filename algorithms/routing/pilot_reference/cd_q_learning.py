@@ -399,7 +399,7 @@ class CorridorDimensionQLearner:
         pool_norm = (pool_obj - f_min[None, :]).clamp_min(0.0) / scale[None, :]
         pool_q_gap = pool_norm.amax(1).cpu().tolist()
         pool_q_mean = pool_norm.mean(1).cpu().tolist()
-        pool_slack = pool_norm[:, 1:4].mean(1).clamp(0.0, 1.5).cpu().tolist()
+        pool_slack = pool_norm[:, 1:].mean(1).clamp(0.0, 1.5).cpu().tolist()
         pool_rank = rank.index_select(0, pool_idx).cpu().tolist()
         pool_crowd = _finite_crowding(crowding.index_select(0, pool_idx)).cpu().tolist()
 
@@ -409,7 +409,7 @@ class CorridorDimensionQLearner:
             r0_t = torch.tensor(r0_local, device=device, dtype=torch.long)
             obj_r0 = pool_obj.index_select(0, r0_t)
             min_vals = obj_r0.amin(0)
-            for m in range(4):
+            for m in range(obj_r0.shape[1]):
                 tied = (obj_r0[:, m] <= min_vals[m] + 1e-9).nonzero().flatten().cpu().tolist()
                 candidates_m = [r0_local[t] for t in tied]
                 best_m = min(candidates_m, key=lambda idx: (ref_counts[idx], pool_q_mean[idx]))

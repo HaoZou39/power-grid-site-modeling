@@ -37,13 +37,18 @@ def number_routing_routes(routes: list[dict]) -> list[dict]:
 
 def write_routing_case(directory: Path, routes: list[dict], task: dict, frame: dict, metadata: dict, summary: dict) -> None:
     routes = number_routing_routes(routes)
-    rows = [{"number": route["number"], **route["objectives"], "is_feasible": route["is_feasible"],
+    rows = [{"number": route["number"], **{name: route["objectives"].get(name) for name in summary["objective_names"]},
+             "existing_line_crossing_count": route.get("existing_line_crossing_count"),
+             "min_building_clearance_m": route.get("min_building_clearance_m"), "is_feasible": route["is_feasible"],
              "is_pareto": route["is_pareto"], **route["violations"]} for route in routes]
     columns = list(dict.fromkeys(key for row in rows for key in row))
     write_csv(directory / "solutions.csv", rows, columns)
     write_csv(directory / "pareto_solutions.csv", [row for row in rows if row["is_pareto"]], columns)
     write_documents(directory, {
         "routes.json": {"schema_version": 1, "problem_type": "routing", "scene_name": task["scene_name"],
-                        "frame": frame, "data_version": metadata["data_version"], "routes": routes},
+                        "frame": frame, "data_version": metadata["data_version"],
+                        "objective_names": summary["objective_names"],
+                        "building_clearance_target_m": task.get("building_clearance_target_m"),
+                        "building_clearance_filter_m": task.get("building_clearance_filter_m"), "routes": routes},
         "resolved_config.json": task, "data_metadata.json": metadata, "run_summary.json": summary,
     })

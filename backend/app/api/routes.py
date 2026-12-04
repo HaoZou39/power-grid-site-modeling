@@ -8,7 +8,7 @@ from typing import Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, status
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from config.project_config import load_default_config
 from config.routing_task import RoutingParameters
 
@@ -22,6 +22,8 @@ from backend.app.application.experiment_save import (
 )
 from backend.app.infrastructure.filter_cases import SaveFilterCaseRequest
 from experiments.scene_lock import SceneBusyError
+from experiments.power_line_catalog import SourceChanged
+from experiments.building_cluster_zones import SelectionChanged
 from backend.app.api.map_images import bounded_png, study_domain_png
 from backend.app.domain.plugins import PluginError
 from backend.app.software_update import UpdateRejected, begin_update, read_status
@@ -318,6 +320,8 @@ class SaveExperimentRequest(PoseObjectivesRequest):
 
 class SaveRoutingExperimentRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    edited_towers: dict[str, list[tuple[float, float]]] = Field(default_factory=dict)
+    retained_route_ids: list[str] | None = None
     name: str = Field(min_length=1, max_length=120)
     source_experiment_id: str = Field(min_length=1)
     task: dict[str, Any]
@@ -327,6 +331,8 @@ class SaveRoutingExperimentRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_name(self) -> "SaveRoutingExperimentRequest":
+        if self.routes is not None and (self.edited_towers or self.retained_route_ids is not None):
+            raise ValueError("提交整条线路时不能同时指定待移动塔位或保留编号。")
         self.name = self.name.strip()
         if not self.name or not self.name.isprintable():
             raise ValueError("实验名称不能为空或包含控制字符。")
@@ -374,7 +380,11 @@ def router() -> APIRouter:
     Handlers translate HTTP data into application calls. They do not contain
     algorithm or persistence logic.
     """
+    from backend.app.api.power_lines import router as power_line_router
     api = APIRouter(prefix="/api/v1")
+    from backend.app.api.building_clusters import router as building_cluster_router
+    api.include_router(power_line_router)
+    api.include_router(building_cluster_router)
 
     def service(request: Request) -> JobService:
         return request.app.state.job_service
@@ -1117,11 +1127,17 @@ def router() -> APIRouter:
     async def save_routing_experiment(payload: SaveRoutingExperimentRequest, request: Request) -> dict[str, Any]:
         try:
             from backend.app.infrastructure.route_favorites import with_route_favorites
-            task = await asyncio.to_thread(with_route_favorites, payload.task, request.app.state.route_favorite_repository)
+            task = await asyncio.to_thread(with_route_favorites, {**payload.task, "experiment_name": "routing-workspace"},
+                                          request.app.state.route_favorite_repository)
             catalog = experiments(request)
             experiment_id, count = await asyncio.to_thread(
                 save_routing_case, catalog, service(request).repository, payload.name, task,
-                payload.source_experiment_id, payload.routes, payload.evaluation_job_id, payload.evaluation_job_ids)
+                payload.source_experiment_id, edited_towers=payload.edited_towers, retained_route_ids=payload.retained_route_ids,
+                routes=payload.routes, evaluation_job_id=payload.evaluation_job_id, evaluation_job_ids=payload.evaluation_job_ids)
+        except SelectionChanged as exc:
+            raise HTTPException(409, detail={"code": "building_clusters_changed", "message": str(exc)}) from exc
+        except SourceChanged as exc:
+            raise HTTPException(409, detail={"code": "power_line_source_changed", "message": str(exc)}) from exc
         except ActiveSceneJobs as exc:
             raise _active_scene_jobs_error(exc) from exc
         except (FileNotFoundError, ValueError) as exc:
@@ -1185,7 +1201,7 @@ def router() -> APIRouter:
         return {"id": experiment_id, "deleted": True}
 
     @api.get("/experiments/{experiment_id}/artifacts/{artifact_id}")
-    async def get_artifact(experiment_id: str, artifact_id: str, request: Request) -> FileResponse:
+    async def get_artifact(experiment_id: str, artifact_id: str, request: Request, routing_table: bool = False) -> Response:
         try:
             path, artifact = await asyncio.to_thread(
                 experiments(request).resolve_artifact, experiment_id, artifact_id
@@ -1200,6 +1216,11 @@ def router() -> APIRouter:
                               "routing_portfolio_manifest.json"}:
             from experiments.auto_result_retention import note_displayed_auto_result
             note_displayed_auto_result(experiments(request).root, experiment_id)
+        if routing_table and artifact.name in {"routes.json", "routes_all_pareto.json", "filter_snapshot.json"}:
+            from experiments.routing_table_metrics import routing_table_artifact
+            document = await asyncio.to_thread(routing_table_artifact, path)
+            if document is not None:
+                return await asyncio.to_thread(JSONResponse, document, headers={"X-Artifact-Kind": artifact.kind})
         return FileResponse(
             path,
             media_type=media_type_for(path),
@@ -1212,14 +1233,21 @@ def router() -> APIRouter:
 
         try:
             config = payload.config
+            if payload.plugin_id == "routing.nsga2":
+                algorithm = config.get("algorithm", {})
+                if isinstance(algorithm, dict) and not {"devices", "cpu_threads"} <= algorithm.keys():
+                    from config.routing_task import new_routing_task
+                    config = new_routing_task(config, await compute_inventory(request))
             if payload.plugin_id in {"routing.nsga2", "routing.reevaluate_routes"}:
                 from backend.app.infrastructure.route_favorites import with_route_favorites
                 from plugins.routing_reevaluation_plugin import ReevaluateRoutesConfig
                 model = ReevaluateRoutesConfig if payload.plugin_id == "routing.reevaluate_routes" else None
                 config = await asyncio.to_thread(with_route_favorites, config, request.app.state.route_favorite_repository, model)
-            record = await asyncio.to_thread(
-                service(request).create_job, payload.plugin_id, config
-            )
+            record = await asyncio.to_thread(service(request).create_job, payload.plugin_id, config)
+        except SelectionChanged as exc:
+            raise HTTPException(409, detail={"code": "building_clusters_changed", "message": str(exc)}) from exc
+        except SourceChanged as exc:
+            raise HTTPException(409, detail={"code": "power_line_source_changed", "message": str(exc)}) from exc
         except SceneBusyError as exc:
             raise HTTPException(status_code=409, detail={"code": "scene_busy",
                 "message": "场景正被其他计算读取或写入，请稍后再提交。"}) from exc

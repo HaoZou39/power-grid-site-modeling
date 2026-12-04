@@ -12,7 +12,6 @@ import math
 import os
 import shutil
 import tempfile
-import zipfile
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -20,6 +19,10 @@ from typing import Any
 from uuid import uuid4
 
 import numpy as np
+
+from data_tools.shapefile_archive import (MAX_ZIP_BYTES, MAX_UNZIP_BYTES, MAX_ZIP_MEMBERS,
+    ShapefileImportError as FarmlandImportError, extract_shapefile_zip as _extract_zip,
+    read_sidecars as _read_sidecars, source_crs as _source_crs)
 
 MASK_NAME = "protected_farmland_mask_1m.npy"
 META_NAME = "protected_farmland_import.json"
@@ -29,16 +32,7 @@ PREVIEW_DIRNAME = ".protected_farmland_preview"
 OVERLAY_COLOR = (168, 50, 143, 160)
 TARGET_CRS = "EPSG:3857"
 POLYGON_TYPES = {5, 15, 25}
-MAX_ZIP_BYTES = 80 * 1024 * 1024
-MAX_UNZIP_BYTES = 400 * 1024 * 1024
-MAX_ZIP_MEMBERS = 32
 _TOKEN_CHARS = set("0123456789abcdef")
-
-
-class FarmlandImportError(ValueError):
-    def __init__(self, message: str, status: int = 400) -> None:
-        super().__init__(message)
-        self.status = status
 
 
 def mask_path(scene_dir: str | Path) -> Path:
@@ -385,65 +379,6 @@ def _rasterize_zip(scene_dir: Path, destination: Path, filename: str, payload: b
         "content_sha256": _array_sha256(mask),
         "version": 1,
     }
-
-
-def _extract_zip(payload: bytes, destination: Path) -> dict[str, Path]:
-    from io import BytesIO
-
-    try:
-        archive = zipfile.ZipFile(BytesIO(payload))
-    except zipfile.BadZipFile as exc:
-        raise FarmlandImportError("请上传包含 shp、shx、dbf、prj 的 ZIP 压缩包") from exc
-    infos = [info for info in archive.infolist() if not info.is_dir()]
-    if len(infos) > MAX_ZIP_MEMBERS:
-        raise FarmlandImportError(f"压缩包内文件不能超过 {MAX_ZIP_MEMBERS} 个")
-    written: dict[str, Path] = {}
-    total = 0
-    for info in infos:
-        name = info.filename.replace("\\", "/")
-        parts = Path(name).parts
-        if not parts or name.startswith("/") or any(part in {"", ".", ".."} for part in parts):
-            raise FarmlandImportError("压缩包包含不安全路径，已拒绝解压")
-        suffix = Path(parts[-1]).suffix.lower()
-        if suffix not in {".shp", ".shx", ".dbf", ".prj", ".cpg"}:
-            continue
-        if suffix in written:
-            raise FarmlandImportError("压缩包里有多套同类型文件，请只保留一套 Shapefile")
-        with archive.open(info) as source:
-            blob = source.read(MAX_UNZIP_BYTES - total + 1)
-        total += len(blob)
-        if total > MAX_UNZIP_BYTES:
-            raise FarmlandImportError("解压后的总体积超过限制")
-        target = destination / f"farmland{suffix}"
-        target.write_bytes(blob)
-        written[suffix.lstrip(".")] = target
-    missing = [suffix for suffix in ("shp", "shx", "dbf", "prj") if suffix not in written]
-    if missing:
-        raise FarmlandImportError(f"压缩包缺少 {', '.join(missing)} 文件")
-    return written
-
-
-def _read_sidecars(members: dict[str, Path]) -> tuple[str, str | None]:
-    prj_text = members["prj"].read_text(encoding="utf-8", errors="replace").strip()
-    if not prj_text:
-        raise FarmlandImportError("prj 为空，无法识别源坐标系")
-    encoding = None
-    if "cpg" in members:
-        encoding = members["cpg"].read_text(encoding="ascii", errors="replace").strip() or None
-    return prj_text, encoding
-
-
-def _source_crs(prj_text: str):
-    from pyproj import CRS
-    from pyproj.exceptions import CRSError
-
-    try:
-        crs = CRS.from_wkt(prj_text)
-    except CRSError as exc:
-        raise FarmlandImportError("无法根据 prj 内容识别源坐标系，没有猜测坐标") from exc
-    if crs is None:
-        raise FarmlandImportError("无法根据 prj 内容识别源坐标系，没有猜测坐标")
-    return crs
 
 
 def _read_polygons(shp_path: Path, encoding: str | None, source_crs, target_crs=TARGET_CRS) -> tuple[list[Any], int, int]:

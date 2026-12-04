@@ -107,6 +107,7 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 - `footprint_terrain.py`：足迹内各用地类别占比和高程落差，只用于助手的方案分析。
 - `logistics_cost.py`：一次构建道路端点图，并为一个进货原点预计算单源最短路；查询站址路径和分段长度，以专用异常区分真实道路不连通。
 - `construction_cost.py`：保留的独立单点进站路径与对照接口，不再作为方案报告或地图黄线的权威路径；`rasterize_road_mask()` 复用 Gate 的 `_road_cells()` 栅格化规则，提供无宽度的 OSM 中心线格，再由 `context.py` 做建筑退距。
+- `haul_projection.py` 负责进站接入口的邻近路段索引和精确投影。
 - `haul_field.py`：一次优化建一次的进站距离场。用 Numba 加速多源 Dijkstra，按逐步水平距离加高程惩罚选路，长度和累计高差分别报告；进站固定八连通，斜步不抄障碍角。有进货原点时只让同一道路分量内的 Gate 初始化距离场；同时记录紧凑前驱、Gate 归属、道路接触点和接触路段。优化查表、方案报告和地图黄线由同一字段给出。可选的 `connector_blocked` 拒绝穿过永久基本农田缓冲区的 Gate 到道路中心线短线；不传时与原来相同。
 - `haul_model.py`：距离场的双线性插值，只给前期梯度引导使用。格子中心上等于精确查表。
 - `access_path.py`：直线进站路径，只留作对照测试。报告和搜索不再使用它。
@@ -282,7 +283,7 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 
 `modeling/routing/context.py` 组合只读选线上下文；站址与选线共用的道路占地/退距在 `modeling/road_control.py`，不通过站址上下文模块调用；`tests/test_routing_context.py` 检查土地、永农、地表道路/隧道、退距与输入保全。
 
-`modeling/routing/existing_lines.py` 按任务叠加既有线路的中心线避让和跨越影响带，不改场景缓存。`modeling/routing/geometry.py` 与 `evaluator.py` 分别负责栅格几何和统一四目标/硬约束；`tests/test_routing_evaluator.py` 用 3-4-12 三维长度、5.2 m 跨越手算、独立 Shapely 并集、相切与批量补齐回归验证。
+`modeling/routing/existing_lines.py` 按任务叠加既有线路的中心线避让和跨越影响带，不改场景缓存。`modeling/routing/line_crossings.py` 管理线段索引、批量计数与交点报告，`modeling/routing/line_crossings_cuda.py` 在设备上筛查批量档段。`modeling/routing/geometry.py` 与 `evaluator.py` 分别负责栅格几何和统一四目标/硬约束；`tests/test_routing_evaluator.py` 用 3-4-12 三维长度、5.2 m 跨越手算、独立 Shapely 并集、相切与批量补齐回归验证。
 
 `algorithms/routing/initial_population.py` 编排初代并隔离填充依赖；`initialization.py` 生成参考线路并按水平档距布塔，`repair.py` 修复塔基/档段，`postprocess.py` 做带预算删塔，`ranges.py` 维护下界/扩展状态；`tests/test_routing_initialization.py` 保护可跨水体、人工禁跨区、冗余塔取舍、失败修复和固定 seed。
 
@@ -300,7 +301,7 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 
 `algorithms/common/nsga2.py` 是两类问题共享的纯排序；`algorithms/routing/operators.py` 提供独立 CPU 动作与互斥调度，`selection.py` 装配原生选择，`numpy_search.py` 与 `tensor_search.py` 各自维护驱动。`search.py` 编排会话、初始化、驱动与归档，`components.py` 提供 Python 内部装配，`archive.py` 维护首次候选顺序及 CPU 复核。`pilot_reference/cd_lookahead.py`、`pilot_reference/cd_q_learning.py` 和 `pilot_reference/cd_contextual_q_learning.py` 实现可选的 CD-RL、CD-QL 和 CTX-QL 调度。结果契约在 `types.py`。`tests/test_routing_search.py` 保护端点固定、扩展、非支配取舍、复现和预算。
 
-`config/routing_task.py` 是历史回填接口、插件、CLI 与实验共用的任务配置；`plugins/routing_plugin.py` 只适配选线 Jobs，`plugins/schema.py` 为两类插件共用 schema 展开；`experiments/compute_resources.py` 读取 Worker 的 CPU 配额和 CUDA 设备，并在一次选线任务内设置计算线程；`experiments/launch_routing_run.py` 组装独立快照和 CLI，`routing_output.py` 写线路产物。`experiments/routing_three_mode_output.py` 在 `routes.json` 之后写出完整帕累托前沿和筛选方案；筛选去重在 `algorithms/routing/similarity.py`，正式写出不读取 `diagnostics/`。筛选失败时摘要分开记录优化完成、已发布线路、完整前沿和筛选结果。两类实验共用 `output_writer.prepare_output_dir` 和 `staged_experiment`，选线不导入站址启动器。
+`config/routing_task.py` 是历史回填接口、插件、CLI 与实验共用的任务配置；`plugins/routing_plugin.py` 只适配选线 Jobs，`plugins/schema.py` 为两类插件共用 schema 展开；`experiments/compute_resources.py` 读取 Worker 的 CPU 配额和 CUDA 设备，并在一次选线任务内设置计算线程；`experiments/launch_routing_run.py`` 组装独立快照和 CLI，`routing_output.py` 写线路产物。`experiments/routing_three_mode_output.py` 在 `routes.json` 之后写出完整帕累托前沿和筛选方案；代表线路的逐塔扩圈精修在 `algorithms/routing/terrain_refinement.py`，候选控制圆的批量地形评价在 `modeling/routing/terrain.py`；筛选去重在 `algorithms/routing/similarity.py`，正式写出不读取 `diagnostics/`。筛选失败时摘要分开记录优化完成、已发布线路、完整前沿和筛选结果。两类实验共用 `output_writer.prepare_output_dir` 和 `staged_experiment`，选线不导入站址启动器。
 
 `frontend/src/routing/routing_edit.ts` 管理接入点、参数和两类区域；`routing_polygon.ts` 校验区域几何，`routing_interaction.ts` 和 `routing_toolbar.ts` 管理绘制与选线工具；`routing_result.ts` 检查线路产物身份、可选逐档指标并排序显示结果，`routing_portfolio.ts` 读取筛选方案和帕累托解；`route_arc.ts` 提供水平弧长参数化，`corridor_groups.ts` 做确定性粗走廊分组，`routing_layer.ts` 将保留成员绘制为按线路条数叠加的走廊宽带和独立塔位热力层，并复用线路、塔基投影；`routing_portfolio.ts` 的 `routingFileRoutes` 为普通保存及 CSV/JSON/PNG 提供统一范围与编号；`routing_result.ts` 的 `routingRouteNumbers` 恢复持久化数字编号，`routing_export.ts` 生成数字编号的线路导出，CSV 和导出 JSON 的线路点用结果自身网格换成 CGCS2000 六位小数经纬度；后端 routes.json 仍是局部米坐标；`routing_hover.ts` 组织悬停指标与档段命中，`routing_detail_card.tsx` 展示点击对象的详情和操作，`routing_compare.ts` 和 `routing_compare_panel.tsx` 管理线路对比归一化、颜色与折线图；`use_routing_controller.ts` 管理任务、历史与过期响应，`routing_recovery.ts` 区分历史任务和本页正在运行的任务，并只按该次自动实验 id 恢复已完成选线；`routing_controls.tsx`、`routing_algorithm_controls.tsx` 和 `routing_results.tsx` 展示状态并发出回调，`routing_workspace.tsx` 只组装控制器和视图。`frontend/src/map/work_panel_resize.tsx` 管理选址与选线共享的工作栏宽度。`frontend/src/agent/routing_context.ts` 组装选线对话上下文，`frontend/src/agent/routing_preference.ts` 保存浏览器侧选线偏好。`map_workspace.tsx` 仅连接模式与地图挂载，`world_map.tsx` 接收线路图层、点击和走廊视角命令，不计算目标。`use_job_polling.ts` 是任务页与选线的共用顺序轮询；404 只标记任务缺失并停止该 id，选线是否提示由控制器区分历史恢复和正在运行。
 
@@ -308,13 +309,15 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 
 `algorithms/common/tensor_nsga2.py` 是站址与选线共享的分块张量排序；`algorithms/routing/tensor_operators.py` 管理带数量的变长塔位，`tensor_search.py` 调用外部评价器完成全局演化。`tests/test_routing_tensor.py` 对照四目标排序、受控算子与 CPU/CUDA 重复搜索。
 
-`modeling/routing/compiled_geometry.py`、`compiled_evaluator.py` 与 `tensor_geometry.py`、`tensor_evaluator.py` 是同一精确口径的加速实现。CPU 初始化的立塔判断查净距表，贴边时退回逐格圆检查；`tensor_types.py` 属于建模层共用数据表示。`experiments/routing_context_cache.py` 在内存中保留一份基础栅格和两张净距表；放不下时由 `experiments/routing_disk_cache.py` 把派生栅格写在场景目录 `.routing_cache/`，DEM 和土地利用仍从任务快照读取。`algorithms/common/four_objective_front.py` 提供精确四目标扫描；`experiments/benchmark_routing.py` 与 `routing_metrics.py` 分别负责显式实验矩阵和报告指标。`experiments/tune_routing.py` 按 `experiments/manifests/routing_tuning.json` 并行跑等搜索时间的默认参数校准，只覆盖默认 JSON 字段。
+`modeling/routing/compiled_geometry.py`、`compiled_evaluator.py` 与 `tensor_geometry.py`、`tensor_evaluator.py` 是同一精确口径的加速实现。CPU 初始化的立塔判断查净距表，贴边时退回逐格圆检查；`tensor_types.py` 属于建模层共用数据表示。`experiments/routing_context_cache.py` 在内存中保留一份基础栅格和两张净距表；放不下时由 `experiments/routing_disk_cache.py` 把派生栅格写在场景目录 `.routing_cache/`，DEM 和土地利用仍从任务快照读取。`algorithms/common/four_objective_front.py` 提供精确四目标扫描，`algorithms/routing/pareto.py` 复用该扫描提取含交叉次数的五目标前沿；`experiments/benchmark_routing.py` 与 `routing_metrics.py` 分别负责显式实验矩阵和报告指标。`experiments/tune_routing.py` 按 `experiments/manifests/routing_tuning.json` 并行跑等搜索时间的默认参数校准，只覆盖默认 JSON 字段。
 
 `algorithms/routing/pilot_reference/driver.py` 是独立 CPU 搜索循环；`runtime.py` 维护本次几何/随机流/评价身份及观测摘要；`astar.py` 和 `hybrid.py` 分别负责三维 A* 与原顺序混合填充；`astar.py` 同时含逐位等价的 numba 搜索，`rrt.py` 含逐位等价的 numba RRT（复现两条 MT19937 随机流），`runtime.py` 的塔位投影复用编译投影，无人工多边形时使用。`population.py` 只适配中性父代/精确去重并复用公共排序；`variation.py` 组合邻近交叉和编码，`mutation.py` 做多次试探，`refinement.py` 提供删塔/平滑/VNS，`local_search.py`、`global_search.py` 编排阶段。组件之间传递当前 Route 和已评价候选，不读取原场景、不依赖测试源码。`tests/test_pilot_components.py`、`test_pilot_local_search.py`、`test_pilot_global_search.py` 覆盖原函数对照和预算接入；`experiments/validate_pilot_components.py` 是不计算质量的真实工况与隔离 Jobs 验收入口。全部来源映射、米制差异、开关与诊断协议只在 `markdown/PILOT_ROUTING_MIGRATION.md` 维护。
 
 `modeling/routing/clearance.py` 提供像素中心净距表和人工多边形栅格化。整幅净距由 `modeling/routing/distance_field.py` 计算，float32 结果与原来的 SciPy 距离变换逐格相同。障碍与无效高程两张表由 `modeling/routing/context.py` 在构建选线问题时各算一次，评价器与 PILOT 共用；禁立塔区域的表由张量评价器按任务建立。禁跨多边形用包围盒排除不可能相交的档段，其余档段做精确相交，不把栅格跨越长度当作最终判断。`modeling/routing/tensor_queries.py` 用净距表判断塔基：离半径足够远时直接确定，贴着半径的点退回原来的逐格判断，立塔判定与逐格判断相同。禁立塔和禁跨只把可能碰到的点或档段交给精确参考。点、路径和塔对工作量分块。它复用当前模型，不读取原始文件。`tests/test_routing_clearance.py` 保护净距表和加速判断与旧判断一致，`tests/test_pilot_tensor_geometry.py` 保护预筛一致、工作分块以及几何查询不触发完整目标评价。
 
-`algorithms/routing/pilot_reference/tensor_geometry.py` 处理设备上的 PILOT 净距提示、一次邻域投影和变长路径去重/重采样。没有禁立塔区时，投影用净距表选出和方环扫描相同的格子；有禁立塔区时仍走原来的布尔查询。它不计算四目标。`tests/test_pilot_tensor_paths.py` 对照现有 CPU 几何流程；TowerBatch 的复制、补齐和按掩膜合并仅维护张量表示。
+`algorithms/routing/pilot_reference/tensor_geometry.py` 处理设备上的 PILOT 净距提示、一次邻域投影和变长路径去重/重采样。与禁立塔区及既有线路的影响范围都不相交时，投影使用净距表；邻近矢量约束时逐候选核对塔基。它不计算四目标。`tests/test_pilot_tensor_paths.py` 对照现有 CPU 几何流程；TowerBatch 的复制、补齐和按掩膜合并仅维护张量表示。
+
+`modeling/routing/building_clearance.py` 维护已标建筑的栅格索引与独立距离校验。`algorithms/routing/clearance_screen.py` 从三目标搜索的完整可行归档提取达标前沿。`experiments/routing_three_mode_output.py` 组装地形精修、复核与两档产物，保存案例时读取已记录的编号和几何。
 
 `algorithms/routing/pilot_reference/tensor_repair.py` 批量执行有限塔位/最长档修复，并组合原重采样、投影和一次必要的重复处理；它不评价目标。固定正态提案的参考对照在 `tests/test_pilot_tensor_repair.py`。
 
@@ -324,6 +327,8 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 
 `algorithms/routing/pilot_reference/frozen_population.py` 提供 Python 研究组装用的固定坐标种子和 GPU 随机补齐，复用现有模型、有限塔位修复与完整驱动；`experiments/screen_routing_population.py` 只装配缓存先验的种群筛查及报告，规划来源、阶段总额度与质量口径见 `markdown/PILOT_ROUTING_MIGRATION.md`。它不进入 Jobs/前端。默认生成器现在由默认 JSON 选择完整 PILOT 主线；缓存先验仍是独立研究组装。`tests/test_routing_population_screen.py` 保护先验边界、候选唯一性与预算。
 
+`experiments/routing_table_metrics.py` 在选线结果表读取历史产物时按原几何和场景版本补算缺失的建筑净距，普通快速另存复用相同口径。
+
 前端共用结果排序筛选位于 `frontend/src/results/ranking_pipeline.ts`，轮次状态由 `use_ranking_pipeline.ts` 管理，`use_scoped_state.ts` 按结果来源和显示档隔离轮次及视图编辑状态；地图显示集合统一通过 `rankingMapIds` 从当前列表生成，记录和列头控件在 `ranking_controls.tsx`，小滑条与放大分布明细在 `ranking_range_control.tsx`，样式在 `ranking.css`；选址和选线结果组件复用这些模块。
 
 筛选案例共用快照在 `frontend/src/results/filter_snapshot.ts`，`use_filter_case_source.ts` 向文件栏提供最新捕获入口与启用状态，`filter_export.ts` 复用选址/选线完整导出器；保存复用 `map/save_experiment_dialog.tsx`。选址/选线结果组件提供几何、精确指标和恢复上下文。`backend/app/infrastructure/filter_cases.py` 校验轮次重放、保留数量及顺序，原子写入独立案例，不调用评价或优化；`experiments/filter_case_artifacts.py` 将快照转换为领域数据，`experiments/case_artifacts.py` 与完整结果的普通保存、快速保存共用文件写入。交互口径见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`「筛选案例快照」。
@@ -331,6 +336,10 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 坐标网格身份共用 `frontend/src/map/site_frame.ts` 的 `sameSceneGrid`，比较 CRS、transform 和栅格宽高；版本信息不参与。结果面板以 active 控制显隐，同时隐藏分布 portal，工作区切换不销毁筛选状态。公共 `experiments/output_writer.py` 的模型/config 类型只在类型检查时导入；数据 JSON 写入依赖在标准实验输出调用时导入，因此快照文件写入不加载建模或 PyTorch。
 
 选线 FM-Steer 实现在 `algorithms/routing/flow_matching/`。任务选择由 `policy.py` 计算，模型、设备场景、引导推理与局部改写由同一包维护。快照对齐由 `experiments/routing_flow_input.py` 完成。算法口径见 `markdown/ALGORITHMS_MODULE_SUMMARY.md`。
+
+共享电力线的 ZIP 读取与分段索引位于 `data_tools/shapefile_archive.py` 和 `data_tools/power_lines.py`。`experiments/power_line_catalog.py` 管理发布版本、场景来源及任务快照，`backend/app/api/power_lines.py` 提供导入和图层接口。地图组件位于 `frontend/src/map/power_line_import.tsx`、`power_line_controls.tsx` 和 `power_line_overlay.ts`。CPU 与张量选线共用 `modeling/routing/existing_lines.py` 和 `line_crossings.py` 的几何口径。
+
+楼群聚合位于 `data_tools/building_clusters.py`，场景预览、确认和任务绑定由 `experiments/building_cluster_zones.py` 管理。`backend/app/api/building_clusters.py` 提供接口。选线工作栏使用 `frontend/src/routing/building_cluster_panel.tsx` 和 `use_building_clusters.ts`。
 
 ## 线路收藏
 

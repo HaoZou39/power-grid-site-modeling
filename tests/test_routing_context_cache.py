@@ -1,3 +1,4 @@
+import json
 import shutil
 import threading
 
@@ -280,3 +281,106 @@ def test_disabled_cache_does_not_write_or_read_disk(tmp_path, monkeypatch):
     problem_from_snapshot(snapshot, task, metadata, cache_report=info)
     assert info["level"] == "build" and not info["hit"]
     assert not (scene / ".routing_cache").exists()
+
+
+def test_disk_reload_binds_building_index_to_current_landuse(tmp_path, monkeypatch):
+    _fresh(monkeypatch)
+    task, scene = routing_task(tmp_path, monkeypatch, building_clearance_target_m=5.0)
+    land = np.zeros((32, 32), dtype=np.int32)
+    first_snapshot, second_snapshot = tmp_path / "first", tmp_path / "second"
+    np.save(scene / "landuse_1m.npy", land)
+    first_metadata = snapshot_routing_scene(task.scene_name, first_snapshot)
+    empty = problem_from_snapshot(first_snapshot, task, first_metadata)
+    land[8, 10] = 2
+    np.save(scene / "landuse_1m.npy", land)
+    second_metadata = snapshot_routing_scene(task.scene_name, second_snapshot)
+    occupied = problem_from_snapshot(second_snapshot, task, second_metadata)
+    assert empty.building_index.empty and not occupied.building_index.empty
+
+    report = {}
+    screen = task.model_copy(update={"building_clearance_target_m": None, "building_clearance_filter_m": 10.0})
+    restored = problem_from_snapshot(first_snapshot, screen, first_metadata, cache_report=report)
+    assert report["level"] == "disk"
+    assert restored.cached_buildings.landuse is restored.landuse
+    assert restored.building_index.empty and len(restored.objective_names) == 3
+    indexed = problem_from_snapshot(first_snapshot, task, first_metadata)
+    assert len(indexed.objective_names) == 4 and indexed.building_index is restored.building_index
+
+
+@pytest.mark.parametrize("damage", ["non-object", "missing-mask", "invalid-array-record"])
+def test_malformed_cache_manifest_rebuilds_from_snapshot(tmp_path, monkeypatch, damage):
+    _fresh(monkeypatch)
+    task, scene = routing_task(tmp_path, monkeypatch)
+    snapshot = tmp_path / "input"
+    meta = snapshot_routing_scene(task.scene_name, snapshot)
+    expected = problem_from_snapshot(snapshot, task, meta)
+    manifest = next((scene / ".routing_cache").glob("*/manifest.json"))
+    record = json.loads(manifest.read_text())
+    if damage == "non-object":
+        record = []
+    else:
+        record["arrays"]["tower_blocked"] = None if damage == "missing-mask" else []
+    manifest.write_text(json.dumps(record))
+    _fresh(monkeypatch)
+    report = {}
+    recovered = problem_from_snapshot(snapshot, task, meta, cache_report=report)
+    assert report["level"] == "build"
+    np.testing.assert_array_equal(expected.tower_blocked, recovered.tower_blocked)
+
+
+def test_unavailable_disk_cache_keeps_snapshot_usable(tmp_path, monkeypatch):
+    _fresh(monkeypatch)
+    task, scene = routing_task(tmp_path, monkeypatch)
+    snapshot = tmp_path / "input"
+    meta = snapshot_routing_scene(task.scene_name, snapshot)
+    (scene / ".routing_cache").write_text("unavailable cache directory")
+    report = {}
+    restored = problem_from_snapshot(snapshot, task, meta, cache_report=report)
+    assert report["level"] == "build" and not restored.tower_blocked.any()
+
+
+def test_disk_budget_counts_complete_entries_across_concurrent_keys(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    import experiments.routing_disk_cache as disk
+
+    mask = np.zeros((128, 256), dtype=bool)
+    rasters = {"road_control": mask, "tower_blocked": mask, "crossing_mask": mask,
+               "blocked_distance": None, "missing_distance": None}
+    payload = 3 * mask.nbytes
+    root = tmp_path / ".routing_cache"
+    monkeypatch.setattr(disk, "DISK_BUDGET_BYTES", payload + 1)
+    disk.save_derived(tmp_path, "too-large-with-headers", rasters)
+    assert not list(root.glob("*/manifest.json"))
+
+    budget = payload + 8192
+    monkeypatch.setattr(disk, "DISK_BUDGET_BYTES", budget)
+    start = threading.Barrier(4)
+    def write(index):
+        start.wait()
+        disk.save_derived(tmp_path, str(index), rasters)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(write, range(4)))
+    entries = list(root.glob("*/manifest.json"))
+    assert len(entries) == 1
+    assert sum(p.stat().st_size for p in entries[0].parent.iterdir()) <= budget
+
+
+def test_cache_eviction_only_removes_published_entries(tmp_path, monkeypatch):
+    import os
+    import experiments.routing_disk_cache as disk
+
+    mask = np.zeros((128, 256), dtype=bool)
+    rasters = {key: mask for key in ("road_control", "tower_blocked", "crossing_mask")}
+    monkeypatch.setattr(disk, "DISK_BUDGET_BYTES", 3 * mask.nbytes + 8192)
+    disk.save_derived(tmp_path, "first", rasters)
+    sync = disk._fsync_dir
+
+    def oldest_partial(directory):
+        sync(directory)
+        if directory.name.startswith(".partial-"):
+            os.utime(directory, (1, 1))
+
+    monkeypatch.setattr(disk, "_fsync_dir", oldest_partial)
+    disk.save_derived(tmp_path, "second", rasters)
+    assert disk.load_derived(tmp_path, "second") is not None
+    assert disk.load_derived(tmp_path, "first") is None

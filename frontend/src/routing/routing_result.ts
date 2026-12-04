@@ -1,7 +1,8 @@
 import type { SceneFrameInfo } from "../map/site_frame.js";
 import { sameSceneGrid } from "../map/site_frame.js";
+import { FAVORITE_ROUTE_PREFIX } from "./route_favorites.js";
 
-export type RoutingObjectives = { tower_count: number; length_3d_m: number; bend_sum_rad: number; crossing_3d_m: number };
+export type RoutingObjectives = { tower_count: number; length_3d_m: number; crossing_3d_m: number };
 
 /** Filter, sort and corridor focus follow this workspace, not route-object identity. */
 export function routingViewScope(resultLoad: number): number {
@@ -15,26 +16,40 @@ export function routingRouteNumbers(routes: readonly { id: string; number?: numb
 export type RoutingSolution = {
   id: string;
   number?: number;
-  objectives: RoutingObjectives;
-  is_feasible: boolean;
+  objectives: RoutingObjectives & { bend_sum_rad?: number; building_clearance_deficit_m?: number; existing_line_crossing_count?: number };
+  is_feasible: boolean | null;
   is_pareto: boolean;
   violations: Record<string, number>;
   points: { x: number; y: number; z: number | null; role: "start" | "tower" | "end" }[];
   spans: { horizontal_m: number | null; length_3d_m: number | null; crossing_3d_m: number | null }[];
+  max_turn_deg?: number;
+  max_turn_tower?: number | null;
   turns_deg: (number | null)[];
   tower_slopes_deg: (number | null)[];
+  min_building_clearance_m?: number | null;
+  building_clearance?: {
+    target_m: number; capped_tower_gaps_m: number[]; nearest_tower: number | null;
+    status: "no_towers" | "no_buildings" | "met" | "below_target";
+  };
+  terrain_refinement?: {
+    moved_towers: number;
+    max_slope_before_deg: number | null; max_slope_after_deg: number | null;
+    mean_range_before_m: number | null; mean_range_after_m: number | null;
+    length_3d_m_delta: number; crossing_3d_m_delta: number;
+    tower_ranges_before_m: number[]; tower_ranges_after_m: number[];
+  };
   existing_line_crossing_length_m?: number;
   existing_line_crossing_count?: number;
-  existing_line_crossings?: { x: number; y: number }[];
+  existing_line_crossings?: { x: number; y: number; dataset_id?: string; version?: string; name?: string; record_id?: number }[];
   tortuosity_k?: number | null;
   tortuosity_status?: "ok" | "invalid";
   manual_edit_pending_evaluation?: boolean;
   constraint_review_pending?: boolean;
   evaluation_error?: string;
 };
-export type RoutingBundle = { schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[] };
+export type RoutingBundle = { objective_names?: string[]; screened_routes?: RoutingSolution[]; building_clearance_filter_m?: number | null; schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[] };
 
-export type RoutingSortKey = keyof RoutingObjectives | "tortuosity_k";
+export type RoutingSortKey = keyof RoutingObjectives | "bend_sum_rad" | "building_clearance_deficit_m" | "tortuosity_k" | "min_building_clearance_m" | "existing_line_crossing_count";
 export type RoutingSort = { objective: RoutingSortKey; direction: "ascending" | "descending" };
 
 // Display order is shared by the table and comparison; optimizer objectives stay unchanged.
@@ -69,7 +84,7 @@ export function routingFlowMatchingNotice(summary: Record<string, unknown> | nul
 
 export function retainedRoutingChoices(bundle: RoutingBundle | null, summary: Record<string, unknown> | null): RoutingSolution[] {
   if (summary?.is_case === true || summary?.algorithm === "routing_workspace") return bundle?.routes ?? [];
-  return bundle?.routes.filter((route) => route.is_pareto && route.is_feasible) ?? [];
+  return bundle?.routes.filter((route) => routeMetricsPending(route) || (route.is_pareto && route.is_feasible)) ?? [];
 }
 
 export function nextRoutingSort(current: RoutingSort | null, objective: RoutingSortKey): RoutingSort {
@@ -79,8 +94,8 @@ export function nextRoutingSort(current: RoutingSort | null, objective: RoutingS
 export function sortRoutingSolutions(routes: readonly RoutingSolution[], sort: RoutingSort | null) {
   const rows = routes.map((route, index) => ({ route, index }));
   if (sort) rows.sort((a, b) => {
-    const left = sortValue(a.route, sort.objective);
-    const right = sortValue(b.route, sort.objective);
+    const left = routeRankingValue(a.route, sort.objective);
+    const right = routeRankingValue(b.route, sort.objective);
     if (left == null || right == null) return left == null && right == null ? a.index - b.index : left == null ? 1 : -1;
     const difference = left - right;
     return (sort.direction === "ascending" ? difference : -difference) || a.index - b.index;
@@ -88,12 +103,32 @@ export function sortRoutingSolutions(routes: readonly RoutingSolution[], sort: R
   return rows;
 }
 
-function sortValue(route: RoutingSolution, key: RoutingSortKey): number | null {
-  return routingMetricValue(route, key);
+export function routeRankingValue(route: RoutingSolution, key: RoutingSortKey): number | null {
+  const value = routingMetricValue(route, key);
+  return key === "bend_sum_rad" && value !== null ? value * 180 / Math.PI : value;
 }
 
-export function parseRoutingResult(text: string, sceneName: string, frame: SceneFrameInfo): RoutingBundle {
-  const result = JSON.parse(text) as RoutingBundle;
+export function showLineCrossings(routes: readonly RoutingSolution[], lines?: unknown, names?: readonly string[]) {
+  if (names?.includes("existing_line_crossing_count") || routes.some(r => r.objectives && "existing_line_crossing_count" in r.objectives)) return true;
+  if (Array.isArray(lines)) return lines.length > 0;
+  return routes.some(r => r.existing_line_crossing_count !== undefined);
+}
+
+export function lineCrossingText(route: RoutingSolution): string {
+  if (routeMetricsPending(route)) return "待评价";
+  return String(routeRankingValue(route, "existing_line_crossing_count") ?? "未评价");
+}
+
+export function buildingClearanceText(route: RoutingSolution): string {
+  if (routeMetricsPending(route)) return "待评价";
+  if (route.points.length === 2) return "无新增塔";
+  if (route.min_building_clearance_m === null) return "无已识别建筑";
+  if (route.min_building_clearance_m === undefined) return "未评价";
+  return formatFinite(route.min_building_clearance_m, 2);
+}
+
+export function parseRoutingResult(text: string | RoutingBundle, sceneName: string, frame: SceneFrameInfo): RoutingBundle {
+  const result = typeof text === "string" ? JSON.parse(text) as RoutingBundle : text;
   if (!result || result.problem_type !== "routing" || result.schema_version !== 1 || result.scene_name !== sceneName || !Array.isArray(result.routes)) {
     throw new Error("这份产物不是当前场景的有效选线结果。");
   }
@@ -102,7 +137,8 @@ export function parseRoutingResult(text: string, sceneName: string, frame: Scene
   const numbers = new Set<number>();
   for (const route of result.routes) {
     if (!route || typeof route.id !== "string" || !route.id || ids.has(route.id)
-      || typeof route.is_feasible !== "boolean" || typeof route.is_pareto !== "boolean"
+      || (typeof route.is_feasible !== "boolean" && !(route.is_feasible === null && route.manual_edit_pending_evaluation === true))
+      || typeof route.is_pareto !== "boolean"
       || !Array.isArray(route.points) || route.points.length < 2
       || route.points.some((point) => !point || !Number.isFinite(point.x) || !Number.isFinite(point.y))) throw new Error("线路接点数据无效。");
     ids.add(route.id);
@@ -110,8 +146,51 @@ export function parseRoutingResult(text: string, sceneName: string, frame: Scene
       if (!Number.isSafeInteger(route.number) || route.number < 1 || numbers.has(route.number)) throw new Error("线路显示编号无效或重复。");
       numbers.add(route.number);
     }
-    if (route.is_feasible && ["tower_count", "length_3d_m", "bend_sum_rad", "crossing_3d_m"].some(
+    if (route.is_feasible && !route.manual_edit_pending_evaluation && ["tower_count", "length_3d_m", "crossing_3d_m"].some(
       (key) => !Number.isFinite(route.objectives?.[key as keyof RoutingObjectives]))) throw new Error("可行线路的目标值无效。");
+    if (route.is_feasible && !route.manual_edit_pending_evaluation && "bend_sum_rad" in route.objectives && !Number.isFinite(route.objectives.bend_sum_rad)) throw new Error("可行线路的目标值无效。");
+    if (route.max_turn_deg !== undefined || route.max_turn_tower !== undefined) {
+      const angle = route.max_turn_deg, tower = route.max_turn_tower;
+      const count = route.points.length - 2;
+      if (typeof angle !== "number" || !Number.isFinite(angle) || angle < 0 || angle > 180
+        || (count === 0 ? angle !== 0 || tower !== null : typeof tower !== "number" || !Number.isInteger(tower) || tower < 1 || tower > count)) {
+        throw new Error("线路最大转角或塔号无效。");
+      }
+    }
+    const clearance = route.min_building_clearance_m;
+    if (clearance != null && (!Number.isFinite(clearance) || clearance < 0 || route.points.length === 2)) {
+      throw new Error("线路最小建筑净距无效。");
+    }
+    const report = route.building_clearance;
+    const deficit = route.objectives?.building_clearance_deficit_m;
+    if (!route.manual_edit_pending_evaluation && (report !== undefined || deficit !== undefined)) {
+      if (!report || (result.building_clearance_filter_m != null
+        ? report.target_m !== result.building_clearance_filter_m || deficit !== undefined
+        : typeof deficit !== "number" || !Number.isFinite(deficit) || deficit < 0 || deficit > report.target_m)
+        || !Number.isFinite(report.target_m) || report.target_m <= 0
+        || !Array.isArray(report.capped_tower_gaps_m) || report.capped_tower_gaps_m.length !== route.points.length - 2
+        || report.capped_tower_gaps_m.some(v => !Number.isFinite(v) || v < 0 || v > report.target_m)
+        || !["no_towers", "no_buildings", "met", "below_target"].includes(report.status)
+        || (report.status === "below_target" ? !(Number.isInteger(report.nearest_tower)
+          && report.nearest_tower! >= 1 && report.nearest_tower! <= route.points.length - 2) : report.nearest_tower !== null)) {
+        throw new Error("线路建筑退距报告无效。");
+      }
+      const minimum = report.capped_tower_gaps_m.reduce((a, b) => Math.min(a, b), report.target_m);
+      if ((report.status === "below_target") !== (minimum < report.target_m)
+        || (deficit !== undefined && Math.abs(report.target_m - minimum - deficit) > 1e-8)
+        || (report.status === "no_towers") !== (route.points.length === 2)
+        || (report.nearest_tower !== null && report.capped_tower_gaps_m[report.nearest_tower - 1] !== minimum)) {
+        throw new Error("线路建筑退距与逐塔数据不一致。");
+      }
+    }
+    const terrain = route.terrain_refinement;
+    if (terrain !== undefined && (!terrain || !Number.isSafeInteger(terrain.moved_towers)
+      || terrain.moved_towers < 0 || terrain.moved_towers > route.points.length - 2
+      || ![terrain.tower_ranges_before_m, terrain.tower_ranges_after_m].every(values => Array.isArray(values)
+        && values.length === route.points.length - 2 && values.every(v => Number.isFinite(v) && v >= 0))
+      || ![terrain.length_3d_m_delta, terrain.crossing_3d_m_delta].every(Number.isFinite)
+      || ![terrain.max_slope_before_deg, terrain.max_slope_after_deg, terrain.mean_range_before_m, terrain.mean_range_after_m]
+        .every(value => value === null || (Number.isFinite(value) && value >= 0)))) throw new Error("塔基微调报告无效。");
     normalizeOptionalReport(route);
     if (route.tortuosity_status != null && route.tortuosity_status !== "ok" && route.tortuosity_status !== "invalid") {
       throw new Error("线路曲折系数无效。");
@@ -124,6 +203,11 @@ export function parseRoutingResult(text: string, sceneName: string, frame: Scene
     }
     if (route.existing_line_crossing_count != null && (!Number.isSafeInteger(route.existing_line_crossing_count) || route.existing_line_crossing_count < 0)) {
       throw new Error("既有线路交叉次数无效。");
+    }
+    const count = route.objectives?.existing_line_crossing_count;
+    if (!route.manual_edit_pending_evaluation && (count !== undefined || result.objective_names?.includes("existing_line_crossing_count"))
+      && (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0 || count !== route.existing_line_crossing_count)) {
+      throw new Error("既有线路交叉次数与目标值不一致。");
     }
     if (route.existing_line_crossings != null && (!Array.isArray(route.existing_line_crossings)
       || route.existing_line_crossings.some((point) => !point || !Number.isFinite(point.x) || !Number.isFinite(point.y)))) {
@@ -177,6 +261,12 @@ export function formatFinite(value: unknown, digits = 1): string {
   return number === null ? "" : number.toFixed(digits);
 }
 
+export function maxTurnText(route: RoutingSolution): string {
+  if (routeMetricsPending(route)) return "";
+  if (route.max_turn_tower == null) return route.max_turn_deg === 0 ? "最大水平转角 0°（无新增塔）" : "";
+  return `最大水平转角 ${formatFinite(route.max_turn_deg)}°（第 ${route.max_turn_tower} 基塔）`;
+}
+
 export function finiteEntries(values: readonly unknown[]): { index: number; text: string }[] {
   return values.flatMap((value, index) => {
     const text = formatFinite(value);
@@ -199,7 +289,7 @@ export const ROUTING_REEVALUATE_STATUS = "正在评价并保存方案，请稍�
 
 const ROUTING_EVALUATION_FIELDS = ["scene_name", "start", "end", "max_span_m", "tower_radius_m", "max_turn_deg",
   "road_setback_m", "highway_setback_m", "no_tower_zones", "no_cross_zones", "existing_power_lines",
-  "existing_line_crossing_buffer_m"] as const;
+  "existing_line_crossing_buffer_m", "shared_power_lines", "building_cluster_zones", "building_clearance_target_m", "building_clearance_filter_m"] as const;
 
 function canonicalSaveValue(value: unknown): unknown {
   if (typeof value === "number") return Object.is(value, -0) ? 0 : Math.round(value * 1e9) / 1e9;
@@ -209,6 +299,10 @@ function canonicalSaveValue(value: unknown): unknown {
     return Object.fromEntries(Object.keys(record).sort().map((key) => [key, canonicalSaveValue(record[key])]));
   }
   return value;
+}
+
+export function sameEvaluationValue(left: unknown, right: unknown): boolean {
+  return JSON.stringify(canonicalSaveValue(left ?? null)) === JSON.stringify(canonicalSaveValue(right ?? null));
 }
 
 export function routeMetricsPending(route: { manual_edit_pending_evaluation?: boolean; constraint_review_pending?: boolean; evaluation_error?: string }): boolean {
@@ -225,8 +319,9 @@ export function routingMetricValue(route: RoutingSolution, key: RoutingSortKey):
     const tortuosity = routeTortuosity(route);
     return tortuosity.status === "ok" ? tortuosity.k : null;
   }
-  const value = route.objectives[key];
-  return Number.isFinite(value) ? value : null;
+  if (key === "min_building_clearance_m") return finiteNumber(route.min_building_clearance_m);
+  if (key === "existing_line_crossing_count") return finiteNumber(route.objectives?.existing_line_crossing_count ?? route.existing_line_crossing_count);
+  return finiteNumber(route.objectives[key]);
 }
 
 /** Geometry, report and ranking metrics for one route. Pending engineering values stay empty. */
@@ -240,8 +335,12 @@ export function routingCandidateRecord(route: RoutingSolution, originalNumber: n
     metrics: {
       tower_count: routingMetricValue(route, "tower_count"),
       length_3d_m: routingMetricValue(route, "length_3d_m"),
-      bend_sum_rad: bend == null ? null : bend * 180 / Math.PI,
-      bend_sum_rad_raw: bend,
+      ...("bend_sum_rad" in route.objectives ? { bend_sum_rad: bend == null ? null : bend * 180 / Math.PI, bend_sum_rad_raw: bend }
+        : { max_turn_deg: routeMetricsPending(route) ? null : route.max_turn_deg ?? null }),
+      min_building_clearance_m: routingMetricValue(route, "min_building_clearance_m"),
+      ...(route.objectives.building_clearance_deficit_m !== undefined ? { building_clearance_deficit_m: routingMetricValue(route, "building_clearance_deficit_m") } : {}),
+      ...(route.existing_line_crossing_count !== undefined || route.objectives.existing_line_crossing_count !== undefined
+        ? { existing_line_crossing_count: routingMetricValue(route, "existing_line_crossing_count") } : {}),
       crossing_3d_m: routingMetricValue(route, "crossing_3d_m"),
       tortuosity_k: routingMetricValue(route, "tortuosity_k"),
     },
@@ -290,21 +389,25 @@ export function routingGeometryPending(routes: readonly { manual_edit_pending_ev
 }
 
 /** Search settings such as population, generations, threads and devices are ignored here. */
+export function routingEvaluationKey(task: Record<string, unknown> | null, version: { frame_id?: unknown; scene_revision?: unknown } | null | undefined): string | null {
+  if (!task || typeof version?.scene_revision !== "string" || !version.scene_revision || typeof version.frame_id !== "string" || !version.frame_id) return null;
+  const fields = ROUTING_EVALUATION_FIELDS.map(key => {
+    const value = task[key] ?? null;
+    if (key !== "existing_power_lines" || !Array.isArray(value)) return canonicalSaveValue(value);
+    // A persistent favorite has immutable WGS84 geometry. Both projections share its ID and the frame above.
+    return value.map(line => typeof line?.id === "string" && line.id.startsWith(FAVORITE_ROUTE_PREFIX) ? line.id : canonicalSaveValue(line));
+  });
+  return JSON.stringify([version.frame_id, version.scene_revision, ...fields]);
+}
+
 export function routingSaveNeedsReevaluation(
   task: Record<string, unknown> | null,
   resultTask: Record<string, unknown> | null,
   resultVersion: { frame_id?: unknown; scene_revision?: unknown } | null | undefined,
   sceneVersion: { frame_id?: unknown; scene_revision?: unknown } | null | undefined,
 ): boolean {
-  if (!task || !resultTask) return true;
-  const resultRevision = resultVersion?.scene_revision;
-  const resultFrame = resultVersion?.frame_id;
-  const sceneRevision = sceneVersion?.scene_revision;
-  const sceneFrame = sceneVersion?.frame_id;
-  if (typeof resultRevision !== "string" || !resultRevision || typeof resultFrame !== "string" || !resultFrame) return true;
-  if (typeof sceneRevision !== "string" || !sceneRevision || typeof sceneFrame !== "string" || !sceneFrame) return true;
-  if (resultRevision !== sceneRevision || resultFrame !== sceneFrame) return true;
-  return ROUTING_EVALUATION_FIELDS.some((key) => JSON.stringify(canonicalSaveValue(task[key])) !== JSON.stringify(canonicalSaveValue(resultTask[key])));
+  const key = routingEvaluationKey(task, sceneVersion);
+  return key === null || key !== routingEvaluationKey(resultTask, resultVersion);
 }
 
 export function routingOrdinarySaveStatus(

@@ -19,6 +19,8 @@ To trial an external road Shapefile against a prepared scene, use
 class selection and guarded publication commands are in the "External road-source
 trial" section of `markdown/LOCAL_RUN_GUIDE.md`.
 
+The map can import a shared power-line Shapefile ZIP and use its overhead lines in routing. See [Import an existing power-line dataset](markdown/LOCAL_RUN_GUIDE.md#import-an-existing-power-line-dataset) for the workflow and storage location.
+
 The frontend implementation plan is specified in
 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`. It covers the decision-maker flow,
 configuration screens, run monitoring, result visualization, and acceptance

@@ -46,7 +46,9 @@ CRS; units, datum or position are never inferred from the file name or scene.
 
 Guided search defaults to tensor evolution on CUDA and automatically uses the original NumPy evolution with CPU evaluation when CUDA is unavailable. The CUDA-specific modeling acceptance and other research entry points still require a GPU.
 
-### Python
+Set at most one positive distance in metres per routing task. `building_clearance_target_m` adds the clearance deficit as a fourth objective. `building_clearance_filter_m` screens all feasible candidates after a three-objective search, then verifies the refined representatives. Both default to `null`. CUDA evaluation of mapped buildings uses Triton from a compatible CUDA PyTorch installation. The CPU evaluators use NumPy or Numba.
+
+## Python
 
 Use the `torch311` environment from the section above. From the repository root, create it when it does not exist:
 
@@ -700,7 +702,7 @@ Legacy scenes can be archived outside the active scene root after their independ
 
 ## Transmission routing CLI
 
-The map's top-level "选线" mode exposes the same task: choose a prepared metric scene, pick each fixed connection point on the map or enter its longitude/latitude, fill the required engineering inputs, and submit. It also supports separate no-tower and no-crossing regions, cancellation, four-objective comparison and saved routing history. The page does not display a clearance-check notice.
+The map's top-level "选线" mode exposes the same task: choose a prepared metric scene, pick each fixed connection point on the map or enter its longitude/latitude, fill the required engineering inputs, and submit. It also supports separate no-tower and no-crossing regions, cancellation, three-objective comparison (new tower count, 3D length and crossing length), maximum turn and tower number and saved routing history. The page does not display a clearance-check notice.
 
 The `routing.nsga2` plugin uses the existing Jobs API. A routing task JSON must include `scene_name`, `experiment_name`, WGS84 `start` and `end` objects with `lng`/`lat`, `max_span_m`, `tower_radius_m`, and `max_turn_deg`. Road-control defaults and the optional nested `algorithm` configuration come from the default project configuration. `no_tower_zones` and `no_cross_zones` are arrays of polygon rings in local metric coordinates.
 
@@ -708,7 +710,7 @@ The `routing.nsga2` plugin uses the existing Jobs API. A routing task JSON must 
 rtk proxy conda run -n torch311 python -m experiments.launch_routing_run --config /path/to/routing-task.json --output-root outputs
 ```
 
-The runner reads a prepared scene, copies independent input snapshots, evaluates on CPU and atomically publishes CSV/JSON results. It never rebuilds a scene. The output includes all resolved parameters, input hashes, tower coordinates, per-span reports, and search-range expansion history. Clearance is not checked. For container builds without `.git`, set `SOURCE_REVISION` to record the source revision; a missing revision remains explicitly null.
+The runner reads a prepared scene, copies independent input snapshots, searches on the resolved devices, checks published routes on CPU and atomically publishes CSV/JSON results. It never rebuilds a scene. The output includes all resolved parameters, input hashes, tower coordinates, per-span reports, and search-range expansion history. Clearance is not checked. For container builds without `.git`, set `SOURCE_REVISION` to record the source revision; a missing revision remains explicitly null.
 
 Real-data acceptance is separate from unit tests:
 
@@ -718,7 +720,7 @@ rtk proxy conda run -n torch311 python -m experiments.validate_routing --config 
 
 Each acceptance directory contains `verified.json` and independent run folders. Search counts exclude the additional final validation/report pass; both are recorded. Snapshot, context, search/report times and evaluations per search second are written to the run summary. Source file hashes accompany the Git revision so local changes can be identified.
 
-Routing execution options are declared in the project's routing JSON: evolution/evaluation backends, device list, `cpu_threads`, evaluation batch size, per-device GPU memory budget and the single-entry CPU context-cache budget (zero disables it). `cpu_threads` sets PyTorch intra-op threads, Numba, OpenMP, MKL and OpenBLAS for that job; PyTorch inter-op threads stay at 1. The pool changes once at the start of the job and is restored afterward. The UI default is the JSON value limited by the worker's available CPUs. A device saved on another machine can still be opened; a rerun has to select a device the worker reports. The first device hosts tensor evolution. Current defaults use the complete PILOT tensor evolution and tensor evaluation path on CPU, with a research budget from the single default JSON. Reference evaluation, compiled CPU evaluation and standard NumPy evolution remain explicit options. Existing task JSONs receive defaults only for missing fields; saved values remain unchanged.
+Routing execution options are declared in the project's routing JSON: evolution/evaluation backends, device list, `cpu_threads`, evaluation batch size, per-device GPU memory budget and the single-entry CPU context-cache budget (zero disables it). `cpu_threads` sets PyTorch intra-op threads, Numba, OpenMP, MKL and OpenBLAS for that job; PyTorch inter-op threads stay at 1. The pool changes once at the start of the job and is restored afterward. The UI default is the JSON value limited by the worker's available CPUs. A device saved on another machine can still be opened; a rerun has to select a device the worker reports. The first device hosts tensor evolution. Current defaults use the complete PILOT tensor evolution and tensor evaluation path on the first available worker GPU or on CPU for a CPU-only worker, with a research budget from the single default JSON. Reference evaluation, compiled CPU evaluation and standard NumPy evolution remain explicit options. Existing task JSONs receive defaults only for missing fields; saved values remain unchanged.
 
 `algorithm.search_strategy` selects `standard` or `pilot_reference`. The project default is `pilot_reference` with the hybrid A*/RRT initialization, path variation, elite local search and conditional global injection enabled. PILOT supports NumPy evolution with `devices: ["cpu"]` and reference/compiled CPU evaluation, or tensor evolution together with tensor evaluation on an explicit CPU/CUDA device list. Selecting the strategy from the UI initially keeps the CPU reference settings; selecting tensor evolution also selects tensor evaluation, then choose CPU or one or more GPUs from the worker inventory. The device control lists the logical CPU count and each GPU index and model reported by `GET /api/v1/compute-inventory`. CPU and GPU cannot be selected together. Non-tensor PILOT execution stays on CPU. Initialization and fresh global seeds still use the existing CPU planners and compiled CPU evaluation; the evolution operators, geometry and selection use the first device and tensor evaluation can span both cards. CPU final validation remains mandatory. Saved task settings are preserved; the API rejects mixed PILOT NumPy/GPU or tensor/compiled-CPU configurations. Its nested `pilot` configuration comes from the same default JSON and is preserved in saved tasks. An empty enabled-mechanism list in legacy mode reproduces standard NumPy search. The RRT checkbox starts enabled with the project default and can remove only `rrt`, preserving other mechanisms. Switching back to standard clears the mechanism list. Saved tasks resolve newly added PILOT parameter defaults at the plugin boundary; the project default JSON must still contain every field. The implemented CPU components and their verification contract are defined in `markdown/PILOT_ROUTING_MIGRATION.md`.
 
@@ -732,7 +734,7 @@ For several problems in the same scene, specify tasks as `{"id": "nanxi-100m", "
 
 A case may set `publish: true` to replay a complete task in its own publication directory after each search benchmark. The additional timing includes a new independent snapshot, context, full CPU report and streamed CSV/JSON output. Set that case's `context_cache_mib` override to zero when comparing cold end-to-end runs. The extra replay has its own recorded evaluation count and is not part of the measured search pass.
 
-On this workstation, the validated low-memory CUDA choice is `evolution_backend: tensor`, `evaluation_backend: compiled_cpu`, and `devices: ["cuda:0"]`. Select the device under the routing workspace's advanced parameters, or override the same fields in the task JSON. Population and evaluation counts remain explicit research choices. Tensor evaluation can use one or both CUDA devices; its measured benefit depends on scene and batch size. The default device remains CPU for portability.
+For the standard strategy on this workstation, the validated low-memory CUDA choice is `evolution_backend: tensor`, `evaluation_backend: compiled_cpu`, and `devices: ["cuda:0"]`. Select the device under the routing workspace's advanced parameters, or override the same fields in the task JSON. Population and evaluation counts remain explicit research choices. Tensor evaluation can use one or both CUDA devices; its measured benefit depends on scene and batch size.
 
 
 ## Routing research composition
@@ -786,3 +788,13 @@ Path("/path/to/new-pilot-task.json").write_text(json.dumps(task, indent=2))
 Run this new task with the routing CLI or Jobs API. This example selects the CPU reference execution explicitly; the same mechanism list is enabled by the project default tensor path. The UI supports hybrid initialization and displays all mechanisms retained from task history. Local/global internal trials share the total budget, so the actual number of generations is smaller than the simple budget/population upper bound. Production code never imports the frozen original source.
 
 Correctness probes use `python -m experiments.validate_pilot_components --tasks ... --mechanisms ... --mode hybrid --seed ... --evaluations ... --output /path/to/new-directory --job`. They suppress quality computation and isolate Job publication. Completed experiments and final diagnosis artifacts are indexed only in `markdown/EXPERIMENT_LOG.md`.
+
+## Import an existing power-line dataset
+
+In the map, open **File → Import data → Shared power-line dataset** (文件 → 导入数据 → 共享电力线数据集). Choose a single polyline Shapefile ZIP, preview the counts and scene overlay, then confirm publication. To publish a revision, select the existing dataset before choosing the file. The GIS panel shows the scene intersections and nearby overhead lines. If two overhead sources cover the same scene, preview the alternatives and select the source to use for routing.
+
+The API and worker must share `SCENE_ROOT`. Preserve its `.power-lines/` directory when moving or backing up the scene library. Each published version contains the original ZIP, metadata and a part-level spatial index. A new routing task resolves the current scene source. Opening an existing routing case reads the saved version and layer. Geometry and evaluation rules are documented in `markdown/DATA_MODULE_SUMMARY.md` and `markdown/MODELING_MODULE_SUMMARY.md`.
+
+### Review building clusters before routing
+
+In the routing workspace, open the building cluster preview at the top of the configuration panel. Use the building mask in GIS Layers and the satellite base to review proposed polygons. Select them on the map or in the list and confirm the selection to apply both span and tower-base exclusions. Confirm an empty selection to release the restrictions. Editing published scene data requires a fresh review if restrictions were active. The controls show the area, roof coverage and connected patch count for each candidate.

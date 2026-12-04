@@ -89,6 +89,8 @@ import { installSearchSolutions, preserveDisplayedSize, submittedBuildingSize } 
 import type { SubmittedBuildingSize } from "./site_size";
 import { SaveExperimentDialog } from "./save_experiment_dialog";
 import type { ImportMapPreview } from "./scene_data_import_dialog";
+import { PowerLineControls } from "./power_line_controls";
+import type { PowerLayer } from "./power_lines";
 import { LayerPanel } from "./layer_panel";
 import { FavoritePanel } from "./favorite_panel";
 import { mergeDisplayedChoices, PARETO_LAYER_COLORS, visibleAtLevel } from "./solution_diversity";
@@ -284,6 +286,9 @@ export function MapWorkspace({ health }: { health: string }) {
   const [sceneExportOpen, setSceneExportOpen] = useState(false);
   const [sceneExportFilter, setSceneExportFilter] = useState<FilterSnapshot | null>(null);
   const [farmlandImportOpen, setFarmlandImportOpen] = useState(false);
+  const [powerVisible, setPowerVisible] = useState(true);
+  const [powerPreview, setPowerPreview] = useState<GeoJSON.FeatureCollection | null>(null);
+  const [livePowerFor, setLivePowerFor] = useState<number | null>(null);
   const [farmlandVisible, setFarmlandVisible] = useState(false);
   const [farmlandVersion, setFarmlandVersion] = useState(0);
   const [farmlandPreviewUrl, setFarmlandPreviewUrl] = useState<string | null>(null);
@@ -1890,7 +1895,8 @@ export function MapWorkspace({ health }: { health: string }) {
   function routingSaveStatusText(): string | undefined {
     if (!saveExperimentOpen || problemType !== "routing" || filterSave || !scene || !sceneFrame) return undefined;
     try {
-      return routingOrdinarySaveStatus(routing.edit.task(scene.id, "routing-workspace", sceneFrame),
+      if (routingGeometryPending(routing.fileRoutes)) return routingOrdinarySaveStatus(null, null, null, null);
+      return routingOrdinarySaveStatus({ ...routing.edit.task(scene.id, "routing-workspace", sceneFrame), building_cluster_zones: routing.clusters.data?.pin ?? null, shared_power_lines: routing.sharedPower.layer?.pin ?? null },
         routing.resultTask, routing.bundle?.data_version, dataVersion);
     } catch {
       return routingOrdinarySaveStatus(null, null, null, null);
@@ -1918,7 +1924,10 @@ export function MapWorkspace({ health }: { health: string }) {
         if (routing.busy || !routing.loadedExperimentId || routing.saveCount === 0 || !sceneFrame) throw new Error("暂无可保存的线路。");
         if (routingProps.landuseBlocked) throw new Error("请先保存或放弃土地类型修改。");
         if (routingGeometryPending(routing.fileRoutes)) throw new Error("线路尚未完成当前约束下的重新评价，请先重新评价后再保存。");
-        const task = routing.edit.task(scene.id, name, sceneFrame);
+        if (!routing.routeFavorites.ready || routing.routeFavorites.saving) throw new Error("请等待收藏线路加载或保存完成。");
+        if (routing.clusters.blocked) throw new Error(routing.clusters.error || "请等候楼群禁跨区状态刷新。");
+        if (routing.sharedPower.blocked) throw new Error(routing.sharedPower.error || "请先确认共享电力线来源。");
+        const task = { ...routing.edit.task(scene.id, name, sceneFrame), building_cluster_zones: routing.clusters.data?.pin ?? null, shared_power_lines: routing.sharedPower.layer?.pin ?? null };
         const routes = routing.fileRoutes.map((route) => ({ ...route, number: routing.routeNumbers[route.id] ?? route.number }));
         savingExperimentRef.current = true; setSavingExperiment(true); setSaveExperimentError("");
         const saved = await saveRoutingExperiment({ name, source_experiment_id: routing.loadedExperimentId, task, routes, evaluation_job_id: routing.savedReviewJobId,
@@ -1950,6 +1959,8 @@ export function MapWorkspace({ health }: { health: string }) {
       setHistory(null);
       setNotice(`已保存「${saved.name}」，共 ${saved.solution_count} 个方案，可从「导入案例」重新打开。`);
     } catch (reason) {
+      if (reason instanceof ApiRequestError && reason.code === "building_clusters_changed") routing.clusters.refresh();
+      if (reason instanceof ApiRequestError && reason.code === "power_line_source_changed") routing.sharedPower.refresh();
       setSaveExperimentError(reason instanceof Error ? reason.message : "无法保存实验");
     } finally {
       savingExperimentRef.current = false;
@@ -2021,7 +2032,7 @@ export function MapWorkspace({ health }: { health: string }) {
     if (!routing.bundle || !routing.resultTask || routing.fileRoutes.length === 0) return;
     try {
       const bundle = { ...routing.bundle, routes: routing.fileRoutes };
-      const content = format === "csv" ? routingCsv(bundle) : routingJson(bundle, routing.resultTask);
+      const content = format === "csv" ? routingCsv(bundle, routing.resultTask) : routingJson(bundle, routing.resultTask);
       const blob = new Blob([content], { type: format === "csv" ? "text/csv;charset=utf-8" : "application/json;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -2125,6 +2136,7 @@ export function MapWorkspace({ health }: { health: string }) {
         road: layerInfo?.landuse.road === true,
         water: layerInfo?.landuse.water === true,
         osm: segments.length > 0,
+        "power-lines": !!mapPower?.features.features.length,
         "admin-boundaries": (boundaries?.features.length ?? 0) > 0,
         feasibility: feasibility !== null,
         exclusion: edit.zones.some((zone) => zone.kind === "exclusion"),
@@ -2161,6 +2173,7 @@ export function MapWorkspace({ health }: { health: string }) {
         dem: value.layers.dem,
         feasibility,
         roads: value.layers.osm,
+        powerLines: value.layers["power-lines"] ? mapPower?.features ?? null : null,
         roadSegments: segments,
         roadKinds: kinds,
         adminBoundaries: value.layers["admin-boundaries"],
@@ -3245,7 +3258,7 @@ export function MapWorkspace({ health }: { health: string }) {
     setRoutingCorridorView(view);
   }, []);
   const routingProps = {
-    active: problemType === "routing", scene, scenes, frame: sceneFrame,
+    active: problemType === "routing", scene, scenes, frame: sceneFrame, sceneRevision: dataVersion.scene_revision,
     onSceneChange: (id: string) => { const next = scenes.find((item) => item.id === id); if (next) switchScene(next); },
     onFocus: focusCurrentSite, onLayer: setRoutingLayer, onBusy: setRoutingBusy,
     onDisplayedRoutesChange: reportDisplayedRoutes,
@@ -3270,6 +3283,21 @@ export function MapWorkspace({ health }: { health: string }) {
     sceneVersion: dataVersion,
   };
   const routing = useRoutingController(routingProps);
+  const buildingMaskControl = <label className="cluster-mask"><input type="checkbox"
+    checked={landuseClassVisible.building} disabled={!layerInfo?.landuse.building}
+    onChange={() => setLanduseLayers(current => toggleLanduseVisibility(
+      current.manual, editingLanduseClass(tool, landuseTargetClass), current.suppressed, "building"))} />
+    对照原始建筑图层</label>;
+  const clusterReview = {
+    active: routing.clusters.data ? routing.clusters.data.pin?.zones.length ?? 0 : null,
+    candidates: routing.clusters.preview?.zones.length ?? null,
+    selected_for_review: routing.clusters.preview ? routing.clusters.ids.length : null,
+    needs_review: !!routing.clusters.data?.needs_review,
+  };
+  const hasPowerHistory = problemType === "routing" && !!routing.resultTask && routing.resultTask.scene_name === scene?.id;
+  const showPowerHistory = hasPowerHistory && livePowerFor !== routing.resultLoad;
+  const archivedPower = routing.resultTask?.shared_power_layer as PowerLayer | undefined;
+  const mapPower = showPowerHistory ? archivedPower : routing.sharedPower.layer;
   const defaultExperimentName = problemType === "routing" ? routingExperimentName(scene?.title ?? edit.sceneName,
     { lng: Number(routing.edit.start.lng), lat: Number(routing.edit.start.lat) },
     { lng: Number(routing.edit.end.lng), lat: Number(routing.edit.end.lat) })
@@ -3384,6 +3412,7 @@ export function MapWorkspace({ health }: { health: string }) {
           url: farmlandPreviewUrl ?? `/api/v1/scenes/${scene.id}/protected-farmland-overlay?v=${farmlandVersion}`,
           visible: farmlandPreviewUrl !== null || farmlandVisible,
         } : null}
+        sharedPowerFeatures={(farmlandImportOpen && powerPreview) || (powerVisible ? mapPower?.features : null) || null}
         roadSegments={importPreview?.roads?.segments ?? roadSegments}
         roadKinds={importPreview?.roads?.kinds ?? roadKinds}
         roadsVisible={importPreview?.roads !== null && importPreview?.roads !== undefined || roadsVisible}
@@ -3505,7 +3534,7 @@ export function MapWorkspace({ health }: { health: string }) {
           <img src={theme === "light" ? "/westlake-logo-ink.png" : "/westlake-logo.png"} alt="西湖大学" />
         </div>
       </header>
-      <RoutingWorkspace positionRef={schemePosition} obstacles={routingSchemeSnapshot?.boxes ?? null}
+      <RoutingWorkspace buildingMaskControl={buildingMaskControl} positionRef={schemePosition} obstacles={routingSchemeSnapshot?.boxes ?? null}
         projection={routingSchemeSnapshot ? routingProjection : null} workspaceBounds={workspaceBounds} {...routingProps} state={routing} resizeHandle={resizeHandle}
         zIndex={floatingPanelZIndex(panelOrder, "scheme")} onBringToFront={() => bringToFront("scheme")}
         compareZIndex={floatingPanelZIndex(panelOrder, "compare")} onCompareBringToFront={() => bringToFront("compare")}
@@ -3516,7 +3545,7 @@ export function MapWorkspace({ health }: { health: string }) {
           const part = target.kind === "tower" ? ` · 塔位 ${routing.selected.points.slice(0, target.pointIndex).filter((point) => point.role === "tower").length + 1}`
             : target.kind === "endpoint" ? (target.endpoint === "start" ? " · 起点" : " · 终点")
             : target.spanIndex !== undefined ? ` · 第 ${target.spanIndex + 1} 档` : "";
-          const context = routingContext({ sceneName: scene?.id ?? edit.sceneName, edit: routing.edit, selected: routing.selected,
+          const context = routingContext({ clusterReview, sceneName: scene?.id ?? edit.sceneName, edit: routing.edit, selected: routing.selected,
             resultStale: routing.resultStale, jobStatus: routing.job?.status ?? null, regionVisibility: routing.regionVisibility });
           setAskRouting({ label: `线路 ${number}${part}`, nonce: Date.now(), context: routingAttachment(context, target) });
           bringToFront("agent"); setAgentOpen(true);
@@ -3571,7 +3600,7 @@ export function MapWorkspace({ health }: { health: string }) {
         onImportData={() => setFarmlandImportOpen(true)}
         importDataDisabled={!sceneReady || scene?.read_only === true || routingBusy}
         optimizeLabel={problemType === "routing" ? (routingBusy ? "正在选线…" : "开始选线") : running && !preparing ? "正在优化…" : "开始优化"}
-        optimizeDisabled={running || routingBusy || !sceneReady || scene?.read_only === true || landuseBusy}
+        optimizeDisabled={running || routingBusy || !sceneReady || scene?.read_only === true || landuseBusy || (problemType === "routing" && (routing.sharedPower.blocked || routing.clusters.blocked))}
         onOptimize={() => void (problemType === "routing" ? routing.start() : startOptimization())}
         clearSolutionsDisabled={problemType === "routing" ? routing.clearRoutesDisabled : running || retainedCount === 0}
         onClearSolutions={problemType === "routing" ? routing.clearRoutes : clearDisplayedSolutionsFromUi}
@@ -3670,6 +3699,9 @@ export function MapWorkspace({ health }: { health: string }) {
         sceneId={scene?.id ?? null}
         sceneTitle={scene?.title ?? ""}
         onClose={() => setFarmlandImportOpen(false)}
+        powerReach={routing.sharedPower.reach}
+        onPowerPreview={setPowerPreview}
+        onPowerPublished={() => { routing.sharedPower.refresh(); setPowerVisible(true); setLivePowerFor(routing.resultLoad); setNotice("共享电力线数据集已发布。"); }}
         roadProvider={layerInfo?.roads.provider ?? ""}
         onCadFeasible={(zones) => {
           setEdit((current) => zones.reduce((next, zone) => next.addFeasible(zone.points.map(([x, y]) => ({ x, y }))), current).cancelDraft());
@@ -3726,6 +3758,7 @@ export function MapWorkspace({ health }: { health: string }) {
             visible: landuseClassVisible.water,
             reason: layerInfo ? "当前场景没有水体" : "正在读取图层资源",
           },
+          "power-lines": { available: !!mapPower?.features.features.length, visible: powerVisible, reason: "当前图层没有既有电力线" },
           osm: {
             available: layerInfo?.roads.available === true,
             visible: roadsVisible,
@@ -3766,6 +3799,9 @@ export function MapWorkspace({ health }: { health: string }) {
       <LayerPanel
         routing={problemType === "routing"}
         dataLocked={routing.busy || running}
+        powerLines={<PowerLineControls state={routing.sharedPower} visible={powerVisible} onVisible={() => setPowerVisible(!powerVisible)}
+          disabled={routing.busy || !sceneReady || scene?.read_only === true} archived={showPowerHistory} historical={archivedPower ?? null}
+          showHistory={hasPowerHistory ? show => setLivePowerFor(show ? null : routing.resultLoad) : null} />}
         routingRegions={routing.regionVisibility}
         onToggleRoutingRegion={(kind) => routing.setRegionVisibility((current) => ({ ...current, [kind]: !current[kind] }))}
         open={layersOpen}
@@ -3850,7 +3886,7 @@ export function MapWorkspace({ health }: { health: string }) {
       {agentOpen && (
         <AgentPanel
           problemType={problemType}
-          routeContext={problemType === "routing" ? routingContext({
+          routeContext={problemType === "routing" ? routingContext({ clusterReview,
             sceneName: scene?.id ?? edit.sceneName, edit: routing.edit, selected: routing.selected,
             resultStale: routing.resultStale, jobStatus: routing.job?.status ?? null, regionVisibility: routing.regionVisibility,
           }) : null}

@@ -183,7 +183,7 @@ API 层不读取算法代码，Worker 不处理 HTTP，插件不读取数据库�
 
 `site.reevaluate_poses` 的结果包含实际计算使用的 `coordinate_context`，由同一输入快照生成，前端与持久化工作区核对。数据发布接口返回的版本应在客户端同步失效旧方案之后再异步刷新，版本未确认时不得发起评价或运输报告。坐标绑定和恢复流程以 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md` 5.7 为准。
 
-选址重评使用内置 `site.reevaluate_poses` Job，输入为场景、预期 `scene_revision`、当前约束和带稳定 id 的全部待重评位姿。整轮共用一份输入快照和距离场，分批评价；成功后一次发布结果，失败或取消不应用部分结果。选线重评使用 `routing.reevaluate_routes`，输入为场景、预期版本和坐标网格、当前工程约束，以及带编号的完整局部米坐标。它固定这些杆塔，在场景锁内对当前场景文件计算哈希并复用基础栅格缓存，不复制场景矩阵；整批只构建一次选线上下文，成功后一次返回；失败或取消不返回部分线路。工程违规留在评价结果里。两条重评都不运行搜索。提交和执行都校验版本。同场景的排队、运行及取消中任务互斥，并拒绝数据修改。同步评价、报告及可行性图生成使用独立计算锁协调，通常先取计算锁再取短数据锁；删除为保留并发删除后返回 404 的语义，在数据锁内非阻塞探测计算占用，绝不等待计算锁；地图资源和场景目录不取计算锁。执行锁由内核管理，进程退出自动释放，任务遗留状态沿用 Worker 恢复规则。
+选址重评使用内置 `site.reevaluate_poses` Job，输入为场景、预期 `scene_revision`、当前约束和带稳定 id 的全部待重评位姿。整轮共用一份输入快照和距离场，分批评价；成功后一次发布结果，失败或取消不应用部分结果。选线重评使用 `routing.reevaluate_routes`，输入为场景、预期版本和坐标网格、当前工程约束，以及带编号的完整局部米坐标。与选线任务共用入队时绑定的楼群禁跨区和共享电力线版本。返回的 `objective_names` 给出当前任务的目标顺序，普通另存用同一顺序写入案例。它固定这些杆塔，在场景锁内对当前场景文件计算哈希并复用基础栅格缓存，不复制场景矩阵；整批只构建一次选线上下文，成功后一次返回；失败或取消不返回部分线路。工程违规留在评价结果里。两条重评都不运行搜索。提交和执行都校验版本。同场景的排队、运行及取消中任务互斥，并拒绝数据修改。同步评价、报告及可行性图生成使用独立计算锁协调，通常先取计算锁再取短数据锁；删除为保留并发删除后返回 404 的语义，在数据锁内非阻塞探测计算占用，绝不等待计算锁；地图资源和场景目录不取计算锁。执行锁由内核管理，进程退出自动释放，任务遗留状态沿用 Worker 恢复规则。
 
 场景输入在数据锁内完整读取到独立数组，并记录版本、来源签名和永农掩膜；约束、缓冲和距离场在锁外计算，不能再读取活动场景补充输入。场景列表读取原子发布的轻量目录快照，启动迁移已有场景描述；列表请求不等待场景数据锁，不读取大矩阵。数据准备状态与计算占用状态分别返回。发布失败保留原描述，删除成功移除描述。
 
@@ -239,7 +239,7 @@ API 层不读取算法代码，Worker 不处理 HTTP，插件不读取数据库�
 - `GET /api/v1/experiments`
 - `POST /api/v1/experiments`
 - `GET /api/v1/experiments/{experiment_id}`
-- `GET /api/v1/experiments/{experiment_id}/artifacts/{artifact_id}`
+- `GET /api/v1/experiments/{experiment_id}/artifacts/{artifact_id}`。选线表格可附 `routing_table=true` 读取带实际建筑净距的历史线路或筛选快照，原产物按原样保存。
 - `DELETE /api/v1/experiments/{experiment_id}`
 - `POST /api/v1/jobs`
 - `POST /api/v1/jobs/{job_id}/cancel`
@@ -326,6 +326,14 @@ API 层不读取算法代码，Worker 不处理 HTTP，插件不读取数据库�
 ## 筛选案例接口
 
 `POST /api/v1/filter-cases` 接收命名的筛选快照，经 `backend/app/infrastructure/filter_cases.py` 校验轮次数量和最终顺序后独立归档。复用实验目录、产物读取、案例列表与删除接口；不依赖来源目录，不调用插件、评价器或优化器。完整数据和交互口径见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`「筛选案例快照」。
+
+## 共享电力线导入
+
+`GET /api/v1/power-line-datasets` 列出活动版本。`POST /api/v1/power-line-datasets/preview` 接收文件、数据集名称或编号、当前场景及检索距离，`POST /api/v1/power-line-datasets/confirm` 按预览令牌发布。`GET /api/v1/scenes/{scene_id}/power-lines` 返回来源、命中统计和 GeoJSON，`PUT /api/v1/scenes/{scene_id}/power-lines/source` 保存场景的来源选择。预览仅生成候选版本，确认时核对预览所依据的活动版本。API 和 Worker 从同一个持久化场景根目录读写。新任务固定版本引用，Worker 从该版提取到任务快照。普通另存按当前数据重新判断评价上下文，历史结果与筛选快照保留原版。数据契约见 `markdown/DATA_MODULE_SUMMARY.md`。
+
+### 场景楼群避让
+
+`GET /api/v1/scenes/{scene_id}/building-clusters` 读取当前已确认区域与生成参数，`POST .../preview` 生成或读取该场景候选，`PUT .../selection` 按预览版本、上次生效版本与候选编号原子发布选择。过期预览或其他窗口已提交新选择时返回冲突。任务入队、普通另存均在场景锁内解析生效区域，与手绘约束分开记录。
 
 ## 线路收藏接入
 

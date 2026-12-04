@@ -1,5 +1,5 @@
-import type { LngLat, SiteFrame } from "../map/site_frame";
-import type { RoutingSolution } from "./routing_result";
+import type { LngLat, SiteFrame } from "../map/site_frame.js";
+import type { RoutingSolution } from "./routing_result.js";
 
 export const FAVORITE_ROUTE_PREFIX = "favorite-route:";
 export type RouteFavorite = { id: string; scene_id: string; points: LngLat[]; created_at: string };

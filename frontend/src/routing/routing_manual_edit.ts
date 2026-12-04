@@ -28,7 +28,14 @@ function edited(route: RoutingSolution, points: RoutingSolution["points"]): Rout
     return { horizontal_m: horizontal, length_3d_m: length3d, crossing_3d_m: null };
   });
   return { ...route, points, spans, objectives: { ...route.objectives,
+    length_3d_m: NaN, crossing_3d_m: NaN,
+    ...("bend_sum_rad" in route.objectives ? { bend_sum_rad: NaN } : {}),
+    ...("existing_line_crossing_count" in route.objectives ? { existing_line_crossing_count: NaN } : {}),
+    ...("building_clearance_deficit_m" in route.objectives ? { building_clearance_deficit_m: NaN } : {}),
     tower_count: points.filter((item) => item.role === "tower").length },
+    is_feasible: null, is_pareto: false, violations: {}, min_building_clearance_m: undefined, building_clearance: undefined, terrain_refinement: undefined,
+    existing_line_crossing_length_m: undefined, existing_line_crossing_count: undefined,
+    max_turn_deg: undefined, max_turn_tower: undefined,
     turns_deg: points.slice(1, -1).map(() => null), tower_slopes_deg: points.slice(1, -1).map(() => null),
     existing_line_crossings: [], tortuosity_k: null, tortuosity_status: undefined, manual_edit_pending_evaluation: true };
 }

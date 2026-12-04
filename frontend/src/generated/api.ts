@@ -2941,7 +2941,9 @@ export interface operations {
     };
     get_artifact_api_v1_experiments__experiment_id__artifacts__artifact_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                routing_table?: boolean;
+            };
             header?: never;
             path: {
                 experiment_id: string;

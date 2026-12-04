@@ -10,7 +10,9 @@ from shapely.geometry import LineString, Point
 
 from .context import RoutingProblem
 from .existing_lines import tower_hits_existing_line
+from .line_crossings import reference_crossings
 from .geometry import DISTANCE_TOL_M, circle_cells, footprint_slope, mask_intersection_length, sample_dem, turn_angles
+from .building_clearance import reference_gaps
 from .types import Route, RouteEvaluation
 
 
@@ -70,8 +72,7 @@ class RouteEvaluator:
         rows, cols = circle_cells(point, radius, problem.dem.shape)
         outside = not (radius <= point[0] <= problem.frame.width - radius and radius <= point[1] <= problem.frame.height - radius)
         blocked = bool(problem.tower_blocked[rows, cols].any())
-        blocked |= any(Point(point).distance(zone) <= radius + DISTANCE_TOL_M for zone in problem.no_tower_zones)
-        blocked |= tower_hits_existing_line(point, problem)
+        blocked |= self.tower_hits_vector_exclusion(point)
         missing = not np.isfinite(sample_dem(problem.dem, np.asarray(point).reshape(1, 2))).all()
         missing |= not np.isfinite(problem.dem[rows, cols]).all()
         result = rows, cols, outside, blocked, missing
@@ -79,6 +80,12 @@ class RouteEvaluator:
             rows.flags.writeable = cols.flags.writeable = False
             _remember(self._tower_cache, key, result, self._tower_cache_capacity)
         return result
+
+    def tower_hits_vector_exclusion(self, point: np.ndarray) -> bool:
+        problem = self.problem
+        limit = problem.constraints.tower_radius_m + DISTANCE_TOL_M
+        return (any(Point(point).distance(zone) <= limit for zone in problem.no_tower_zones)
+                or tower_hits_existing_line(point, problem))
 
     def tower_allowed(self, point: np.ndarray) -> bool:
         return not any(self.tower_check(point)[2:])
@@ -177,13 +184,19 @@ class RouteEvaluator:
             spans.append({"horizontal_m": float(lengths[index]), "length_3d_m": float(spatial[index]), "crossing_3d_m": amount})
         violation = sum(value for key, value in violations.items() if key not in {"tower_overlap_m", "span_excess_m", "turn_excess_rad"})
         violation += violations["tower_overlap_m"] / (2 * radius) + violations["span_excess_m"] / constraints.max_span_m + violations["turn_excess_rad"] / math.pi
-        objectives = np.array([len(towers), spatial.sum(), angles.sum(), crossing], dtype=float)
+        objectives = np.array([len(towers), spatial.sum(), crossing], dtype=float)
+        target = problem.building_clearance_target_m
+        if target is not None:
+            gaps = reference_gaps(problem.landuse, towers, radius, target)
+            objectives = np.append(objectives, target - gaps.min(initial=target))
+        if problem.existing_lines:
+            objectives = np.append(objectives, reference_crossings(points, problem.existing_lines))
         objectives[~np.isfinite(objectives)] = math.inf
         return RouteEvaluation(objectives, violations, float(violation), elevations, spans, slopes)
 
     def batch(self, routes: list[Route]) -> tuple[torch.Tensor, torch.Tensor]:
         evaluations = self.evaluate_many(routes)
-        return (torch.as_tensor(np.array([item.objectives for item in evaluations]).reshape(-1, 4)),
+        return (torch.as_tensor(np.array([item.objectives for item in evaluations]).reshape(-1, len(self.problem.objective_names))),
                 torch.tensor([item.violation for item in evaluations], dtype=torch.float64))
 
     def evaluate_many(self, routes, *, details=True):

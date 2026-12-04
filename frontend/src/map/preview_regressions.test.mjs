@@ -161,7 +161,7 @@ test("actual PNG capture hides preview and restores exact visibility on every ex
   for (const failure of [null, "resource", "blob"]) {
     for (const initial of [undefined, "visible", "none"]) {
       const visibility = new Map([["scene-build-preview-fill", initial], ["scene-build-preview-line", initial]]);
-      const listeners = new Map(), samples = [];
+      const listeners = new Map(), samples = [], powerLayers = [];
       const controls = {enable() {}, disable() {}};
       const map = {getLayer: id => visibility.has(id), getLayoutProperty: id => visibility.get(id),
         setLayoutProperty: (id, key, value) => visibility.set(id, value ?? undefined),
@@ -176,7 +176,8 @@ test("actual PNG capture hides preview and restores exact visibility on every ex
       const drawing = new Proxy({getImageData: () => ({data: [20,30,40,255]})}, {get: (target, key) => target[key] ?? (() => {})});
       const exports = {};
       const modules = {"./scene_export": sceneExport, "./site_overlay": overlay, "./site_viewport": viewport,
-        "./basemap": {worldBasemap: {}}, "../routing/routing_layer": {syncRoutingLayer() {}}};
+        "./basemap": {worldBasemap: {}}, "../routing/routing_layer": {syncRoutingLayer() {}},
+        "./power_line_overlay": {syncPowerOverlay(_map, data) { powerLayers.push(data); }}};
       const context = {exports, require: name => { assert.ok(name in modules, name); return modules[name]; },
         window: {setTimeout, clearTimeout, requestAnimationFrame: fn => queueMicrotask(fn)},
         document: {createElement: () => ({getContext: () => drawing, toBlob: fn => {
@@ -185,13 +186,14 @@ test("actual PNG capture hides preview and restores exact visibility on every ex
         }})}, Blob,
       };
       runInNewContext(compile(source("./scene_export_map.ts")), context);
-      const paint = {frame: siteFrame, landuseLayers: [], landuseEdits: [], landuseDraft: [], landusePreview: [], roadSegments: []};
-      const request = {extent: "view", title: "test", landuseVisible: {}, footprints: [], ranks: [], legend: []};
+      const paint = {frame: siteFrame, sharedPowerFeatures: {type: "FeatureCollection", features: []}, landuseLayers: [], landuseEdits: [], landuseDraft: [], landusePreview: [], roadSegments: []};
+      const request = {extent: "view", title: "test", powerLines: null, landuseVisible: {}, footprints: [], ranks: [], legend: []};
       const capture = exports.captureMapScene(map, () => paint, request);
       if (failure) await assert.rejects(capture, failure === "blob" ? /PNG/ : /resource failure/);
       else await capture;
       for (const sample of samples) assert.deepEqual(sample, ["none", "none"], "capture must exclude both preview layers");
       assert.deepEqual([...visibility.values()], [initial, initial], "restore original visibility");
+      assert.deepEqual(powerLayers, [request.powerLines, paint.sharedPowerFeatures], "apply export choice and restore workspace lines");
       assert.equal(listeners.size, 0);
     }
   }

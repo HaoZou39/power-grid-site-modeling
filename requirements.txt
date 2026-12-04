@@ -4,7 +4,7 @@ numba>=0.61,<1
 matplotlib
 rasterio
 pyproj
-shapely
+shapely>=2.0
 pyshp>=2.3,<3
 ezdxf==1.4.3
 python-multipart>=0.0.9,<1
