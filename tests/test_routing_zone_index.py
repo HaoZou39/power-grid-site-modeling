@@ -2,6 +2,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
+import shapely
 import torch
 from shapely.geometry import Polygon, box
 
@@ -75,6 +76,28 @@ def test_zone_box_screen_tiles_rows_and_zones_with_closed_contact():
     zones = lo.new_tensor([[1, 1, 1.5, 1.5], [8, 8, 9, 9], [5, 5, 6, 6]])
     assert boxes_meet_zones(lo, lo + 1, zones, 8).tolist() == [[True, False], [False, True]]
     assert not boxes_meet_zones(lo, lo + 1, zones[:0], 8).any()
+
+
+def test_repeated_spans_preserve_holes_contact_direction_and_input_order(monkeypatch):
+    problem = zone_problem()
+    lo = np.nextafter(12., -np.inf)
+    # Include an edge touch, a one-ULP miss, a hole, overlapping zones and a subpixel strip.
+    endpoints = np.array([[[6, 12], [12, 12]], [[6, lo], [12, lo]], [[19, 22], [25, 22]],
+                          [[45, 20], [39, 20]], [[39, 20], [45, 20]], [[12, 12], [12, 12]],
+                          [[14, 14], [14, 14]], [[6, 6], [6, 6]]])
+    order = np.random.default_rng(431).permutation(np.tile(np.arange(len(endpoints)), 40))
+    starts, ends = endpoints[order].transpose(1, 0, 2)
+    expected = [problem.zone_index.span_hit(a, b) for a, b in zip(starts, ends)]
+    constructed = []
+    linestrings = shapely.linestrings
+
+    def counted(coords, *args, **kwargs):
+        constructed.append(len(coords))
+        return linestrings(coords, *args, **kwargs)
+
+    monkeypatch.setattr(shapely, "linestrings", counted)
+    np.testing.assert_array_equal(problem.zone_index.span_hits(starts, ends), expected)
+    assert sum(constructed) == len(endpoints)
 
 
 def test_replaced_problem_keeps_each_tasks_tower_and_span_zones_separate():

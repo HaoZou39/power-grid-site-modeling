@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 
-from .compiled_geometry import batch_tower_flags, clearance_tower_flags, evaluate_route, evaluate_routes_compact
+from .compiled_geometry import batch_tower_flags, clearance_tower_flags, evaluate_route, evaluate_routes_compact, placeable_points
 from .context import needs_exact_tower
 from .evaluator import RouteEvaluator
 from .geometry import DISTANCE_TOL_M
@@ -57,7 +57,8 @@ class CompiledRouteEvaluator(RouteEvaluator):
         """Exact CPU fallback for a batch of finite tower centers."""
         p = self.problem
         radius = p.constraints.tower_radius_m
-        allowed = ~batch_tower_flags(points, p.dem, p.tower_blocked, radius).any(axis=1)
+        blocked_distance, missing_distance = self._distance_fields()
+        allowed = placeable_points(points, blocked_distance, missing_distance, self._dem, self._blocked, radius)
         if needs_exact_tower(p):
             allowed[allowed] = ~p.zone_index.tower_hits(points[allowed], radius + DISTANCE_TOL_M)
         return allowed

@@ -93,6 +93,14 @@ def _placeable(blocked_distance, missing_distance, dem, blocked, x, y, radius):
 
 
 @njit(cache=True, nogil=True)
+def placeable_points(points, blocked_distance, missing_distance, dem, blocked, radius):
+    allowed = np.empty(len(points), dtype=np.bool_)
+    for i, (x, y) in enumerate(points):
+        allowed[i] = _placeable(blocked_distance, missing_distance, dem, blocked, x, y, radius)
+    return allowed
+
+
+@njit(cache=True, nogil=True)
 def _score_clearance(field, x, y, radius, width, height):
     margin = min(x, y, width - x, height - y) - radius
     if field.ndim == 2:

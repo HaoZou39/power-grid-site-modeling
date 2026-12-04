@@ -6,8 +6,10 @@ import torch
 from modeling.routing.compiled_geometry import project_clearance_points
 from modeling.routing.context import tower_clearance
 from modeling.routing.device_memory import require_workspace
-from modeling.routing.geometry import DISTANCE_TOL_M, FIELD_BASE_SLACK_M, projection_zone_limits
+from modeling.routing.evaluator import tower_cache_budget
+from modeling.routing.geometry import DISTANCE_TOL_M
 from modeling.routing.tensor_types import TowerBatch, connected_points
+from .projection_cache import ProjectionCache
 
 
 def _ring_offsets(ring, device, dtype):
@@ -28,9 +30,11 @@ class PilotTensorGeometry:
         self.device = geometry.evaluator.device
         self.scale = self.problem.constraints.max_span_m / self.core.reference_max_step
         self._clearance = None
+        self._projection_cache = None
 
     def close(self):
         self._clearance = None
+        self._projection_cache = None
 
     @torch.no_grad()
     def clearance(self, points):
@@ -49,12 +53,8 @@ class PilotTensorGeometry:
         if self.tower_geometries and len(points):
             xy = points.detach().cpu().numpy()
             base = margin.detach().cpu().numpy()
-            active = base > 0
-            zone_margin = np.full(len(xy), np.inf)
-            limits = np.nextafter(base[active] + radius, np.inf)
-            zone_margin[active] = self.problem.zone_index.tower_distances(
-                xy[active], limits, self.geometry.workspace_bytes) - radius
-            margin = margin.minimum(points.new_tensor(zone_margin))
+            return points.new_tensor(self.problem.zone_index.limit_clearances(
+                xy, base, radius, self.geometry.workspace_bytes))
         return margin.clamp_min(0)
 
     def radii(self, points):
@@ -81,20 +81,10 @@ class PilotTensorGeometry:
         """A zone matters inside the chebyshev search square, not only at the original point."""
         xy = points.detach().cpu().numpy()
         reach_m = reach.detach().cpu().numpy()
-        radius = self.problem.constraints.tower_radius_m
-        width, height = float(self.problem.frame.width), float(self.problem.frame.height)
-        edge = np.minimum(np.minimum(xy[:, 0], xy[:, 1]), np.minimum(width - xy[:, 0], height - xy[:, 1]))
         field = self._score_distance()
-        clearance = None
-        if field.ndim == 2:
-            rows = np.clip(np.floor(xy[:, 1]).astype(np.int64), 0, field.shape[0] - 1)
-            cols = np.clip(np.floor(xy[:, 0]).astype(np.int64), 0, field.shape[1] - 1)
-            clearance = field[rows, cols].astype(np.float64) + FIELD_BASE_SLACK_M
-        limits = projection_zone_limits(reach_m, radius, edge, clearance)
-        finite = np.isfinite(xy).all(axis=1)
-        affected = ~finite
-        affected[finite] = self.problem.zone_index.tower_distances(
-            xy[finite], limits[finite], self.geometry.workspace_bytes) <= limits[finite]
+        affected = self.problem.zone_index.affects_projection(
+            xy, reach_m, self.problem.constraints.tower_radius_m, self.problem.frame,
+            field if field.ndim == 2 else None, self.geometry.workspace_bytes)
         return torch.tensor(affected, device=points.device)
 
     @torch.no_grad()
@@ -102,19 +92,15 @@ class PilotTensorGeometry:
         if not len(points) or not self.tower_geometries:
             return self._project_table(points, radii, prefer_clearance=prefer_clearance)
         radii_t = torch.as_tensor(radii, device=points.device, dtype=points.dtype).expand(len(points))
+        if self._projection_cache is None:
+            budget = tower_cache_budget(self.problem, self.config.context_cache_mib)
+            self._projection_cache = ProjectionCache(min(budget, self.geometry.workspace_bytes))
         tile = max(1, self.geometry.workspace_bytes // 128)
         result = torch.empty_like(points)
         for begin in range(0, len(points), tile):
             xy, radius = points[begin:begin + tile], radii_t[begin:begin + tile]
-            # A projection is pointwise at fixed preference. Compare all three float64 bit patterns.
-            keys = torch.cat((xy, radius[:, None]), dim=1).view(torch.int64)
-            unique, inverse = torch.unique(keys, dim=0, return_inverse=True)
-            if len(unique) < len(xy):
-                values = unique.view(points.dtype)
-                repaired = self._project_zones(values[:, :2], values[:, 2], prefer_clearance)
-                result[begin:begin + tile] = repaired[inverse]
-            else:
-                result[begin:begin + tile] = self._project_zones(xy, radius, prefer_clearance)
+            result[begin:begin + tile] = self._projection_cache.project(
+                xy, radius, prefer_clearance, self._project_zones)
         return result
 
     def _project_zones(self, points, radii_t, prefer_clearance):
