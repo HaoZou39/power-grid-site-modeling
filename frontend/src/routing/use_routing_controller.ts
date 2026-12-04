@@ -180,10 +180,15 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     reviewRequest.current = null;
     setSavedReviewJobId(null);
     setTrustedReviews([]);
-    const apply = (routes: RoutingBundle["routes"]) => markConstraintReview(routes, pending);
-    setBundle((current) => current ? { ...current, routes: apply(current.routes) } : current);
-    setPortfolio((current) => current ? { ...current, routes: apply(current.routes) } : current);
-    setFilterSnapshot((current) => current ? { ...current, candidates: current.candidates.map((item) => ({ ...item, data: { ...item.data, constraint_review_pending: pending, is_pareto: pending ? false : item.data.is_pareto } })) } : current);
+    const reviewed = pending ? markConstraintReview(bundle.routes, true) : withPareto(markConstraintReview(bundle.routes, false));
+    const byId = new Map(reviewed.map((route) => [route.id, route]));
+    const stamp = (routes: RoutingBundle["routes"]) => routes.map((route) => byId.get(route.id) ?? route);
+    setBundle((current) => current ? { ...current, routes: stamp(current.routes) } : current);
+    setPortfolio((current) => current ? { ...current, routes: stamp(current.routes) } : current);
+    setFilterSnapshot((current) => current ? { ...current, candidates: current.candidates.map((item) => {
+      const route = byId.get(item.id);
+      return route ? { ...item, ...routingCandidateRecord(route, item.original_number) } : item;
+    }) } : current);
   }, [bundle, edit, endpointsLocked, frame, resultSummary, resultTask, scene, sceneVersion]);
   const onPick = useCallback((point: LocalPoint) => {
     if (!frame || busy) return;

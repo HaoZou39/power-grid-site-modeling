@@ -9,7 +9,7 @@ import { activateSiteFrame, siteFrame, siteFrameFromInfo } from "../../.tmp-rout
 import { SolutionGeneration } from "../../.tmp-routing/map/solution_generation.js";
 import { readRoutingExperiment } from "../../.tmp-routing/routing/routing_experiment.js";
 import { routingCsv, routingJson } from "../../.tmp-routing/routing/routing_export.js";
-import { routeGeometryKey, withPareto } from "../../.tmp-routing/routing/routing_review.js";
+import { markConstraintReview, routeGeometryKey, withPareto } from "../../.tmp-routing/routing/routing_review.js";
 import { exportFilterResult } from "../../.tmp-routing/results/filter_export.js";
 import { routingToolbarCommands } from "../../.tmp-routing/routing/routing_toolbar.js";
 import { routingEscapeAction, routingRectangle, routingRegionKind, routingSketchPending, routingStroke } from "../../.tmp-routing/routing/routing_interaction.js";
@@ -640,6 +640,17 @@ const writeBody = controllerSource.slice(controllerSource.indexOf("function writ
 const eraseBody = controllerSource.slice(controllerSource.indexOf("const eraseRoute = useCallback"), controllerSource.indexOf("const deselectRoute"));
 const constraintBody = controllerSource.slice(controllerSource.indexOf("const update = useCallback"), controllerSource.indexOf("const onPick = useCallback"));
 for (const body of [replaceBody, writeBody, eraseBody, constraintBody]) assert.equal(body.includes("setResultLoad"), false);
+assert.equal(constraintBody.includes("withPareto(markConstraintReview(bundle.routes, false))"), true);
+const dominated = { ...solution, id: "worse", objectives: { tower_count: 2, length_3d_m: 40, bend_sum_rad: 0.8, crossing_3d_m: 4 } };
+const pendingFront = markConstraintReview([solution, dominated], true);
+assert.equal(pendingFront.every((route) => route.constraint_review_pending && route.is_pareto === false), true);
+const restoredFront = withPareto(markConstraintReview(pendingFront, false));
+assert.equal(restoredFront.find((route) => route.id === solution.id).is_pareto, true);
+assert.equal(restoredFront.find((route) => route.id === "worse").is_pareto, false);
+assert.equal(restoredFront.every((route) => route.constraint_review_pending !== true), true);
+const editedFront = withPareto(markConstraintReview([{ ...solution, manual_edit_pending_evaluation: true }, dominated], false));
+assert.equal(editedFront.every((route) => route.is_pareto === false), true);
+assert.equal(editedFront[0].manual_edit_pending_evaluation, true);
 assert.equal(replaceBody.includes("corridor_grouping"), false);
 assert.equal(replaceBody.includes("routingCandidateRecord(route, item.original_number)"), true);
 assert.equal(writeBody.includes("routingCandidateRecord(route, item.original_number)"), true);
