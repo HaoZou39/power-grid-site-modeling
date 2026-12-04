@@ -594,7 +594,14 @@ export function WorldMap({
         }
         return;
       }
-      if (currentRouting?.active && tool === "pan" && currentRouting.towerEditRouteId && map.getLayer("routing-points")) {
+      if (currentRouting?.active && tool === "pan" && currentRouting.deletingTowerRouteId && map.getLayer("routing-points")) {
+        const hit = map.queryRenderedFeatures(event.point, { layers: ["routing-points"] }).find((item) => item.properties?.kind === "tower"
+          && item.properties?.route_id === currentRouting.deletingTowerRouteId);
+        const index = hit?.properties?.point_index;
+        if (typeof index === "number") currentRouting.onDeleteTower?.(currentRouting.deletingTowerRouteId, index);
+        return;
+      }
+      if (currentRouting?.active && tool === "pan" && currentRouting.towerEditRouteId && !currentRouting.deletingTowerRouteId && map.getLayer("routing-points")) {
         const hit = map.queryRenderedFeatures(event.point, { layers: ["routing-points"] }).find((item) => item.properties?.kind === "tower"
           && item.properties?.route_id === currentRouting.towerEditRouteId);
         const index = hit?.properties?.point_index;

@@ -67,6 +67,7 @@ export function HistoryPanel({
             <li key={item.id} className="history-row">
               <strong>{item.name}{item.summary.case_kind === "filter_result" ? " · 筛选版" : ""}</strong>
               <span>{savedCaseDateLabel(item.modified_at)} · {item.algorithm === "workspace_snapshot" || item.algorithm === "routing_workspace" ? "手动保存" : item.algorithm} · 可行 {stats.feasible} · Pareto {stats.pareto}</span>
+              {pending && (item.summary as { has_manual_routes?: boolean }).has_manual_routes === true && <p className="hud-evaluation">该实验包含人工修改的线路，删除后这些修改不会保留在收藏的独立快照之外。</p>}
               <div className="hud-actions">
                 <button type="button" className="primary" disabled={busy} onClick={() => onImport(item.id)}>导入</button>
                 {pending ? (

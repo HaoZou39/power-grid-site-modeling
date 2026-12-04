@@ -2592,3 +2592,11 @@ IGD+ 五 seed 中位数如下，越小越好；每列使用自己的共同经验
 - **入口和输出** 在独立工作区使用 Conda `torch311`、Node 22、临时 SQLite 和协作场景副本。浏览器用例为 `frontend/tests/route_favorites_browser.mjs` 及 `outputs/validation/github-master-publish-20261204/` 下的 `unfavorite_browser.mjs`、`browser.mjs` 和 `review_browser.mjs`。该目录保存测试日志、实景截图及对照结果。
 - **实景验收** 点选收藏线回到原候选详情卡。首次点「取消收藏」进入确认，退出确认保留收藏，再次确认后移除收藏，候选线路及案例存档均保留。清空候选后仍可从选线栏管理收藏。楼群预览、确认和撤销正常；按当前楼群、共享电力线和收藏重评两条历史线路后，另存与刷新重开保留五个目标。前端生产构建、7 组前端测试和两个浏览器测试入口通过。
 - **回归与状态** 完整 pytest、独立 CUDA 显存用例和临时 PostgreSQL 共通过 1,484 个不同用例；两项旧苍南场景用例和两项历史 R3 规则用例按条件跳过。本机模型网关对新增的 `routing_unfavorite_explain` 用例返回了界面上的两个按钮名称，未生成编辑提案。结果见 `suite.xml`、`memory.xml`、`database.log`、`unfavorite-browser.json` 和 `agent/results.tsv`。状态 **有效**。
+
+## 2026-12-04 人工选线修改的持久化
+
+- **目的** 塔位删除、恢复初始几何和整线删除可保存；重新评价成功后把完整线路报告写入实验目录的 `routes_edited.json`，不覆盖原始选线文件。地图、详情、筛选、收藏、导出和另存使用这份最新报告。人工调整不重算 Pareto。
+- **入口** `experiments/routing_edited_store.py`、`plugins/routing_reevaluation_plugin.py`、线路详情卡。没有新的优化实验。
+- **主要结果** 未运行自动化测试、浏览器测试或构建。等待用户自行验证。状态 **有效**。
+- **相关提交** 本条记录所在提交。
+

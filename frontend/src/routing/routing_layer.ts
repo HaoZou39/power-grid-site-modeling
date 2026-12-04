@@ -51,6 +51,7 @@ export type RoutingMapState = {
   towerRouteIds?: readonly string[];
   towerEditRouteId?: string | null;
   addingTowerRouteId?: string | null;
+  deletingTowerRouteId?: string | null;
   corridorView?: RoutingCorridorView | null;
   resultStale?: boolean;
   towerRadius: number;
@@ -63,6 +64,7 @@ export type RoutingMapState = {
   onMoveEndpoint: (which: "start" | "end", point: LocalPoint) => void;
   onMoveTower?: (routeId: string, pointIndex: number, point: LocalPoint) => void;
   onAddTower?: (routeId: string, point: LocalPoint) => void;
+  onDeleteTower?: (routeId: string, pointIndex: number) => void;
   onEraseRoute?: (routeId: string) => void;
   onEraseRegion: (index: number) => void;
   onSelect: (id: string, inspection?: RoutingInspection) => void;

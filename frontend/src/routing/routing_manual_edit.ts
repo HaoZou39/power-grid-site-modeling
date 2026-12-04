@@ -20,6 +20,16 @@ export function addTower(route: RoutingSolution, point: LocalPoint): RoutingSolu
   return edited(route, [...route.points.slice(0, segment), { x: point.x, y: point.y, z: null, role: "tower" }, ...route.points.slice(segment)]);
 }
 
+export function deleteTower(route: RoutingSolution, pointIndex: number): RoutingSolution {
+  if (route.points[pointIndex]?.role !== "tower") return route;
+  return edited(route, route.points.filter((_, index) => index !== pointIndex));
+}
+
+export function restoreInitialGeometry(route: RoutingSolution): RoutingSolution {
+  if (!route.baseline_points || route.baseline_points.length < 2) return route;
+  return edited(route, route.baseline_points.map((point) => ({ ...point })));
+}
+
 function edited(route: RoutingSolution, points: RoutingSolution["points"]): RoutingSolution {
   const spans = points.slice(1).map((point, index) => {
     const previous = points[index];

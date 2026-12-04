@@ -54,5 +54,5 @@ export function refreshConstraintStatus(routes: RoutingSolution[], live: string 
     changed = true;
     return { ...route, constraint_review_pending: pending };
   });
-  return changed ? withPareto(stamped) : routes;
+  return changed ? stamped : routes;
 }

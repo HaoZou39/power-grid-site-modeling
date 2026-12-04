@@ -19,8 +19,10 @@ export type RoutingSolution = {
   objectives: RoutingObjectives & { bend_sum_rad?: number; building_clearance_deficit_m?: number; existing_line_crossing_count?: number };
   is_feasible: boolean | null;
   is_pareto: boolean;
+  pareto_origin?: "historical";
   violations: Record<string, number>;
   points: { x: number; y: number; z: number | null; role: "start" | "tower" | "end" }[];
+  baseline_points?: { x: number; y: number; z: number | null; role: "start" | "tower" | "end" }[];
   spans: { horizontal_m: number | null; length_3d_m: number | null; crossing_3d_m: number | null }[];
   max_turn_deg?: number;
   max_turn_tower?: number | null;
@@ -47,7 +49,7 @@ export type RoutingSolution = {
   constraint_review_pending?: boolean;
   evaluation_error?: string;
 };
-export type RoutingBundle = { objective_names?: string[]; screened_routes?: RoutingSolution[]; building_clearance_filter_m?: number | null; schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[] };
+export type RoutingBundle = { objective_names?: string[]; screened_routes?: RoutingSolution[]; building_clearance_filter_m?: number | null; schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[]; edited?: boolean };
 
 export type RoutingSortKey = keyof RoutingObjectives | "bend_sum_rad" | "building_clearance_deficit_m" | "tortuosity_k" | "min_building_clearance_m" | "existing_line_crossing_count";
 export type RoutingSort = { objective: RoutingSortKey; direction: "ascending" | "descending" };
@@ -83,7 +85,7 @@ export function routingFlowMatchingNotice(summary: Record<string, unknown> | nul
 }
 
 export function retainedRoutingChoices(bundle: RoutingBundle | null, summary: Record<string, unknown> | null): RoutingSolution[] {
-  if (summary?.is_case === true || summary?.algorithm === "routing_workspace") return bundle?.routes ?? [];
+  if (summary?.is_case === true || summary?.algorithm === "routing_workspace" || bundle?.edited) return bundle?.routes ?? [];
   return bundle?.routes.filter((route) => routeMetricsPending(route) || (route.is_pareto && route.is_feasible)) ?? [];
 }
 
@@ -307,6 +309,42 @@ export function sameEvaluationValue(left: unknown, right: unknown): boolean {
 
 export function routeMetricsPending(route: { manual_edit_pending_evaluation?: boolean; constraint_review_pending?: boolean; evaluation_error?: string }): boolean {
   return route.manual_edit_pending_evaluation === true || route.constraint_review_pending === true || Boolean(route.evaluation_error);
+}
+
+/** Located rows come from span and turn arrays. Summary fields stay cumulative and are not treated as one span or one tower. */
+export function routingViolationLines(route: RoutingSolution, task?: Record<string, unknown> | null): string[] {
+  if (routeMetricsPending(route) || route.is_feasible !== false) return [];
+  const lines: string[] = [];
+  const maxSpan = Number(task?.max_span_m);
+  const locatedSpans = Number.isFinite(maxSpan) ? route.spans?.flatMap((span, index) =>
+    span.horizontal_m != null && span.horizontal_m > maxSpan ? [`第${index + 1}档水平档距 ${span.horizontal_m.toFixed(1)} m，超过最大档距 ${maxSpan} m。`] : []) ?? [] : [];
+  const maxTurn = Number(task?.max_turn_deg);
+  const locatedTurns = Number.isFinite(maxTurn) ? route.turns_deg?.flatMap((turn, index) =>
+    turn != null && turn > maxTurn ? [`第${index + 1}个塔位转角 ${turn.toFixed(1)}°，超过最大允许转角 ${maxTurn}°。`] : []) ?? [] : [];
+  lines.push(...locatedSpans, ...locatedTurns);
+  const violations = route.violations ?? {};
+  const summary: Record<string, (value: number) => string> = {
+    invalid_geometry: () => "存在无效线路几何或零长度档段。",
+    outside_tower_count: (value) => `存在 ${value} 处超出场景范围的塔位。`,
+    blocked_tower_count: (value) => `存在 ${value} 处违反禁止落塔条件的塔位。`,
+    invalid_dem_count: (value) => `存在 ${value} 处高程数据缺失或无效的塔位。`,
+    tower_overlap_m: (value) => `塔基范围重叠累计 ${value.toFixed(1)} m。`,
+    span_excess_m: (value) => locatedSpans.length ? `档距累计超出 ${value.toFixed(1)} m。` : `档距累计超出 ${value.toFixed(1)} m。`,
+    turn_excess_rad: (value) => `转角累计超出 ${(value * 180 / Math.PI).toFixed(1)}°。`,
+    forbidden_crossing_count: (value) => `存在 ${value} 处禁止跨越区域冲突。`,
+  };
+  for (const [key, value] of Object.entries(violations)) {
+    if (typeof value !== "number" || value === 0) continue;
+    lines.push(summary[key]?.(value) ?? `${key}：${value}`);
+  }
+  return lines;
+}
+
+export function routingViolationSummary(route: RoutingSolution): string {
+  if (routeMetricsPending(route)) return "待评价";
+  if (route.is_feasible !== false) return "";
+  return Object.entries(route.violations ?? {}).filter((entry): entry is [string, number] => typeof entry[1] === "number" && entry[1] !== 0)
+    .map(([key, value]) => `${key}=${value}`).join("；");
 }
 
 const LIVE_ROUTING_METRICS = new Set<RoutingSortKey>(["tower_count", "tortuosity_k"]);

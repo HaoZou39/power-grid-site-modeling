@@ -8,19 +8,19 @@ import type { SiteFrame } from "../map/site_frame";
 import { useSchemePanel } from "../map/use_scheme_panel";
 import { routingHoverText } from "./routing_hover";
 import type { RoutingInspection, RoutingMapState } from "./routing_layer";
-import { formatFinite, maxTurnText, routeMetricsPending, visibleSpanColumns } from "./routing_result";
+import { formatFinite, maxTurnText, routeMetricsPending, routingViolationLines, visibleSpanColumns } from "./routing_result";
 import type { RoutingSolution } from "./routing_result";
 import { RoutingFavoriteAction } from "./routing_favorite_action";
 
-export function RoutingDetailCard({ positionRef, obstacles, projection, workspaceBounds, selectionKey, route, target, state, frame, busy, towerEdit, addingTower, outsideFilter = false,
-  onToggleTowerEdit, onAddTower, onRetry, onReview, compared, onToggleCompare, onAsk, onClose, zIndex, onBringToFront, onFavorite, onRemoveFavorite, favoriteSaving, favoriteId, favoriteDisabled, favoriteError }: {
+export function RoutingDetailCard({ positionRef, obstacles, projection, workspaceBounds, selectionKey, route, target, state, frame, busy, towerEdit, addingTower, deletingTower, canRestore, task, outsideFilter = false,
+  onToggleTowerEdit, onAddTower, onDeleteTower, onRestore, onRetry, onReview, compared, onToggleCompare, onAsk, onClose, zIndex, onBringToFront, onFavorite, onRemoveFavorite, favoriteSaving, favoriteId, favoriteDisabled, favoriteError }: {
   onFavorite: () => void; onRemoveFavorite: (id: string) => void; favoriteSaving: boolean; favoriteId: string | null; favoriteDisabled: boolean; favoriteError: string;
   positionRef: RefObject<SchemePanelPlacement | null>;
   obstacles: readonly SchemeScreenRect[] | null;
   projection: SchemeProjection | null; workspaceBounds: WorkspaceBounds | null;
   selectionKey: string;
   route: RoutingSolution; target: RoutingInspection; state: RoutingMapState; frame: SiteFrame;
-  busy: boolean; towerEdit: boolean; addingTower: boolean; outsideFilter?: boolean; onToggleTowerEdit: () => void; onAddTower: () => void;
+  busy: boolean; towerEdit: boolean; addingTower: boolean; deletingTower: boolean; canRestore: boolean; task?: Record<string, unknown> | null; outsideFilter?: boolean; onToggleTowerEdit: () => void; onAddTower: () => void; onDeleteTower: () => void; onRestore: () => void;
   onRetry: () => void; onReview: () => void;
   compared: boolean; onToggleCompare: () => void; onAsk: () => void; onClose: () => void;
   zIndex: number; onBringToFront: () => void;
@@ -60,6 +60,10 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
       {!towerEdit && route.constraint_review_pending && <p className="hud-evaluation">当前工程约束已修改，本线路指标待重新评价。 <button type="button" onClick={onReview}>重新评价旧方案</button></p>}
       {!towerEdit && route.manual_edit_pending_evaluation && !route.evaluation_error && <p className="hud-evaluation">工程指标待重新评价。</p>}
       {outsideFilter && <p className="hud-evaluation">已超出当前筛选条件</p>}
+      {!routeMetricsPending(route) && route.is_feasible === false && <div>
+        <p className="hud-kicker">工程约束违反原因</p>
+        {routingViolationLines(route, task).map((line) => <p key={line} className="routing-inspection-text">{line}</p>)}
+      </div>}
       <div className="hud-actions">
         <RoutingFavoriteAction key={`${route.id}:${favoriteId ?? ""}`} favoriteId={favoriteId} busy={favoriteDisabled}
           saving={favoriteSaving} onSave={onFavorite} onRemove={onRemoveFavorite} />
@@ -70,8 +74,10 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
       <div className="hud-actions">
         <button type="button" aria-pressed={towerEdit} disabled={busy} onClick={onToggleTowerEdit}>{towerEdit ? "结束塔位编辑" : "拖动塔位"}</button>
         <button type="button" aria-pressed={addingTower} disabled={busy || !towerEdit} onClick={onAddTower}>{addingTower ? "取消添加" : "添加塔位"}</button>
+        <button type="button" aria-pressed={deletingTower} disabled={busy || !towerEdit} onClick={onDeleteTower}>{deletingTower ? "取消删除" : "删除塔位"}</button>
+        {canRestore && <button type="button" disabled={busy} onClick={onRestore}>恢复初始线路</button>}
       </div>
-      {towerEdit && <p className="hud-note">拖动线路上的塔位调整位置；点击“添加塔位”后再点地图上的线路档段。编辑后指标待重新评价。</p>}
+      {towerEdit && <p className="hud-note">{deletingTower ? "点击当前线路的中间塔位即可删除，起点和终点不能删除。" : "拖动线路上的塔位调整位置；添加和删除塔位互斥。编辑后指标待重新评价。"}</p>}
       {spanColumns.length > 0 && <details><summary>逐档指标</summary>
         <table><thead><tr><th>档</th>{spanColumns.map((column) => <th key={column.key}>{column.label}</th>)}</tr></thead><tbody>
           {spanSource.map((span, index) => <tr key={index}><td>{index + 1}</td>{spanColumns.map((column) => <td key={column.key}>{formatFinite(span[column.key])}</td>)}</tr>)}

@@ -5,7 +5,7 @@ import type { RoutingSolution } from "./routing_result";
 import { favoriteGeometry, localFavorite, sameFavoriteGeometry } from "./route_favorites";
 import type { RouteFavorite } from "./route_favorites";
 
-export function useRouteFavorites(sceneId: string | undefined, frame: SiteFrame | null) {
+export function useRouteFavorites(sceneId: string | undefined, frame: SiteFrame | null, experimentIdRef: { current: string | null } = { current: null }) {
   const [records, setRecords] = useState<RouteFavorite[]>([]);
   const [loadedScene, setLoadedScene] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -30,7 +30,10 @@ export function useRouteFavorites(sceneId: string | undefined, frame: SiteFrame 
   const lines = useMemo(() => local.filter((item) => !item.outside), [local]);
   const ready = Boolean(sceneId && loadedScene === sceneId && !loading);
   function findFavorite(route: RoutingSolution) {
-    return frame ? favorites.find((item) => sameFavoriteGeometry(item.points, favoriteGeometry(route, frame))) ?? null : null;
+    const experimentId = experimentIdRef.current;
+    const bound = experimentId ? favorites.find((item) => item.experiment_id === experimentId && item.route_id === route.id) : null;
+    if (bound) return bound;
+    return frame ? favorites.find((item) => !item.experiment_id && sameFavoriteGeometry(item.points, favoriteGeometry(route, frame))) ?? null : null;
   }
   function isFavorite(route: RoutingSolution) { return findFavorite(route) !== null; }
   async function write(action: () => Promise<void>) {
@@ -45,11 +48,16 @@ export function useRouteFavorites(sceneId: string | undefined, frame: SiteFrame 
     if (!frame || !sceneId || isFavorite(route)) return;
     const points = favoriteGeometry(route, frame), token = generation.current;
     await write(async () => {
-      const saved = await createRouteFavorite(sceneId, points);
+      const saved = await createRouteFavorite(sceneId, points, experimentIdRef.current ? { experiment_id: experimentIdRef.current, route_id: route.id } : undefined);
       if (generation.current === token) {
         setRecords((items) => [...items.filter((item) => item.id !== saved.id), saved]); setConfirmDelete(false);
       }
     });
+  }
+  function noteGeometry(routeId: string, geometryHash: string) {
+    const experimentId = experimentIdRef.current;
+    if (!experimentId) return;
+    setRecords((items) => items.map((item) => item.experiment_id === experimentId && item.route_id === routeId ? { ...item, geometry_hash: geometryHash } : item));
   }
   async function remove(id: string) {
     if (!sceneId) return;
@@ -60,5 +68,5 @@ export function useRouteFavorites(sceneId: string | undefined, frame: SiteFrame 
     });
   }
   return { favorites, local, lines, selectedId, select: (id: string | null) => { setSelectedId(id); setConfirmDelete(false); },
-    loading, saving, ready, error, save, remove, isFavorite, findFavorite, confirmDelete, setConfirmDelete, retry: () => setReload((value) => value + 1) };
+    loading, saving, ready, error, save, remove, isFavorite, findFavorite, noteGeometry, confirmDelete, setConfirmDelete, retry: () => setReload((value) => value + 1) };
 }

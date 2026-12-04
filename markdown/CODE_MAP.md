@@ -9,7 +9,7 @@
 
 `frontend/src/map/solution_context.ts` 维护方案集合的坐标归属与历史元数据校验，`frontend/src/map/reevaluation_recovery.ts` 维护重评恢复记录与工作区重建；`frontend/src/map/decision_run.ts` 为自动载入和重试共用任务方案读取及坐标校验；重评恢复模块校验重评终态并一次生成更新后的保留和显示方案。完整口径见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md` 5.7。
 
-整轮方案重评入口为 `plugins/reevaluation_plugin.py`，复用现有场景上下文、目标评价和 Jobs。选线已有线路重评入口为 `plugins/routing_reevaluation_plugin.py`，评价实现在 `experiments/routing_reevaluation.py`，与另存共用，不运行选线搜索。计算占用及短数据锁在 `experiments/scene_lock.py`，输入快照与已发布场景目录描述在 `experiments/scene_store.py`。行为口径见 `markdown/V0_ARCHITECTURE.md`「任务流」。
+整轮方案重评入口为 `plugins/reevaluation_plugin.py`，复用现有场景上下文、目标评价和 Jobs。选线重评入口为 `plugins/routing_reevaluation_plugin.py`，评价实现在 `experiments/routing_reevaluation.py`。成功后的人工修改报告由 `experiments/routing_edited_store.py` 写入该实验的 `routes_edited.json`，原始 `routes.json` 和 `routes_all_pareto.json` 不覆盖。与另存共用评价，不运行选线搜索，也不重算 Pareto。计算占用及短数据锁在 `experiments/scene_lock.py`，输入快照与已发布场景目录描述在 `experiments/scene_store.py`。行为口径见 `markdown/V0_ARCHITECTURE.md`「任务流」。
 
 ```text
 data/                 原始输入文件，只读，不放 Python 代码
@@ -223,7 +223,7 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 - `experiments/coordinate_scene.py`：校验经纬度和边长，调用 masking pipeline，检查四文件，再把现有场景重建接到该 bundle。
 - `masking_pipeline/`：上游流水线源码。`run.py` 是 CLI 和 `run_pipeline`。区域 PBF、DEM、水系面 `water_polygons` 和水系线 `water_lines` 都在 `masking_pipeline/data/regional/`。`extract_admin_boundaries.py` 从区域 PBF 提取区县级和乡镇级行政边界，生成只读显示用的 `admin_boundaries.geojson`。
 - `experiments/launch_site_run.py`：把表单配置交给引导式多目标搜索、CMA-ES 或 Adam 入口，并写入一个实验目录。完成后只写 CSV 和 JSON，不调用四张候选地图或 Pareto 三维 HTML。它读取 `scenes/` 里已构建的数据，不在这次搜索里重建 DEM、道路或需求点。引导式多目标搜索不使用目标权重。`constrained_problem` 是搜索和单点重算共用的场景加约束装配；`evaluate_form_poses` 按同一口径重算搜索之外的位姿，供 `pose-objectives` 接口使用。研究用的 CMA-ES 仍沿项目 `weight_grid_step` 搜索。Adam 仍使用提交的一组权重。`site.prepare_scene` 才负责重新构建场景。
-- `experiments/save_routing_workspace.py`：评价上下文未变时复用来源线路的完整评价；场景、工程约束或几何变化，或来源评价不可靠时，按当前场景重新评价。两种路径都原子发布独立的手动选线案例。重新评价调用 `experiments/routing_reevaluation.py`，不另写一套工程评价。
+- `experiments/save_routing_workspace.py`：评价上下文未变时复用来源线路的完整评价；场景、工程约束或几何变化，或来源评价不可靠时，按当前场景重新评价。人工重评的可信报告优先来自 `experiments/routing_edited_store.py` 写的 `routes_edited.json`。两种路径都原子发布独立的手动选线案例，不复制来源实验的修改文件，也不把历史 Pareto 标记重新计算成当前前沿。
 - `plugins/routing_reevaluation_plugin.py`：`routing.reevaluate_routes` 固定提交的杆塔坐标。场景锁内对当前场景文件计算哈希并复用基础栅格缓存，不复制场景矩阵；整批只构建一次选线上下文，成功后一次返回。工程违规写入评价结果。
 - `worker/main.py`：独立 worker 进程入口，复用 backend 的 service 和基础设施适配器。进程启动时限制数值库默认线程，并在拿到 worker 锁后写出计算设备清单。
 - `deploy/compose.yaml`：API、worker、Redis、PostgreSQL 和前端的生产形态编排；API 与 worker 共用只读 `data/` 和可写 `scenes/`、`outputs/` 绑定挂载。`deploy/compose.masking.yaml` 只补充 worker 的模型缓存和设备设置。

@@ -2,7 +2,7 @@ import type { LngLat, SiteFrame } from "../map/site_frame.js";
 import type { RoutingSolution } from "./routing_result.js";
 
 export const FAVORITE_ROUTE_PREFIX = "favorite-route:";
-export type RouteFavorite = { id: string; scene_id: string; points: LngLat[]; created_at: string };
+export type RouteFavorite = { id: string; scene_id: string; points: LngLat[]; created_at: string; experiment_id?: string | null; route_id?: string | null; geometry_hash?: string | null; updated_at?: string | null };
 export function favoriteGeometry(route: RoutingSolution, frame: SiteFrame): LngLat[] {
   return route.points.map((point) => frame.localToLngLat(point));
 }
