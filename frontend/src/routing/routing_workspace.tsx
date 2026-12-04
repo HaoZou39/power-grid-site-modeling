@@ -8,6 +8,7 @@ import { useState, type ReactNode, type RefObject } from "react";
 import type { SchemePanelPlacement } from "../map/use_scheme_panel";
 import type { RoutingController, RoutingWorkspaceProps } from "./use_routing_controller";
 import { routeGeometryKey } from "./routing_review";
+import "./routing.css";
 
 export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: RoutingController; buildingMaskControl: ReactNode; resizeHandle?: ReactNode; children?: ReactNode;
   obstacles: readonly SchemeScreenRect[] | null;
