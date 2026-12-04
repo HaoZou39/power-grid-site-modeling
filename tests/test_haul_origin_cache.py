@@ -207,7 +207,7 @@ def test_scene_or_constraint_change_invalidates_reusable_field(tmp_path, change)
     _assert_identical(second.field, build_haul_field(dem, walkable, segments, (2.125, 1.7), diagonal=True))
 
 
-@pytest.mark.parametrize("damage", ["range", "duplicates", "order", "predecessor", "owner"])
+@pytest.mark.parametrize("damage", ["range", "duplicates", "order", "predecessor", "owner", "wrapped_root"])
 def test_corrupt_settlement_orders_are_rebuilt(tmp_path, damage):
     dem, walkable, segments = _connected()
     _scene(tmp_path, dem, walkable, segments)
@@ -221,6 +221,13 @@ def test_corrupt_settlement_orders_are_rebuilt(tmp_path, damage):
         np.save(path, order)
     elif damage == "order":
         np.save(path, np.load(path)[::-1])
+    elif damage == "wrapped_root":
+        path = path.with_name("gate_cells.npy")
+        cells = np.load(path)
+        root = np.flatnonzero(first.field.predecessor == 1)[0]
+        gate = first.field.gate_owner.flat[root]
+        cells[gate] += [1, -dem.shape[1]]
+        np.save(path, cells)
     else:
         name = "predecessor" if damage == "predecessor" else "gate_owner"
         values = np.load(path.with_name(f"{name}.npy"))

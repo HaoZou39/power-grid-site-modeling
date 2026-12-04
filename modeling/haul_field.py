@@ -16,6 +16,7 @@ import numpy as np
 from numba import njit
 
 from modeling.construction_cost import build_approach_grid, rasterize_road_mask
+from modeling.haul_projection import nearest_on_segments as _nearest_on_segments, project_gate_centers
 from modeling.logistics_cost import RoadNetwork, RoadOriginRoutes, nearest_road_point
 
 
@@ -118,16 +119,9 @@ class HaulField:
 
 _PREDECESSOR_UNREACHABLE = np.int8(0)
 _PREDECESSOR_GATE = np.int8(1)
-_PREDECESSOR_DELTAS = {
-    2: (-1, 0),
-    3: (1, 0),
-    4: (0, -1),
-    5: (0, 1),
-    6: (-1, -1),
-    7: (-1, 1),
-    8: (1, -1),
-    9: (1, 1),
-}
+# Codes 0 and 1 denote an unreachable cell and a gate. Only codes 2–9 are steps.
+PREDECESSOR_OFFSETS = ((0, 0), (0, 0), (-1, 0), (1, 0), (0, -1),
+                       (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1))
 
 
 def build_haul_field(
@@ -170,7 +164,7 @@ def build_haul_field(
     gate_owner = np.full((height, width), -1, dtype=np.int32)
     seeds: list[tuple[int, int]] = []
     centers = np.array([geometry.center(gate) for gate in gates], dtype=np.float64)
-    contacts, contact_edges = _nearest_on_segments(centers, np.asarray(segments, dtype=np.float64)[access_ids])
+    contacts, contact_edges = project_gate_centers(centers, np.asarray(segments)[access_ids])
     contact_edges = access_ids[contact_edges]
     gate_valid = np.zeros(len(gates), dtype=bool)
     gate_reachable = np.zeros(len(gates), dtype=bool)
@@ -336,15 +330,13 @@ def bind_haul_origin(field: HaulField, routes: RoadOriginRoutes | None) -> HaulF
 def _replay_access_lengths(order, predecessor, owner, gate_offroad):
     result = np.zeros(predecessor.shape, dtype=np.float64)
     width = predecessor.shape[1]
-    rows = (0, 0, -1, 1, 0, 0, -1, -1, 1, 1)
-    cols = (0, 0, 0, 0, -1, 1, -1, 1, -1, 1)
     for node in order:
         row, col = node // width, node % width
         code = predecessor[row, col]
         if code == 1:
             result[row, col] = gate_offroad[owner[row, col]]
         else:
-            dr, dc = rows[code], cols[code]
+            dr, dc = PREDECESSOR_OFFSETS[code]
             result[row, col] = result[row + dr, col + dc] + math.sqrt(dr * dr + dc * dc)
     return result
 
@@ -529,34 +521,6 @@ def _predecessor_code_numba(row_step: int, col_step: int) -> np.int8:
     return np.int8(5 if col_step == -1 else 4)
 
 
-def _nearest_on_segments(points: np.ndarray, segments: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """每个点在线段上的最近点。距离相同的线段保留更靠前的那条，与 `nearest_road_point` 一致。"""
-
-    if len(points) == 0:
-        return np.zeros((0, 2), dtype=np.float64), np.zeros(0, dtype=np.int64)
-    start = segments[:, :2]
-    end = segments[:, 2:]
-    span = end - start
-    length2 = np.sum(span * span, axis=1)
-    safe = np.where(length2 == 0.0, 1.0, length2)
-    contacts = np.empty((len(points), 2), dtype=np.float64)
-    edges = np.empty(len(points), dtype=np.int64)
-    # Bound the temporary point/segment matrix on large scenes; ordering and ties are unchanged.
-    chunk_size = max(1, 1_000_000 // len(segments))
-    for offset in range(0, len(points), chunk_size):
-        batch = points[offset:offset + chunk_size]
-        delta = batch[:, None, :] - start[None, :, :]
-        ratio = np.sum(delta * span[None, :, :], axis=-1) / safe[None, :]
-        ratio = np.clip(ratio, 0.0, 1.0)
-        projected = start[None, :, :] + ratio[:, :, None] * span[None, :, :]
-        projected = np.where(length2[None, :, None] == 0.0, start[None, :, :], projected)
-        distance = np.linalg.norm(batch[:, None, :] - projected, axis=-1)
-        choice = np.argmin(distance, axis=1)
-        contacts[offset:offset + len(batch)] = projected[np.arange(len(batch)), choice]
-        edges[offset:offset + len(batch)] = choice
-    return contacts, edges
-
-
 def _elevation_on_grid(geometry: object, dem: np.ndarray, point: tuple[float, float]) -> float:
     """读取高程。道路接触点若刚超出网格，改用网格内最近的格子。"""
 
@@ -657,9 +621,9 @@ def _route_from_predecessors(
     cursor = cell
     while int(field.predecessor[cursor]) != int(_PREDECESSOR_GATE):
         code = int(field.predecessor[cursor])
-        delta = _PREDECESSOR_DELTAS.get(code)
-        if delta is None:
+        if not 2 <= code < len(PREDECESSOR_OFFSETS):
             raise ValueError("haul field predecessor chain is incomplete")
+        delta = PREDECESSOR_OFFSETS[code]
         cursor = cursor[0] + delta[0], cursor[1] + delta[1]
         chain.append(cursor)
         if len(chain) > field.reachable.size:

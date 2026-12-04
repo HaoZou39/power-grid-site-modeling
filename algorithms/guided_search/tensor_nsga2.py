@@ -37,6 +37,13 @@ def vary(genes: torch.Tensor, parents: torch.Tensor, cross: torch.Tensor, noise:
 
 
 def environmental_selection(genes: torch.Tensor, objectives: torch.Tensor, violation: torch.Tensor, popsize: int) -> TensorPopulation:
+    if 0 < popsize < len(violation):
+        cv = violation.clamp_min(0)
+        # Every lower violation group dominates every higher one. Keep all cutoff ties in input order.
+        cutoff = torch.kthvalue(cv, popsize).values
+        eligible = (cv <= cutoff).nonzero().flatten()
+        if len(eligible) < len(cv):
+            genes, objectives, violation = genes[eligible], objectives[eligible], violation[eligible]
     rank = nondominated_rank(objectives, violation)
     distance = crowding_distance(objectives, rank)
     order = torch.argsort(distance, descending=True, stable=True)

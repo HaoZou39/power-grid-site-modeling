@@ -67,6 +67,28 @@ def test_sort_crowding_and_selection_match_scalar_reference(device_name, fixture
     np.testing.assert_allclose(selected.crowding.cpu(), _reference(objectives[expected], cv[expected])[2])
 
 
+def test_selection_ranks_all_cutoff_ties_in_original_order(monkeypatch):
+    row = np.arange(8)
+    objectives = np.column_stack((row, -row)).astype(float)
+    cv = np.array([-1., 2., 1., 0., 1., 2., 1., 3.])
+    _, ranks, distances = _reference(objectives, cv)
+    expected = sorted(row, key=lambda i: (ranks[i], -distances[i], i))[:4]
+    ranked = []
+    original = tensor_nsga2.nondominated_rank
+
+    def observed(values, violation):
+        ranked.append(values[:, 0].tolist())
+        return original(values, violation)
+
+    monkeypatch.setattr(tensor_nsga2, "nondominated_rank", observed)
+    result = environmental_selection(torch.from_numpy(row[:, None]), torch.from_numpy(objectives),
+                                     torch.from_numpy(cv), 4)
+    assert ranked == [[0, 2, 3, 4, 6]]
+    np.testing.assert_array_equal(result.genes[:, 0], expected)
+    np.testing.assert_array_equal(result.rank, ranks[expected])
+    np.testing.assert_array_equal(result.crowding, _reference(objectives[expected], cv[expected])[2])
+
+
 def test_batched_tournaments_and_variation_use_the_existing_operators():
     genes = torch.arange(18, dtype=torch.float64).reshape(6, 3)
     rank = torch.tensor([0, 0, 1, 1, 2, 2])
