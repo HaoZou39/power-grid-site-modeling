@@ -638,6 +638,14 @@ assert.equal(replaceBody.includes("routingCandidateRecord(route, item.original_n
 assert.equal(writeBody.includes("routingCandidateRecord(route, item.original_number)"), true);
 assert.equal(writeBody.includes("scene_version: version"), true);
 assert.equal(controllerSource.includes("writeRoutes(merged, data.data_version, request.task)"), true);
+const reviewLost = controllerSource.slice(controllerSource.indexOf("if (!reviewMissing || !reviewJobId) return;"), controllerSource.indexOf("}, [reviewMissing, reviewJobId]);"));
+assert.equal(reviewLost.includes("setReviewJobId(null)"), true);
+assert.equal(reviewLost.includes("reviewRequest.current = null"), true);
+assert.equal(reviewLost.includes("setReviewing(false)"), true);
+assert.equal(reviewLost.includes("评价任务已中断，可重试。"), true);
+assert.equal(reviewLost.includes("setBundle(null)"), false);
+const pollingSource = readFileSync(new URL("../use_job_polling.ts", import.meta.url), "utf8");
+assert.equal(pollingSource.includes("reason.status === 404"), true);
 assert.match(resultsSource, /scene_version: \{ \.\.\.\(state\.filterSnapshot\?\.scene_version \?\? \{\}\), \.\.\.\(state\.bundle!\.data_version \?\? \{\}\) \}/);
 assert.equal(eraseBody.includes("delete context.corridor_grouping"), true);
 const frozenVisible = ["r1", "r2", "r3"];

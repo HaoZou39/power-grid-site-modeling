@@ -110,6 +110,14 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     setJobId(null);
     if (decision.message) setError(decision.message);
   }, [missing, jobId, scene?.id]);
+  useEffect(() => {
+    if (!reviewMissing || !reviewJobId) return;
+    reviewGeneration.current.advance();
+    reviewRequest.current = null;
+    setReviewing(false);
+    setReviewJobId(null);
+    setNotice("评价任务已中断，可重试。");
+  }, [reviewMissing, reviewJobId]);
 
   useEffect(() => {
     let stopped = false;
