@@ -367,7 +367,12 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
   const layer = useMemo<RoutingMapState | null>(() => frame ? ({ active, picking: pick !== null, mode: pick,
     start: edit.localPoint("start", frame), end: edit.localPoint("end", frame), regions: edit.regions.map((region, index) => ({ ...region, index })).filter((region) => regionVisibility[region.kind]),
     existingLines: [...edit.existingLines.filter((line) => !line.id.startsWith(FAVORITE_ROUTE_PREFIX)), ...routeFavorites.lines],
-    onSelectFavorite: (id: string) => routeFavorites.select(id.slice(FAVORITE_ROUTE_PREFIX.length)), cursor, draft,
+    onSelectFavorite: (id: string) => {
+      const favoriteId = id.slice(FAVORITE_ROUTE_PREFIX.length);
+      const route = catalog.find((item) => routeFavorites.findFavorite(item)?.id === favoriteId);
+      if (route) { routeFavorites.select(null); selectRoute(route.id); }
+      else routeFavorites.select(favoriteId);
+    }, cursor, draft,
     routes: front, selectedId, compared,
     routeNumbers,
     towerRouteIds: undefined,
@@ -376,7 +381,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     towerRadius: Number(resultTask?.tower_radius_m ?? edit.values.tower_radius_m) || 0,
     onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onMoveTower, onAddTower, onEraseRoute: eraseRoute,
     onEraseRegion: removeRegion, onSelect: selectRoute, onDeselect: deselectRoute }) : null,
-  [frame, active, pick, edit, routeFavorites.lines, regionVisibility, cursor, draft, front, routeNumbers, selectedId, compared, activePortfolio, resultTask, resultStale, towerEditRouteId, addingTowerRouteId, onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onMoveTower, onAddTower, eraseRoute, removeRegion, selectRoute, deselectRoute]);
+  [frame, active, pick, edit, catalog, routeFavorites.lines, regionVisibility, cursor, draft, front, routeNumbers, selectedId, compared, activePortfolio, resultTask, resultStale, towerEditRouteId, addingTowerRouteId, onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onMoveTower, onAddTower, eraseRoute, removeRegion, selectRoute, deselectRoute]);
   useEffect(() => { onLayer(layer); }, [layer, onLayer]);
 
   const loadExperiment = useCallback(async (record: ExperimentRecord) => {

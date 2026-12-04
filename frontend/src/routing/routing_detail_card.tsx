@@ -10,10 +10,11 @@ import { routingHoverText } from "./routing_hover";
 import type { RoutingInspection, RoutingMapState } from "./routing_layer";
 import { formatFinite, routeMetricsPending, visibleSpanColumns } from "./routing_result";
 import type { RoutingSolution } from "./routing_result";
+import { RoutingFavoriteAction } from "./routing_favorite_action";
 
 export function RoutingDetailCard({ positionRef, obstacles, projection, workspaceBounds, selectionKey, route, target, state, frame, busy, towerEdit, addingTower, outsideFilter = false,
-  onToggleTowerEdit, onAddTower, onRetry, onReview, compared, onToggleCompare, onAsk, onClose, zIndex, onBringToFront, onFavorite, favoriteSaving, isFavorite, favoriteDisabled }: {
-  onFavorite: () => void; favoriteSaving: boolean; isFavorite: boolean; favoriteDisabled: boolean;
+  onToggleTowerEdit, onAddTower, onRetry, onReview, compared, onToggleCompare, onAsk, onClose, zIndex, onBringToFront, onFavorite, onRemoveFavorite, favoriteSaving, favoriteId, favoriteDisabled, favoriteError }: {
+  onFavorite: () => void; onRemoveFavorite: (id: string) => void; favoriteSaving: boolean; favoriteId: string | null; favoriteDisabled: boolean; favoriteError: string;
   positionRef: RefObject<SchemePanelPlacement | null>;
   obstacles: readonly SchemeScreenRect[] | null;
   projection: SchemeProjection | null; workspaceBounds: WorkspaceBounds | null;
@@ -58,12 +59,12 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
       {!towerEdit && route.manual_edit_pending_evaluation && !route.evaluation_error && <p className="hud-evaluation">工程指标待重新评价。</p>}
       {outsideFilter && <p className="hud-evaluation">已超出当前筛选条件</p>}
       <div className="hud-actions">
-        <button type="button" className="legend-toggle" onClick={onFavorite} disabled={favoriteDisabled || favoriteSaving || isFavorite}>
-          {favoriteSaving ? "收藏中…" : isFavorite ? "已收藏" : "收藏线路"}
-        </button>
+        <RoutingFavoriteAction key={`${route.id}:${favoriteId ?? ""}`} favoriteId={favoriteId} busy={favoriteDisabled}
+          saving={favoriteSaving} onSave={onFavorite} onRemove={onRemoveFavorite} />
         <button type="button" disabled={routeMetricsPending(route) || !route.is_feasible} onClick={onToggleCompare}>{compared ? "移出对比" : "加入对比"}</button>
         <button type="button" onClick={onAsk}>问 AI</button>
       </div>
+      {favoriteError && <p className="hud-evaluation error" role="alert">{favoriteError}</p>}
       <div className="hud-actions">
         <button type="button" aria-pressed={towerEdit} disabled={busy} onClick={onToggleTowerEdit}>{towerEdit ? "结束塔位编辑" : "拖动塔位"}</button>
         <button type="button" aria-pressed={addingTower} disabled={busy || !towerEdit} onClick={onAddTower}>{addingTower ? "取消添加" : "添加塔位"}</button>

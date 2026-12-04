@@ -7,6 +7,7 @@ import type { RouteFavorite } from "../src/routing/route_favorites";
 import type { RoutingSolution } from "../src/routing/routing_result";
 import type { SceneRecord } from "../src/api";
 import defaults from "../../config/default_config.json";
+import { RoutingFavoriteAction } from "../src/routing/routing_favorite_action";
 
 const output = document.querySelector("#result")!;
 window.addEventListener("error", (event) => { output.textContent += `\nERROR: ${event.message}\n${event.error?.stack}`; });
@@ -42,7 +43,10 @@ function Harness({ sceneId }: { sceneId: string }) {
     scenes: [], frame, onLayer: noop, onBusy: noop, onBeginPick: noop, onRegionErased: noop,
     onSceneChange: noop, onFocus: noop, onDisplayedRoutesChange: noop, onCorridorViewChange: noop,
     externalBusy: false, landuseBlocked: false } satisfies RoutingWorkspaceProps);
-  return <div>{controller.routeFavorites.favorites.length}</div>;
+  const favorites = controller.routeFavorites;
+  const favoriteId = favorites.findFavorite(route)?.id ?? null;
+  return <div>{favorites.favorites.length}<RoutingFavoriteAction key={`${route.id}:${favoriteId}`} favoriteId={favoriteId}
+    busy={!favorites.ready} saving={favorites.saving} onSave={() => void favorites.save(route)} onRemove={(id) => void favorites.remove(id)} /></div>;
 }
 const route = { id: "candidate", points: [{ x: 2, y: 8 }, { x: 16, y: 12 }, { x: 28, y: 8 }] } as RoutingSolution;
 const root = createRoot(document.querySelector("#root")!);
@@ -57,6 +61,7 @@ async function run() {
   await controller.routeFavorites.save(route);
   await until(() => controller.routeFavorites.favorites.length === 1);
   check(controller.routeFavorites.isFavorite(route), "保存后未识别已收藏");
+  check(controller.routeFavorites.selectedId === null, "收藏成功不应自动打开收藏详情");
   check(controller.layer?.existingLines?.length === 1, "收藏未进入地图既有线路层");
   await controller.routeFavorites.save(route);
   check(posts === 1, "重复收藏产生重复写入");
@@ -91,6 +96,26 @@ async function run() {
   await until(() => controller.routeFavorites.ready && controller.routeFavorites.favorites.length === 2);
   await controller.routeFavorites.remove(controller.routeFavorites.favorites[0].id);
   await until(() => controller.routeFavorites.favorites.length === 1);
+  const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("#root button")].find((item) => item.textContent === text);
+  async function click(text: string) {
+    await until(() => Boolean(button(text) && !button(text)!.disabled));
+    flushSync(() => button(text)!.click());
+  }
+  await click("收藏线路");
+  await until(() => controller.routeFavorites.favorites.length === 2);
+  await click("删除收藏点");
+  check(controller.routeFavorites.favorites.length === 2, "第一次点击不应删除收藏");
+  check(Boolean(button("确认删除")), "应原地显示确认删除");
+  await click("取消");
+  check(Boolean(button("删除收藏点")), "取消应恢复删除收藏点");
+  await click("删除收藏点");
+  failWrite = true;
+  await click("确认删除");
+  await until(() => Boolean(controller.routeFavorites.error) && !controller.routeFavorites.saving);
+  check(controller.routeFavorites.favorites.length === 2 && Boolean(button("确认删除")), "删除失败应保留收藏及确认状态");
+  failWrite = false;
+  await click("确认删除");
+  await until(() => controller.routeFavorites.favorites.length === 1 && Boolean(button("收藏线路")));
   output.textContent = "PASS: persistence, clear protection, write failure, scene isolation, stale responses";
   output.setAttribute("data-result", "PASS");
 }
