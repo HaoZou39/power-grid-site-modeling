@@ -151,23 +151,51 @@ class RouteEvaluator:
         }
         elevations = sample_dem(problem.dem, points)
         violations["invalid_dem_count"] = float(np.count_nonzero(~np.isfinite(elevations[[0, -1]])))
+        # Same predicates as the totals above. Indexes are collected only for a report.
+        details = [] if report else None
         slopes = []
-        for point in towers:
+        if report:
+            for endpoint, elevation in (("start", elevations[0]), ("end", elevations[-1])):
+                if not np.isfinite(elevation):
+                    details.append({"kind": "invalid_dem", "endpoint": endpoint})
+            for index in np.flatnonzero(lengths == 0):
+                details.append({"kind": "invalid_geometry", "span": int(index) + 1})
+        for index, point in enumerate(towers):
             rows, cols, outside, blocked, missing = self.tower_check(point)
             violations["outside_tower_count"] += int(outside)
             violations["blocked_tower_count"] += int(blocked)
             violations["invalid_dem_count"] += int(missing)
             if report:
                 slopes.append(footprint_slope(problem.dem, rows, cols))
+                number = index + 1
+                if blocked:
+                    details.append({"kind": "blocked", "tower": number})
+                if outside:
+                    details.append({"kind": "outside", "tower": number})
+                if missing:
+                    details.append({"kind": "invalid_dem", "tower": number})
         if len(towers) > 1:
             left, right = np.triu_indices(len(towers), 1)
             overlap = 2 * radius - np.linalg.norm(towers[left] - towers[right], axis=1)
             violations["tower_overlap_m"] = float(overlap[overlap > DISTANCE_TOL_M].sum())
+            if report:
+                for index in np.flatnonzero(overlap > DISTANCE_TOL_M):
+                    details.append({"kind": "tower_overlap", "towers": [int(left[index]) + 1, int(right[index]) + 1],
+                                    "overlap_m": float(overlap[index])})
         excess = lengths - constraints.max_span_m
         violations["span_excess_m"] = float(excess[excess > DISTANCE_TOL_M].sum())
+        if report:
+            for index in np.flatnonzero(excess > DISTANCE_TOL_M):
+                details.append({"kind": "span_excess", "span": int(index) + 1,
+                                "length_m": float(lengths[index]), "limit_m": float(constraints.max_span_m)})
         angles = turn_angles(points)
         angle_excess = angles - math.radians(constraints.max_turn_deg)
         violations["turn_excess_rad"] = float(angle_excess[angle_excess > 1e-12].sum())
+        if report:
+            limit_deg = float(constraints.max_turn_deg)
+            for index in np.flatnonzero(angle_excess > 1e-12):
+                details.append({"kind": "turn_excess", "tower": int(index) + 1,
+                                "angle_deg": float(np.degrees(angles[index])), "limit_deg": limit_deg})
         spatial = np.hypot(lengths, np.diff(elevations))
         spans, crossing = [], 0.0
         # Outside points are invalid before crossing traversal; do not allocate an unbounded walk.
@@ -179,7 +207,10 @@ class RouteEvaluator:
                 amount = float(spatial[index] * horizontal / lengths[index])
                 if problem.no_cross_zones:
                     segment = LineString([start, end])
-                    violations["forbidden_crossing_count"] += int(any(segment.intersects(zone) for zone in problem.no_cross_zones))
+                    crossed = any(segment.intersects(zone) for zone in problem.no_cross_zones)
+                    violations["forbidden_crossing_count"] += int(crossed)
+                    if report and crossed:
+                        details.append({"kind": "forbidden_crossing", "span": index + 1})
             crossing += amount
             spans.append({"horizontal_m": float(lengths[index]), "length_3d_m": float(spatial[index]), "crossing_3d_m": amount})
         violation = sum(value for key, value in violations.items() if key not in {"tower_overlap_m", "span_excess_m", "turn_excess_rad"})
@@ -192,7 +223,7 @@ class RouteEvaluator:
         if problem.existing_lines:
             objectives = np.append(objectives, reference_crossings(points, problem.existing_lines))
         objectives[~np.isfinite(objectives)] = math.inf
-        return RouteEvaluation(objectives, violations, float(violation), elevations, spans, slopes)
+        return RouteEvaluation(objectives, violations, float(violation), elevations, spans, slopes, details or [])
 
     def batch(self, routes: list[Route]) -> tuple[torch.Tensor, torch.Tensor]:
         evaluations = self.evaluate_many(routes)

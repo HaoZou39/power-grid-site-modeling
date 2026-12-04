@@ -49,6 +49,7 @@ def test_reports_match_the_exact_evaluator_including_infeasible_geometry():
         assert set(report["objectives"]) == set(problem.objective_names)
         assert "min_building_clearance_m" in report and "max_turn_deg" in report
         assert report["violations"] == expected.violations
+        assert report["violation_details"] == expected.violation_details
         assert report["spans"] == expected.spans
         assert report["tower_slopes_deg"] == [float(value) for value in expected.tower_slopes_deg]
         assert report["tortuosity_status"] in {"ok", "invalid"}

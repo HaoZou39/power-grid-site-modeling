@@ -62,7 +62,7 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
       {outsideFilter && <p className="hud-evaluation">已超出当前筛选条件</p>}
       {!routeMetricsPending(route) && route.is_feasible === false && <div>
         <p className="hud-kicker">工程约束违反原因</p>
-        {routingViolationLines(route, task).map((line) => <p key={line} className="routing-inspection-text">{line}</p>)}
+        {routingViolationLines(route, task).map((line, index) => <p key={`${index}:${line}`} className="routing-inspection-text">{line}</p>)}
       </div>}
       <div className="hud-actions">
         <RoutingFavoriteAction key={`${route.id}:${favoriteId ?? ""}`} favoriteId={favoriteId} busy={favoriteDisabled}

@@ -61,6 +61,7 @@ def evaluated_route_report(problem, route, evaluation, route_id, *, is_pareto, s
         objectives[EXISTING_LINE_CROSSINGS] = lines[EXISTING_LINE_CROSSINGS]
     return json_safe({"id": route_id, "objectives": objectives,
         "is_feasible": saved.is_feasible, "is_pareto": is_pareto, "violations": saved.violations,
+        "violation_details": evaluation.violation_details,
         **clearance_report(problem, route.towers),
         **lines,
         "points": [{"x": point[0], "y": point[1], "z": z,

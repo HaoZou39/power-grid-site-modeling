@@ -4,6 +4,7 @@ import type { BuildingCluster, ClusterOverlay } from "./building_cluster_types.j
 import type { LocalPoint, SiteFrame } from "../map/site_frame.js";
 import type { ExistingPowerLine, RoutingRegion } from "./routing_edit.js";
 import { EXISTING_LINE_COLOR } from "./routing_edit.js";
+import { violationHighlight } from "./routing_result.js";
 import type { RoutingSolution } from "./routing_result.js";
 import type { RoutingTool } from "./routing_interaction.js";
 import { routingRegionKind } from "./routing_interaction.js";
@@ -11,8 +12,9 @@ import { routingCompareColor } from "./routing_compare.js";
 
 const FORBIDDEN_REGION_COLOR = { no_tower: "#a96432", no_cross: "#ff5a6a" } as const;
 export const ROUTING_CORRIDOR_COLOR = "#7dfff1";
+const VIOLATION_COLOR = "#ff3b30";
 const POINT_FILTER: FilterSpecification = ["all", ["==", ["geometry-type"], "Point"], ["!=", ["get", "kind"], "corridor-tower-density"]];
-const BOUNDARY_FILTER: FilterSpecification = ["all", ["!=", ["get", "kind"], "route"], ["!=", ["get", "kind"], "corridor-density"]];
+const BOUNDARY_FILTER: FilterSpecification = ["all", ["!=", ["get", "kind"], "route"], ["!=", ["get", "kind"], "corridor-density"], ["!=", ["get", "kind"], "violation-span"]];
 
 export type RoutingInspection = {
   kind: "route" | "tower" | "endpoint";
@@ -136,10 +138,17 @@ function clusterShape(frame: SiteFrame, zone: BuildingCluster): Polygon {
 export function routingFeatures(frame: SiteFrame, state: RoutingMapState | null): FeatureCollection {
   const features: Feature[] = [];
   if (!state?.active) return { type: "FeatureCollection", features };
+  const selected = state.routes.find((route) => route.id === state.selectedId);
+  const marks = selected ? violationHighlight(selected) : { towers: [], spans: [], endpoints: [] };
+  const violatedTowers = new Set(marks.towers);
+  const violatedSpans = new Set(marks.spans);
+  const violatedEndpoints = new Set(marks.endpoints);
   const xy = (point: LocalPoint) => projectPoint(frame, point);
   const add = (geometry: Geometry, properties: Record<string, unknown>) => features.push({ type: "Feature", geometry, properties });
   for (const [point, color, label, endpoint] of [[state.start, "#39d8b0", "起点", "start"], [state.end, "#ff8391", "终点", "end"]] as const) {
-    if (point) add({ type: "Point", coordinates: xy(point) }, { kind: "endpoint", color, label, endpoint });
+    if (!point) continue;
+    const violated = violatedEndpoints.has(endpoint);
+    add({ type: "Point", coordinates: xy(point) }, { kind: "endpoint", color: violated ? VIOLATION_COLOR : color, label, endpoint, ...(violated ? { violation: true } : {}) });
   }
   for (const band of state.corridorView?.bands ?? []) {
     for (const route of band.routes) if (route.points.length > 1) {
@@ -178,15 +187,22 @@ export function routingFeatures(frame: SiteFrame, state: RoutingMapState | null)
   for (const route of state.routes) {
     const projected = projectRoute(frame, route.points);
     add(projected.line, { kind: "route", route_id: route.id });
+    const selectedRoute = route.id === state.selectedId;
+    if (selectedRoute) for (const span of marks.spans) {
+      const coordinates = projected.line.coordinates.slice(span - 1, span + 1);
+      if (coordinates.length === 2) add({ type: "LineString", coordinates }, { kind: "violation-span", route_id: route.id, color: VIOLATION_COLOR });
+    }
     if (!towerIds.has(route.id)) continue;
     for (const [pointIndex, point] of route.points.entries()) {
       if (point.role !== "tower") continue;
+      const violated = selectedRoute && violatedTowers.has(pointIndex);
       add({ type: "Point", coordinates: projected.line.coordinates[pointIndex] },
-        { kind: "tower", color: "#ff8f7a", route_id: route.id, point_index: pointIndex });
+        { kind: "tower", color: violated ? VIOLATION_COLOR : "#ff8f7a", route_id: route.id, point_index: pointIndex, ...(violated ? { violation: true } : {}) });
     }
     if (state.towerRadius > 0) {
-      for (const polygon of projectFootprints(frame, route.points, state.towerRadius, projected)) {
-        add(polygon, { kind: "footprint", color: "#ffe1a2" });
+      for (const [index, polygon] of projectFootprints(frame, route.points, state.towerRadius, projected).entries()) {
+        const violated = selectedRoute && violatedTowers.has(index + 1);
+        add(polygon, { kind: "footprint", color: violated ? VIOLATION_COLOR : "#ffe1a2" });
       }
     }
   }
@@ -223,8 +239,17 @@ function sameGeometry(a: RoutingMapState | null, b: RoutingMapState | null): boo
         && left.color === right.color && sameItems(left.routes, right.routes, (one, other) => one.id === other.id && one.points === other.points))
       || !sameItems(selectedCrossings(a), selectedCrossings(b), (p, q) => samePoint(p, q) && p.dataset_id === q.dataset_id && p.version === q.version && p.record_id === q.record_id)) return false;
   const priorTowers = visibleTowerRoutes(a), nextTowers = visibleTowerRoutes(b);
-  return sameItems(a.routes, b.routes, (left, right) => left.id === right.id && left.points === right.points)
+  return violationFeatureKey(a) === violationFeatureKey(b)
+    && sameItems(a.routes, b.routes, (left, right) => left.id === right.id && left.points === right.points)
     && b.routes.every(({ id }) => priorTowers.has(id) === nextTowers.has(id));
+}
+
+function violationFeatureKey(state: RoutingMapState): string {
+  const route = state.selectedId ? state.routes.find((item) => item.id === state.selectedId) : undefined;
+  if (!route) return "";
+  const marks = violationHighlight(route);
+  if (!marks.towers.length && !marks.spans.length && !marks.endpoints.length) return "";
+  return `${route.id}:${marks.towers.join()}:${marks.spans.join()}:${marks.endpoints.join()}`;
 }
 
 function syncRouteStyles(map: Map, selectedId: string | null, compared: readonly string[], corridorView: RoutingCorridorView | null): void {
@@ -245,7 +270,7 @@ function syncRouteStyles(map: Map, selectedId: string | null, compared: readonly
   map.setPaintProperty("routing-lines", "line-opacity", ["case", ["any", selected, inComparison], 1, corridorView ? 1 : .65]);
   const isTower: ExpressionSpecification = ["==", ["get", "kind"], "tower"];
   map.setLayoutProperty("routing-points", "circle-sort-key", ["case", isTower, priority, -1]);
-  map.setPaintProperty("routing-points", "circle-color", ["case", ["all", isTower, selected], "#ffe1a2", ["get", "color"]]);
+  map.setPaintProperty("routing-points", "circle-color", ["case", ["==", ["get", "violation"], true], VIOLATION_COLOR, ["all", isTower, selected], "#ffe1a2", ["get", "color"]]);
 }
 
 const renderedRouting = new WeakMap<GeoJSONSource, { frame: SiteFrame; state: RoutingMapState | null }>();
@@ -277,6 +302,8 @@ export function syncRoutingLayer(map: Map, frame: SiteFrame, state: RoutingMapSt
       paint: { "line-color": "#ffe08a", "line-width": 6 } });
     map.addLayer({ id: "routing-lines", source: "routing", type: "line", filter: ["==", ["get", "kind"], "route"],
       paint: { "line-color": "#ba9cfa", "line-width": 2, "line-opacity": .65 } });
+    map.addLayer({ id: "routing-violation-lines", source: "routing", type: "line", filter: ["==", ["get", "kind"], "violation-span"],
+      paint: { "line-color": VIOLATION_COLOR, "line-width": 5 } });
     map.addLayer({ id: "routing-points", source: "routing", type: "circle", filter: POINT_FILTER,
       paint: { "circle-color": ["get", "color"], "circle-opacity": 1,
         "circle-radius": ["case", ["==", ["get", "kind"], "endpoint"], 7, 4],
@@ -284,6 +311,9 @@ export function syncRoutingLayer(map: Map, frame: SiteFrame, state: RoutingMapSt
         "circle-stroke-opacity": 1 } });
   }
   const before = map.getLayer("routing-boundaries") ? "routing-boundaries" : undefined;
+  if (!map.getLayer("routing-violation-lines")) map.addLayer({ id: "routing-violation-lines", source: "routing", type: "line",
+    filter: ["==", ["get", "kind"], "violation-span"], paint: { "line-color": VIOLATION_COLOR, "line-width": 5 } },
+    map.getLayer("routing-points") ? "routing-points" : undefined);
   if (!map.getLayer("routing-existing-highlight")) map.addLayer({ id: "routing-existing-highlight", source: "routing", type: "line",
     filter: ["==", ["get", "line_id"], ""], paint: { "line-color": "#ffe08a", "line-width": 6 } },
     map.getLayer("routing-lines") ? "routing-lines" : undefined);

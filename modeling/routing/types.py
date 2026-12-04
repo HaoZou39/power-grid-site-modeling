@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 from numbers import Real
 from typing import Any
@@ -117,6 +117,8 @@ class RouteEvaluation:
     elevations: np.ndarray
     spans: list[dict[str, float]]
     tower_slopes_deg: list[float]
+    # Tower numbers start at 1 and skip the fixed endpoints. Span numbers include those connections.
+    violation_details: list[dict[str, Any]] = field(default_factory=list)
 
     def compact(self):
         return RouteEvaluation(self.objectives, self.violations, self.violation, np.empty(0), [], [])

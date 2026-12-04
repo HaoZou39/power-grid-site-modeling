@@ -3,7 +3,8 @@ import maplibre from "maplibre-gl";
 import { validateStyleMin } from "@maplibre/maplibre-gl-style-spec";
 import { existsSync, readFileSync } from "node:fs";
 import { RoutingEdit, commitExistingLine, workerAlgorithmDefaults, defaultCpuThreads, deviceChoices, nextExistingLineId, routingRunCheck } from "../../.tmp-routing/routing/routing_edit.js";
-import { buildingClearanceText, lineCrossingText, showLineCrossings, routeRankingValue, dropRouteReview, finiteEntries, formatFinite, horizontalTortuosity, nextRoutingSort, parseRoutingResult, protectDisplayedRoutes, rememberRouteReviews, retainedRoutingChoices, routingCandidateRecord, routingEndpointNotice, routingFilterCaseBlocked, routingFlowMatchingNotice, routingGeometryPending, routingMetricValue, routingOrdinarySaveStatus, routingRouteNumbers, routingSaveNeedsReevaluation, routingViewScope, ROUTING_REEVALUATE_STATUS, ROUTING_SAVE_STATUS, routeTortuosity, sortRoutingSolutions, visibleSpanColumns } from "../../.tmp-routing/routing/routing_result.js";
+import { buildingClearanceText, lineCrossingText, showLineCrossings, routeRankingValue, dropRouteReview, finiteEntries, formatFinite, horizontalTortuosity, nextRoutingSort, parseRoutingResult, protectDisplayedRoutes, rememberRouteReviews, retainedRoutingChoices, routingCandidateRecord, routingEndpointNotice, routingFilterCaseBlocked, routingFlowMatchingNotice, routingGeometryPending, routingMetricValue, routingOrdinarySaveStatus, routingRouteNumbers, routingSaveNeedsReevaluation, routingViewScope, routingViolationLines, routingViolationSummary, violationHighlight, ROUTING_REEVALUATE_STATUS, ROUTING_SAVE_STATUS, routeTortuosity, sortRoutingSolutions, visibleSpanColumns } from "../../.tmp-routing/routing/routing_result.js";
+import { moveTower, restoreInitialGeometry } from "../../.tmp-routing/routing/routing_manual_edit.js";
 import { ROUTING_CORRIDOR_COLOR, routingFeatures, syncRoutingLayer } from "../../.tmp-routing/routing/routing_layer.js";
 import { activateSiteFrame, siteFrame, siteFrameFromInfo } from "../../.tmp-routing/map/site_frame.js";
 import { SolutionGeneration } from "../../.tmp-routing/map/solution_generation.js";
@@ -921,7 +922,12 @@ const mapLayers = new Map([
 const fakeMap = {
   getSource() { return source; },
   getLayer(id) { return mapLayers.get(id); },
-  addLayer(layer, before) { assert.equal(before, "routing-boundaries"); mapLayers.set(layer.id, layer); },
+  addLayer(layer, before) {
+    const anchor = layer.id === "routing-violation-lines" ? "routing-points"
+      : layer.id === "routing-existing-highlight" ? "routing-lines" : "routing-boundaries";
+    assert.equal(before, anchor);
+    mapLayers.set(layer.id, layer);
+  },
   getFilter(id) { return mapLayers.get(id).filter; },
   setFilter(id, filter) { mapLayers.get(id).filter = filter; },
   getPaintProperty(id, key) { return mapLayers.get(id).paint?.[key]; },
@@ -995,6 +1001,77 @@ assert.equal(painted.features.length, 0, "clearing a routing layer must not leav
 assert.equal(solution.objectives.length_3d_m, 30);
 const generation = new SolutionGeneration(); const previous = generation.capture(); generation.advance();
 assert.equal(generation.isCurrent(previous), false);
+const violationRoute = { ...solution, is_feasible: false, violations: {
+  blocked_tower_count: 2, forbidden_crossing_count: 2, span_excess_m: 50, turn_excess_rad: 0.1,
+  tower_overlap_m: 0.4, outside_tower_count: 1, invalid_dem_count: 2, invalid_geometry: 2,
+}, violation_details: [
+  { kind: "blocked", tower: 8 }, { kind: "blocked", tower: 5 },
+  { kind: "forbidden_crossing", span: 7 }, { kind: "forbidden_crossing", span: 3 },
+  { kind: "span_excess", span: 3, length_m: 450, limit_m: 400 },
+  { kind: "turn_excess", tower: 5, angle_deg: 95.6, limit_deg: 90 },
+  { kind: "tower_overlap", towers: [6, 8], overlap_m: 0.2 }, { kind: "tower_overlap", towers: [4, 5], overlap_m: 0.2 },
+  { kind: "outside", tower: 6 },
+  { kind: "invalid_dem", tower: 2 }, { kind: "invalid_dem", endpoint: "start" },
+  { kind: "invalid_geometry", span: 4 }, { kind: "invalid_geometry", span: 3 },
+] };
+assert.deepEqual(routingViolationLines(violationRoute), [
+  "禁止落塔：第5、8基塔的塔基与不可建区域冲突。",
+  "禁止跨越：第3、7档与禁止跨越区冲突。",
+  "档距超限：第3档档距450 m，超过上限400 m。",
+  "转角超限：第5基塔转角95.6°，超过上限90°。",
+  "塔基重叠：第4基塔与第5基塔、第6基塔与第8基塔的塔基重叠。",
+  "场景越界：第6基塔的塔基超出场景边界。",
+  "高程无效：起点、第2基塔高程数据缺失或无效。",
+  "无效几何：第3、4档长度为0。",
+]);
+assert.equal(routingViolationLines(violationRoute).some((line) => line.includes("累计") || line.includes("存在")), false);
+assert.equal(routingViolationSummary(violationRoute).startsWith("禁止落塔："), true);
+assert.deepEqual(routingViolationLines({ ...violationRoute, manual_edit_pending_evaluation: true }), []);
+assert.deepEqual(routingViolationLines({ ...violationRoute, constraint_review_pending: true }), []);
+assert.deepEqual(routingViolationLines({ ...violationRoute, evaluation_error: "失败" }), []);
+assert.deepEqual(routingViolationLines({ ...solution, is_feasible: true, violation_details: [] }), []);
+const legacyRoute = { ...solution, is_feasible: false, violations: { blocked_tower_count: 2, span_excess_m: 12.5 },
+  spans: [{ horizontal_m: 450, length_3d_m: 450, crossing_3d_m: 0 }], turns_deg: [95.6] };
+const legacyLines = routingViolationLines(legacyRoute, { max_span_m: 400, max_turn_deg: 90 });
+assert.equal(legacyLines.some((line) => line.includes("第1档水平档距")), true);
+assert.equal(legacyLines.some((line) => line.includes("累计超出")), false);
+assert.equal(legacyLines.some((line) => line.includes("存在 2 处违反禁止落塔")), true);
+assert.equal(routingViolationSummary(legacyRoute), "blocked_tower_count=2；span_excess_m=12.5");
+assert.deepEqual(violationHighlight(violationRoute), { towers: [2, 4, 5, 6, 8], spans: [3, 4, 7], endpoints: ["start"] });
+assert.deepEqual(violationHighlight({ ...violationRoute, is_feasible: true }), { towers: [], spans: [], endpoints: [] });
+const editedAway = moveTower(violationRoute, 1, { x: 12, y: 8 });
+assert.equal(editedAway.violation_details, undefined);
+assert.equal(editedAway.manual_edit_pending_evaluation, true);
+assert.deepEqual(violationHighlight(editedAway), { towers: [], spans: [], endpoints: [] });
+const restoredGeometry = restoreInitialGeometry({ ...violationRoute, baseline_points: solution.points });
+assert.equal(restoredGeometry.manual_edit_pending_evaluation, true);
+assert.deepEqual(violationHighlight(restoredGeometry), { towers: [], spans: [], endpoints: [] });
+const mapRoute = { ...solution, is_feasible: false, violation_details: [
+  { kind: "blocked", tower: 1 },
+  { kind: "span_excess", span: 1, length_m: 20, limit_m: 10 },
+  { kind: "forbidden_crossing", span: 2 },
+  { kind: "invalid_dem", endpoint: "start" },
+] };
+const marked = routingFeatures(frame, { ...state, routes: [mapRoute], selectedId: mapRoute.id, towerRouteIds: [mapRoute.id] }).features;
+assert.equal(marked.find((feature) => feature.properties.kind === "tower").properties.violation, true);
+assert.equal(marked.find((feature) => feature.properties.kind === "tower").properties.color, "#ff3b30");
+assert.equal(marked.find((feature) => feature.properties.kind === "footprint").properties.color, "#ff3b30");
+assert.deepEqual(marked.filter((feature) => feature.properties.kind === "violation-span").map((feature) => feature.geometry.coordinates.length), [2, 2]);
+assert.equal(marked.find((feature) => feature.properties.endpoint === "start").properties.violation, true);
+assert.equal(marked.find((feature) => feature.properties.endpoint === "end").properties.violation, undefined);
+const clearedMarks = routingFeatures(frame, { ...state, routes: [editedAway], selectedId: editedAway.id, towerRouteIds: [editedAway.id] }).features;
+assert.equal(clearedMarks.some((feature) => feature.properties.kind === "violation-span" || feature.properties.violation), false);
+const otherRoute = { ...solution, id: "route-2" };
+const switched = routingFeatures(frame, { ...state, routes: [mapRoute, otherRoute], selectedId: "route-2",
+  towerRouteIds: [mapRoute.id, otherRoute.id] }).features;
+assert.equal(switched.some((feature) => feature.properties.kind === "violation-span"), false);
+assert.equal(switched.find((feature) => feature.properties.kind === "tower" && feature.properties.route_id === mapRoute.id).properties.violation, undefined);
+const reviewedAgain = { ...mapRoute, is_feasible: true, violation_details: [] };
+assert.equal(routingFeatures(frame, { ...state, routes: [reviewedAgain], selectedId: reviewedAgain.id }).features
+  .some((feature) => feature.properties.kind === "violation-span" || feature.properties.violation), false);
+assert.equal(parseRoutingResult({ ...bundle, routes: [mapRoute] }, "test", info).routes[0].violation_details.length, 4);
+assert.throws(() => parseRoutingResult({ ...bundle, routes: [{ ...mapRoute, violation_details: [{ kind: "blocked", tower: 9 }] }] }, "test", info), /约束违反明细/);
+assert.equal(parseRoutingResult(bundle, "test", info).routes[0].violation_details, undefined);
 console.log("routing: coordinate inputs, separate zones, task roundtrip, result identity and map features passed");
 
 const hybrid = new RoutingEdit().defaults(schema).algorithmParameter("search_strategy", "pilot_reference")

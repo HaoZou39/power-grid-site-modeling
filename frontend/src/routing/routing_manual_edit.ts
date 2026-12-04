@@ -47,5 +47,6 @@ function edited(route: RoutingSolution, points: RoutingSolution["points"]): Rout
     existing_line_crossing_length_m: undefined, existing_line_crossing_count: undefined,
     max_turn_deg: undefined, max_turn_tower: undefined,
     turns_deg: points.slice(1, -1).map(() => null), tower_slopes_deg: points.slice(1, -1).map(() => null),
-    existing_line_crossings: [], tortuosity_k: null, tortuosity_status: undefined, manual_edit_pending_evaluation: true };
+    existing_line_crossings: [], tortuosity_k: null, tortuosity_status: undefined, manual_edit_pending_evaluation: true,
+    violation_details: undefined };
 }
