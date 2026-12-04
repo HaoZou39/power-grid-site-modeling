@@ -26,8 +26,10 @@ const DEFAULT_DETAIL_WIDTH = 400;
 const DEFAULT_OVERVIEW_WIDTH = 560;
 const objectiveText = (value: unknown, digits = 1) => formatFinite(value, digits) || "不可用";
 
-export function RoutingResults({ active = true, state, sceneName, frame, onDisplayedRoutesChange, onCorridorViewChange, onFilterSourceChange, onOutsideFilterChange }: {
+export function RoutingResults({ active = true, open = true, onClose, state, sceneName, frame, onDisplayedRoutesChange, onCorridorViewChange, onFilterSourceChange, onOutsideFilterChange }: {
   active?: boolean;
+  open?: boolean;
+  onClose?: () => void;
   sceneName: string;
   frame: SceneFrameInfo | null;
   onFilterSourceChange?: (source: FilterCaseSource | null) => void;
@@ -226,7 +228,6 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
   const spanColumns = selected ? visibleSpanColumns(selected.spans) : [];
   const turns = selected ? finiteEntries(selected.turns_deg) : [];
   const slopes = selected ? finiteEntries(selected.tower_slopes_deg) : [];
-  const [minimized, setMinimized] = useState(false);
   const panelRef = useRef<HTMLElement>(null);
   // A restored case may start in detail view; never record that first frame as overview.
   const panelSizes = useRef<{ focused: boolean; overview: { width: number; height: number } | null; detail: { width: number; height: number } | null }>({ focused: activeFocusGroupId !== null, overview: null, detail: null });
@@ -274,9 +275,6 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
   useEffect(() => () => onDisplayedRoutesChange([]), [onDisplayedRoutesChange]);
   useEffect(() => { onCorridorViewChange(corridorView); }, [corridorView, onCorridorViewChange]);
   useEffect(() => () => onCorridorViewChange(null), [onCorridorViewChange]);
-  function toggleMinimized() {
-    setMinimized((value) => !value);
-  }
   const countText = focusedGroup
     ? `走廊 ${groups.findIndex((group) => group.id === activeFocusGroupId) + 1} · ${rankingRoutes.length} 条 · 筛选后 ${ranking.result.active.length} 条`
     : `${sourceRoutes.length} 条 · 筛选后 ${workspaceRetainedIds.length} 条`;
@@ -284,8 +282,8 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
     updateView((current) => ({ ...current, mapMode: "grouped", showAllCorridorRoutes: !current.showAllCorridorRoutes }));
   }
   const panelView = activeFocusGroupId ? "detail" : "overview";
-  return <section ref={panelRef} className={["routing-results", panel.dragging ? "panel-dragging" : "", minimized ? "minimized" : ""].filter(Boolean).join(" ")}
-    style={{ ...panel.style, "--routing-panel-width": `${panel.frame?.width ?? DEFAULT_DETAIL_WIDTH}px`, width: !activeFocusGroupId && !fixedHeights.overview ? "max-content" : panel.frame?.width ?? DEFAULT_DETAIL_WIDTH, ...(panel.frame && fixedHeights[panelView] ? { height: panel.frame.height } : {}), display: active ? undefined : "none" } as CSSProperties} aria-label="选线结果">
+  return <section ref={panelRef} className={["routing-results", panel.dragging ? "panel-dragging" : ""].filter(Boolean).join(" ")}
+    style={{ ...panel.style, "--routing-panel-width": `${panel.frame?.width ?? DEFAULT_DETAIL_WIDTH}px`, width: !activeFocusGroupId && !fixedHeights.overview ? "max-content" : panel.frame?.width ?? DEFAULT_DETAIL_WIDTH, ...(panel.frame && fixedHeights[panelView] ? { height: panel.frame.height } : {}), display: active && open ? undefined : "none" } as CSSProperties} aria-label="选线结果">
       <div className="routing-results-head panel-drag-handle" title="拖动选线结果" {...panel.dragHandleProps}>
         {activeFocusGroupId && <button type="button" className="corridor-back-icon" aria-label="返回走廊列表" title="返回走廊列表" onClick={overviewCorridors}>←</button>}
         <h2>{groups.length ? "选线方案" : `选线方案 · ${portfolio ? modeCount(portfolio, state.displayMode) : `${front.length} 条线路}`}`}
@@ -294,14 +292,13 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
             onClick={toggleCorridorRoutes}>{countText}</button></>}</h2>
       {!groups.length && <RankingMapOptions mode={mapMode} onChange={setMapMode} grouped={false} showTopTen={false}
         retainedCount={activeIds.length} totalCount={sourceRoutes.length} />}
-        <button type="button" className="agent-min" aria-label={minimized ? "展开选线结果" : "最小化选线结果"} title={minimized ? "展开" : "最小化"}
-          onClick={toggleMinimized}>{minimized ? "▢" : "–"}</button>
+        <button type="button" className="agent-min" aria-label="关闭选线结果" title="关闭" onClick={onClose}>×</button>
       </div>
 
-      {!minimized && !activeFocusGroupId && <div className="routing-scene-brief" title="当前场景信息">
+      {!activeFocusGroupId && <div className="routing-scene-brief" title="当前场景信息">
         <strong>{sceneName}</strong>{frame && <span>{frame.width} × {frame.height} 格 · {Math.abs(frame.transform[0]).toFixed(2)} m/格 · {frame.crs}</span>}
       </div>}
-      {!minimized && groups.length > 0 && !activeFocusGroupId && <section className="corridor-groups" aria-label="线路走廊分组">
+      {groups.length > 0 && !activeFocusGroupId && <section className="corridor-groups" aria-label="线路走廊分组">
         <div className="corridor-groups-head">
           <strong>走廊概览 · {groups.length} 组</strong>
         </div>
@@ -324,7 +321,7 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
           </button>;
         })}</div>
       </section>}
-      {!minimized && (groups.length === 0 || activeFocusGroupId !== null) && <div className="routing-results-body">
+      {(groups.length === 0 || activeFocusGroupId !== null) && <div className="routing-results-body">
       {!activeFocusGroupId && (state.displayMode === "all" ? <p>帕累托解显示完整线路列表；切换到「筛选方案」可查看走廊分组。</p>
         : state.filterSnapshot ? <p>筛选案例：已恢复候选快照与轮次，可继续调整后另存。</p> : portfolio ? <p>切换显示不重新优化。</p>
         : <p role="status">{state.portfolio?.status === "failed" && state.portfolio.message ? state.portfolio.message : LEGACY_PORTFOLIO_MESSAGE}</p>)}
@@ -356,7 +353,7 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
             onSort={changeColumnSort} />
           {activeMetric === key && <RankingRangeHeader field={key} fields={fields} numericUnit={key === "min_building_clearance_m" ? "m" : key === "existing_line_crossing_count" ? "次" : undefined}
             valueOf={routeRankingValue} workflow={ranking} sort={displaySort}
-            expanded={active && rangeExpanded} onExpandedChange={setRangeExpanded} />}
+            expanded={active && open && rangeExpanded} onExpandedChange={setRangeExpanded} />}
         </div></th>)}
       </tr></thead>
         <tbody>{rows.map(({ item: route, state: rowState, filteredAt }) => {
@@ -409,11 +406,11 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
         {slopes.length > 0 && <p>塔基最大坡度（°）：{slopes.map((item) => `${item.index}：${item.text}`).join("、")}</p>}
       </details>}
       </div>}
-      {!minimized && <button type="button" className="panel-resize" aria-label="调整选线结果面板大小" title="拖动调整大小" {...panel.resizeHandleProps}
+      <button type="button" className="panel-resize" aria-label="调整选线结果面板大小" title="拖动调整大小" {...panel.resizeHandleProps}
         onPointerDown={(event) => {
           setFixedHeights((current) => ({ ...current, [panelView]: true }));
           panel.resizeHandleProps.onPointerDown(event);
-        }} />}
+        }} />
     </section>;
 }
 

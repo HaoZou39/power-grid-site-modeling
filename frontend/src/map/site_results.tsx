@@ -21,6 +21,8 @@ const COLUMNS: readonly { key: SiteSortKey; label: string }[] = [
 
 export function SiteResults({
   active = true,
+  open = true,
+  onClose,
   poses,
   selectedId,
   hasOrigin,
@@ -33,6 +35,8 @@ export function SiteResults({
   onRetainedChange, caseContext, restoredSnapshot, onFilterSourceChange,
 }: {
   active?: boolean;
+  open?: boolean;
+  onClose?: () => void;
   onFilterSourceChange?: (source: FilterCaseSource | null) => void;
   caseContext?: FilterCaseContext;
   restoredSnapshot?: FilterSnapshot | null;
@@ -48,11 +52,9 @@ export function SiteResults({
   onRetainedChange: (ids: string[]) => void;
 }) {
   const [mapMode, setMapMode] = useState<RankingMapMode>("retained");
-  const [minimized, setMinimized] = useState(false);
   const [displaySort, setDisplaySort] = useState<RankingDisplaySort<SiteSortKey>>(null);
   const [activeMetric, setActiveMetric] = useState<SiteSortKey>("demSoft");
   const [rangeExpanded, setRangeExpanded] = useState(false);
-  const expandedHeight = useRef(320);
   const fields = useMemo(() => new Set(comparedFields(hasOrigin, includeDemand)), [hasOrigin, includeDemand]);
   const columns = COLUMNS.filter((column) => fields.has(column.key));
   const rankingFields: RankingField<SiteSortKey>[] = columns;
@@ -158,31 +160,20 @@ export function SiteResults({
       y: bounds.height - size.height - 18,
     }),
   });
-  function toggleMinimized() {
-    const frame = panel.getFrame();
-    if (frame) {
-      if (minimized) panel.setFrame({ ...frame, height: expandedHeight.current });
-      else {
-        expandedHeight.current = frame.height;
-        panel.setFrame({ ...frame, height: 64 });
-      }
-    }
-    setMinimized((value) => !value);
-  }
   if (poses.length === 0) return null;
   return <section
     ref={panelRef}
-    className={["site-results", panel.dragging ? "panel-dragging" : "", panel.resizing ? "panel-resizing" : "", minimized ? "minimized" : ""].filter(Boolean).join(" ")}
-    style={{ ...panel.style, maxHeight: "none", ...(minimized ? { height: "auto" } : {}), display: active ? undefined : "none" }}
+    className={["site-results", panel.dragging ? "panel-dragging" : "", panel.resizing ? "panel-resizing" : ""].filter(Boolean).join(" ")}
+    style={{ ...panel.style, maxHeight: "none", display: active && open ? undefined : "none" }}
     aria-label="选址方案"
   >
     <div className="site-results-head panel-drag-handle" title="拖动选址列表" {...panel.dragHandleProps}>
       <h2>选址方案 · {firstLayer} 个可行 Pareto 站址</h2>
       <RankingMapOptions mode={mapMode} onChange={setMapMode} />
-      <button type="button" className="agent-min" aria-label={minimized ? "展开选址方案" : "最小化选址方案"} title={minimized ? "展开" : "最小化"}
-        onClick={toggleMinimized}>{minimized ? "▢" : "–"}</button>
+      <button type="button" className="agent-min" aria-label="关闭选址方案" title="关闭"
+        onClick={onClose}>×</button>
     </div>
-    {!minimized && <div className="site-results-body"><div className="site-results-meta">
+    <div className="site-results-body"><div className="site-results-meta">
       <p>地图随筛选实时更新；筛除项在列表中置灰。</p>
       {(extraLayers > 0 || manual > 0) && <p>
         {extraLayers > 0 ? `另显示第 2、3 层 ${extraLayers} 个。` : ""}
@@ -202,7 +193,7 @@ export function SiteResults({
               onSort={changeColumnSort} />
             {activeMetric === key && <RankingRangeHeader field={key} fields={rankingFields}
               valueOf={siteChoiceValue} workflow={ranking} sort={displaySort}
-              expanded={active && rangeExpanded} onExpandedChange={setRangeExpanded} />}
+              expanded={active && open && rangeExpanded} onExpandedChange={setRangeExpanded} />}
           </div></th>)}
         </tr>
       </thead>
@@ -221,8 +212,8 @@ export function SiteResults({
         </tr>)}
       </tbody>
     </table>
-    </div>}
-    {!minimized && <button type="button" className="panel-resize" aria-label="调整选址方案面板大小" title="调整大小" {...panel.resizeHandleProps} />}
+    </div>
+    <button type="button" className="panel-resize" aria-label="调整选址方案面板大小" title="调整大小" {...panel.resizeHandleProps} />
   </section>;
 }
 

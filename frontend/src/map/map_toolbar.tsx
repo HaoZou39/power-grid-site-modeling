@@ -43,6 +43,9 @@ export function MapToolbar({
   onToggleTheme,
   agentOpen,
   onToggleAgent,
+  resultsAvailable = false,
+  resultsOpen = false,
+  onToggleResults,
   layersOpen,
   onToggleLayers,
   landuseOperation,
@@ -93,6 +96,10 @@ export function MapToolbar({
   onToggleTheme: () => void;
   agentOpen: boolean;
   onToggleAgent: () => void;
+  /** Current mode has site poses or a routing bundle. */
+  resultsAvailable?: boolean;
+  resultsOpen?: boolean;
+  onToggleResults?: () => void;
   layersOpen: boolean;
   onToggleLayers: () => void;
   landuseOperation: LanduseOperation;
@@ -201,6 +208,17 @@ export function MapToolbar({
         {commands.filter((command) => command.quick).map((command) => (
           <ToolbarButton key={command.id} command={command} />
         ))}
+        <button
+          type="button"
+          className={resultsAvailable && resultsOpen ? "active" : ""}
+          disabled={!resultsAvailable}
+          aria-pressed={Boolean(resultsAvailable && resultsOpen)}
+          aria-label="方案展示"
+          title={resultsAvailable ? "显示或隐藏当前方案" : "当前没有方案结果"}
+          onClick={onToggleResults}
+        >
+          方案展示
+        </button>
       </div>
     </>
   );

@@ -501,7 +501,6 @@ pre { overflow: auto; padding: 14px; background: #f4f8f9; border-radius: 10px; f
 .site-results-head h2 { flex: 1; min-width: 0; margin: 0; }
 .site-results-meta { flex: 0 0 auto; }
 .site-results-body { flex: 1; min-height: 0; overflow: auto; }
-.site-results.minimized { height: auto; max-height: none; }
 .site-results .agent-min { flex: none; width: 28px; height: 28px; padding: 0; }
 .site-results .panel-resize { width: 18px; height: 18px; padding: 0; border: 0; border-radius: 0; background: linear-gradient(135deg, transparent 50%, var(--ok) 50%); cursor: nwse-resize; }
 .site-results h2 { margin: 0 0 6px; font-size: 16px; }

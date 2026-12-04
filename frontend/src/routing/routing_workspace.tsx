@@ -11,6 +11,7 @@ import { routeGeometryKey } from "./routing_review";
 import "./routing.css";
 
 export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: RoutingController; buildingMaskControl: ReactNode; resizeHandle?: ReactNode; children?: ReactNode;
+  resultsOpen: boolean; onCloseResults: () => void;
   obstacles: readonly SchemeScreenRect[] | null;
   positionRef: RefObject<SchemePanelPlacement | null>;
   projection: SchemeProjection | null; workspaceBounds: WorkspaceBounds | null;
@@ -21,7 +22,7 @@ export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: Routing
   const [outsideFilterId, setOutsideFilterId] = useState<string | null>(null);
   return <div style={{ display: props.active ? "contents" : "none" }}>
     <RoutingControls buildingMaskControl={props.buildingMaskControl} state={state} scene={props.scene} landuseBlocked={props.landuseBlocked} landuseStartBlocked={props.landuseStartBlocked} resizeHandle={props.resizeHandle}>{props.children}</RoutingControls>
-    {state.bundle && <RoutingResults key={state.resultLoad} active={props.active} state={state}
+    {state.bundle && <RoutingResults key={state.resultLoad} active={props.active} open={props.resultsOpen} onClose={props.onCloseResults} state={state}
       sceneName={props.scene?.title ?? "当前场景"} frame={props.scene?.frame ?? null}
       onDisplayedRoutesChange={props.onDisplayedRoutesChange} onCorridorViewChange={props.onCorridorViewChange}
       onFilterSourceChange={props.onFilterSourceChange} onOutsideFilterChange={setOutsideFilterId} />}

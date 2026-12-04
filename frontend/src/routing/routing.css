@@ -65,7 +65,6 @@
 .routing-results .corridor-back-icon { flex:none; padding:0 3px; border:0; background:transparent; font-size:24px; line-height:1; }
 .routing-results .corridor-back-icon:hover { color:#fff; }
 .routing-results-body { box-sizing:border-box; flex:0 1 auto; min-height:0; overflow:auto; scrollbar-gutter:stable; padding-right:12px; }
-.routing-results.minimized { height:auto; max-height:none; }
 .routing-results .agent-min { flex:none; width:28px; height:28px; padding:0; }
 .routing-results .panel-resize { right:auto; left:2px; cursor:nesw-resize; background:linear-gradient(45deg, transparent 50%, var(--ok) 50%); }
 .routing-mode-switch { display:flex; flex:none; flex-wrap:wrap; gap:6px; margin:8px 0; }

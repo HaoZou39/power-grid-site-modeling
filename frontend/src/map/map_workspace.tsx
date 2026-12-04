@@ -365,6 +365,9 @@ export function MapWorkspace({ health }: { health: string }) {
   const savingExperimentRef = useRef(false);
   const [saveExperimentError, setSaveExperimentError] = useState("");
   const [agentOpen, setAgentOpen] = useState(false);
+  const [siteResultsOpen, setSiteResultsOpen] = useState(false);
+  const [routingResultsOpen, setRoutingResultsOpen] = useState(false);
+  const [seenRoutingLoad, setSeenRoutingLoad] = useState(0);
   const [askPose, setAskPose] = useState<AskPose | null>(null);
   const [askRouting, setAskRouting] = useState<AskRouting | null>(null);
   const [previewOps, setPreviewOps] = useState<readonly EditOp[] | null>(null);
@@ -656,6 +659,7 @@ export function MapWorkspace({ health }: { health: string }) {
     const restored = restoreReevaluation(pending);
     editRef.current = restored;
     setEdit(restored);
+    setSiteResultsOpen(restored.poses.length > 0);
     diversityPool.current = pending.poses;
     setDiversityLevel(pending.diversityLevel);
     setRectW(String(restored.widthM)); setRectH(String(restored.heightM));
@@ -1012,6 +1016,7 @@ export function MapWorkspace({ health }: { health: string }) {
       return;
     }
     workspaceGeneration.current += 1;
+    const leavingScene = sceneRef.current?.id !== next.id;
     sceneRef.current = next;
     publicationPending.current = null;
     setPublicationBlocked(false);
@@ -1081,6 +1086,8 @@ export function MapWorkspace({ health }: { health: string }) {
     setAzimuthDeg("");
     evaluationFailed.current.clear();
     setLoadedCaseId(null);
+    setSiteResultsOpen(false);
+    if (leavingScene) setRoutingResultsOpen(false);
     setComparedIds([]);
     setRecommendedIds([]);
     setSchemeCardOpen(false);
@@ -1519,6 +1526,7 @@ export function MapWorkspace({ health }: { health: string }) {
     editRef.current = cleared;
     setEdit(cleared);
     setLoadedCaseId(null);
+    setSiteResultsOpen(false);
     fastSaveProvenance.current = null;
     setComparedIds([]);
     setRecommendedIds([]);
@@ -1826,6 +1834,7 @@ export function MapWorkspace({ health }: { health: string }) {
       const imported = restored.withPoses(choices);
       editRef.current = imported;
       setEdit(imported);
+      setSiteResultsOpen(choices.length > 0);
       setDiversityLevel(1);
       setParetoLayerNote("");
       if (size) {
@@ -2416,6 +2425,7 @@ export function MapWorkspace({ health }: { health: string }) {
     const originIndex = current.poses.findIndex((pose) => pose.id === refine.origin.id);
     const next = current.withPoses([...current.poses, ...added]);
     setEdit(added.length > 0 ? next.selectPose(added[0].id) : next);
+    if (added.length > 0) setSiteResultsOpen(true);
     setSchemeCardOpen(schemeCardShouldOpen("automatic", added.length > 0));
     setFocusToken((token) => token + 1);
     const first = current.poses.length + 1;
@@ -2525,6 +2535,7 @@ export function MapWorkspace({ health }: { health: string }) {
     if (submittedSize) pendingDisplaySize.current = null;
     setDiversityLevel(1);
     setParetoLayerNote("");
+    setSiteResultsOpen(choices.length > 0);
     setComparedIds([]);
     setRecommendedIds([]);
     setSchemeCardOpen(schemeCardShouldOpen("automatic", choices.length > 0));
@@ -3206,6 +3217,13 @@ export function MapWorkspace({ health }: { health: string }) {
     sceneVersion: dataVersion,
   };
   const routing = useRoutingController(routingProps);
+  if (routing.resultLoad !== seenRoutingLoad) {
+    setSeenRoutingLoad(routing.resultLoad);
+    const nextOpen = routing.bundle != null;
+    if (nextOpen !== routingResultsOpen) setRoutingResultsOpen(nextOpen);
+  } else if (routing.bundle == null && routingResultsOpen) {
+    setRoutingResultsOpen(false);
+  }
   const routingLive = useRef(routing);
   routingLive.current = routing;
   const filterSourceRef = useRef(activeFilterSource);
@@ -3463,7 +3481,7 @@ export function MapWorkspace({ health }: { health: string }) {
           <img src={theme === "light" ? "/westlake-logo-ink.png" : "/westlake-logo.png"} alt="西湖大学" />
         </div>
       </header>
-      <RoutingWorkspace buildingMaskControl={buildingMaskControl} positionRef={schemePosition} obstacles={routingSchemeSnapshot?.boxes ?? null}
+      <RoutingWorkspace buildingMaskControl={buildingMaskControl} resultsOpen={routingResultsOpen} onCloseResults={() => setRoutingResultsOpen(false)} positionRef={schemePosition} obstacles={routingSchemeSnapshot?.boxes ?? null}
         projection={routingSchemeSnapshot ? routingProjection : null} workspaceBounds={workspaceBounds} {...routingProps} state={routing} resizeHandle={resizeHandle}
         zIndex={floatingPanelZIndex(panelOrder, "scheme")} onBringToFront={() => bringToFront("scheme")}
         compareZIndex={floatingPanelZIndex(panelOrder, "compare")} onCompareBringToFront={() => bringToFront("compare")}
@@ -3556,6 +3574,12 @@ export function MapWorkspace({ health }: { health: string }) {
         }}
         updateDisabled={softwareUpdate.busy}
         agentOpen={agentOpen}
+        resultsAvailable={problemType === "routing" ? routing.bundle != null : edit.poses.length > 0}
+        resultsOpen={problemType === "routing" ? routingResultsOpen : siteResultsOpen}
+        onToggleResults={() => {
+          if (problemType === "routing") setRoutingResultsOpen((open) => !open);
+          else setSiteResultsOpen((open) => !open);
+        }}
         onToggleAgent={() => {
           setAgentOpen((open) => !open);
           setPreviewOps(null);
@@ -3833,6 +3857,8 @@ export function MapWorkspace({ health }: { health: string }) {
       )}
       <SiteResults
         active={problemType === "site"}
+        open={siteResultsOpen}
+        onClose={() => setSiteResultsOpen(false)}
         key={`${scene?.id}:${loadedCaseId}:${siteFilterCase?.load ?? 0}`}
         poses={edit.poses}
         restoredSnapshot={siteFilterCase?.id === loadedCaseId ? siteFilterCase.snapshot : null}

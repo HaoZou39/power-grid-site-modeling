@@ -193,7 +193,8 @@ export function useDraggablePanel<T extends HTMLElement>(
 
   const keepInBounds = useCallback(() => {
     const node = panelRef.current;
-    if (!node || !desktop) return;
+    // display:none reports an empty box; measuring it would collapse a closed panel.
+    if (!node || !desktop || node.getClientRects().length === 0) return;
     const current = frameRef.current ?? captureFrame();
     if (!current) return;
     const rect = node.getBoundingClientRect();
@@ -230,7 +231,7 @@ export function useDraggablePanel<T extends HTMLElement>(
 
   useLayoutEffect(() => {
     const node = panelRef.current;
-    if (!node || !desktop) return;
+    if (!node || !desktop || node.getClientRects().length === 0) return;
     const reset = frameRef.current === null || lastResetKey.current !== resetKey;
     const positionChanged = lastPositionKey.current !== positionKey;
     // Switching a right-docked view restores docking even after a manual drag.
@@ -261,12 +262,13 @@ export function useDraggablePanel<T extends HTMLElement>(
     window.addEventListener("resize", keepInBounds);
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(keepInBounds);
     if (parent instanceof HTMLElement) observer?.observe(parent);
-    if (!manageSize) observer?.observe(node);
+    // Also watch the panel so leaving display:none can restore a frame that was never measured.
+    observer?.observe(node);
     return () => {
       window.removeEventListener("resize", keepInBounds);
       observer?.disconnect();
     };
-  }, [desktop, keepInBounds, manageSize, panelRef, positionKey]);
+  }, [desktop, keepInBounds, panelRef, positionKey]);
 
   function begin(kind: "move" | "resize", event: ReactPointerEvent<HTMLElement>) {
     if (!desktop || !event.isPrimary || event.button !== 0) return;
