@@ -141,7 +141,6 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
     const group = groups.find((item) => item.id === groupId);
     const members = new Set(group?.member_route_ids ?? []);
     const points = sourceRoutes.filter((route) => members.has(route.id)).flatMap((route) => route.points);
-    cameraGeometry.current = { groupId, routes: sourceRoutes };
     if (selectedId && !members.has(selectedId)) state.deselectRoute();
     updateView((current) => ({ ...current, mapMode: "grouped", showAllCorridorRoutes: false,
       focusGroupId: groupId,
@@ -150,21 +149,15 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
     state.setParetoPage(0);
   }
   function overviewCorridors() {
-    cameraGeometry.current = { groupId: null, routes: null };
     updateView((current) => ({ ...current, focusGroupId: null, focusMemberIds: [], mapMode: "grouped", showAllCorridorRoutes: false,
       cameraCommand: { kind: "overview" } }));
   }
-  // Group IDs can change after a geometry edit; keep focus with the group's surviving routes.
+  // Group IDs can change after a geometry edit; keep the current view and only retarget the focus id.
   useEffect(() => {
     if (!focusGroupId || focusGroupId === activeFocusGroupId) return;
-    const points = focusedGroup
-      ? sourceRoutes.filter((route) => focusedGroup.member_route_ids.includes(route.id)).flatMap((route) => route.points)
-      : [];
-    cameraGeometry.current = { groupId: activeFocusGroupId, routes: sourceRoutes };
     updateView((current) => ({ ...current, focusGroupId: activeFocusGroupId,
-      focusMemberIds: focusedGroup?.member_route_ids ?? [],
-      cameraCommand: activeFocusGroupId && points.length ? { kind: "focus", points } : { kind: "overview" } }));
-  }, [focusGroupId, activeFocusGroupId, focusedGroup, sourceRoutes]);
+      focusMemberIds: focusedGroup?.member_route_ids ?? [] }));
+  }, [focusGroupId, activeFocusGroupId, focusedGroup]);
   const tableRows = displayRows;
   const pageCount = Math.max(1, Math.ceil(tableRows.length / ROUTING_PAGE_SIZE));
   const page = Math.min(state.paretoPage, pageCount - 1);
@@ -207,7 +200,6 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
   const slopes = selected ? finiteEntries(selected.tower_slopes_deg) : [];
   const [minimized, setMinimized] = useState(false);
   const panelRef = useRef<HTMLElement>(null);
-  const cameraGeometry = useRef<{ groupId: string | null; routes: RoutingSolution[] | null }>({ groupId: null, routes: null });
   const panelSizes = useRef<{ focused: boolean; overview: { width: number; height: number } | null; detail: { width: number; height: number } | null }>({ focused: false, overview: null, detail: null });
   const [fixedHeights, setFixedHeights] = useState({ overview: false, detail: false });
   const panel = useDraggablePanel(panelRef, {
@@ -252,17 +244,6 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
   useEffect(() => () => onDisplayedRoutesChange([]), [onDisplayedRoutesChange]);
   useEffect(() => { onCorridorViewChange(corridorView); }, [corridorView, onCorridorViewChange]);
   useEffect(() => () => onCorridorViewChange(null), [onCorridorViewChange]);
-  useEffect(() => {
-    if (!focusedGroup || !activeFocusGroupId) {
-      cameraGeometry.current = { groupId: null, routes: null };
-      return;
-    }
-    if (cameraGeometry.current.groupId === activeFocusGroupId && cameraGeometry.current.routes === sourceRoutes) return;
-    cameraGeometry.current = { groupId: activeFocusGroupId, routes: sourceRoutes };
-    const members = new Set(focusedGroup.member_route_ids);
-    const points = sourceRoutes.filter((route) => members.has(route.id)).flatMap((route) => route.points);
-    if (points.length) updateView((current) => ({ ...current, cameraCommand: { kind: "focus", points } }));
-  }, [activeFocusGroupId, focusedGroup, sourceRoutes]);
   function toggleMinimized() {
     setMinimized((value) => !value);
   }
