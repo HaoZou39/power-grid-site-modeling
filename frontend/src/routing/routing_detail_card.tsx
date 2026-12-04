@@ -41,7 +41,7 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
     : route.spans;
   const spanColumns = visibleSpanColumns(spanSource);
   return <><SchemeConnector target={currentProjection?.target ?? null} cardBounds={panel.bounds} workspaceBounds={workspaceBounds} visible={true} /><aside ref={panelRef} aria-label="线路详情"
-    className={["scheme-card scheme-detail-panel", panel.dragging ? "panel-dragging" : "", panel.resizing ? "panel-resizing" : ""].filter(Boolean).join(" ")}
+    className={["scheme-card scheme-detail-panel routing-detail-card", panel.dragging ? "panel-dragging" : "", panel.resizing ? "panel-resizing" : ""].filter(Boolean).join(" ")}
     style={{ ...panel.style, zIndex, visibility: panel.placed ? undefined : "hidden" }} onPointerDownCapture={onBringToFront} onFocusCapture={onBringToFront}
     onWheel={(event) => event.stopPropagation()}>
     <div className="scheme-card-head panel-drag-handle" {...panel.dragHandleProps}>
