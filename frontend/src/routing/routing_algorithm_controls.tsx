@@ -1,15 +1,12 @@
 import { ROUTING_ALGORITHM_LABELS, defaultCpuThreads, deviceChoices, normalizeDevices } from "./routing_edit";
 import type { ComputeInventory, RoutingEdit } from "./routing_edit";
 
-const FLOW_MODE_LABELS: Record<string, string> = { off: "关闭", auto: "按长度自动", on: "始终启用" };
-
 /** The advanced form edits the same task state as the main routing controls. */
 export function RoutingAlgorithmControls({ edit, update, budget, inventory }: {
   edit: RoutingEdit; update: (edit: RoutingEdit) => void; budget?: string; inventory?: ComputeInventory | null;
 }) {
   const flow = edit.flowMatchingParameters;
   const presets = edit.generationPresets;
-  const flowModes = edit.algorithmSchema.properties?.flow_matching?.properties?.mode?.enum ?? Object.keys(FLOW_MODE_LABELS);
   return <details className="routing-algorithm">
     <summary>
       <span className="routing-algorithm-title">算法参数</span>
@@ -30,35 +27,15 @@ export function RoutingAlgorithmControls({ edit, update, budget, inventory }: {
         </button>)}
         <p className="hud-note">快跑用于初筛，搜索代数较少，可能得到较少的可行线路。</p>
       </div>}
-      {edit.algorithm.search_strategy === "pilot_reference" && <p className="hud-note">支持 CPU 参考执行或张量演化与评价；CUDA 设备需显式填写。初始化与规划器仍在 CPU，启用机制以本次配置为准。</p>}
-      {edit.algorithm.search_strategy === "pilot_reference" && <p className="hud-note" aria-label="已启用选线机制">{edit.mechanismSummary}</p>}
       {edit.algorithm.search_strategy === "pilot_reference" && "rrt_goal_bias" in (edit.algorithmDefaults.pilot as Record<string, unknown> ?? {}) && <label className="hud-check"><input type="checkbox" checked={edit.rrtEnabled}
         onChange={(event) => update(edit.toggleRrt(event.target.checked))} />RRT 初始化（默认启用，可关闭）</label>}
-      {edit.algorithm.search_strategy === "pilot_reference" && edit.algorithm.evolution_backend === "tensor" && Boolean(edit.pilotParameters.lookahead) &&
-        <label className="hud-check"><input type="checkbox" checked={edit.lookaheadEnabled}
-          onChange={(event) => update(edit.toggleMechanism("cd_rl", event.target.checked))} />走廊与塔数前瞻调度（CD-RL）</label>}
-      {edit.algorithm.search_strategy === "pilot_reference" && edit.algorithm.evolution_backend === "tensor" && Boolean(edit.pilotParameters.q_learning) &&
-        <label className="hud-check"><input type="checkbox" checked={edit.qLearningEnabled}
-          onChange={(event) => update(edit.toggleMechanism("cd_ql", event.target.checked))} />走廊与塔数 Q-learning（CD-QL）</label>}
       {edit.algorithm.search_strategy === "pilot_reference" && edit.algorithm.evolution_backend === "tensor"
         && edit.algorithm.evaluation_backend === "tensor" && Boolean(edit.pilotParameters.contextual_q_learning) &&
         <label className="hud-check"><input type="checkbox" checked={edit.contextualQLearningEnabled}
           onChange={(event) => update(edit.toggleMechanism("ctx_ql", event.target.checked))} />上下文塔数 Q-learning（CTX-QL）</label>}
-      {edit.tensorPilot && typeof flow.mode === "string" && <>
-        <label>局部流匹配（FM-Steer）<select className="routing-algorithm-control" value={String(flow.mode)}
-          onChange={(event) => update(edit.flowMatchingParameter("mode", event.target.value))}>
-          {flowModes.map((mode) => <option key={String(mode)} value={String(mode)}>
-            {FLOW_MODE_LABELS[String(mode)] ?? String(mode)}
-          </option>)}
-        </select></label>
-        {flow.mode === "auto" && <>
-          <label>FM 自动启用阈值（m）<input className="routing-algorithm-control" type="number" min="0" step="any"
-            value={String(flow.min_length_m ?? "")}
-            onChange={(event) => update(edit.flowMatchingParameter("min_length_m", event.target.value))} /></label>
-          <p className="hud-note">端点直线距离达到阈值且已配置 CUDA 时启用 FM。短线或 CPU 配置沿用本次选线策略。</p>
-        </>}
-        {flow.mode === "on" && <p className="hud-note">所有长度均使用 FM，支持张量 CPU 或 CUDA。</p>}
-      </>}
+      {edit.tensorPilot && <label>FM 自动启用阈值（m）<input className="routing-algorithm-control" type="number" min="0" step="any"
+        value={String(flow.min_length_m ?? "")}
+        onChange={(event) => update(edit.flowMatchingParameter("min_length_m", event.target.value))} /></label>}
       {edit.algorithm.search_strategy === "pilot_reference" && "initialization_mode" in edit.pilotParameters && <>
         <label>初始化模式<select className="routing-algorithm-control" value={String(edit.pilotParameters.initialization_mode)}
           onChange={(event) => update(edit.pilotParameter("initialization_mode", event.target.value))}>

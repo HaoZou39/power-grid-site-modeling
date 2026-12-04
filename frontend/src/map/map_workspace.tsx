@@ -1690,6 +1690,19 @@ export function MapWorkspace({ health }: { health: string }) {
     }
   }
 
+  async function cancelSiteOptimization() {
+    const current = jobRef.current;
+    if (!current || !current.plugin_id.startsWith("site.") || current.plugin_id === "site.reevaluate_poses"
+      || !JobFollowUp.isActive(current.status) || current.status === "cancelling") return;
+    try {
+      const record = await cancelJob(current.job_id);
+      if (jobRef.current?.job_id !== current.job_id) return;
+      jobRef.current = record; setJob(record);
+    } catch (reason) {
+      if (jobRef.current?.job_id === current.job_id) setNotice(reason instanceof Error ? reason.message : "无法取消优化");
+    }
+  }
+
   async function stopPrepare() {
     if (!job || (job.plugin_id !== PREPARE_PLUGIN && job.plugin_id !== BUILD_SCENE_PLUGIN)) return;
     try {
@@ -3240,6 +3253,19 @@ export function MapWorkspace({ health }: { health: string }) {
     onFilterSourceChange: setRoutingFilterSource,
     onBeginPick: () => selectTool("pan"), onRegionErased: onRoutingRegionErased,
     landuseBlocked: landuseState.dirty || landuseState.saving || landuseState.conflict,
+    landuseStartBlocked: landuseBusy,
+    beforeStart: async () => {
+      const sceneId = sceneRef.current?.id;
+      const result = await actionGate.current.run("optimize", () => afterLandusePublish({
+        publish: publishLanduseDraft,
+        sceneRevision: () => evaluationSnapshot.current.dataVersion.scene_revision,
+        run: async () => {
+          if (sceneRef.current?.id !== sceneId) throw new Error("场景已切换，未开始选线。");
+        },
+      }));
+      if (result.skipped) throw new Error("正在处理上一次操作，请稍后重试。");
+      if (!result.value.ran) throw new Error(computeStoppedNotice("优化", result.value.outcome) ?? "土地类型尚未保存，未开始选线。");
+    },
     externalBusy: running || landuseState.saving || savingExperiment,
     sceneVersion: dataVersion,
   };
@@ -3545,7 +3571,7 @@ export function MapWorkspace({ health }: { health: string }) {
         onImportData={() => setFarmlandImportOpen(true)}
         importDataDisabled={!sceneReady || scene?.read_only === true || routingBusy}
         optimizeLabel={problemType === "routing" ? (routingBusy ? "正在选线…" : "开始选线") : running && !preparing ? "正在优化…" : "开始优化"}
-        optimizeDisabled={running || routingBusy || !sceneReady || scene?.read_only === true || landuseBusy || (problemType === "routing" && routingProps.landuseBlocked)}
+        optimizeDisabled={running || routingBusy || !sceneReady || scene?.read_only === true || landuseBusy}
         onOptimize={() => void (problemType === "routing" ? routing.start() : startOptimization())}
         clearSolutionsDisabled={problemType === "routing" ? routing.clearRoutesDisabled : running || retainedCount === 0}
         onClearSolutions={problemType === "routing" ? routing.clearRoutes : clearDisplayedSolutionsFromUi}
@@ -3982,6 +4008,10 @@ export function MapWorkspace({ health }: { health: string }) {
           <button type="button" className="primary" onClick={() => void startOptimization()} disabled={publicationBlocked || running || !sceneReady || scene?.read_only === true || landuseBusy}>
             {running && job?.plugin_id === "site.reevaluate_poses" ? "正在重新评价…" : running && !preparing ? "正在优化…" : "开始优化"}
           </button>
+          {running && job?.plugin_id.startsWith("site.") && job.plugin_id !== "site.reevaluate_poses" && !preparing && <button type="button"
+            disabled={job.status === "cancelling"} onClick={() => void cancelSiteOptimization()}>
+            {job.status === "cancelling" ? "正在取消优化…" : "取消优化"}
+          </button>}
           {(staleRetained.length > 0 || (landuseState.dirty && retainedCount > 0) || landuseState.conflict) && (
             <button type="button" onClick={() => void reevaluateStaleSolutions()} disabled={publicationBlocked || running || reevaluating || !sceneReady || scene?.read_only === true || landuseBusy}>
               {reevaluating ? "正在重新评价…" : "重新评价旧方案"}

@@ -335,3 +335,5 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 ## 线路收藏
 
 `backend/app/infrastructure/route_favorites.py` 保存地理折线，并在 API 提交选线/重评任务和普通另存时替换收藏快照；`backend/app/api/route_favorites_routes.py` 提供列表、创建与删除。`frontend/src/routing/route_favorites.ts` 负责坐标转换和几何匹配，`use_route_favorites.ts` 管理按场景访问代次隔离的异步读写；选线控制器合并收藏地图图层，候选清空不触及收藏。`routing_favorite_action.tsx` 在原线路详情卡内提供收藏及两步删除，不新增收藏弹窗；左侧收藏列表支持清空候选后的独立管理。交互契约见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`「收藏线路」。
+
+选线开始前的土地发布由 `map_workspace.tsx` 通过 `beforeStart` 交给 `use_routing_controller.ts`，复用 `landuse_compute.ts` 的保存/版本确认顺序；`RoutingEdit.searchTask` 仅规范化界面新选线任务（FM 自动选择、移除 CD-RL/CD-QL），历史读取与通用 task 保持独立。选址优化取消复用 MapWorkspace 的 Jobs 取消接口及既有轮询。

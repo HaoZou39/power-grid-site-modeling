@@ -41,11 +41,13 @@ export interface RoutingWorkspaceProps {
   onBeginPick: () => void;
   onRegionErased: () => void;
   landuseBlocked: boolean;
+  beforeStart?: () => Promise<void>;
+  landuseStartBlocked?: boolean;
   externalBusy: boolean;
   sceneVersion?: { frame_id?: string | null; scene_revision?: string } | null;
 }
 
-export function useRoutingController({ active, scene, frame, onLayer, onBusy, onBeginPick, onRegionErased, landuseBlocked, externalBusy, sceneVersion }: RoutingWorkspaceProps) {
+export function useRoutingController({ active, scene, frame, onLayer, onBusy, onBeginPick, onRegionErased, landuseBlocked, beforeStart, externalBusy, sceneVersion }: RoutingWorkspaceProps) {
   const [storedEdit, setEdit] = useState(new RoutingEdit());
   const [computeInventory, setComputeInventory] = useState<ComputeInventory | null>(null);
   const [pick, setPick] = useState<PickingMode>(null);
@@ -509,9 +511,8 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
   async function start() {
     if (!scene?.ready || scene.read_only || !frame || busy) return;
     if (!routeFavorites.ready || routeFavorites.saving) { setError("请等待收藏线路加载或保存完成后再开始选线。"); return; }
-    if (landuseBlocked) { setError("请先保存或放弃土地类型修改，再开始选线。"); return; }
+    if (landuseBlocked && !beforeStart) { setError("请先保存或放弃土地类型修改，再开始选线。"); return; }
     const token = generation.current.advance();
-    onBeginPick();
     skipExperimentRestore.current = true;
     setError(""); setNotice(""); setResultRead("idle"); setJobId(null); sessionStorage.removeItem(routingJobKey(scene.id));
     importedJob.current = null; readingJob.current = null;
@@ -519,9 +520,12 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     try {
       const rejected = routingRunCheck(edit.algorithm, computeInventory);
       if (rejected) throw new Error(rejected);
-      const task = edit.task(scene.id, `${routingExperimentName(scene.title, {
+      const task = edit.searchTask(scene.id, `${routingExperimentName(scene.title, {
         lng: Number(edit.start.lng), lat: Number(edit.start.lat),
       }, { lng: Number(edit.end.lng), lat: Number(edit.end.lat) })}_${Date.now()}`, frame);
+      if (beforeStart) { setNotice("正在保存土地类型修改…"); await beforeStart(); }
+      if (!generation.current.isCurrent(token)) return;
+      onBeginPick();
       const created = await createJob({ plugin_id: "routing.nsga2", config: task });
       if (!generation.current.isCurrent(token)) return;
       liveJob.current = created.job_id;

@@ -264,6 +264,14 @@ export class RoutingEdit {
       existing_power_lines: lines, existing_line_crossing_buffer_m: buffer };
   }
 
+  searchTask(sceneName: string, experimentName: string, frame: SiteFrame): Record<string, unknown> {
+    const mechanisms = (this.pilotParameters.enabled_mechanisms as string[] ?? []).filter((name) => name !== "cd_rl" && name !== "cd_ql");
+    return this.copy({ algorithm: { ...this.algorithm,
+      pilot: { ...this.pilotParameters, enabled_mechanisms: mechanisms },
+      flow_matching: { ...this.flowMatchingParameters, mode: this.tensorPilot ? "auto" : "off" },
+    } }).task(sceneName, experimentName, frame);
+  }
+
   static fromTask(task: Record<string, unknown>): RoutingEdit {
     const edit = new RoutingEdit();
     for (const which of ["start", "end"] as const) {

@@ -20,7 +20,7 @@ export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: Routing
 
   const [outsideFilterId, setOutsideFilterId] = useState<string | null>(null);
   return <div style={{ display: props.active ? "contents" : "none" }}>
-    <RoutingControls state={state} scene={props.scene} landuseBlocked={props.landuseBlocked} resizeHandle={props.resizeHandle}>{props.children}</RoutingControls>
+    <RoutingControls state={state} scene={props.scene} landuseBlocked={props.landuseBlocked} landuseStartBlocked={props.landuseStartBlocked} resizeHandle={props.resizeHandle}>{props.children}</RoutingControls>
     {state.bundle && <RoutingResults key={state.resultLoad} active={props.active} state={state}
       sceneName={props.scene?.title ?? "当前场景"} frame={props.scene?.frame ?? null}
       onDisplayedRoutesChange={props.onDisplayedRoutesChange} onCorridorViewChange={props.onCorridorViewChange}

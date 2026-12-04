@@ -657,3 +657,5 @@ Routing workspace save checks cover selecting the recorded filtered-route IDs fr
 ## Route favorites
 
 `tests/test_route_favorites.py` protects API persistence, duplicate creation, scene isolation, invalid geometry, read-only scenes, snapshot replacement after deletion, and equality with manually drawn existing-line evaluation. Route favorites never enter candidate collections; clearing candidates retains their independent state. Browser regression coverage lives in `frontend/tests/route_favorites_browser.tsx`, including the original detail-card action: save, two-step removal, cancel, failed removal retention, and restoring the save action without opening a separate popup.
+
+Routing browser regressions also verify failed land-use publication prevents job submission, successful publication completes before submission, and removed scheduling/FM mode controls and explanatory blocks stay absent. Routing task tests distinguish current UI search settings from historical task roundtrips; Jobs regression tests cover cancellation and terminal-state protection.
