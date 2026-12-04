@@ -12,7 +12,7 @@ export function RoutingFavoriteAction({ favoriteId, busy, saving, onSave, onRemo
       else if (confirming) onRemove(favoriteId);
       else setConfirmId(favoriteId);
     }}>
-      {saving ? favoriteId ? "删除中…" : "收藏中…" : !favoriteId ? "收藏线路" : confirming ? "确认删除" : "删除收藏点"}
+      {saving ? favoriteId ? "取消中…" : "收藏中…" : !favoriteId ? "收藏线路" : confirming ? "确认取消" : "取消收藏"}
     </button>
     {confirming && <button type="button" disabled={saving} onClick={() => setConfirmId(null)}>取消</button>}
   </>;

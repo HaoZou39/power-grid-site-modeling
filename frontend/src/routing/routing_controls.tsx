@@ -80,7 +80,7 @@ export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, ch
               <details><summary>线路坐标</summary>{item.points.map((point, i) => <p key={i}>{i + 1}：{point.lng.toFixed(7)}, {point.lat.toFixed(7)}</p>)}</details>
               <button type="button" disabled={state.routeFavorites.saving} onClick={() => state.routeFavorites.confirmDelete
                 ? void state.routeFavorites.remove(item.id) : state.routeFavorites.setConfirmDelete(true)}>
-                {state.routeFavorites.confirmDelete ? "确认删除" : "删除收藏点"}
+                {state.routeFavorites.confirmDelete ? "确认取消" : "取消收藏"}
               </button>
               {state.routeFavorites.confirmDelete && <button type="button" disabled={state.routeFavorites.saving} onClick={() => state.routeFavorites.setConfirmDelete(false)}>取消</button>}
               <button type="button" onClick={() => state.routeFavorites.select(null)}>收起</button>

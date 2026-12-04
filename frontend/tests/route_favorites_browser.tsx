@@ -103,18 +103,18 @@ async function run() {
   }
   await click("收藏线路");
   await until(() => controller.routeFavorites.favorites.length === 2);
-  await click("删除收藏点");
+  await click("取消收藏");
   check(controller.routeFavorites.favorites.length === 2, "第一次点击不应删除收藏");
-  check(Boolean(button("确认删除")), "应原地显示确认删除");
+  check(Boolean(button("确认取消")), "应原地显示确认取消");
   await click("取消");
-  check(Boolean(button("删除收藏点")), "取消应恢复删除收藏点");
-  await click("删除收藏点");
+  check(Boolean(button("取消收藏")), "取消应恢复取消收藏");
+  await click("取消收藏");
   failWrite = true;
-  await click("确认删除");
+  await click("确认取消");
   await until(() => Boolean(controller.routeFavorites.error) && !controller.routeFavorites.saving);
-  check(controller.routeFavorites.favorites.length === 2 && Boolean(button("确认删除")), "删除失败应保留收藏及确认状态");
+  check(controller.routeFavorites.favorites.length === 2 && Boolean(button("确认取消")), "删除失败应保留收藏及确认状态");
   failWrite = false;
-  await click("确认删除");
+  await click("确认取消");
   await until(() => controller.routeFavorites.favorites.length === 1 && Boolean(button("收藏线路")));
   output.textContent = "PASS: persistence, clear protection, write failure, scene isolation, stale responses";
   output.setAttribute("data-result", "PASS");
