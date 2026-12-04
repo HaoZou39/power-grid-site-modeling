@@ -22,7 +22,7 @@ import { routingExperimentName } from "../experiment_name";
 import defaultConfig from "../../../config/default_config.json";
 import { addTower, moveTower } from "./routing_manual_edit";
 import { markConstraintReview, mergeRouteReports, routeGeometryKey, withPareto } from "./routing_review";
-import { routeMetricsPending, routingSaveNeedsReevaluation } from "./routing_result";
+import { routeMetricsPending, routingCandidateRecord, routingSaveNeedsReevaluation } from "./routing_result";
 import { clearRoutingRecovery, missingRoutingJob, rememberCompletedRouting, rememberRoutingJob, routingExperimentKey, routingExperimentMatches, routingJobKey } from "./routing_recovery";
 
 type PickingMode = RoutingTool | null;
@@ -283,7 +283,8 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     setPortfolio((current) => current ? { ...current, routes: current.routes.map((item) => item.id === route.id ? route : item) } : current);
     setFilterSnapshot((current) => current ? {
       ...current,
-      candidates: current.candidates.map((item) => item.id === route.id ? { ...item, data: route } : item),
+      candidates: current.candidates.map((item) => item.id === route.id
+        ? { ...item, ...routingCandidateRecord(route, item.original_number) } : item),
     } : current);
     setSavedReviewJobId(null);
     reviewRequest.current = null;
@@ -554,11 +555,19 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
       throw reason instanceof Error ? reason : new Error(message);
     });
   }
-  function writeRoutes(routes: RoutingBundle["routes"], version?: Record<string, unknown>) {
+  function writeRoutes(routes: RoutingBundle["routes"], version?: Record<string, unknown>, task?: Record<string, unknown>) {
     const byId = new Map(routes.map((route) => [route.id, route]));
     setBundle((current) => current ? { ...current, ...(version ? { data_version: version } : {}), routes: current.routes.map((route) => byId.get(route.id) ?? route) } : current);
     setPortfolio((current) => current ? { ...current, routes: current.routes.map((route) => byId.get(route.id) ?? route) } : current);
-    setFilterSnapshot((current) => current ? { ...current, candidates: current.candidates.map((item) => byId.has(item.id) ? { ...item, data: byId.get(item.id)! } : item) } : current);
+    setFilterSnapshot((current) => {
+      if (!current) return current;
+      return { ...current, ...(version ? { scene_version: version } : {}),
+        context: task ? { ...current.context, task } : current.context,
+        candidates: current.candidates.map((item) => {
+          const route = byId.get(item.id);
+          return route ? { ...item, ...routingCandidateRecord(route, item.original_number) } : item;
+        }) };
+    });
   }
   async function reviewRoutes(routes: RoutingBundle["routes"]) {
     if (!scene?.ready || scene.read_only || !frame || !bundle || reviewing || routingBusy) return;
@@ -632,7 +641,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     if (!data?.routes || revision !== sceneVersion?.scene_revision) { setError("场景版本已变化，评价结果未采用。"); setReviewJobId(null); return; }
     const merged = withPareto(mergeRouteReports(routesRef.current, data.routes, request.keys));
     if (data.routes.every((route) => request.keys[route.id] !== routeGeometryKey(merged.find((item) => item.id === route.id) ?? route))) { setReviewJobId(null); return; }
-    writeRoutes(merged, data.data_version);
+    writeRoutes(merged, data.data_version, request.task);
     setResultTask(request.task);
     setSavedReviewJobId(reviewJob.job_id);
     const feasible = data.routes.filter((route) => route.is_feasible).length;

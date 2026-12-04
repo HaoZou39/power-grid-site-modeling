@@ -3,7 +3,7 @@ import { captureFilterSnapshot } from "../results/filter_snapshot.js";
 import type { RankingStage } from "../results/ranking_pipeline.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useDraggablePanel } from "../map/use_draggable_panel";
-import { finiteEntries, formatFinite, protectDisplayedRoutes, routeMetricsPending, routingMetricValue, routingFlowMatchingNotice, routingViewScope, visibleSpanColumns, ROUTING_DISPLAY_FIELDS as TABLE_RANKING_FIELDS } from "./routing_result";
+import { finiteEntries, formatFinite, protectDisplayedRoutes, routeMetricsPending, routingCandidateRecord, routingMetricValue, routingFlowMatchingNotice, routingViewScope, visibleSpanColumns, ROUTING_DISPLAY_FIELDS as TABLE_RANKING_FIELDS } from "./routing_result";
 import type { RoutingSolution, RoutingSortKey } from "./routing_result";
 import { FILTERED_EMPTY_MESSAGE, HISTORICAL_FILTER_MESSAGE, LEGACY_PORTFOLIO_MESSAGE, ROUTING_MODES, ROUTING_PAGE_SIZE, routingModeContent } from "./routing_portfolio";
 import type { RoutingDisplayMode, RoutingPortfolio } from "./routing_portfolio";
@@ -104,14 +104,13 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
     displaySort?.direction ?? "ascending", routeRankingValue), [ranking.result.rows, displaySort]);
   const captureFilter = state.bundle && state.resultTask ? () => captureFilterSnapshot({
     problem_type: "routing", scene_name: state.bundle!.scene_name, source_experiment_id: state.loadedExperimentId,
-    scene_version: state.filterSnapshot?.scene_version ?? state.bundle!.data_version ?? {},
+    scene_version: { ...(state.filterSnapshot?.scene_version ?? {}), ...(state.bundle!.data_version ?? {}) },
     scope: { ...(state.filterSnapshot?.scope ?? { display_mode: state.displayMode, query: state.routeQuery }),
       ...(activeFocusGroupId ? { corridor_id: activeFocusGroupId } : {}) },
     context: { frame: state.bundle!.frame, task: state.resultTask, metric_units: { bend_sum_rad: "degree", bend_sum_rad_raw: "radian" },
       ...(corridorResult.snapshot ? { corridor_grouping: corridorResult.snapshot } : {}) },
-    }, rankingRoutes.map((route) => ({ id: route.id, original_number: state.routeNumbers[route.id], data: { ...route, number: state.routeNumbers[route.id] },
-    geometry: { points: route.points }, metrics: { ...route.objectives, bend_sum_rad_raw: route.objectives.bend_sum_rad,
-      ...Object.fromEntries(RANKING_FIELDS.map(({ key }) => [key, routeRankingValue(route, key)])) } })),
+    }, rankingRoutes.map((route) => ({ id: route.id, original_number: state.routeNumbers[route.id],
+      ...routingCandidateRecord(route, state.routeNumbers[route.id]) })),
   displayRows, routeId, ranking.stages, ranking.result.retainedByStage, displaySort) : undefined;
   useFilterCaseSource(sourceKey, captureFilter ? { total: rankingRoutes.length, retained: ranking.result.active.length,
     hasFilter: hasRankingFilter(rankingRoutes, ranking.stages, routeRankingValue), capture: captureFilter } : null, onFilterSourceChange);

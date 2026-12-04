@@ -229,6 +229,25 @@ export function routingMetricValue(route: RoutingSolution, key: RoutingSortKey):
   return Number.isFinite(value) ? value : null;
 }
 
+/** Geometry, report and ranking metrics for one route. Pending engineering values stay empty. */
+export function routingCandidateRecord(route: RoutingSolution, originalNumber: number): {
+  data: RoutingSolution; geometry: { points: RoutingSolution["points"] }; metrics: Record<string, number | null>;
+} {
+  const bend = routingMetricValue(route, "bend_sum_rad");
+  return {
+    data: { ...route, number: originalNumber },
+    geometry: { points: route.points.map((point) => ({ ...point })) },
+    metrics: {
+      tower_count: routingMetricValue(route, "tower_count"),
+      length_3d_m: routingMetricValue(route, "length_3d_m"),
+      bend_sum_rad: bend == null ? null : bend * 180 / Math.PI,
+      bend_sum_rad_raw: bend,
+      crossing_3d_m: routingMetricValue(route, "crossing_3d_m"),
+      tortuosity_k: routingMetricValue(route, "tortuosity_k"),
+    },
+  };
+}
+
 export function routingFilterCaseBlocked(routes: readonly { manual_edit_pending_evaluation?: boolean; constraint_review_pending?: boolean; evaluation_error?: string }[]): boolean {
   return routes.some((route) => routeMetricsPending(route));
 }
