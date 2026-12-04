@@ -1,11 +1,20 @@
 """Persistent geographic route geometry; submitted tasks retain their own snapshot."""
 
 import json
+import os
 import uuid
+from pathlib import Path
 
 from backend.app.infrastructure.favorite_repository import FavoritePointRepository
 
 PREFIX = "favorite-route:"
+
+
+def favorites_db_path() -> Path:
+    configured = Path(os.environ.get("FAVORITES_DB_PATH", "outputs/user-state/favorites.sqlite3")).expanduser()
+    if configured.is_absolute():
+        return configured
+    return Path(__file__).resolve().parents[3] / configured
 
 
 class RouteFavoriteRepository(FavoritePointRepository):
@@ -14,25 +23,65 @@ class RouteFavoriteRepository(FavoritePointRepository):
         with self._connection() as connection:
             connection.execute("CREATE TABLE IF NOT EXISTS route_favorites "
                                "(id TEXT PRIMARY KEY, scene_id TEXT NOT NULL, points TEXT NOT NULL, created_at TEXT NOT NULL)")
+            names = {row[1] for row in connection.execute("PRAGMA table_info(route_favorites)")}
+            for column in ("experiment_id", "route_id", "geometry_hash", "updated_at"):
+                if column not in names:
+                    connection.execute(f"ALTER TABLE route_favorites ADD COLUMN {column} TEXT")
             connection.execute("CREATE INDEX IF NOT EXISTS route_favorites_scene ON route_favorites(scene_id)")
+            connection.execute("CREATE INDEX IF NOT EXISTS route_favorites_binding ON route_favorites(scene_id, experiment_id, route_id)")
 
     def list_for_scene(self, scene_id):
         with self._connection() as connection:
             rows = connection.execute("SELECT * FROM route_favorites WHERE scene_id=? ORDER BY created_at,id", (scene_id,)).fetchall()
         return [{**dict(row), "points": json.loads(row["points"])} for row in rows]
 
-    def create(self, scene_id, points):
-        encoded = json.dumps(points, separators=(",", ":"))
+    def find_binding(self, scene_id, experiment_id, route_id):
+        if not experiment_id or not route_id:
+            return None
         with self._connection() as connection:
-            # Serialize duplicate detection with insertion across simultaneous clients.
+            row = connection.execute(
+                "SELECT * FROM route_favorites WHERE scene_id=? AND experiment_id=? AND route_id=?",
+                (scene_id, experiment_id, route_id)).fetchone()
+        return None if row is None else {**dict(row), "points": json.loads(row["points"])}
+
+    def create(self, scene_id, points, *, experiment_id=None, route_id=None, geometry_hash=None):
+        encoded = json.dumps(points, separators=(",", ":"))
+        now = self._now()
+        with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            if experiment_id and route_id:
+                bound = connection.execute(
+                    "SELECT * FROM route_favorites WHERE scene_id=? AND experiment_id=? AND route_id=?",
+                    (scene_id, experiment_id, route_id)).fetchone()
+                if bound:
+                    connection.execute(
+                        "UPDATE route_favorites SET points=?, geometry_hash=?, updated_at=? WHERE id=?",
+                        (encoded, geometry_hash, now, bound["id"]))
+                    return {**dict(bound), "points": points, "geometry_hash": geometry_hash, "updated_at": now}
             row = connection.execute("SELECT * FROM route_favorites WHERE scene_id=? AND points=?", (scene_id, encoded)).fetchone()
             if row:
                 return {**dict(row), "points": json.loads(row["points"])}
-            result = dict(id=str(uuid.uuid4()), scene_id=scene_id, points=points, created_at=self._now())
-            connection.execute("INSERT INTO route_favorites VALUES (?,?,?,?)",
-                               (result["id"], scene_id, encoded, result["created_at"]))
+            result = dict(id=str(uuid.uuid4()), scene_id=scene_id, points=points, created_at=now,
+                          experiment_id=experiment_id, route_id=route_id, geometry_hash=geometry_hash, updated_at=now)
+            connection.execute(
+                "INSERT INTO route_favorites (id, scene_id, points, created_at, experiment_id, route_id, geometry_hash, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+                (result["id"], scene_id, encoded, now, experiment_id, route_id, geometry_hash, now))
         return result
+
+    def sync_bound(self, scene_id, experiment_id, route_id, points, geometry_hash):
+        """Update one sourced favorite. An unbound favorite is left unchanged."""
+        encoded = json.dumps(points, separators=(",", ":"))
+        now = self._now()
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT id FROM route_favorites WHERE scene_id=? AND experiment_id=? AND route_id=?",
+                (scene_id, experiment_id, route_id)).fetchone()
+            if row is None:
+                return None
+            connection.execute(
+                "UPDATE route_favorites SET points=?, geometry_hash=?, updated_at=? WHERE id=?",
+                (encoded, geometry_hash, now, row["id"]))
+            return row["id"]
 
     def delete(self, scene_id, favorite_id):
         with self._connection() as connection:

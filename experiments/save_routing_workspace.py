@@ -17,7 +17,6 @@ from uuid import uuid4
 
 import numpy as np
 
-from algorithms.routing.pareto import routing_front_indices
 from data_tools.metric_grid import frame_id
 from experiments.case_artifacts import number_routing_routes, write_routing_case
 from experiments.launch_routing_run import evaluation_metadata, problem_from_snapshot
@@ -86,14 +85,6 @@ def _same_xy(left: dict, right: dict) -> bool:
     return [[point["x"], point["y"]] for point in left["points"]] == [[point["x"], point["y"]] for point in right["points"]]
 
 
-def _assign_pareto(routes: list[dict], names) -> None:
-    objectives = np.asarray([[route["objectives"][name] for name in names] for route in routes], dtype=float)
-    feasible = np.asarray([bool(route.get("is_feasible")) for route in routes])
-    front = {int(index) for index in routing_front_indices(objectives, feasible)}
-    for index, route in enumerate(routes):
-        route["is_pareto"] = index in front
-
-
 def _reports_by_id(trusted, live, task) -> dict[str, list[dict]]:
     payloads = trusted if isinstance(trusted, list) else [trusted] if isinstance(trusted, dict) else []
     found: dict[str, list[dict]] = {}
@@ -131,20 +122,26 @@ def save_submitted_routes(output_root: Path, name: str, task, source: Path, subm
         live = _trusted_scene_version(metadata)
         source_ok = _reuse_block_reason(metadata, task, original, source) is None
         source_by_id = {route["id"]: route for route in original["routes"]}
+        from experiments.routing_edited_store import EditedRoutesError, committed_reports
+        from experiments.routing_reevaluation import EVALUATION_FIELDS
+        try:
+            edited_reports = committed_reports(source.parent, scene_revision=live.get("scene_revision") if isinstance(live, dict) else None,
+                                               evaluation=task.model_dump(include=set(EVALUATION_FIELDS)))
+        except EditedRoutesError as exc:
+            raise ValueError(str(exc)) from exc
         trusted_by_id = _reports_by_id(trusted, live, task)
         chosen, missing = {}, []
-        reused_source = set()
         for item in submitted:
-            reviewed = next((route for route in reversed(trusted_by_id.get(item["id"], []))
-                             if _same_xy(route, item) and _complete_route(route, names, distance)), None)
             stored = source_by_id.get(item["id"])
+            edited = edited_reports.get(item["id"])
+            reviewed = edited if edited is not None and _same_xy(edited, item) and _complete_route(edited, names, distance) else next(
+                (route for route in reversed(trusted_by_id.get(item["id"], [])) if _same_xy(route, item) and _complete_route(route, names, distance)), None)
             if reviewed is not None:
-                chosen[item["id"]] = {**reviewed, "number": item["number"]}
+                chosen[item["id"]] = {**reviewed, "number": item["number"], "is_pareto": False, "pareto_origin": "historical"}
                 if stored and "terrain_refinement" in stored and _same_xy(stored, reviewed):
                     chosen[item["id"]]["terrain_refinement"] = stored["terrain_refinement"]
             elif source_ok and stored and _same_xy(stored, item):
-                reused_source.add(item["id"])
-                chosen[item["id"]] = {**stored, "number": item["number"]}
+                chosen[item["id"]] = {**stored, "number": item["number"], "is_pareto": False, "pareto_origin": "historical"}
             else:
                 missing.append({key: item[key] for key in ("id", "number", "points")})
         prepared = evaluation_metadata(scene, metadata, task) if missing or not source_ok else None
@@ -152,11 +149,9 @@ def save_submitted_routes(output_root: Path, name: str, task, source: Path, subm
             problem = problem_from_snapshot(scene, task, prepared)
             evaluated, _pareto_s = evaluate_submitted_routes(problem, missing)
             for route in evaluated:
-                chosen[route["id"]] = route
+                chosen[route["id"]] = {**route, "is_pareto": False, "pareto_origin": "historical"}
         ordered = [chosen[item["id"]] for item in submitted]
         fill_missing_clearances(ordered, task.tower_radius_m, lambda: np.load(scene / "landuse_1m.npy", allow_pickle=False))
-        if len(reused_source) != len(ordered) or reused_source != source_by_id.keys():
-            _assign_pareto(ordered, names)
         version = original["data_version"] if source_ok and not missing and isinstance(original.get("data_version"), dict) else scene_data_version(scene, metadata)
         summary = _summary(name, task, source, version, ordered, "fast_save" if not missing else "reevaluation")
         start, end = frame.to_local(task.start.lng, task.start.lat), frame.to_local(task.end.lng, task.end.lat)
@@ -178,12 +173,10 @@ def save_routing_workspace(output_root: Path, name: str, task, source: Path, edi
             raise ValueError("线路结果与当前场景不一致。")
         routes = original.get("routes")
         _require_routes(routes)
-        subset_changed = False
         if retained_route_ids is not None:
             retained = set(retained_route_ids)
             if not retained or len(retained) != len(retained_route_ids) or retained - {row["id"] for row in routes}:
                 raise ValueError("保留线路清单为空、重复或超出当前保存范围。")
-            subset_changed = len(retained) != len(routes)
             original["routes"] = routes = [row for row in routes if row["id"] in retained]
         if edited_towers:
             by_id = {row["id"]: row for row in routes}
@@ -209,8 +202,6 @@ def save_routing_workspace(output_root: Path, name: str, task, source: Path, edi
             if fallback is None:
                 path = "fast_save"
                 fill_missing_clearances(routes, task.tower_radius_m, lambda: np.load(scene / "landuse_1m.npy", allow_pickle=False))
-                if subset_changed:
-                    _assign_pareto(routes, _objective_names(task))
                 write_started = time.perf_counter()
                 experiment_id, count = _publish_reused(output_root, name, task, source, original, frame)
                 write_s = time.perf_counter() - write_started

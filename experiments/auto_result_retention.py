@@ -241,6 +241,17 @@ def _protected_ids(root: Path, trigger_id: str) -> dict[str, str]:
         for name in provider():
             if isinstance(name, str) and name:
                 protected.setdefault(name, "active_job")
+    from experiments.routing_edited_store import EditedRoutesError, has_manual_edit
+    if root.is_dir():
+        for path in root.iterdir():
+            if not path.is_dir() or path.name.startswith("."):
+                continue
+            try:
+                edited = has_manual_edit(path)
+            except EditedRoutesError:
+                edited = True
+            if edited:
+                protected.setdefault(path.name, "manual_edit")
     return protected
 
 

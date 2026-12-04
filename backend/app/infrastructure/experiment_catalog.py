@@ -96,6 +96,7 @@ class ExperimentCatalog:
         raw_summary = self._read_json(path / "run_summary.json")
         summary = self._public_summary(raw_summary)
         self._fill_site_case_scene(path, raw_summary, summary)
+        self._note_manual_routes(path, summary)
         algorithm = self._algorithm_name(path, summary)
         artifacts = [
             self._artifact(file_path)
@@ -131,6 +132,16 @@ class ExperimentCatalog:
             public.pop("problem_type", None)
             public.pop("scene_name", None)
         return public
+
+    @staticmethod
+    def _note_manual_routes(path: Path, summary: dict[str, Any]) -> None:
+        from experiments.routing_edited_store import EditedRoutesError, has_manual_edit
+        try:
+            edited = has_manual_edit(path)
+        except EditedRoutesError:
+            edited = True
+        if edited:
+            summary["has_manual_routes"] = True
 
     @staticmethod
     def _fill_site_case_scene(path: Path, raw: dict[str, Any], public: dict[str, Any]) -> None:

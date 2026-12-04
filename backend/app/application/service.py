@@ -142,12 +142,15 @@ class JobService:
                 raise PluginError(
                     f"plugin returned non-success status: {result.status!r}"
                 )
+            committed = bool(result.data.get("edit_committed"))
             finished = self.repository.get_job(job_id)
-            if finished is not None and finished.status in {JobStatus.CANCELLING, JobStatus.CANCELLED}:
+            if finished is not None and finished.status in {JobStatus.CANCELLING, JobStatus.CANCELLED} and not committed:
                 self.repository.finish_cancel(job_id)
                 return self.repository.get_job(job_id)
             payload = result.to_dict()
             if not self.repository.succeed_job(job_id, payload):
+                if committed and self.repository.complete_committed_job(job_id, payload):
+                    return self.repository.get_job(job_id)
                 self.repository.finish_cancel(job_id)
                 return self.repository.get_job(job_id)
         except JobCancelled:

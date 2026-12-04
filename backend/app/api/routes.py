@@ -1184,6 +1184,24 @@ def router() -> APIRouter:
             ],
         }
 
+    class RoutingEditDeleteRequest(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        route_id: str = Field(min_length=1)
+        expected_edit_revision: int = Field(ge=0)
+        scene_name: str = Field(min_length=1)
+        frame_id: str = Field(min_length=1)
+
+    @api.post("/experiments/{experiment_id}/routing-edits/delete")
+    async def delete_routing_edit(experiment_id: str, payload: RoutingEditDeleteRequest, request: Request) -> dict[str, Any]:
+        from experiments.routing_edited_store import EditedRoutesError, delete_route
+        try:
+            document = await asyncio.to_thread(
+                delete_route, experiments(request).root, experiment_id, scene_name=payload.scene_name,
+                frame_id=payload.frame_id, route_id=payload.route_id, expected_revision=payload.expected_edit_revision)
+        except EditedRoutesError as exc:
+            raise HTTPException(status_code=409, detail={"code": "routing_edit_rejected", "message": str(exc)}) from exc
+        return {"workspace_revision": document["workspace_revision"]}
+
     @api.delete("/experiments/{experiment_id}")
     async def delete_experiment(experiment_id: str, request: Request) -> dict[str, Any]:
         try:
