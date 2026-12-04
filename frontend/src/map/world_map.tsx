@@ -21,6 +21,7 @@ import type { SceneCaptureRequest, WorkspacePaint } from "./scene_export_map";
 import { syncRoutingLayer } from "../routing/routing_layer";
 import type { RoutingCorridorView, RoutingInspection, RoutingMapState } from "../routing/routing_layer";
 import { routingBox, routingLoop } from "../routing/routing_interaction";
+import { showPowerDetails, powerFeatureAt } from "./power_line_overlay";
 import { nearestRoutingSpan, routingHoverText } from "../routing/routing_hover";
 
 const ERASER_CURSOR_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path d="M5 21 17 5a3 3 0 0 1 4.2-.6l5.4 4.2a3 3 0 0 1 .5 4.2L17.5 25H8.2Z" fill="#f6fbff" stroke="#06202b" stroke-width="2"/><path d="m11 18 7 5" fill="none" stroke="#ff7d8c" stroke-width="4"/><circle cx="6" cy="25" r="2.2" fill="#ffe08a" stroke="#06202b"/></svg>`;
@@ -58,6 +59,7 @@ export function WorldMap({
   roadSegments,
   roadKinds,
   roadsVisible,
+  sharedPowerFeatures = null,
   adminBoundaries = null,
   adminBoundariesVisible = false,
   regionVisibility,
@@ -119,6 +121,7 @@ export function WorldMap({
   roadSegments: readonly RoadSegment[];
   roadKinds: readonly number[];
   roadsVisible: boolean;
+  sharedPowerFeatures?: GeoJSON.FeatureCollection | null;
   adminBoundaries?: GeoJSON.FeatureCollection | null;
   adminBoundariesVisible?: boolean;
   regionVisibility: RegionVisibility;
@@ -169,6 +172,8 @@ export function WorldMap({
   const mapRef = useRef<maplibregl.Map | null>(null);
   const lastCorridorCommand = useRef<RoutingCorridorView["cameraCommand"]>(undefined);
   const [ready, setReady] = useState(false);
+  const powerPopup = useRef<maplibregl.Popup | null>(null);
+  useEffect(() => () => { powerPopup.current?.remove(); powerPopup.current = null; }, [ready, sharedPowerFeatures]);
   const routingRef = useRef(routing);
   const routingCursor = useRef<maplibregl.Popup | null>(null);
   const routingHover = useRef<maplibregl.Popup | null>(null);
@@ -338,6 +343,7 @@ export function WorldMap({
     roadSegments,
     roadKinds,
     roadsVisible,
+    sharedPowerFeatures,
     adminBoundaries,
     adminBoundariesVisible,
     regionVisibility,
@@ -365,7 +371,7 @@ export function WorldMap({
     paintWorkspace(map, paintRef.current);
     const currentRouting = routingRef.current;
     if (currentRouting?.active && currentRouting.picking) syncWorkspaceInteraction(map, tool, currentRouting);
-  }, [tool, zones, hoveredZoneId, draft, footprints, haulPath, origin, originHovered, preview, favoritePoints, landuseEdits, landuseDraft, landuseDraftKind, showLanduseOutlines, landusePreview, landuseLayers, elevationLayer, protectedFarmlandLayer, roadSegments, roadKinds, roadsVisible, adminBoundaries, adminBoundariesVisible, regionVisibility, ready, frame]);
+  }, [tool, zones, hoveredZoneId, draft, footprints, haulPath, origin, originHovered, preview, favoritePoints, landuseEdits, landuseDraft, landuseDraftKind, showLanduseOutlines, landusePreview, landuseLayers, elevationLayer, protectedFarmlandLayer, roadSegments, roadKinds, roadsVisible, sharedPowerFeatures, adminBoundaries, adminBoundariesVisible, regionVisibility, ready, frame]);
 
   const feasibilityUrl = feasibilityLayer?.url ?? null;
   const feasibilityShown = feasibilityLayer?.visible ?? false;
@@ -447,6 +453,10 @@ export function WorldMap({
       popup.setLngLat(event.lngLat).setText(target.kind === "origin" ? "点击删除进货原点" : target.kind === "favorite" ? "点击删除收藏点" : target.kind === "pose" ? "点击删除优化方案" : target.kind === "landuse" ? "点击删除土地类型图斑" : target.kind === "routing-route" ? "点击删除整条线路" : "点击删除").addTo(map);
     };
     const onClick = (event: maplibregl.MapMouseEvent) => {
+      const inspectPower = (props: Record<string, unknown>) => {
+        powerPopup.current?.remove();
+        powerPopup.current = showPowerDetails(map, event.lngLat, props);
+      };
       const action = handlers.current;
       if (gesture.current.skipClick) {
         gesture.current.skipClick = false;
@@ -467,6 +477,10 @@ export function WorldMap({
         const point = event.point;
         const box: [[number, number], [number, number]] = [[point.x - 7, point.y - 7], [point.x + 7, point.y + 7]];
         const hit = map.getLayer("routing-points") ? map.queryRenderedFeatures(box, { layers: ["routing-points"] })[0]?.properties : null;
+        if (hit?.kind === "existing-crossing" && hit.dataset_id) {
+          inspectPower(hit);
+          return;
+        }
         const anchor = { x: point.x, y: point.y };
         if (hit?.kind === "tower" && typeof hit.route_id === "string" && typeof hit.point_index === "number") {
           currentRouting.onSelect(hit.route_id, { kind: "tower", pointIndex: hit.point_index, anchor });
@@ -474,17 +488,17 @@ export function WorldMap({
           if (currentRouting.selectedId) {
             currentRouting.onSelect(currentRouting.selectedId, { kind: "endpoint", endpoint: hit.endpoint, anchor });
           }
-        } else if (map.getLayer("routing-lines")) {
-          const id = map.queryRenderedFeatures(box, { layers: ["routing-lines"] })[0]?.properties?.route_id;
+        } else {
+          const id = map.getLayer("routing-lines") && map.queryRenderedFeatures(box, { layers: ["routing-lines"] })[0]?.properties?.route_id;
           const route = currentRouting.routes.find((item) => item.id === id);
           if (route) {
             const span = nearestRoutingSpan(route, point, (local) => map.project(frame.localToLngLat(local)));
             currentRouting.onSelect(route.id, { kind: "route", ...(span === null ? {} : { spanIndex: span }), anchor });
           } else {
-            currentRouting.onDeselect?.();
+            const shared = powerFeatureAt(map, point);
+            if (shared) inspectPower(shared);
+            else currentRouting.onDeselect?.();
           }
-        } else {
-          currentRouting.onDeselect?.();
         }
         return;
       }
@@ -543,10 +557,12 @@ export function WorldMap({
           return;
         }
       }
-      if (!map.getLayer("footprint-fill")) return;
-      const feature = map.queryRenderedFeatures(event.point, { layers: ["footprint-fill"] })[0];
-      const id = feature?.properties?.id;
+      const id = map.getLayer("footprint-fill") && map.queryRenderedFeatures(event.point, { layers: ["footprint-fill"] })[0]?.properties?.id;
       if (typeof id === "string" && id) action.onSelectFootprint(id);
+      else if (tool === "pan") {
+        const shared = powerFeatureAt(map, event.point);
+        if (shared) inspectPower(shared);
+      }
     };
     const onMouseDown = (event: maplibregl.MapMouseEvent) => {
       if (event.originalEvent.button !== 0) return;

@@ -22,6 +22,7 @@ from backend.app.application.experiment_save import (
 )
 from backend.app.infrastructure.filter_cases import SaveFilterCaseRequest
 from experiments.scene_lock import SceneBusyError
+from experiments.power_line_catalog import SourceChanged
 from backend.app.api.map_images import bounded_png, study_domain_png
 from backend.app.domain.plugins import PluginError
 from backend.app.software_update import UpdateRejected, begin_update, read_status
@@ -373,7 +374,9 @@ def router() -> APIRouter:
     Handlers translate HTTP data into application calls. They do not contain
     algorithm or persistence logic.
     """
+    from backend.app.api.power_lines import router as power_line_router
     api = APIRouter(prefix="/api/v1")
+    api.include_router(power_line_router)
 
     def service(request: Request) -> JobService:
         return request.app.state.job_service
@@ -1219,6 +1222,8 @@ def router() -> APIRouter:
                     from config.routing_task import new_routing_task
                     config = new_routing_task(config, await compute_inventory(request))
             record = await asyncio.to_thread(service(request).create_job, payload.plugin_id, config)
+        except SourceChanged as exc:
+            raise HTTPException(409, detail={"code": "power_line_source_changed", "message": str(exc)}) from exc
         except SceneBusyError as exc:
             raise HTTPException(status_code=409, detail={"code": "scene_busy",
                 "message": "场景正被其他计算读取或写入，请稍后再提交。"}) from exc

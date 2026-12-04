@@ -23,6 +23,7 @@ from data_tools.metric_grid import frame_id
 from experiments.case_artifacts import number_routing_routes, write_routing_case
 from experiments.launch_routing_run import INPUT_FILES, problem_from_snapshot
 from experiments.protected_farmland import MASK_NAME as FARMLAND_MASK, META_NAME as FARMLAND_METADATA
+from experiments.power_line_catalog import bind_task, snapshot_for_task
 from experiments.routing_output import evaluated_route_report, json_safe
 from experiments.routing_table_metrics import fill_missing_clearances
 from algorithms.routing.three_mode import horizontal_tortuosity
@@ -39,7 +40,7 @@ logger = logging.getLogger("site-modeling.routing-save")
 _EVALUATION_FIELDS = (
     "scene_name", "start", "end", "max_span_m", "tower_radius_m", "max_turn_deg",
     "road_setback_m", "highway_setback_m", "no_tower_zones", "no_cross_zones",
-    "existing_power_lines", "existing_line_crossing_buffer_m", "building_clearance_target_m", "building_clearance_filter_m",
+    "shared_power_lines", "existing_power_lines", "existing_line_crossing_buffer_m", "building_clearance_target_m", "building_clearance_filter_m",
 )
 
 
@@ -128,6 +129,7 @@ def save_routing_workspace(output_root: Path, name: str, task, source: Path, edi
             frame = RoutingFrame.from_metadata(metadata)
             if json_safe(asdict(frame)) != original.get("frame"):
                 raise ValueError("线路结果与当前场景的坐标网格不一致。")
+            task = bind_task(scene, task)
             _require_endpoints(frame, task, routes)
             fallback = _reuse_block_reason(metadata, task, original, source)
             validate_s = time.perf_counter() - validate_started
@@ -135,7 +137,7 @@ def save_routing_workspace(output_root: Path, name: str, task, source: Path, edi
                 path = "fast_save"
                 fill_missing_clearances(routes, task.tower_radius_m, lambda: np.load(scene / "landuse_1m.npy", allow_pickle=False))
                 if subset_changed:
-                    keys = routing_objective_names(task.building_clearance_target_m, task.existing_power_lines)
+                    keys = _objective_names(task)
                     values = np.asarray([[row["objectives"][key] for key in keys] for row in routes])
                     front = set(routing_front_indices(values, np.asarray([row["is_feasible"] for row in routes])))
                     for index, row in enumerate(routes):
@@ -209,7 +211,7 @@ def _reuse_block_reason(metadata: dict, task, original: dict, source: Path) -> s
     saved = _read_json(config_path)
     if not _same_evaluation(saved, task):
         return "evaluation_parameters_changed"
-    names = routing_objective_names(task.building_clearance_target_m, task.existing_power_lines)
+    names = _objective_names(task)
     if "objective_names" in original and tuple(original["objective_names"]) != names:
         return "objective_names_changed"
     distance = task.building_clearance_target_m or task.building_clearance_filter_m
@@ -228,6 +230,11 @@ def _trusted_scene_version(metadata: dict) -> dict | None:
     return {"frame_id": frame_id({"crs": dem["reference_crs"], "transform": dem["target_transform"],
                                   "height": shape[0], "width": shape[1]}),
             "scene_revision": revision}
+
+
+def _objective_names(task):
+    return routing_objective_names(task.building_clearance_target_m,
+                                   task.existing_power_lines or (task.shared_power_lines and task.shared_power_lines.line_source))
 
 
 def _same_evaluation(saved: dict, task) -> bool:
@@ -320,7 +327,7 @@ def _publish_reused(output_root, name, task, source, original, frame) -> tuple[s
 
 
 def _reevaluate(scene, task, routes, metadata, source) -> tuple[list[dict], dict]:
-    metadata = dict(metadata)
+    metadata = {**metadata, **snapshot_for_task(scene, task, metadata)}
     metadata["data_version"] = scene_data_version(scene, metadata)
     names = [*INPUT_FILES, *([FARMLAND_MASK] if (scene / FARMLAND_MASK).is_file() else []),
              *([FARMLAND_METADATA] if (scene / FARMLAND_METADATA).is_file() else [])]
@@ -376,6 +383,9 @@ def _copied_provenance(source: Path) -> dict:
             continue
         if not isinstance(payload, dict):
             continue
+        for key in ("shared_power_sha256", "shared_power_snapshot"):
+            if key in payload:
+                copied[key] = payload[key]
         if isinstance(payload.get("input_hashes"), dict) and "input_hashes" not in copied:
             copied["input_hashes"] = payload["input_hashes"]
         if isinstance(payload.get("source_input_hashes"), dict) and "source_input_hashes" not in copied:
@@ -389,7 +399,15 @@ def _publish(output_root, name, task, frame, routes, metadata, summary, start, e
     temporary = Path(tempfile.mkdtemp(prefix=".saving-", dir=output_root))
     try:
         summary = {**summary, "display_name": name}
-        write_routing_case(temporary, json_safe(routes), json_safe({**task.model_dump(), "experiment_name": name,
+        shared = metadata.get("shared_power_snapshot")
+        if task.shared_power_lines and shared is None:
+            # A filtered case retains the display snapshot in the task; rebuild the model
+            # provenance from the immutable version when publishing an ordinary copy.
+            metadata.update(snapshot_for_task(scene_directory(scenes_root(), task.scene_name), task,
+                {"dem": {"shape": [frame.height, frame.width], "target_transform": frame.transform, "reference_crs": frame.crs}}))
+            shared = metadata["shared_power_snapshot"]
+        display = {"shared_power_layer": shared["layer"]} if shared else {}
+        write_routing_case(temporary, json_safe(routes), json_safe({**task.model_dump(), **display, "experiment_name": name,
             "start_local": start, "end_local": end}), json_safe(asdict(frame)), json_safe(metadata), json_safe(summary))
         temporary.rename(output_root / experiment_id)
     finally:

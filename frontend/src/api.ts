@@ -48,6 +48,8 @@ export type JobRecord = Omit<GeneratedJobRecord, "status" | "result" | "error"> 
   error: Record<string, unknown> | null;
 };
 
+import type { PowerDataset, PowerPreview, PowerLayer } from "./map/power_lines";
+
 export class ApiRequestError extends Error {
   readonly status: number;
   readonly code: string | null;
@@ -62,12 +64,13 @@ export class ApiRequestError extends Error {
   }
 }
 
-function errorParts(body: { detail?: { message?: string; code?: string; scene_revision?: string } | { msg?: string }[] }, status: number): {
+function errorParts(body: { detail?: string | { message?: string; code?: string; scene_revision?: string } | { msg?: string }[] }, status: number): {
   message: string;
   code: string | null;
   sceneRevision: string | null;
 } {
   const detail = body.detail;
+  if (typeof detail === "string") return { message: detail, code: null, sceneRevision: null };
   if (Array.isArray(detail)) {
     const text = detail.map((item) => item.msg).filter(Boolean).join("；");
     return { message: text || `请求失败 (${status})`, code: null, sceneRevision: null };
@@ -88,7 +91,7 @@ function errorDetail(body: Parameters<typeof errorParts>[0], status: number): st
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
-  if (!headers.has("Content-Type")) {
+  if (!headers.has("Content-Type") && !(init?.body instanceof FormData)) {
     headers.set("Content-Type", "application/json");
   }
   const response = await fetch(path, {
@@ -405,6 +408,20 @@ export const getRoadSegments = (sceneId: string) =>
   request<{ segments: RoadSegment[]; kinds: number[]; count: number }>(
     `/api/v1/scenes/${encodeURIComponent(sceneId)}/road-segments`,
   );
+
+export const getPowerDatasets = () => request<{ items: PowerDataset[] }>("/api/v1/power-line-datasets");
+export const previewPowerDataset = (body: FormData) => request<PowerPreview>("/api/v1/power-line-datasets/preview", { method: "POST", body });
+export const confirmPowerDataset = (token: string) =>
+  request<PowerDataset>("/api/v1/power-line-datasets/confirm", { method: "POST", body: JSON.stringify({ token }) });
+export function getScenePowerLines(scene: string, reach: number, preview: string | null, signal?: AbortSignal) {
+  const query = new URLSearchParams({ reach_m: String(reach) });
+  if (preview) query.set("preview_id", preview);
+  return request<PowerLayer>(`/api/v1/scenes/${encodeURIComponent(scene)}/power-lines?${query}`, { signal });
+}
+export const choosePowerSource = (scene: string, id: string, reach: number) =>
+  request<PowerLayer>(`/api/v1/scenes/${encodeURIComponent(scene)}/power-lines/source`, {
+    method: "PUT", body: JSON.stringify({ dataset_id: id, reach_m: reach }),
+  });
 
 export type AdminBoundaryCollection = GeoJSON.FeatureCollection & { source?: string };
 

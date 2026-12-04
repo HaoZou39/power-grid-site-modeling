@@ -34,7 +34,7 @@ export type RoutingSolution = {
   };
   existing_line_crossing_length_m?: number;
   existing_line_crossing_count?: number;
-  existing_line_crossings?: { x: number; y: number }[];
+  existing_line_crossings?: { x: number; y: number; dataset_id?: string; version?: string; name?: string; record_id?: number }[];
   tortuosity_k?: number | null;
   tortuosity_status?: "ok" | "invalid";
   manual_edit_pending_evaluation?: boolean;
@@ -284,7 +284,7 @@ export const ROUTING_REEVALUATE_STATUS = "正在评价并保存方案，请稍�
 
 const ROUTING_EVALUATION_FIELDS = ["scene_name", "start", "end", "max_span_m", "tower_radius_m", "max_turn_deg",
   "road_setback_m", "highway_setback_m", "no_tower_zones", "no_cross_zones", "existing_power_lines",
-  "existing_line_crossing_buffer_m", "building_clearance_target_m", "building_clearance_filter_m"] as const;
+  "existing_line_crossing_buffer_m", "shared_power_lines", "building_clearance_target_m", "building_clearance_filter_m"] as const;
 
 function canonicalSaveValue(value: unknown): unknown {
   if (typeof value === "number") return Object.is(value, -0) ? 0 : Math.round(value * 1e9) / 1e9;
@@ -294,6 +294,10 @@ function canonicalSaveValue(value: unknown): unknown {
     return Object.fromEntries(Object.keys(record).sort().map((key) => [key, canonicalSaveValue(record[key])]));
   }
   return value;
+}
+
+export function sameEvaluationValue(left: unknown, right: unknown): boolean {
+  return JSON.stringify(canonicalSaveValue(left ?? null)) === JSON.stringify(canonicalSaveValue(right ?? null));
 }
 
 export function routingGeometryPending(routes: readonly { manual_edit_pending_evaluation?: boolean }[]): boolean {
@@ -315,7 +319,7 @@ export function routingSaveNeedsReevaluation(
   if (typeof resultRevision !== "string" || !resultRevision || typeof resultFrame !== "string" || !resultFrame) return true;
   if (typeof sceneRevision !== "string" || !sceneRevision || typeof sceneFrame !== "string" || !sceneFrame) return true;
   if (resultRevision !== sceneRevision || resultFrame !== sceneFrame) return true;
-  return ROUTING_EVALUATION_FIELDS.some((key) => JSON.stringify(canonicalSaveValue(task[key])) !== JSON.stringify(canonicalSaveValue(resultTask[key])));
+  return ROUTING_EVALUATION_FIELDS.some((key) => !sameEvaluationValue(task[key], resultTask[key]));
 }
 
 export function routingOrdinarySaveStatus(

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiRequestError, cancelJob, createJob, fetchRoutingArtifactText, getComputeInventory, getExperiment, getExperiments, getPlugins, resolveRoutingParameters } from "../api";
 import type { ExperimentRecord, SceneRecord } from "../api";
 import { shouldPoll } from "../run_status";
+import { usePowerLines } from "../map/use_power_lines";
 import { useJobPolling } from "../use_job_polling";
 import { SolutionGeneration } from "../map/solution_generation";
 import type { LocalPoint, SiteFrame } from "../map/site_frame";
@@ -14,7 +15,7 @@ import { readRoutingExperiment } from "./routing_experiment";
 import type { FilterSnapshot } from "../results/filter_snapshot";
 import type { FilterCaseSource } from "../results/use_filter_case_source";
 import type { RoutingBundle } from "./routing_result";
-import { retainedRoutingChoices, routingEndpointNotice, routingRouteNumbers } from "./routing_result";
+import { retainedRoutingChoices, routingEndpointNotice, routingRouteNumbers, sameEvaluationValue } from "./routing_result";
 import { DEFAULT_ROUTING_MODE, ROUTING_MODES, readRoutingPortfolio, routingModeContent, routingFileRoutes } from "./routing_portfolio";
 import type { RoutingDisplayMode, RoutingPortfolio } from "./routing_portfolio";
 import type { RoutingCorridorView, RoutingInspection, RoutingMapState } from "./routing_layer";
@@ -40,6 +41,8 @@ export interface RoutingWorkspaceProps {
 
 export function useRoutingController({ active, scene, frame, onLayer, onBusy, onBeginPick, onRegionErased, landuseBlocked, externalBusy }: RoutingWorkspaceProps) {
   const [edit, setEdit] = useState(new RoutingEdit());
+  const reach = Math.max(Number(edit.values.tower_radius_m) || 0, Number(edit.existingLineBuffer || defaultConfig.routing.existing_line_crossing_buffer_m) || 0, 0);
+  const sharedPower = usePowerLines(scene?.ready ? scene.id : null, scene?.frame?.frame_id, Number.isFinite(reach) ? reach : 0);
   const [computeInventory, setComputeInventory] = useState<ComputeInventory | null>(null);
   const [pick, setPick] = useState<PickingMode>(null);
   const [draft, setDraft] = useState<LocalPoint[]>([]);
@@ -52,7 +55,9 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
   const [bundle, setBundle] = useState<RoutingBundle | null>(null);
   const [resultTask, setResultTask] = useState<Record<string, unknown> | null>(null);
   const [resultSummary, setResultSummary] = useState<Record<string, unknown> | null>(null);
-  const [resultStale, setResultStale] = useState(false);
+  const [editsStale, setResultStale] = useState(false);
+  const resultStale = editsStale || Boolean(resultTask && sharedPower.layer &&
+    (sharedPower.layer.status === "choose" || !sameEvaluationValue(resultTask.shared_power_lines, sharedPower.layer.pin)));
   const [loadedExperimentId, setLoadedExperimentId] = useState<string | null>(null);
   const [resultRead, setResultRead] = useState<"idle" | "loading" | "ready" | "failed">("idle");
   const [filterSnapshot, setFilterSnapshot] = useState<FilterSnapshot | null>(null);
@@ -431,6 +436,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
   async function start() {
     if (!scene?.ready || scene.read_only || !frame || busy) return;
     if (landuseBlocked) { setError("请先保存或放弃土地类型修改，再开始选线。"); return; }
+    if (sharedPower.blocked) { setError(sharedPower.error || "请先确认共享电力线来源。"); return; }
     const token = generation.current.advance();
     onBeginPick();
     skipExperimentRestore.current = true;
@@ -443,15 +449,19 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
       const task = edit.task(scene.id, `${routingExperimentName(scene.title, {
         lng: Number(edit.start.lng), lat: Number(edit.start.lat),
       }, { lng: Number(edit.end.lng), lat: Number(edit.end.lat) })}_${Date.now()}`, frame);
-      const created = await createJob({ plugin_id: "routing.nsga2", config: task });
+      const created = await createJob({ plugin_id: "routing.nsga2", config: { ...task, shared_power_lines: sharedPower.layer?.pin ?? null } });
       if (!generation.current.isCurrent(token)) return;
       liveJob.current = created.job_id;
       setJobId(created.job_id);
       rememberRoutingJob(sessionStorage, scene.id, created.job_id);
       skipExperimentRestore.current = false;
       setNotice("选线已提交；运行期间接入点与约束固定。");
-    } catch (reason) { if (generation.current.isCurrent(token)) setError(reason instanceof Error ? reason.message : String(reason)); }
-    finally { if (generation.current.isCurrent(token)) setStarting(false); }
+    } catch (reason) {
+      if (generation.current.isCurrent(token)) {
+        if (reason instanceof ApiRequestError && reason.code === "power_line_source_changed") sharedPower.refresh();
+        setError(reason instanceof Error ? reason.message : String(reason));
+      }
+    } finally { if (generation.current.isCurrent(token)) setStarting(false); }
   }
 
   async function refreshHistory() {
@@ -527,7 +537,7 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     });
   }
 
-  return { edit, computeInventory, pick, draft, busy, endpointsLocked, jobId, job, error: jobId && !missing ? error || pollError : error, notice, history,
+  return { edit, sharedPower, computeInventory, pick, draft, busy, endpointsLocked, jobId, job, error: jobId && !missing ? error || pollError : error, notice, history,
     bundle, resultTask, resultSummary, resultStale, loadedExperimentId, resultRead, filterSnapshot, saveCount, fileRoutes, regionVisibility, setRegionVisibility, front, catalog, routeNumbers, selected, selectedId, compared, portfolio, displayMode, setDisplayMode: changeDisplayMode, paretoPage, setParetoPage, routeQuery, setRouteQuery: (value: string) => { setRouteQuery(value); setParetoPage(0); }, update, beginPick, removeRegion, removeExistingLine, undoRegionErase,
     toggleCompared, clearCompared: () => setCompared([]), selectRoute, deselectRoute, inspection, inspectionToken,
     closeInspection: () => { setInspection(null); setTowerEditRouteId(null); setAddingTowerRouteId(null); }, resultLoad, layer, start, cancel, refreshHistory, loadHistory, clearRoutes, clearRoutesDisabled,

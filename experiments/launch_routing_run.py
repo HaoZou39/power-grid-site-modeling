@@ -18,6 +18,7 @@ from config.project_config import RoutingConfig
 from experiments.output_writer import prepare_output_dir, staged_experiment
 from experiments.protected_farmland import MASK_NAME as FARMLAND_MASK, META_NAME as FARMLAND_METADATA
 from experiments.routing_output import write_routing_json, write_routing_outputs
+from experiments.power_line_catalog import bind_task, snapshot_for_task, snapshot_records
 from experiments.scene_lock import scene_write_lock
 from experiments.scene_store import ensure_scene_readable, scene_directory, scenes_root
 from experiments.scene_version import scene_data_version
@@ -28,7 +29,7 @@ from modeling.routing.types import RoutingConstraints, RoutingFrame
 INPUT_FILES = ("dem_1m.npy", "landuse_1m.npy", "road_segments_local.npy", "road_segment_kind.npy")
 
 
-def snapshot_routing_scene(scene_name: str, destination: Path, *, flow_task=None, rgb_cache_report=None) -> dict:
+def snapshot_routing_scene(scene_name: str, destination: Path, *, flow_task=None, rgb_cache_report=None, power_task=None) -> dict:
     scene = scene_directory(scenes_root(), scene_name)
     destination.mkdir()
     with scene_write_lock(scene_name, scene.parent, blocking=True):
@@ -53,6 +54,8 @@ def snapshot_routing_scene(scene_name: str, destination: Path, *, flow_task=None
             if rgb_digest is not None:
                 hashes[FLOW_RGB] = rgb_digest
         metadata = {**metadata, "scene_id": scene_name, "data_version": scene_data_version(scene, metadata), "input_hashes": hashes}
+        if power_task is not None:
+            metadata.update(snapshot_for_task(scene, power_task, metadata))
         write_routing_json(destination / "data_metadata.json", metadata)
         ensure_scene_readable(scene)
     return metadata
@@ -117,7 +120,8 @@ def problem_from_snapshot(directory: Path, task, metadata: dict, *, cache_report
                              no_tower_zones=polygons(task.no_tower_zones), no_cross_zones=polygons(task.no_cross_zones),
                              building_clearance_target_m=task.building_clearance_target_m,
                              building_clearance_filter_m=task.building_clearance_filter_m, cached_buildings=buildings)
-    return overlay_existing_lines(problem, task.existing_power_lines, task.existing_line_crossing_buffer_m)
+    return overlay_existing_lines(problem, task.existing_power_lines, task.existing_line_crossing_buffer_m,
+                                  imported=snapshot_records(metadata, task))
 
 
 def launch_routing_run(task, reporter, *, output_root: str | Path | None = None) -> Path:
@@ -137,6 +141,12 @@ def _launch_routing_run(task, reporter, output_root, routing_search, thread_repo
         snapshot = staged / "scene_snapshot"
         rgb_cache_report = {}
         flow_options = {"flow_task": task, "rgb_cache_report": rgb_cache_report} if task.algorithm.flow_matching.mode != "off" else {}
+        if "shared_power_lines" not in task.model_fields_set:
+            scene = scene_directory(scenes_root(), task.scene_name)
+            with scene_write_lock(task.scene_name, scene.parent, blocking=True):
+                task = bind_task(scene, task)
+        if task.shared_power_lines is not None:
+            flow_options["power_task"] = task
         metadata = snapshot_routing_scene(task.scene_name, snapshot, **flow_options)
         snapshot_s = time.perf_counter() - started
         reporter(.1, "context", "正在构建道路控制范围与选线上下文（CPU）")
@@ -144,6 +154,8 @@ def _launch_routing_run(task, reporter, output_root, routing_search, thread_repo
         problem = problem_from_snapshot(staged / "scene_snapshot", task, metadata, cache_report=cache_report)
         context_s = time.perf_counter() - started - snapshot_s
         form = {**task.model_dump(), "experiment_name": output_dir.name}
+        if "shared_power_snapshot" in metadata:
+            form["shared_power_layer"] = metadata["shared_power_snapshot"]["layer"]
         threads = thread_report()
         write_routing_json(staged / "resolved_config.json", {**form, "output_dir": str(output_dir),
             "start_local": problem.start, "end_local": problem.end,
@@ -189,6 +201,8 @@ def main() -> None:
     parser.add_argument("--output-root", type=Path)
     args = parser.parse_args()
     raw = json.loads(args.config.read_text(encoding="utf-8"))
+    if raw.get("shared_power_lines") is None:
+        raw.pop("shared_power_lines", None)  # A new CLI task resolves the active scene sources.
     task = RoutingRunConfig.model_validate(new_routing_task(raw, compute_inventory()))
     directory = launch_routing_run(task, lambda p, stage, message: print(f"{p:.0%} {stage}: {message}", flush=True), output_root=args.output_root)
     print(directory)

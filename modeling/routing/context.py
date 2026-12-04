@@ -69,6 +69,7 @@ class RoutingProblem:
     building_clearance_target_m: float | None = None
     cached_buildings: BuildingIndex | None = field(default=None, repr=False, compare=False)
     building_clearance_filter_m: float | None = None
+    existing_line_sources: tuple = ()
 
     def __post_init__(self):
         if self.building_clearance_target_m is not None and self.building_clearance_filter_m is not None:

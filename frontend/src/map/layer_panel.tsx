@@ -20,6 +20,7 @@ export function LayerPanel({
   demVisible,
   demOpacity,
   roadsVisible,
+  powerLines,
   roadError,
   adminBoundariesVisible,
   adminBoundaryError,
@@ -59,6 +60,7 @@ export function LayerPanel({
   demVisible: boolean;
   demOpacity: number;
   roadsVisible: boolean;
+  powerLines?: ReactNode;
   roadError: string;
   adminBoundariesVisible: boolean;
   adminBoundaryError: string;
@@ -229,6 +231,7 @@ export function LayerPanel({
             )}
           </LayerGroup>}
 
+          {powerLines}
           <LayerGroup title="交通与规划">
             <LayerSwitch
               label="道路网络"

@@ -659,3 +659,7 @@ invalid bounds and empty candidates. An isolated subprocess checks that the snap
 writer does not load modeling or PyTorch.
 
 Routing workspace save checks cover selecting the recorded filtered-route IDs from the complete Pareto geometry file, preserving their order and routes absent from the old published set, and rejecting empty or invalid lists without fallback. Frontend checks keep all four ordinary file actions on that same list, check PNG geometry membership, match numeric CSV/JSON identifiers to the table, and preserve persisted numbers across reopening, sorting, view switches and restored snapshots. Backend cases retain the same numbers in routes.json and both CSV tables.
+
+## Shared power-line imports
+
+Run `tests/test_shared_power_lines.py` for ZIP validation, version conflicts, scene source selection, job admission, snapshot replay and ordinary case saves. The geometric fixtures cover an outside centerline, disconnected parts, duplicate contacts within one source record, zero-width buffers, voltage labels and cable-only scenes. Compare reference, compiled CPU and tensor evaluators on the same routes. Use the real archive separately to check catalog totals, scene hit counts and map inspection. Use `experiments.validate_routing --repeat` with a fixed task to compare the published routes byte for byte.

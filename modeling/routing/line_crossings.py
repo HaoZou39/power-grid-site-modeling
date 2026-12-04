@@ -1,4 +1,4 @@
-"""Unique planar contacts with each hand-drawn line, independent of its raster buffer."""
+"""Unique planar contacts with each existing-line record, independent of its raster buffer."""
 
 import numpy as np
 from numba import njit
@@ -59,15 +59,16 @@ def _contacts(route, line):
     return points, overlaps
 
 
-def reference_crossings(points, lines, *, markers=False):
+def reference_crossings(points, lines, *, markers=False, sources=()):
     route = LineString(points)
     count, locations = 0, []
-    for line in lines:
+    for index, line in enumerate(lines):
         singles, overlaps = _contacts(route, line)
         count += len(singles) + len(overlaps)
         if markers:
             singles.extend(part.interpolate(0.5, normalized=True) for part in overlaps)
-            locations.extend({"x": p.x, "y": p.y} for p in singles)
+            source = sources[index] if sources else None
+            locations.extend({"x": p.x, "y": p.y, **(source or {})} for p in singles)
     return locations if markers else count
 
 
@@ -134,7 +135,7 @@ class LineCrossingIndex:
     def __init__(self, lines):
         self.lines = lines
         self.simple = all(line.is_simple for line in lines)
-        coordinates = [np.asarray(line.coords) for line in lines]
+        coordinates = [np.asarray(part.coords) for line in lines for part in _parts(line)]
         ends = np.concatenate([np.column_stack((p[:-1], p[1:])) for p in coordinates])
         lo = np.minimum(ends[:, :2], ends[:, 2:])
         hi = np.maximum(ends[:, :2], ends[:, 2:])

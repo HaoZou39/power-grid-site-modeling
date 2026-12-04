@@ -115,6 +115,19 @@ class ExistingPowerLine(BaseModel):
         return self
 
 
+class PowerLinePin(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    frame_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    versions: dict[Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")], Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]]
+    line_source: str | None
+
+    @model_validator(mode="after")
+    def known_source(self):
+        if not self.versions or (self.line_source is not None and self.line_source not in self.versions):
+            raise ValueError("电力线任务版本与所选来源不一致")
+        return self
+
+
 class RoutingRunConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     scene_name: str = Field(default=_DEFAULTS.default_scene, min_length=1, title="场景")
@@ -134,6 +147,7 @@ class RoutingRunConfig(BaseModel):
     algorithm: RoutingParameters = Field(default_factory=RoutingParameters, title="算法配置")
     no_tower_zones: list[list[tuple[float, float]]] = Field(default_factory=list, title="禁止落塔区域（局部米坐标）")
     no_cross_zones: list[list[tuple[float, float]]] = Field(default_factory=list, title="禁止跨越区域（局部米坐标）")
+    shared_power_lines: PowerLinePin | None = Field(default=None, title="共享电力线版本")
     existing_power_lines: list[ExistingPowerLine] = Field(default_factory=list, title="既有输电线路（局部米坐标）")
     existing_line_crossing_buffer_m: float = Field(
         default=_DEFAULTS.routing.existing_line_crossing_buffer_m, ge=0, strict=True,

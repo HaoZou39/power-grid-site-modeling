@@ -40,6 +40,9 @@ def _verify_snapshot_inputs(source, snapshot, hashes, task):
 def validate_routing(task: RoutingRunConfig, output_root: Path, *, repeat: bool) -> dict:
     import resource
 
+    from experiments.power_line_catalog import bind_task
+    if "shared_power_lines" not in task.model_fields_set:
+        task = bind_task(scene_directory(scenes_root(), task.scene_name), task)
     output_root.mkdir(parents=True, exist_ok=True)
     report = lambda progress, stage, message: print(f"{progress:.0%} {stage}: {message}", flush=True)
     directory = launch_routing_run(task, report, output_root=output_root / "runs")

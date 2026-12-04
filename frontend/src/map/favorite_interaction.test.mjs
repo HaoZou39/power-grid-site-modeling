@@ -29,6 +29,8 @@ assert.equal(mapSource.includes("onPreviewFavoriteMove"), false);
 const selected = [], created = [];
 const context = {
   tool: "pan",
+  powerFeatureAt: () => null,
+  powerPopup: { current: null },
   routingRef: { current: null },
   handlers: { current: {
     onSelectFavorite: (id) => selected.push(id),
@@ -211,7 +213,13 @@ hits = { "routing-lines": [{ properties: { kind: "route", route_id: "r" } }] };
 run("onClick", mouse(15, 25));
 assert.equal(inspections.at(-1).target.kind, "route");
 assert.equal(inspections.at(-1).target.spanIndex, 1);
-console.log("routing hover: points, lines, selection and dragging passed");
+const hitSource = [];
+context.showPowerDetails = (_map, _at, props) => { hitSource.push(props); return { remove() {} }; };
+hits = { "routing-points": [{ properties: { kind: "existing-crossing", dataset_id: "province", record_id: 17 } }] };
+run("onClick", mouse(15, 25));
+assert.equal(hitSource[0].record_id, 17);
+assert.equal(inspections.at(-1).target.kind, "route");
+console.log("routing hover: points, lines, source crossings, selection and dragging passed");
 
 const fittedBounds = [];
 const camera = {

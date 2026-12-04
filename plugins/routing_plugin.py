@@ -16,12 +16,13 @@ class RoutingPlugin:
 
     def describe(self) -> PluginSpec:
         schema = plugin_schema(RoutingRunConfig)
+        schema["properties"].pop("shared_power_lines")  # Server-owned source/version reference.
         # Generic forms and the routing UI share the resolved schema defaults.
         algorithm = schema["properties"]["algorithm"]
         algorithm["default"] = RoutingParameters().model_dump()
         algorithm["x-quick-generations"] = load_default_config().routing_quick_generations
         return PluginSpec(self.id, self.version, "algorithm", "杆塔多目标选线",
-            "固定接入点，优化新增塔数、DEM三维长度与等权跨越长度，可增加建筑退距缺口目标或在搜索后按逐塔净距筛选。绘有既有线路时，同时最小化平面交叉次数。逐塔限制水平转角，净空未校核。", schema)
+            "固定接入点，优化新增塔数、DEM三维长度与等权跨越长度，可增加建筑退距缺口目标或在搜索后按逐塔净距筛选。手绘或导入架空线路时，同时最小化平面交叉次数。逐塔限制水平转角，净空未校核。", schema)
 
     def validate_config(self, config: dict) -> None:
         RoutingRunConfig.model_validate(config)
@@ -29,7 +30,9 @@ class RoutingPlugin:
     def run(self, config: dict, reporter) -> PluginResult:
         from experiments.launch_routing_run import launch_routing_run
         started = time.perf_counter()
-        directory = launch_routing_run(RoutingRunConfig.model_validate(config), reporter)
+        # Persisted Jobs from before shared imports have no source pin.
+        task = RoutingRunConfig.model_validate({"shared_power_lines": None, **config})
+        directory = launch_routing_run(task, reporter)
         summary = json.loads((directory / "run_summary.json").read_text(encoding="utf-8"))
         return PluginResult("succeeded", {}, {"experiment_id": directory.name, "problem_type": "routing",
             "task_elapsed_s": time.perf_counter() - started,

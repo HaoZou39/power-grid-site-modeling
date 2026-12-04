@@ -2,15 +2,19 @@ import { useEffect, useRef, useState } from "react";
 import { confirmSceneData, getRoadPreview, previewSceneData, restoreOsmRoads } from "../api";
 import type { CadFeasibleZones, RoadSegment, SceneDataPreview } from "../api";
 import { dataImportBody } from "./scene_data_import";
+import { PowerLineImport } from "./power_line_import";
 import { CadImportPanel } from "./cad_import_panel";
 
 export type ImportMapPreview = { farmlandUrl: string | null; roads: { segments: RoadSegment[]; kinds: number[] } | null };
 
-export function SceneDataImportDialog({ open, sceneId, sceneTitle, roadProvider, onCadFeasible, onClose, onPreview, onCommitted }: {
+export function SceneDataImportDialog({ open, sceneId, sceneTitle, roadProvider, powerReach, onPowerPreview, onPowerPublished, onCadFeasible, onClose, onPreview, onCommitted }: {
   open: boolean;
   sceneId: string | null;
   sceneTitle: string;
   roadProvider: string;
+  powerReach: number;
+  onPowerPreview: (value: GeoJSON.FeatureCollection | null) => void;
+  onPowerPublished: () => void;
   onCadFeasible: (zones: CadFeasibleZones) => void;
   onClose: () => void;
   onPreview: (value: ImportMapPreview | null) => void;
@@ -23,6 +27,7 @@ export function SceneDataImportDialog({ open, sceneId, sceneTitle, roadProvider,
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [restoreConfirm, setRestoreConfirm] = useState(false);
+  const [powerBusy, setPowerBusy] = useState(false);
   const [cadBusy, setCadBusy] = useState(false);
   const generation = useRef(0);
   const previewCallback = useRef(onPreview);
@@ -32,7 +37,7 @@ export function SceneDataImportDialog({ open, sceneId, sceneTitle, roadProvider,
     generation.current++;
     setFarmland(null); setRoads(null); setProvider(""); setPreview(null);
     setBusy(false); setError(""); setRestoreConfirm(false);
-    setCadBusy(false);
+    setCadBusy(false); setPowerBusy(false);
     previewCallback.current(null);
     return () => { generation.current++; };
   }, [open, sceneId]);
@@ -72,7 +77,7 @@ export function SceneDataImportDialog({ open, sceneId, sceneTitle, roadProvider,
   }
 
   const area = preview?.farmland?.area_m2 ?? 0;
-  const processing = busy || cadBusy;
+  const processing = busy || cadBusy || powerBusy;
   return <div className="scene-build-backdrop" onClick={() => { if (!processing) onClose(); }}>
     <section className="scene-build-dialog farmland-import-dialog" role="dialog" aria-modal="true" aria-label="导入数据"
       onClick={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key === "Escape" && !processing) onClose(); }}>
@@ -81,6 +86,8 @@ export function SceneDataImportDialog({ open, sceneId, sceneTitle, roadProvider,
       <div className="scene-build-body">
         <CadImportPanel key={sceneId} sceneId={sceneId} disabled={processing}
           onBusy={setCadBusy} onApplied={(zones) => { onCadFeasible(zones); onClose(); }} />
+        <PowerLineImport key={sceneId + "-power"} scene={sceneId} reach={powerReach} disabled={processing} onBusy={setPowerBusy}
+          onPreview={onPowerPreview} onPublished={() => { onPowerPublished(); onClose(); }} />
         <section className="import-section" aria-label="地理数据导入">
           <div className="import-section-head"><h3>地理数据导入</h3><span>可选</span></div>
           <div className="import-file-grid">

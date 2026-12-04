@@ -326,7 +326,7 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
           onChange={(event) => state.setRouteQuery(event.target.value)} />}
       </div>}
       {corridorResult.error && <p role="status">走廊分组不可用：{corridorResult.error}，已显示原线路列表。</p>}
-      {resultStale && <p role="status">当前接入点或配置已修改，显示的是修改前的线路结果；请重新选线。</p>}
+      {resultStale && <p role="status">当前接入点、配置或电力线来源已变化。显示的结果使用案例保存时的数据。</p>}
       {!activeFocusGroupId && typeof resultSummary?.generation_count === "number" && <p aria-label="选线实际预算">
         实际完成 {resultSummary.generation_count} 代，搜索评价 {String(resultSummary.evaluation_count)} 次（其中初始化 {String(resultSummary.initialization_evaluations)} 次）。
       </p>}

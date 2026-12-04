@@ -788,3 +788,9 @@ Path("/path/to/new-pilot-task.json").write_text(json.dumps(task, indent=2))
 Run this new task with the routing CLI or Jobs API. This example selects the CPU reference execution explicitly; the same mechanism list is enabled by the project default tensor path. The UI supports hybrid initialization and displays all mechanisms retained from task history. Local/global internal trials share the total budget, so the actual number of generations is smaller than the simple budget/population upper bound. Production code never imports the frozen original source.
 
 Correctness probes use `python -m experiments.validate_pilot_components --tasks ... --mechanisms ... --mode hybrid --seed ... --evaluations ... --output /path/to/new-directory --job`. They suppress quality computation and isolate Job publication. Completed experiments and final diagnosis artifacts are indexed only in `markdown/EXPERIMENT_LOG.md`.
+
+## Import an existing power-line dataset
+
+In the map, open **File → Import data → Shared power-line dataset** (文件 → 导入数据 → 共享电力线数据集). Choose a single polyline Shapefile ZIP, preview the counts and scene overlay, then confirm publication. To publish a revision, select the existing dataset before choosing the file. The GIS panel shows the scene intersections and nearby overhead lines. If two overhead sources cover the same scene, preview the alternatives and select the source to use for routing.
+
+The API and worker must share `SCENE_ROOT`. Preserve its `.power-lines/` directory when moving or backing up the scene library. Each published version contains the original ZIP, metadata and a part-level spatial index. A new routing task resolves the current scene source. Opening an existing routing case reads the saved version and layer. Geometry and evaluation rules are documented in `markdown/DATA_MODULE_SUMMARY.md` and `markdown/MODELING_MODULE_SUMMARY.md`.

@@ -70,6 +70,12 @@ class JobService:
                     raise SceneBusyError("该场景已有排队、运行或取消中的任务。")
                 from experiments.scene_store import ensure_scene_writable, scene_directory, scenes_root
                 ensure_scene_writable(scene_directory(scenes_root(), str(scene_name)))
+                if plugin_id == "routing.nsga2":
+                    from config.routing_task import RoutingRunConfig
+                    from experiments.power_line_catalog import bind_task
+                    task = bind_task(scene_directory(scenes_root(), str(scene_name)),
+                                     RoutingRunConfig.model_validate(config), check_request=True)
+                    config = {**config, "shared_power_lines": task.shared_power_lines.model_dump() if task.shared_power_lines else None}
                 if plugin_id == "site.reevaluate_poses":
                     from experiments.scene_version import scene_data_version
                     if scene_data_version(scene_directory(scenes_root(), str(scene_name)))["scene_revision"] != config["expected_revision"]:

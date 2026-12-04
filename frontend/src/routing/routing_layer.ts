@@ -163,7 +163,7 @@ export function routingFeatures(frame: SiteFrame, state: RoutingMapState | null)
     }
   }
   for (const point of selectedCrossings(state)) {
-    add({ type: "Point", coordinates: xy(point) }, { kind: "existing-crossing", color: "#ff5a6a" });
+    add({ type: "Point", coordinates: xy(point) }, { ...point, kind: "existing-crossing", color: "#ff5a6a" });
   }
   return { type: "FeatureCollection", features };
 }
@@ -176,7 +176,7 @@ function samePoint(a: LocalPoint | null | undefined, b: LocalPoint | null | unde
   return a === b || (!!a && !!b && a.x === b.x && a.y === b.y);
 }
 
-function selectedCrossings(state: RoutingMapState): readonly LocalPoint[] {
+function selectedCrossings(state: RoutingMapState) {
   return state.routes.find((route) => route.id === state.selectedId)?.existing_line_crossings ?? [];
 }
 
@@ -192,7 +192,7 @@ function sameGeometry(a: RoutingMapState | null, b: RoutingMapState | null): boo
       || (a.corridorView?.focusedGroupId == null) !== (b.corridorView?.focusedGroupId == null)
       || !sameItems(a.corridorView?.bands ?? [], b.corridorView?.bands ?? [], (left, right) => left.id === right.id
         && left.color === right.color && sameItems(left.routes, right.routes, (one, other) => one.id === other.id && one.points === other.points))
-      || !sameItems(selectedCrossings(a), selectedCrossings(b), samePoint)) return false;
+      || !sameItems(selectedCrossings(a), selectedCrossings(b), (p, q) => samePoint(p, q) && p.dataset_id === q.dataset_id && p.version === q.version && p.record_id === q.record_id)) return false;
   const priorTowers = visibleTowerRoutes(a), nextTowers = visibleTowerRoutes(b);
   return sameItems(a.routes, b.routes, (left, right) => left.id === right.id && left.points === right.points)
     && b.routes.every(({ id }) => priorTowers.has(id) === nextTowers.has(id));

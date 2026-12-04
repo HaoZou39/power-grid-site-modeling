@@ -254,6 +254,9 @@ def _publish_scene_directory(staged: Path, destination: Path) -> None:
     backup.parent.mkdir(parents=True, exist_ok=True)
     if backup.exists():
         shutil.rmtree(backup)
+    source_choice = destination / "power_line_source.json"
+    if source_choice.is_file():
+        shutil.copyfile(source_choice, staged / source_choice.name)
     os.replace(destination, backup)
     try:
         os.replace(staged, destination)
