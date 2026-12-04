@@ -456,12 +456,9 @@ export function violationHighlight(route: RoutingSolution): { towers: number[]; 
   return { towers: [...towers].sort((left, right) => left - right), spans: [...spans].sort((left, right) => left - right), endpoints: [...endpoints] };
 }
 
-export function routingViolationSummary(route: RoutingSolution): string {
-  if (routeMetricsPending(route)) return "待评价";
-  if (route.is_feasible !== false) return "";
-  if (Array.isArray(route.violation_details) && route.violation_details.length > 0) return routingViolationLines(route).join("；");
-  return Object.entries(route.violations ?? {}).filter((entry): entry is [string, number] => typeof entry[1] === "number" && entry[1] !== 0)
-    .map(([key, value]) => `${key}=${value}`).join("；");
+/** Same sentences as the detail card, joined for one CSV cell. Pending and feasible routes stay blank. */
+export function routingViolationSummary(route: RoutingSolution, task?: Record<string, unknown> | null): string {
+  return routingViolationLines(route, task).join("；");
 }
 
 const LIVE_ROUTING_METRICS = new Set<RoutingSortKey>(["tower_count", "tortuosity_k"]);

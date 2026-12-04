@@ -308,21 +308,24 @@ assert.equal(routeRankingValue({ ...withClearance, manual_edit_pending_evaluatio
 assert.equal(buildingClearanceText({ ...engineeringRoute, min_building_clearance_m: null }), "无已识别建筑");
 assert.equal(buildingClearanceText({ ...engineeringRoute, points: [solution.points[0], solution.points.at(-1)] }), "无新增塔");
 assert.equal(buildingClearanceText(engineeringRoute), "未评价");
-assert.ok(routingCsv({ ...bundle, routes: [withClearance] }).includes('"20.24999"'));
+assert.ok(routingCsv({ ...bundle, routes: [withClearance] }).includes('"20.25"'));
+assert.equal(routingCsv({ ...bundle, routes: [withClearance] }).includes("20.24999"), false);
 const setbackRoute = { ...engineeringRoute, objectives: { ...engineeringObjectives, building_clearance_deficit_m: 9 },
   building_clearance: { target_m: 50, status: "below_target", nearest_tower: 1, capped_tower_gaps_m: [41] } };
 const setbackBundle = { ...bundle, routes: [setbackRoute] };
 assert.equal(parseRoutingResult(JSON.stringify(setbackBundle), "test", info).routes[0].building_clearance.nearest_tower, 1);
 assert.equal(routingComparison([setbackRoute], [setbackRoute.id])[0].values.length, 5);
-assert.match(routingCsv(setbackBundle), /最大退距缺口/);
+assert.match(routingCsv(setbackBundle), /建筑退距缺口\(m\)/);
+assert.match(routingCsv(setbackBundle), /"9.00"/);
+assert.doesNotMatch(routingCsv(setbackBundle), /最近塔号|退距状态|筛选建筑净距|below_target/);
 assert.equal(edit.copy({ buildingClearance: "50" }).task("test", "run", frame).building_clearance_target_m, 50);
 assert.equal(RoutingEdit.fromTask(task).buildingClearance, "");
 assert.throws(() => edit.copy({ buildingClearance: "0" }).task("test", "run", frame), /建筑期望退距/);
 const currentBundle = { ...bundle, routes: [engineeringRoute] };
 assert.deepEqual(parseRoutingResult(JSON.stringify(currentBundle), "test", info).routes[0].objectives, engineeringObjectives);
 assert.equal(routingComparison([engineeringRoute], [engineeringRoute.id])[0].values.length, 4);
-assert.match(routingCsv(currentBundle), /最大单塔转角/);
-assert.doesNotMatch(routingCsv(currentBundle), /水平曲折/);
+assert.match(routingCsv(currentBundle), /最大水平转角\(°\)/);
+assert.doesNotMatch(routingCsv(currentBundle), /最大转角塔号|转角总和|水平曲折/);
 assert.deepEqual(orderedIds(null), ["route-1", "route-2", "route-3"]);
 assert.deepEqual(orderedIds({ objective: "tower_count", direction: "ascending" }), ["route-1", "route-3", "route-2"]);
 assert.deepEqual(orderedIds({ objective: "tower_count", direction: "descending" }), ["route-2", "route-1", "route-3"]);
@@ -475,7 +478,8 @@ assert.doesNotMatch(routingCsv(bundle), /route-1/);
 assert.equal(JSON.parse(routingJson(bundle, task)).routes[0].number, 1);
 assert.deepEqual(JSON.parse(routingJson(bundle, task)).routes[0].points, expectedGeographic(info, solution.points));
 assert.equal(JSON.parse(routingJson(bundle, task)).routes[0].points[0].x, undefined);
-assert.match(routingCsv(bundle), /""role"":""tower""/);
+assert.match(routingCsv(bundle), /""类型"":""塔位""/);
+assert.doesNotMatch(routingCsv(bundle), /longitude_deg|"role"/);
 function csvRows(csv) {
   const text = csv.replace(/^\ufeff/, "").trim();
   const rows = [];
@@ -506,11 +510,19 @@ function expectedGeographic(frameInfo, points) {
     return { longitude_deg: Number(lng.toFixed(6)), latitude_deg: Number(lat.toFixed(6)), z: point.z, role: point.role };
   });
 }
+function expectedCsvPoints(frameInfo, points) {
+  const roles = { start: "起点", tower: "塔位", end: "终点" };
+  return expectedGeographic(frameInfo, points).map((point) => ({
+    经度: point.longitude_deg, 纬度: point.latitude_deg,
+    高程: point.z == null || !Number.isFinite(point.z) ? null : Number(Number(point.z).toFixed(2)),
+    类型: roles[point.role] ?? point.role,
+  }));
+}
 const geometryBefore = JSON.stringify(solution.points);
 const exportedCsv = routingCsv(bundle);
 assert.match(exportedCsv, /线路点\(CGCS2000经纬度JSON\)/);
 assert.equal(exportedCsv.includes("局部米坐标"), false);
-assert.deepEqual(csvGeographicPoints(exportedCsv), expectedGeographic(info, solution.points));
+assert.deepEqual(csvGeographicPoints(exportedCsv), expectedCsvPoints(info, solution.points));
 assert.equal(JSON.stringify(solution.points), geometryBefore);
 assert.equal(solution.points[1].role, "tower");
 const zone50 = { ...info, crs: "EPSG:32650" };
@@ -520,28 +532,71 @@ const direct = { ...solution, id: "direct", objectives: { ...solution.objectives
 for (const [label, frameInfo, route] of [["utm-50", zone50, solution], ["shifted-origin", shifted, solution], ["no-tower", info, direct]]) {
   const sample = { ...bundle, scene_name: label, frame: frameInfo, routes: [route] };
   const before = JSON.stringify(route.points);
-  assert.deepEqual(csvGeographicPoints(routingCsv(sample)), expectedGeographic(frameInfo, route.points), label);
+  assert.deepEqual(csvGeographicPoints(routingCsv(sample)), expectedCsvPoints(frameInfo, route.points), label);
   assert.equal(JSON.stringify(route.points), before, label);
 }
-assert.notEqual(csvGeographicPoints(routingCsv({ ...bundle, frame: zone50 }))[0].longitude_deg, csvGeographicPoints(exportedCsv)[0].longitude_deg);
-assert.notEqual(csvGeographicPoints(routingCsv({ ...bundle, frame: shifted }))[0].longitude_deg, csvGeographicPoints(exportedCsv)[0].longitude_deg);
+assert.notEqual(csvGeographicPoints(routingCsv({ ...bundle, frame: zone50 }))[0].经度, csvGeographicPoints(exportedCsv)[0].经度);
+assert.notEqual(csvGeographicPoints(routingCsv({ ...bundle, frame: shifted }))[0].经度, csvGeographicPoints(exportedCsv)[0].经度);
 const globalFrame = { crs: siteFrame.crs, transform: [siteFrame.xScale, 0, siteFrame.originX, 0, siteFrame.yScale, siteFrame.originY], width: siteFrame.widthM, height: siteFrame.heightM };
 activateSiteFrame(shifted);
 try {
-  assert.deepEqual(csvGeographicPoints(routingCsv(bundle)), expectedGeographic(info, solution.points));
+  assert.deepEqual(csvGeographicPoints(routingCsv(bundle)), expectedCsvPoints(info, solution.points));
 } finally { activateSiteFrame(globalFrame); }
 const exportedCase = { ...bundle, scene_name: "saved-case", frame: zone50 };
-assert.deepEqual(csvGeographicPoints(routingCsv(exportedCase)), expectedGeographic(zone50, solution.points));
-assert.notDeepEqual(csvGeographicPoints(routingCsv(exportedCase)), expectedGeographic(info, solution.points));
+assert.deepEqual(csvGeographicPoints(routingCsv(exportedCase)), expectedCsvPoints(zone50, solution.points));
+assert.notDeepEqual(csvGeographicPoints(routingCsv(exportedCase)), expectedCsvPoints(info, solution.points));
 const filteredCsv = exportFilterResult(multiFilter, "csv");
 assert.equal(filteredCsv.replace(/^\ufeff/, "").trim().split("\r\n").length, 2);
 assert.match(filteredCsv.split("\r\n")[1], /^"1",/);
-assert.deepEqual(csvGeographicPoints(filteredCsv), expectedGeographic(info, solution.points));
+assert.deepEqual(csvGeographicPoints(filteredCsv), expectedCsvPoints(info, solution.points));
 const filteredJson = JSON.parse(exportFilterResult(multiFilter, "json"));
 assert.equal(filteredJson.routes.length, 1);
 assert.deepEqual(filteredJson.routes[0].points, expectedGeographic(info, solution.points));
 assert.equal(filteredJson.filter_snapshot.candidates[0].data.points[0].x, solution.points[0].x);
 assert.equal(filteredJson.filter_snapshot.retained_ids[0], "route-keep");
+const catalog = {
+  ...multiFilter,
+  scope: { save_all_candidates: true },
+  context: { frame: info, task, corridor_grouping: { groups: [
+    { id: "a", member_route_ids: ["route-drop"] },
+    { id: "b", member_route_ids: ["route-keep"] },
+  ] } },
+};
+const catalogRows = csvRows(exportFilterResult(catalog, "csv"));
+assert.deepEqual(catalogRows[0].slice(0, 4), ["线路编号", "所属走廊", "筛选状态", "可行性"]);
+assert.deepEqual([catalogRows[1][0], catalogRows[1][1], catalogRows[1][2]], ["1", "走廊2", "保留"]);
+assert.deepEqual([catalogRows[2][0], catalogRows[2][1], catalogRows[2][2]], ["2", "走廊1", "筛除"]);
+assert.equal(catalogRows[0].includes("保留顺序") || catalogRows[0].includes("筛选记录") || catalogRows[0].includes("最大转角塔号"), false);
+assert.equal(catalogRows[0].at(-1), "线路点(CGCS2000经纬度JSON)");
+assert.equal(catalogRows.length, 3);
+const pendingRow = csvRows(routingCsv({ ...bundle, routes: [pendingRoute] }));
+const pendingAt = (label) => pendingRow[1][pendingRow[0].indexOf(label)];
+assert.equal(pendingAt("可行性"), "待评价");
+assert.equal(pendingAt("线路三维长度(m)"), "待评价");
+assert.equal(pendingAt("新增塔数"), "7");
+assert.equal(pendingAt("不可行原因"), "");
+assert.equal(pendingRow[1].includes("99"), false);
+const siteChoice = { id: "s1", x: 12.5, y: 23.25, theta: 0, demSoft: "0.20", roadDistance: "18", demandDistance: "4",
+  roadHaul: "6.5", offroadHaul: "3.5", haulRise: "1.2", obstacleHardCount: "8", feasible: "可行",
+  rawMetrics: { roadHaul: 6.5, haulRise: 1.234 } };
+const siteSnapshot = { schema_version: 1, problem_type: "site", scene_name: "test", source_experiment_id: null, scene_version: {},
+  captured_at: "2026-12-05T00:00:00.000Z", scope: { save_all_candidates: true },
+  context: { frame: info, widthM: 10, heightM: 8, form: { origin_x: 1, origin_y: 2 } },
+  candidates: [
+    { id: "s1", original_number: 1, data: siteChoice, geometry: {}, metrics: {} },
+    { id: "s2", original_number: 2, data: { ...siteChoice, id: "s2", feasible: "不可行" }, geometry: {}, metrics: {} },
+  ], retained_ids: ["s1"], stages: [], display_sort: null };
+const siteRows = csvRows(exportFilterResult(siteSnapshot, "csv"));
+assert.deepEqual(siteRows[0], ["方案编号", "经度（CGCS2000，度）", "纬度（CGCS2000，度）", "方位角（宽边，度）", "地形平整度", "道路距离（米）", "进站长度（米）", "进站累计高差（米）", "沿路运输长度（米）", "可行性", "筛选状态"]);
+assert.equal(siteRows[1].at(-1), "保留");
+assert.equal(siteRows[2].at(-1), "筛除");
+assert.equal(siteRows[1][7], "1.23");
+assert.equal(siteRows[1][8], "6.50");
+assert.equal(siteRows[0].includes("需求点距离") || siteRows[0].includes("禁建覆盖格数") || siteRows[0].includes("保留顺序"), false);
+const siteWithoutOrigin = csvRows(exportFilterResult({ ...siteSnapshot, context: { ...siteSnapshot.context, form: {} } }, "csv"));
+assert.equal(siteWithoutOrigin[0].includes("沿路运输长度（米）"), false);
+assert.equal(siteWithoutOrigin[0].length, 10);
+assert.equal(JSON.parse(exportFilterResult(siteSnapshot, "json")).solutions[0].demand_distance_m, 4);
 for (const broken of [null, { crs: "EPSG:4326", transform: info.transform, width: 32, height: 32 },
   { ...info, transform: [0, 1, 0, 1, 0, 0] }, { ...info, crs: "" }]) {
   assert.throws(() => routingCsv({ ...bundle, frame: broken }), /无法导出地理坐标/, JSON.stringify(broken?.crs ?? broken));
@@ -561,11 +616,11 @@ if (existsSync(juxiRoot)) {
   routes.forEach((route, index) => {
     assert.deepEqual(route.points, frozen[index]);
     const points = JSON.parse(juxiRows[index + 1].at(-1));
-    assert.deepEqual(points, expectedGeographic(pareto.frame, route.points));
-    assert.deepEqual([points[0].longitude_deg, points[0].latitude_deg], [120.076372, 27.551803]);
-    assert.deepEqual([points.at(-1).longitude_deg, points.at(-1).latitude_deg], [120.199933, 27.490414]);
-    assert.equal(points[0].role, "start");
-    assert.equal(points.at(-1).role, "end");
+    assert.deepEqual(points, expectedCsvPoints(pareto.frame, route.points));
+    assert.deepEqual([points[0].经度, points[0].纬度], [120.076372, 27.551803]);
+    assert.deepEqual([points.at(-1).经度, points.at(-1).纬度], [120.199933, 27.490414]);
+    assert.equal(points[0].类型, "起点");
+    assert.equal(points.at(-1).类型, "终点");
   });
   const juxiJson = JSON.parse(routingJson({ ...pareto, routes }, {}));
   routes.forEach((route, index) => {
@@ -1036,7 +1091,12 @@ const legacyLines = routingViolationLines(legacyRoute, { max_span_m: 400, max_tu
 assert.equal(legacyLines.some((line) => line.includes("第1档水平档距")), true);
 assert.equal(legacyLines.some((line) => line.includes("累计超出")), false);
 assert.equal(legacyLines.some((line) => line.includes("存在 2 处违反禁止落塔")), true);
-assert.equal(routingViolationSummary(legacyRoute), "blocked_tower_count=2；span_excess_m=12.5");
+assert.equal(routingViolationSummary(legacyRoute, { max_span_m: 400, max_turn_deg: 90 }), legacyLines.join("；"));
+assert.equal(csvRows(routingCsv({ ...bundle, routes: [violationRoute] }))[1].at(-2), routingViolationLines(violationRoute).join("；"));
+assert.equal(csvRows(routingCsv({ ...bundle, routes: [legacyRoute] }, { max_span_m: 400, max_turn_deg: 90 }))[1].at(-2).includes("blocked_tower_count"), false);
+assert.equal(routingViolationSummary(legacyRoute).includes("blocked_tower_count"), false);
+assert.equal(routingViolationSummary({ ...legacyRoute, is_feasible: true }), "");
+assert.equal(routingViolationSummary({ ...legacyRoute, manual_edit_pending_evaluation: true }), "");
 assert.deepEqual(violationHighlight(violationRoute), { towers: [2, 4, 5, 6, 8], spans: [3, 4, 7], endpoints: ["start"] });
 assert.deepEqual(violationHighlight({ ...violationRoute, is_feasible: true }), { towers: [], spans: [], endpoints: [] });
 const editedAway = moveTower(violationRoute, 1, { x: 12, y: 8 });

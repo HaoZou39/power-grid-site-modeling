@@ -28,33 +28,17 @@ type ExportedSolution = {
   derived_from?: string;
 };
 
-type CsvSolution = Omit<ExportedSolution, "x_m" | "y_m" | "theta_rad" | "derived_from" | "is_feasible"> & {
-  is_feasible: "可行" | "不可行" | "未知";
-};
-
-const COLUMNS: { key: keyof CsvSolution; label: string }[] = [
-  { key: "solution_id", label: "方案编号" },
-  { key: "longitude_deg", label: "经度（CGCS2000，度）" },
-  { key: "latitude_deg", label: "纬度（CGCS2000，度）" },
-  { key: "azimuth_deg", label: "方位角（宽边，度）" },
-  { key: "dem_soft", label: "地形平整度" },
-  { key: "road_distance_m", label: "道路距离（米）" },
-  { key: "demand_distance_m", label: "需求点距离（米）" },
-  { key: "road_haul_m", label: "沿路长度（米）" },
-  { key: "offroad_haul_m", label: "进站长度（米）" },
-  { key: "haul_rise_m", label: "进站累计高差（米）" },
-  { key: "obstacle_hard_count", label: "禁建覆盖格数" },
-  { key: "is_feasible", label: "可行性" },
-];
-
-export function exportSolutionsCsv(context: SolutionContext, choices: readonly ParetoChoice[]): string {
+export function exportSolutionsCsv(
+  context: SolutionContext,
+  choices: readonly ParetoChoice[],
+  options?: { includeRoadHaul?: boolean },
+): string {
   requireSolutionContext(context, context.scene_id);
+  const includeRoadHaul = options?.includeRoadHaul === true;
+  const labels = ["方案编号", "经度（CGCS2000，度）", "纬度（CGCS2000，度）", "方位角（宽边，度）", "地形平整度", "道路距离（米）", "进站长度（米）", "进站累计高差（米）", ...(includeRoadHaul ? ["沿路运输长度（米）"] : []), "可行性"];
   const rows = [
-    COLUMNS.map((column) => csvCell(column.label)).join(","),
-    ...choices.map((choice) => {
-      const solution = exportCsvSolution(context, choice);
-      return COLUMNS.map((column) => csvCell(solution[column.key])).join(",");
-    }),
+    labels.map((label) => csvCell(label)).join(","),
+    ...choices.map((choice) => csvSiteRow(context, choice, includeRoadHaul).map((cell) => csvCell(cell)).join(",")),
   ];
   return `\uFEFF${rows.join("\r\n")}\r\n`;
 }
@@ -81,22 +65,26 @@ export function exportSolutionsJson(
   }, null, 2);
 }
 
-function exportCsvSolution(context: SolutionContext, choice: ParetoChoice): CsvSolution {
-  const solution = exportSolution(context, choice);
-  return {
-    solution_id: solution.solution_id,
-    longitude_deg: solution.longitude_deg,
-    latitude_deg: solution.latitude_deg,
-    azimuth_deg: solution.azimuth_deg,
-    dem_soft: solution.dem_soft,
-    road_distance_m: solution.road_distance_m,
-    demand_distance_m: solution.demand_distance_m,
-    road_haul_m: solution.road_haul_m,
-    offroad_haul_m: solution.offroad_haul_m,
-    haul_rise_m: solution.haul_rise_m,
-    obstacle_hard_count: solution.obstacle_hard_count,
-    is_feasible: solution.is_feasible === true ? "可行" : solution.is_feasible === false ? "不可行" : "未知",
-  };
+function csvSiteRow(context: SolutionContext, choice: ParetoChoice, includeRoadHaul: boolean): string[] {
+  const frame = siteFrameFromInfo(context.frame);
+  const { lng, lat } = frame.localToLngLat({ x: choice.x, y: choice.y });
+  const row = [
+    choice.id,
+    lng.toFixed(6),
+    lat.toFixed(6),
+    frame.widthBearing(choice.theta, choice).toFixed(2),
+    csvFixed(metricCell(choice, "demSoft"), 2),
+    csvFixed(metricCell(choice, "roadDistance"), 2),
+    csvFixed(metricCell(choice, "offroadHaul"), 2),
+    csvFixed(metricCell(choice, "haulRise"), 2),
+  ];
+  if (includeRoadHaul) row.push(csvFixed(metricCell(choice, "roadHaul"), 2));
+  row.push(choice.feasible === "可行" ? "可行" : choice.feasible === "不可行" ? "不可行" : "待评价");
+  return row;
+}
+
+function csvFixed(value: number | null, digits: number): string {
+  return value == null ? "" : value.toFixed(digits);
 }
 
 function exportSolution(context: SolutionContext, choice: ParetoChoice): ExportedSolution {
