@@ -677,7 +677,8 @@ assert.match(routingCss, /\.routing-detail-card \.hud-actions \+ \.hud-actions \
 assert.match(routingCss, /\.routing-detail-card details \{ margin-top: 14px;/);
 const globalCss = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
 assert.match(globalCss, /\.hud-actions \{ display: flex; flex-wrap: wrap; gap: 8px; \}/);
-assert.equal(eraseBody.includes("delete context.corridor_grouping"), true);
+assert.equal(eraseBody.includes("pruneCorridorMembers"), true);
+assert.equal(eraseBody.includes("delete context.corridor_grouping"), false);
 const frozenVisible = ["r1", "r2", "r3"];
 assert.deepEqual(protectDisplayedRoutes([], { holding: true, selectedId: "r2", retainedIds: [], frozenVisibleIds: frozenVisible }).ids, frozenVisible);
 assert.deepEqual(protectDisplayedRoutes(["r1", "r2", "r3", "r4"], { holding: true, selectedId: "r2", retainedIds: ["r1"], frozenVisibleIds: frozenVisible }).ids, frozenVisible);

@@ -22,6 +22,7 @@ import { routingExperimentName } from "../experiment_name";
 import defaultConfig from "../../../config/default_config.json";
 import { addTower, moveTower } from "./routing_manual_edit";
 import { markConstraintReview, mergeRouteReports, routeGeometryKey, withPareto } from "./routing_review";
+import { pruneCorridorMembers, type CorridorSnapshot } from "./corridor_groups";
 import { dropRouteReview, rememberRouteReviews, routeMetricsPending, routingCandidateRecord, routingSaveNeedsReevaluation } from "./routing_result";
 import { clearRoutingRecovery, missingRoutingJob, rememberCompletedRouting, rememberRoutingJob, routingExperimentKey, routingExperimentMatches, routingJobKey } from "./routing_recovery";
 
@@ -324,10 +325,12 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     setCompared((current) => current.filter((id) => id !== routeId));
     setFilterSnapshot((current) => {
       if (!current) return current;
-      const context = { ...current.context };
-      delete context.corridor_grouping;
-      return { ...current, candidates: current.candidates.filter((item) => item.id !== routeId),
-        retained_ids: current.retained_ids.filter((id) => id !== routeId), context };
+      const remaining = current.candidates.filter((item) => item.id !== routeId);
+      const grouping = current.context.corridor_grouping;
+      const snapshot = grouping && typeof grouping === "object" && (grouping as CorridorSnapshot).version === 2
+        && Array.isArray((grouping as CorridorSnapshot).groups) ? grouping as CorridorSnapshot : null;
+      return { ...current, candidates: remaining, retained_ids: current.retained_ids.filter((id) => id !== routeId),
+        context: snapshot ? { ...current.context, corridor_grouping: pruneCorridorMembers(snapshot, remaining.map((item) => item.id)) } : current.context };
     });
     if (selectedId === routeId) { setSelectedId(null); setInspection(null); }
     setTowerEditRouteId(null); setAddingTowerRouteId(null); setNotice("线路已从当前结果中删除。");

@@ -158,6 +158,69 @@ export function groupRoutingCorridors(routes: readonly RoutingSolution[], config
   }) };
 }
 
+/** Remove routes that are gone. An empty corridor is dropped; a lost representative is the first remaining member. */
+export function pruneCorridorMembers(snapshot: CorridorSnapshot, ids: readonly string[]): CorridorSnapshot {
+  const present = new Set(ids);
+  const groups: CorridorGroup[] = [];
+  for (const group of snapshot.groups) {
+    const members = group.member_route_ids.filter((id) => present.has(id));
+    if (!members.length) continue;
+    const representative = members.includes(group.representative_route_id) ? group.representative_route_id : members[0];
+    groups.push({ ...group, id: members.includes(group.id) ? group.id : representative,
+      member_route_ids: members, representative_route_id: representative });
+  }
+  return { ...snapshot, groups };
+}
+
+/** Saved members stay together. Ids outside this candidate set are dropped; a partial or duplicated record is not a grouping. */
+export function restoreCorridorMembership(value: unknown, routes: readonly RoutingSolution[]): CorridorSnapshot | null {
+  if (!value || typeof value !== "object") return null;
+  const snapshot = value as Partial<CorridorSnapshot>;
+  if (snapshot.version !== 2 || !snapshot.config || !Array.isArray(snapshot.groups)
+    || !Number.isInteger(snapshot.config.corridor_max_groups) || !Number.isInteger(snapshot.config.corridor_sample_points)
+    || !Number.isFinite(snapshot.config.corridor_similarity_percentile)
+    || !Number.isFinite(snapshot.config.corridor_similarity_m)) return null;
+  const ids = routes.map((route) => route.id);
+  const idSet = new Set(ids);
+  if (idSet.size !== ids.length) return null;
+  const seen = new Set<string>();
+  for (const group of snapshot.groups) {
+    if (!group || typeof group.id !== "string" || !Array.isArray(group.member_route_ids)) return null;
+    for (const member of group.member_route_ids) {
+      if (typeof member !== "string" || !idSet.has(member)) continue;
+      if (seen.has(member)) return null;
+      seen.add(member);
+    }
+  }
+  if (seen.size !== idSet.size) return null;
+  const pruned = pruneCorridorMembers(snapshot as CorridorSnapshot, ids);
+  if (new Set(pruned.groups.map((group) => group.id)).size !== pruned.groups.length) return null;
+  return pruned;
+}
+
+function sampledPath(route: RoutingSolution, samples: number): XY[] {
+  const arc = routeArc(route.points);
+  return Array.from({ length: samples }, (_, index) => arc.pointAt(index / (samples - 1)));
+}
+
+/** Membership stays. The deviation uses the current geometry. */
+export function refreshCorridorDistances(snapshot: CorridorSnapshot, routes: readonly RoutingSolution[]): CorridorSnapshot {
+  const samples = snapshot.config.corridor_sample_points;
+  if (!Number.isInteger(samples) || samples < 2) return snapshot;
+  const fraction = snapshot.config.corridor_similarity_percentile;
+  const geometry = new Map(routes.map((route) => [route.id, sampledPath(route, samples)]));
+  return { ...snapshot, groups: snapshot.groups.map((group) => {
+    const representative = geometry.get(group.representative_route_id);
+    if (!representative) return group;
+    let maxDistance = 0;
+    for (const id of group.member_route_ids) {
+      const path = geometry.get(id);
+      if (path) maxDistance = Math.max(maxDistance, shapeDistance(path, representative, fraction));
+    }
+    return { ...group, max_member_distance_m: maxDistance };
+  }) };
+}
+
 export function readCorridorSnapshot(value: unknown, routes: readonly RoutingSolution[]): CorridorSnapshot | null {
   if (!value || typeof value !== "object") return null;
   const snapshot = value as Partial<CorridorSnapshot>;

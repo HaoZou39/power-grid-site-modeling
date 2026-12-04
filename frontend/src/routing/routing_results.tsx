@@ -14,7 +14,8 @@ import { useRankingPipeline } from "../results/use_ranking_pipeline.js";
 import { useScopedState } from "../results/use_scoped_state.js";
 import { hasRankingFilter, rankingMapIds, sortRankingRows } from "../results/ranking_pipeline.js";
 import defaults from "../../../config/default_config.json";
-import { corridorMapRouteIds, groupRoutingCorridors, readCorridorSnapshot } from "./corridor_groups.js";
+import { corridorMapRouteIds, groupRoutingCorridors, pruneCorridorMembers, refreshCorridorDistances, restoreCorridorMembership } from "./corridor_groups.js";
+import type { CorridorSnapshot } from "./corridor_groups.js";
 import type { RoutingCorridorView } from "./routing_layer.js";
 import { corridorColor } from "./corridor_colors.js";
 import type { SceneFrameInfo } from "../map/site_frame.js";
@@ -46,22 +47,27 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
   }) : null, [portfolio, state.displayMode, state.routeQuery]);
   const sourceRoutes = content?.allRoutes ?? (state.filterSnapshot ? state.catalog : front);
   const groupable = state.displayMode === "filtered" && sourceRoutes.length > 0;
+  // 成员关系属于这次结果。塔位、重评和筛选会换线路对象，但不能因此重新聚类。
+  const stableCorridors = useRef<CorridorSnapshot | null>(null);
   const corridorResult = useMemo(() => {
-    if (!groupable) return { snapshot: null, error: null };
+    if (!groupable) return { snapshot: null as CorridorSnapshot | null, error: null as string | null };
     try {
-      return { snapshot: readCorridorSnapshot(state.filterSnapshot?.context?.corridor_grouping, sourceRoutes)
-        ?? groupRoutingCorridors(sourceRoutes, defaults.routing_result), error: null };
+      const ids = sourceRoutes.map((route) => route.id);
+      const base = stableCorridors.current
+        ? pruneCorridorMembers(stableCorridors.current, ids)
+        : restoreCorridorMembership(state.filterSnapshot?.context?.corridor_grouping, sourceRoutes)
+          ?? groupRoutingCorridors(sourceRoutes, defaults.routing_result);
+      const snapshot = refreshCorridorDistances(base, sourceRoutes);
+      stableCorridors.current = snapshot;
+      return { snapshot, error: null };
     } catch (error) {
       return { snapshot: null, error: error instanceof Error ? error.message : String(error) };
     }
   }, [groupable, sourceRoutes, state.filterSnapshot]);
-  const liveGroups = corridorResult.snapshot?.groups ?? [];
+  const groups = corridorResult.snapshot?.groups ?? [];
   const holding = state.towerEditRouteId != null || (selected != null && routeMetricsPending(selected));
-  const heldGroups = useRef<typeof liveGroups | null>(null);
   const frozenVisibleIds = useRef<string[] | null>(null);
-  if (!holding) { heldGroups.current = null; frozenVisibleIds.current = null; }
-  if (holding && heldGroups.current == null) heldGroups.current = liveGroups;
-  const groups = holding && heldGroups.current ? heldGroups.current : liveGroups;
+  if (!holding) frozenVisibleIds.current = null;
   // 工作区身份是 resultLoad。塔位、重评和约束会换 bundle 引用，不能据此清空筛选。
   const resultKey = routingViewScope(state.resultLoad);
   const initialMetric = state.filterSnapshot?.display_sort?.key ?? state.filterSnapshot?.stages.at(-1)?.key;
@@ -102,13 +108,15 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
   const visibleMetric = TABLE_RANKING_FIELDS.some(({ key }) => key === activeMetric) ? activeMetric : "tortuosity_k";
   const displayRows = useMemo(() => sortRankingRows(ranking.result.rows, displaySort?.key ?? null,
     displaySort?.direction ?? "ascending", routeRankingValue), [ranking.result.rows, displaySort]);
+  const savedCorridors = corridorResult.snapshot
+    ? pruneCorridorMembers(corridorResult.snapshot, rankingRoutes.map((route) => route.id)) : null;
   const captureFilter = state.bundle && state.resultTask ? () => captureFilterSnapshot({
     problem_type: "routing", scene_name: state.bundle!.scene_name, source_experiment_id: state.loadedExperimentId,
     scene_version: { ...(state.filterSnapshot?.scene_version ?? {}), ...(state.bundle!.data_version ?? {}) },
     scope: { ...(state.filterSnapshot?.scope ?? { display_mode: state.displayMode, query: state.routeQuery }),
       ...(activeFocusGroupId ? { corridor_id: activeFocusGroupId } : {}) },
     context: { frame: state.bundle!.frame, task: state.resultTask, metric_units: { bend_sum_rad: "degree", bend_sum_rad_raw: "radian" },
-      ...(corridorResult.snapshot ? { corridor_grouping: corridorResult.snapshot } : {}) },
+      ...(savedCorridors?.groups.length ? { corridor_grouping: savedCorridors } : {}) },
     }, rankingRoutes.map((route) => ({ id: route.id, original_number: state.routeNumbers[route.id],
       ...routingCandidateRecord(route, state.routeNumbers[route.id]) })),
   displayRows, routeId, ranking.stages, ranking.result.retainedByStage, displaySort) : undefined;
