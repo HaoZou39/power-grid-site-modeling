@@ -34,6 +34,13 @@ class FilterStage(FilterSort):
     retained_count: int = Field(ge=0)
 
 
+class FilterScope(SnapshotModel):
+    candidate_ids: list[str]
+    retained_ids: list[str]
+    stages: list[FilterStage]
+    display_sort: FilterSort | None
+
+
 class FilterSnapshot(SnapshotModel):
     schema_version: Literal[1]
     problem_type: Literal["site", "routing"]
@@ -47,6 +54,7 @@ class FilterSnapshot(SnapshotModel):
     retained_ids: list[str]
     stages: list[FilterStage]
     display_sort: FilterSort | None
+    ranking_scopes: dict[str, FilterScope] | None = None
 
     @model_validator(mode="after")
     def verify_selection(self) -> "FilterSnapshot":
@@ -60,6 +68,22 @@ class FilterSnapshot(SnapshotModel):
             self.problem_type == "routing" and "number" in item.data and item.data["number"] != item.original_number
         ) for item in self.candidates):
             raise ValueError("候选身份与内部数据编号不一致")
+        if self.ranking_scopes is not None:
+            if self.problem_type != "routing" or self.stages or self.display_sort:
+                raise ValueError("走廊独立筛选不能混用全局轮次")
+            scoped_ids = [key for scope in self.ranking_scopes.values() for key in scope.candidate_ids]
+            if len(scoped_ids) != len(ids) or set(scoped_ids) != set(ids):
+                raise ValueError("走廊范围必须完整且不重复地覆盖全部候选")
+            by_id = {item.id: item for item in self.candidates}
+            for scope in self.ranking_scopes.values():
+                # Reuse the same exact range/order checks for each independent corridor.
+                FilterSnapshot.model_validate({**self.model_dump(), "ranking_scopes": None,
+                    "candidates": [by_id[key] for key in scope.candidate_ids],
+                    "stages": scope.stages, "display_sort": scope.display_sort,
+                    "retained_ids": scope.retained_ids})
+            if self.retained_ids != [key for scope in self.ranking_scopes.values() for key in scope.retained_ids]:
+                raise ValueError("最终保留顺序与各走廊筛选记录不一致")
+            return self
         if len({stage.key for stage in self.stages}) != len(self.stages):
             raise ValueError("筛选指标重复")
         order = {value: index for index, value in enumerate(ids)}
@@ -96,14 +120,15 @@ def save_filter_case(root: Path, request: SaveFilterCaseRequest) -> str:
     from experiments.filter_case_artifacts import write_filter_artifacts
     snapshot = request.snapshot
     name = request.name.strip()
-    if not name or not snapshot.retained_ids:
-        raise ValueError("名称和最终保留方案不能为空")
+    if not name or (not snapshot.retained_ids and not snapshot.scope.get("save_all_candidates")):
+        raise ValueError("名称和保存方案不能为空")
     case_id = f"saved-{uuid4().hex}"
     root.mkdir(parents=True, exist_ok=True)
     summary = {
         "display_name": name, "algorithm": "filter_snapshot", "is_case": True,
         "case_kind": "filter_result", "problem_type": snapshot.problem_type,
-        "scene_name": snapshot.scene_name, "n_solutions": len(snapshot.retained_ids),
+        "scene_name": snapshot.scene_name, "n_solutions": len(snapshot.candidates) if snapshot.scope.get("save_all_candidates") else len(snapshot.retained_ids),
+        "retained_count": len(snapshot.retained_ids),
         "candidate_count": len(snapshot.candidates), "source_experiment_id": snapshot.source_experiment_id,
         "saved_at": datetime.now(timezone.utc).isoformat(),
         "data_version": snapshot.scene_version,

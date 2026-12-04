@@ -2592,3 +2592,10 @@ IGD+ 五 seed 中位数如下，越小越好；每列使用自己的共同经验
 - **入口和输出** 在独立工作区使用 Conda `torch311`、Node 22、临时 SQLite 和协作场景副本。浏览器用例为 `frontend/tests/route_favorites_browser.mjs` 及 `outputs/validation/github-master-publish-20261204/` 下的 `unfavorite_browser.mjs`、`browser.mjs` 和 `review_browser.mjs`。该目录保存测试日志、实景截图及对照结果。
 - **实景验收** 点选收藏线回到原候选详情卡。首次点「取消收藏」进入确认，退出确认保留收藏，再次确认后移除收藏，候选线路及案例存档均保留。清空候选后仍可从选线栏管理收藏。楼群预览、确认和撤销正常；按当前楼群、共享电力线和收藏重评两条历史线路后，另存与刷新重开保留五个目标。前端生产构建、7 组前端测试和两个浏览器测试入口通过。
 - **回归与状态** 完整 pytest、独立 CUDA 显存用例和临时 PostgreSQL 共通过 1,484 个不同用例；两项旧苍南场景用例和两项历史 R3 规则用例按条件跳过。本机模型网关对新增的 `routing_unfavorite_explain` 用例返回了界面上的两个按钮名称，未生成编辑提案。结果见 `suite.xml`、`memory.xml`、`database.log`、`unfavorite-browser.json` 和 `agent/results.tsv`。状态 **有效**。
+
+## 2026-12-04 本地保存导出与走廊窗口改动审查
+
+- **目的和入口** 检查统一另存、CSV/PNG、全部走廊筛选快照、工程参数默认值与窗口切换。入口为相关 pytest、frontend 的 test:problem-snapshot、test:routing、生产构建及 tests/saved_workspace_browser.mjs；浏览器为 Edge，Vite 使用本地 5187 端口。
+- **修正** 概览标题汇总各组保留数；旧全局筛选快照迁移到独立走廊时保留未访问组条件和排序；保存排序对象脱离实时状态；PNG 图例对应走廊颜色和条数；更新过期文件入口断言、Windows UTF-8 测试读取与权威文档、助手知识。
+- **验证和产物** 相关后端与配置、助手测试共 74 项通过，两组前端脚本、生产构建、浏览器导入回退/手动拖动/条件迁移/CSV/PNG 用例通过，git diff --check 通过。未运行新的优化实验，无正式算法输出目录。
+- **相关提交与状态** 本条记录所在提交。状态 **有效**。既有 hub 模型缓存与历史 .tmp-tower/.tmp-old-map 调试文件不属于本次改动，未删除或纳入发布。

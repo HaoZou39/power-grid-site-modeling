@@ -18,7 +18,7 @@ import type { FilterSnapshot } from "../results/filter_snapshot";
 import type { FilterCaseSource } from "../results/use_filter_case_source";
 import type { RoutingBundle } from "./routing_result";
 import { retainedRoutingChoices, routingEndpointNotice, routingRouteNumbers, sameEvaluationValue } from "./routing_result";
-import { DEFAULT_ROUTING_MODE, ROUTING_MODES, readRoutingPortfolio, routingModeContent, routingFileRoutes } from "./routing_portfolio";
+import { DEFAULT_ROUTING_MODE, readRoutingPortfolio, routingModeContent, routingFileRoutes } from "./routing_portfolio";
 import type { RoutingDisplayMode, RoutingPortfolio } from "./routing_portfolio";
 import type { RoutingCorridorView, RoutingInspection, RoutingMapState } from "./routing_layer";
 import { routingExperimentName } from "../experiment_name";
@@ -405,8 +405,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     setTowerEditRouteId(null); setAddingTowerRouteId(null);
     setReviewJobId(null); setReviewing(false); setSavedReviewJobId(null); setTrustedReviews([]);
     const scope = snapshot?.scope as { display_mode?: RoutingDisplayMode; query?: string } | undefined;
-    const mode = scope?.display_mode && ROUTING_MODES.some((item) => item.id === scope.display_mode)
-      ? scope.display_mode : DEFAULT_ROUTING_MODE;
+    const mode = DEFAULT_ROUTING_MODE;
     setBundle(parsed); setPortfolio(loadedPortfolio); setDisplayMode(mode); setParetoPage(0);
     setRouteQuery(typeof scope?.query === "string" ? scope.query : "");
     archivedEvaluation.current = routingEvaluationKey(task, parsed.data_version);

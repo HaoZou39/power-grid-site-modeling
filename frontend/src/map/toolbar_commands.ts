@@ -124,7 +124,7 @@ export type ToolbarCommand = {
 
 export type FilterFileActions = {
   total: number; retained: number; disabled: boolean;
-  onSave: () => void; onExport: (format: "csv" | "json" | "png") => void;
+  onSave: () => void; onExport: (format: "csv" | "png") => void;
 };
 
 export function toolbarCommands(input: {
@@ -147,14 +147,6 @@ export function toolbarCommands(input: {
   onClearSolutions?: () => void;
   historyOpen?: boolean;
   onImportCase?: () => void;
-  onSaveExperiment?: () => void;
-  saveExperimentDisabled?: boolean;
-  saveExperimentDisabledReason?: string;
-  onExportCsv?: () => void;
-  onExportJson?: () => void;
-  exportDisabled?: boolean;
-  onExportScenePng?: () => void;
-  sceneExportDisabled?: boolean;
   landuseEditDisabled?: Partial<Record<LanduseEditClass, boolean>>;
   originDisabled?: boolean;
   originDisabledReason?: string;
@@ -192,44 +184,11 @@ export function toolbarCommands(input: {
       active: input.historyOpen ?? false,
       run: () => (input.onImportCase ? input.onImportCase() : input.notify("导入案例尚未接入。")),
     }),
-    command({
-      id: "save-experiment",
-      group: "文件",
-      label: "另存当前实验",
-      active: false,
-      disabled: input.saveExperimentDisabled ?? true,
-      title: input.saveExperimentDisabled ? input.saveExperimentDisabledReason : undefined,
-      run: () => input.onSaveExperiment?.(),
-    }),
-    command({
-      id: "export-solutions-csv",
-      group: "文件",
-      label: "导出全部方案 CSV",
-      active: false,
-      disabled: input.exportDisabled ?? false,
-      run: () => (input.onExportCsv ? input.onExportCsv() : input.notify("导出方案尚未接入。")),
-    }),
-    command({
-      id: "export-solutions-json",
-      group: "文件",
-      label: "导出全部方案 JSON",
-      active: false,
-      disabled: input.exportDisabled ?? false,
-      run: () => (input.onExportJson ? input.onExportJson() : input.notify("导出方案尚未接入。")),
-    }),
-    command({
-      id: "export-scene-png",
-      group: "文件",
-      label: "导出优化场景 PNG",
-      active: false,
-      disabled: input.sceneExportDisabled ?? false,
-      run: () => (input.onExportScenePng ? input.onExportScenePng() : input.notify("导出优化场景尚未接入。")),
-    }),
-    ...(["save", "csv", "json", "png"] as const).map((action) => command({
+    ...(["save", "csv", "png"] as const).map((action) => command({
       id: `filter-${action}`, group: "文件", active: false,
-      label: action === "save" ? "另存筛选版…" : `导出筛选版 ${action.toUpperCase()}`,
+      label: action === "save" ? "另存当前实验…" : `导出 ${action.toUpperCase()}`,
       disabled: input.filteredResults?.disabled ?? true,
-      title: input.filteredResults?.disabled ? "请先收窄区间筛选并保留至少一个方案。" : undefined,
+      title: input.filteredResults?.disabled ? "请先载入方案并等待当前编辑或评价完成。" : undefined,
       run: () => action === "save" ? input.filteredResults?.onSave() : input.filteredResults?.onExport(action),
     })),
     command({

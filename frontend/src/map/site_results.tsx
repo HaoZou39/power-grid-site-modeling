@@ -92,10 +92,10 @@ export function SiteResults({
     if (!columns.some(({ key }) => key === activeMetric) && columns[0]) setActiveMetric(columns[0].key);
   }, [rankingSourceKey]);
   const captureFilter = caseContext ? () => {
-    if (displayRows.some(({ item, state }) => state === "active" && (!item.rawMetrics || freshness(item) !== "current"))) {
-      throw new Error("保留项需有完整精度的有效指标。请等待重算完成；旧页面数据请重新导入来源案例后再保存。");
+    if (displayRows.some(({ item }) => !item.rawMetrics || freshness(item) !== "current")) {
+      throw new Error("全部候选需有完整精度的有效指标。请等待重算完成；旧页面数据请重新导入来源案例后再保存。");
     }
-    return captureFilterSnapshot(caseContext,
+    return captureFilterSnapshot({ ...caseContext, scope: { ...caseContext.scope, save_all_candidates: true, map_mode: mapMode } },
       shown.map((choice, index) => ({ id: choice.id, original_number: index + 1,
         data: {
           ...choice,

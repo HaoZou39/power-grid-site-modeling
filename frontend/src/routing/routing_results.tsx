@@ -1,9 +1,9 @@
 import { useFilterCaseSource, type FilterCaseSource } from "../results/use_filter_case_source.js";
-import { captureFilterSnapshot } from "../results/filter_snapshot.js";
+import { captureRoutingWorkspace } from "./routing_filter_snapshot.js";
 import type { RankingStage } from "../results/ranking_pipeline.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useDraggablePanel } from "../map/use_draggable_panel";
-import { ROUTING_DISPLAY_FIELDS, buildingClearanceText, lineCrossingText, showLineCrossings, finiteEntries, routeRankingValue, protectDisplayedRoutes, routeMetricsPending, routingCandidateRecord, routingMetricValue, routingViewScope, maxTurnText, formatFinite, routeTortuosity, routingFlowMatchingNotice, visibleSpanColumns } from "./routing_result";
+import { ROUTING_DISPLAY_FIELDS, buildingClearanceText, lineCrossingText, showLineCrossings, finiteEntries, routeRankingValue, protectDisplayedRoutes, routeMetricsPending, routingMetricValue, routingViewScope, maxTurnText, formatFinite, routeTortuosity, routingFlowMatchingNotice, visibleSpanColumns } from "./routing_result";
 import type { RoutingSolution, RoutingSortKey } from "./routing_result";
 import { FILTERED_EMPTY_MESSAGE, HISTORICAL_FILTER_MESSAGE, LEGACY_PORTFOLIO_MESSAGE, ROUTING_MODES, ROUTING_PAGE_SIZE, routingModeContent } from "./routing_portfolio";
 import type { RoutingDisplayMode, RoutingPortfolio } from "./routing_portfolio";
@@ -12,7 +12,7 @@ import { RankingColumnHeader, RankingMapOptions, nextRankingDisplaySort, type Ra
 import { RankingRangeHeader } from "../results/ranking_range_control.js";
 import { useRankingPipeline } from "../results/use_ranking_pipeline.js";
 import { useScopedState } from "../results/use_scoped_state.js";
-import { hasRankingFilter, rankingMapIds, sortRankingRows } from "../results/ranking_pipeline.js";
+import { hasRankingFilter, rankThroughThresholds, rankingMapIds, sortRankingRows } from "../results/ranking_pipeline.js";
 import defaults from "../../../config/default_config.json";
 import { corridorMapRouteIds, groupRoutingCorridors, pruneCorridorMembers, refreshCorridorDistances, restoreCorridorMembership } from "./corridor_groups.js";
 import type { CorridorSnapshot } from "./corridor_groups.js";
@@ -23,6 +23,7 @@ import type { SceneFrameInfo } from "../map/site_frame.js";
 type Results = Pick<RoutingController, "filterSnapshot" | "resultTask" | "bundle" | "front" | "catalog" | "routeNumbers" | "loadedExperimentId" | "resultLoad" | "resultSummary" | "resultStale" | "constraintsPending" | "selected" | "selectedId" | "compared" | "toggleCompared" | "selectRoute" | "deselectRoute" | "closeInspection" | "towerEditRouteId"
   | "portfolio" | "displayMode" | "setDisplayMode" | "paretoPage" | "setParetoPage" | "routeQuery" | "setRouteQuery">;
 const DEFAULT_DETAIL_WIDTH = 400;
+const DEFAULT_OVERVIEW_WIDTH = 560;
 const objectiveText = (value: unknown, digits = 1) => formatFinite(value, digits) || "不可用";
 
 export function RoutingResults({ active = true, state, sceneName, frame, onDisplayedRoutesChange, onCorridorViewChange, onFilterSourceChange, onOutsideFilterChange }: {
@@ -39,7 +40,7 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
   const flowNotice = routingFlowMatchingNotice(resultSummary);
   const portfolio = state.portfolio?.status === "complete" ? state.portfolio : null;
   const content = useMemo(() => portfolio ? routingModeContent(portfolio, state.displayMode, {
-    query: state.routeQuery, page: 0, sort: null, pinnedIds: [],
+    query: "", page: 0, sort: null, pinnedIds: [],
   }) : null, [portfolio, state.displayMode, state.routeQuery]);
   const sourceRoutes = content?.allRoutes ?? (state.filterSnapshot ? state.catalog : front);
   const legacy = sourceRoutes.some(route => route.objectives && "bend_sum_rad" in route.objectives);
@@ -54,7 +55,7 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
   fields.push({ key: "min_building_clearance_m", label: "最小建筑净距（m）" });
   const rankingKeys = fields.map(({ key }) => key);
   if (legacy) rankingKeys.push("bend_sum_rad");
-  const groupable = state.displayMode === "filtered" && sourceRoutes.length > 0;
+  const groupable = sourceRoutes.length > 0;
   // 成员关系属于这次结果。塔位、重评和筛选会换线路对象，但不能因此重新聚类。
   const stableCorridors = useRef<CorridorSnapshot | null>(null);
   const corridorResult = useMemo(() => {
@@ -78,17 +79,21 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
   if (!holding) frozenVisibleIds.current = null;
   // 工作区身份是 resultLoad。塔位、重评和约束会换 bundle 引用，不能据此清空筛选。
   const resultKey = routingViewScope(state.resultLoad);
-  const initialMetric = state.filterSnapshot?.display_sort?.key ?? state.filterSnapshot?.stages.at(-1)?.key;
   const [{ mapMode, focusGroupId, focusMemberIds, cameraCommand, showAllCorridorRoutes }, updateView] = useScopedState<{
     mapMode: RankingMapMode; focusGroupId: string | null; focusMemberIds: string[];
     cameraCommand: RoutingCorridorView["cameraCommand"]; showAllCorridorRoutes: boolean;
   }>(resultKey, state.displayMode, { mapMode: groups.length ? "grouped" : "retained",
-    focusGroupId: null, focusMemberIds: [], cameraCommand: undefined, showAllCorridorRoutes: false });
-  const [{ displaySort, activeMetric, rangeExpanded }, updateGroupControls] = useScopedState<{
+    focusGroupId: typeof state.filterSnapshot?.scope.corridor_id === "string" ? state.filterSnapshot.scope.corridor_id : null,
+    focusMemberIds: [], cameraCommand: undefined, showAllCorridorRoutes: false });
+  const restoredRanking = state.filterSnapshot?.ranking_scopes?.[focusGroupId ?? "all"];
+  const restoredStages = restoredRanking?.stages ?? (state.filterSnapshot?.ranking_scopes ? [] : state.filterSnapshot?.stages);
+  const restoredSort = restoredRanking ? restoredRanking.display_sort : state.filterSnapshot?.ranking_scopes ? undefined : state.filterSnapshot?.display_sort;
+  const initialMetric = restoredSort?.key ?? restoredStages?.at(-1)?.key;
+  const [{ displaySort, activeMetric, rangeExpanded }, updateGroupControls, storedControls] = useScopedState<{
     displaySort: RankingDisplaySort<RoutingSortKey>; activeMetric: RoutingSortKey; rangeExpanded: boolean;
   }>(resultKey,
     `${state.displayMode}:${focusGroupId ?? "all"}`, {
-      displaySort: state.filterSnapshot ? state.filterSnapshot.display_sort as RankingDisplaySort<RoutingSortKey> : { key: defaultMetric, direction: "ascending" },
+      displaySort: restoredSort === undefined ? { key: defaultMetric, direction: "ascending" } : restoredSort as RankingDisplaySort<RoutingSortKey>,
       activeMetric: fields.some(({ key }) => key === initialMetric) ? initialMetric as RoutingSortKey : defaultMetric,
       rangeExpanded: false,
     });
@@ -109,28 +114,34 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
   const sourceKey = `${state.loadedExperimentId ?? "current"}:${state.displayMode}:${state.routeQuery}:${activeFocusGroupId ?? "all"}:${rankingRoutes.map(routeId).join(",")}`;
   const ranking = useRankingPipeline(rankingRoutes,
     resultKey,
-    rankingKeys, routeRankingValue, state.filterSnapshot?.stages as RankingStage<RoutingSortKey>[] | undefined,
+    rankingKeys, routeRankingValue, restoredStages as RankingStage<RoutingSortKey>[] | undefined,
     `${state.displayMode}:${activeFocusGroupId ?? "all"}`);
   const hiddenTurnStageIndex = ranking.stages.findIndex(({ key }) => key === "bend_sum_rad");
   const hasHiddenTurnCondition = hiddenTurnStageIndex >= 0 || displaySort?.key === "bend_sum_rad";
   const displayRows = useMemo(() => sortRankingRows(ranking.result.rows, displaySort?.key ?? null,
     displaySort?.direction ?? "ascending", routeRankingValue), [ranking.result.rows, displaySort]);
-  const savedCorridors = corridorResult.snapshot
-    ? pruneCorridorMembers(corridorResult.snapshot, rankingRoutes.map((route) => route.id)) : null;
-  const captureFilter = state.bundle && state.resultTask ? () => captureFilterSnapshot({
+  const workspaceScopes = (groups.length ? groups.map(group => ({ id: group.id,
+    routes: sourceRoutes.filter(route => group.member_route_ids.includes(route.id)) })) : [{ id: "all", routes: sourceRoutes }]).map(scope => {
+    const key = `${state.displayMode}:${scope.id}`;
+    const saved = state.filterSnapshot?.ranking_scopes?.[scope.id];
+    return { ...scope,
+      stages: ranking.scopes[key]?.stages ?? (saved?.stages as RankingStage<RoutingSortKey>[] | undefined)
+        ?? (!state.filterSnapshot?.ranking_scopes ? state.filterSnapshot?.stages as RankingStage<RoutingSortKey>[] | undefined : undefined) ?? [],
+      sort: storedControls[key] ? storedControls[key].displaySort : saved ? saved.display_sort as RankingDisplaySort<RoutingSortKey>
+        : !state.filterSnapshot?.ranking_scopes && state.filterSnapshot ? state.filterSnapshot.display_sort as RankingDisplaySort<RoutingSortKey>
+        : { key: defaultMetric, direction: "ascending" } as RankingDisplaySort<RoutingSortKey> };
+  });
+  const captureFilter = state.bundle && state.resultTask ? () => captureRoutingWorkspace({
     problem_type: "routing", scene_name: state.bundle!.scene_name, source_experiment_id: state.loadedExperimentId,
     scene_version: { ...(state.filterSnapshot?.scene_version ?? {}), ...(state.bundle!.data_version ?? {}) },
-    scope: { ...(state.filterSnapshot?.scope ?? { display_mode: state.displayMode, query: state.routeQuery }),
-      ...(activeFocusGroupId ? { corridor_id: activeFocusGroupId } : {}) },
-    context: { frame: state.bundle!.frame, task: state.resultTask, objective_names: state.bundle!.objective_names, metric_units: { min_building_clearance_m: "m",
-      ...(hasCrossings ? { existing_line_crossing_count: "次" } : {}),
-      ...(legacy ? { bend_sum_rad: "degree", bend_sum_rad_raw: "radian" } : { max_turn_deg: "degree" }) },
-      ...(savedCorridors?.groups.length ? { corridor_grouping: savedCorridors } : {}) },
-    }, rankingRoutes.map((route) => ({ id: route.id, original_number: state.routeNumbers[route.id],
-      ...routingCandidateRecord(route, state.routeNumbers[route.id]) })),
-  displayRows, routeId, ranking.stages, ranking.result.retainedByStage, displaySort) : undefined;
-  useFilterCaseSource(sourceKey, captureFilter ? { total: rankingRoutes.length, retained: ranking.result.active.length,
-    hasFilter: hasRankingFilter(rankingRoutes, ranking.stages, routeRankingValue), capture: captureFilter } : null, onFilterSourceChange);
+    scope: { display_mode: "filtered", corridor_id: activeFocusGroupId, save_all_candidates: true },
+    context: { frame: state.bundle!.frame, task: state.resultTask, objective_names: state.bundle!.objective_names,
+      metric_units: { min_building_clearance_m: "m", existing_line_crossing_count: "次", bend_sum_rad: "degree", max_turn_deg: "degree" },
+      ...(corridorResult.snapshot ? { corridor_grouping: corridorResult.snapshot } : {}) },
+  }, sourceRoutes, state.routeNumbers, workspaceScopes) : undefined;
+  const workspaceRetainedIds = workspaceScopes.flatMap(scope => rankThroughThresholds(scope.routes, scope.stages, routeRankingValue).active.map(row => row.item.id));
+  useFilterCaseSource(String(resultKey), captureFilter ? { total: sourceRoutes.length, retained: workspaceRetainedIds.length,
+    hasFilter: workspaceScopes.some(scope => hasRankingFilter(scope.routes, scope.stages, routeRankingValue)), capture: captureFilter } : null, onFilterSourceChange);
   function changeColumnSort(field: RoutingSortKey) {
     const next = nextRankingDisplaySort(displaySort, field);
     setDisplaySort(next);
@@ -179,7 +190,7 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
   const pageCount = Math.max(1, Math.ceil(tableRows.length / ROUTING_PAGE_SIZE));
   const page = Math.min(state.paretoPage, pageCount - 1);
   const rows = tableRows.slice(page * ROUTING_PAGE_SIZE, (page + 1) * ROUTING_PAGE_SIZE);
-  const activeIds = rankingMapIds(displayRows, routeId, "retained");
+  const activeIds = activeFocusGroupId || !groups.length ? rankingMapIds(displayRows, routeId, "retained") : workspaceRetainedIds;
   const pendingRouteIds = rankingRoutes.filter((route) => routeMetricsPending(route)).map(routeId);
   const effectiveMapMode = groups.length > 0 && (activeFocusGroupId === null || showAllCorridorRoutes) ? "grouped" : mapMode;
   const allCorridorRouteIds = rankingRoutes.map(routeId);
@@ -217,7 +228,8 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
   const slopes = selected ? finiteEntries(selected.tower_slopes_deg) : [];
   const [minimized, setMinimized] = useState(false);
   const panelRef = useRef<HTMLElement>(null);
-  const panelSizes = useRef<{ focused: boolean; overview: { width: number; height: number } | null; detail: { width: number; height: number } | null }>({ focused: false, overview: null, detail: null });
+  // A restored case may start in detail view; never record that first frame as overview.
+  const panelSizes = useRef<{ focused: boolean; overview: { width: number; height: number } | null; detail: { width: number; height: number } | null }>({ focused: activeFocusGroupId !== null, overview: null, detail: null });
   const [fixedHeights, setFixedHeights] = useState({ overview: false, detail: false });
   const panel = useDraggablePanel(panelRef, {
     defaultSize: { width: DEFAULT_DETAIL_WIDTH, height: 600 },
@@ -227,6 +239,7 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
     margin: 0,
     resizeAnchor: "left",
     pinToRight: true,
+    positionKey: activeFocusGroupId ? "detail" : "overview",
     initialPosition: (bounds, size) => ({
       x: Math.max(0, bounds.width - size.width),
       y: 180,
@@ -242,7 +255,7 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
     sizes[outgoing] = { width: frame.width, height: frame.height };
     const requestedWidth = focused
       ? (sizes.detail?.width ?? DEFAULT_DETAIL_WIDTH)
-      : (sizes.overview?.width ?? frame.width * 2);
+      : (sizes.overview?.width ?? DEFAULT_OVERVIEW_WIDTH);
     const parent = panelRef.current?.offsetParent;
     const boundsWidth = parent instanceof HTMLElement ? parent.clientWidth : window.innerWidth;
     const nextWidth = Math.min(requestedWidth, Math.max(320, boundsWidth));
@@ -266,13 +279,13 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
   }
   const countText = focusedGroup
     ? `走廊 ${groups.findIndex((group) => group.id === activeFocusGroupId) + 1} · ${rankingRoutes.length} 条 · 筛选后 ${ranking.result.active.length} 条`
-    : `${sourceRoutes.length} 条 · 筛选后 ${ranking.result.active.length} 条`;
+    : `${sourceRoutes.length} 条 · 筛选后 ${workspaceRetainedIds.length} 条`;
   function toggleCorridorRoutes() {
     updateView((current) => ({ ...current, mapMode: "grouped", showAllCorridorRoutes: !current.showAllCorridorRoutes }));
   }
   const panelView = activeFocusGroupId ? "detail" : "overview";
   return <section ref={panelRef} className={["routing-results", panel.dragging ? "panel-dragging" : "", minimized ? "minimized" : ""].filter(Boolean).join(" ")}
-    style={{ ...panel.style, "--routing-panel-width": `${panel.frame?.width ?? DEFAULT_DETAIL_WIDTH}px`, ...(panel.frame ? { width: panel.frame.width, ...(fixedHeights[panelView] ? { height: panel.frame.height } : {}) } : {}), display: active ? undefined : "none" } as CSSProperties} aria-label="选线结果">
+    style={{ ...panel.style, "--routing-panel-width": `${panel.frame?.width ?? DEFAULT_DETAIL_WIDTH}px`, width: !activeFocusGroupId && !fixedHeights.overview ? "max-content" : panel.frame?.width ?? DEFAULT_DETAIL_WIDTH, ...(panel.frame && fixedHeights[panelView] ? { height: panel.frame.height } : {}), display: active ? undefined : "none" } as CSSProperties} aria-label="选线结果">
       <div className="routing-results-head panel-drag-handle" title="拖动选线结果" {...panel.dragHandleProps}>
         {activeFocusGroupId && <button type="button" className="corridor-back-icon" aria-label="返回走廊列表" title="返回走廊列表" onClick={overviewCorridors}>←</button>}
         <h2>{groups.length ? "选线方案" : `选线方案 · ${portfolio ? modeCount(portfolio, state.displayMode) : `${front.length} 条线路}`}`}
@@ -284,13 +297,7 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
         <button type="button" className="agent-min" aria-label={minimized ? "展开选线结果" : "最小化选线结果"} title={minimized ? "展开" : "最小化"}
           onClick={toggleMinimized}>{minimized ? "▢" : "–"}</button>
       </div>
-      {!minimized && (portfolio || !state.filterSnapshot) && <div className="routing-mode-switch" role="group" aria-label="线路显示档">
-        {ROUTING_MODES.map((mode) => {
-          const count = portfolio ? countLabel(portfolio, mode.id) : "";
-          return <button key={mode.id} type="button" aria-pressed={state.displayMode === mode.id}
-            onClick={() => state.setDisplayMode(mode.id)}>{mode.label}{count ? `：${count}` : ""}</button>;
-        })}
-      </div>}
+
       {!minimized && !activeFocusGroupId && <div className="routing-scene-brief" title="当前场景信息">
         <strong>{sceneName}</strong>{frame && <span>{frame.width} × {frame.height} 格 · {Math.abs(frame.transform[0]).toFixed(2)} m/格 · {frame.crs}</span>}
       </div>}

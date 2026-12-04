@@ -666,6 +666,10 @@ Run `tests/test_shared_power_lines.py` for ZIP validation, version conflicts, sc
 
 `tests/test_building_clusters.py` covers dense patches, isolated sheds, sparse chains, interior holes, barrier separation, non-divisible scene edges, stale review conflicts, pinned job geometry and exact span/tower checks. For a release, compare two real routing jobs with identical endpoints and search settings before and after confirming one candidate. Check every feasible route against the reviewed polygon and inspect the overlay on registered scene imagery.
 
+## Saved workspace and PNG selection
+
+`tests/test_filter_cases.py` validates complete candidate archives, independent corridor partitions, exact retained counts and ordering, and empty retained sets. `frontend/tests/saved_workspace_browser.tsx` exercises restore, corridor-specific filtering, CSV status columns, legacy snapshot migration, PNG layer choices and corridor colors, and right docking after manual movement and view changes. With Vite running, use `node tests/saved_workspace_browser.mjs "<Chromium executable>" http://127.0.0.1:<port>` from `frontend/`.
+
 ## Route favorites
 
 `tests/test_route_favorites.py` protects API persistence, duplicate creation, scene isolation, invalid geometry, read-only scenes, snapshot replacement after deletion, and equality with manually drawn existing-line evaluation. Route favorites never enter candidate collections; clearing candidates retains their independent state. Browser regression coverage lives in `frontend/tests/route_favorites_browser.tsx`, including the original detail-card action: save, two-step removal, cancel, failed removal retention, and restoring the save action without opening a separate popup.

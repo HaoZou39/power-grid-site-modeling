@@ -14,7 +14,7 @@ SITE_METRICS = {
 
 def write_filter_artifacts(directory: Path, snapshot: dict, summary: dict) -> None:
     candidates = {item["id"]: item for item in snapshot["candidates"]}
-    kept = [candidates[key] for key in snapshot["retained_ids"]]
+    kept = list(candidates.values()) if snapshot["scope"].get("save_all_candidates") else [candidates[key] for key in snapshot["retained_ids"]]
     context = snapshot["context"]
     frame = context.get("frame")
     # Keep `frame` for filter reopen; also write coordinate_context so ordinary
