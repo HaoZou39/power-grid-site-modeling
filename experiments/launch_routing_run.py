@@ -62,6 +62,26 @@ def snapshot_routing_scene(scene_name: str, destination: Path, *, flow_task=None
     return metadata
 
 
+def evaluation_metadata(directory: Path, metadata: dict, task) -> dict:
+    """Attach file hashes so a live scene can reuse the raster cache. The scene files are not copied."""
+    metadata = dict(metadata)
+    metadata.setdefault("scene_id", directory.name)
+    farmland = directory / FARMLAND_MASK
+    registered = metadata.get("protected_farmland") or (directory / FARMLAND_METADATA).exists()
+    if registered and not farmland.is_file():
+        raise FileNotFoundError(farmland)
+    names = [*INPUT_FILES, *([farmland.name] if farmland.is_file() else []),
+             *([FARMLAND_METADATA] if (directory / FARMLAND_METADATA).is_file() else [])]
+    hashes = {}
+    for name in names:
+        with (directory / name).open("rb") as stream:
+            hashes[name] = hashlib.file_digest(stream, "sha256").hexdigest()
+    metadata.update(snapshot_for_task(directory, task, metadata))
+    metadata["input_hashes"] = hashes
+    metadata["data_version"] = scene_data_version(directory, metadata)
+    return metadata
+
+
 def problem_from_snapshot(directory: Path, task, metadata: dict, *, cache_report: dict | None = None):
     from experiments.routing_context_cache import RASTER_CACHE
     from experiments.routing_disk_cache import ALGORITHM, FORMAT, build_lock, cache_scene, discard_derived, load_derived, save_derived

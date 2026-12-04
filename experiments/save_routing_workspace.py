@@ -4,7 +4,6 @@ Unchanged evaluation context reuses the source metrics. Scene, engineering
 constraints, or missing provenance fall back to re-evaluation.
 """
 
-import hashlib
 import json
 import logging
 import math
@@ -21,28 +20,20 @@ import numpy as np
 from algorithms.routing.pareto import routing_front_indices
 from data_tools.metric_grid import frame_id
 from experiments.case_artifacts import number_routing_routes, write_routing_case
-from experiments.launch_routing_run import INPUT_FILES, problem_from_snapshot
+from experiments.launch_routing_run import evaluation_metadata, problem_from_snapshot
 from experiments.protected_farmland import MASK_NAME as FARMLAND_MASK, META_NAME as FARMLAND_METADATA
 from experiments.building_cluster_zones import bind_building_clusters
 from experiments.power_line_catalog import bind_task, snapshot_for_task
-from experiments.routing_output import evaluated_route_report, json_safe
 from experiments.routing_table_metrics import fill_missing_clearances
-from algorithms.routing.three_mode import horizontal_tortuosity
+from experiments.routing_output import json_safe
+from experiments.routing_reevaluation import EVALUATION_FIELDS as _EVALUATION_FIELDS, evaluate_submitted_routes
 from experiments.scene_lock import scene_write_lock
 from experiments.scene_store import ensure_scene_readable, scene_directory, scenes_root
 from experiments.scene_version import scene_data_version
 from modeling.routing.compiled_evaluator import VIOLATION_NAMES
-from modeling.routing.evaluator import RouteEvaluator
-from modeling.routing.types import BUILDING_DEFICIT, EXISTING_LINE_CROSSINGS, Route, RoutingFrame, routing_objective_names
+from modeling.routing.types import BUILDING_DEFICIT, EXISTING_LINE_CROSSINGS, RoutingFrame, routing_objective_names
 
 logger = logging.getLogger("site-modeling.routing-save")
-
-# These change a stored evaluation. Population, generations, threads and devices do not.
-_EVALUATION_FIELDS = (
-    "scene_name", "start", "end", "max_span_m", "tower_radius_m", "max_turn_deg",
-    "road_setback_m", "highway_setback_m", "no_tower_zones", "no_cross_zones",
-    "building_cluster_zones", "shared_power_lines", "existing_power_lines", "existing_line_crossing_buffer_m", "building_clearance_target_m", "building_clearance_filter_m",
-)
 
 
 def read_workspace_routes(source: Path) -> dict:
@@ -91,6 +82,89 @@ def read_workspace_routes(source: Path) -> dict:
     return {**original, **{k: v for k, v in complete.items() if k not in ("routes", "screened_routes")}, "routes": chosen}
 
 
+def _same_xy(left: dict, right: dict) -> bool:
+    return [[point["x"], point["y"]] for point in left["points"]] == [[point["x"], point["y"]] for point in right["points"]]
+
+
+def _assign_pareto(routes: list[dict], names) -> None:
+    objectives = np.asarray([[route["objectives"][name] for name in names] for route in routes], dtype=float)
+    feasible = np.asarray([bool(route.get("is_feasible")) for route in routes])
+    front = {int(index) for index in routing_front_indices(objectives, feasible)}
+    for index, route in enumerate(routes):
+        route["is_pareto"] = index in front
+
+
+def _reports_by_id(trusted, live, task) -> dict[str, list[dict]]:
+    payloads = trusted if isinstance(trusted, list) else [trusted] if isinstance(trusted, dict) else []
+    found: dict[str, list[dict]] = {}
+    for payload in payloads:
+        routes = payload.get("routes") if isinstance(payload, dict) else None
+        if not isinstance(payload, dict) or live is None or payload.get("data_version") != live or not _same_evaluation(payload.get("evaluation") or {}, task):
+            continue
+        if not isinstance(routes, list):
+            continue
+        for route in routes:
+            if isinstance(route, dict) and isinstance(route.get("id"), str):
+                found.setdefault(route["id"], []).append(route)
+    return found
+
+
+def save_submitted_routes(output_root: Path, name: str, task, source: Path, submitted: list[dict], trusted: dict | list | None) -> tuple[str, int]:
+    """Save the workspace geometry. Trust only a matching review or an unchanged source evaluation."""
+    from experiments.routing_reevaluation import validate_submitted_routes
+    if any(route.get("manual_edit_pending_evaluation") or route.get("constraint_review_pending") or route.get("evaluation_error") for route in submitted):
+        raise ValueError("线路尚未完成当前约束下的重新评价，请先重新评价后再保存。")
+    original = read_workspace_routes(source)
+    if original.get("problem_type") != "routing" or original.get("scene_name") != task.scene_name:
+        raise ValueError("线路结果与当前场景不一致。")
+    scene = scene_directory(scenes_root(), task.scene_name)
+    with scene_write_lock(task.scene_name, scene.parent, blocking=True):
+        ensure_scene_readable(scene)
+        metadata = _live_metadata(scene)
+        frame = RoutingFrame.from_metadata(metadata)
+        if json_safe(asdict(frame)) != original.get("frame"):
+            raise ValueError("线路结果与当前场景的坐标网格不一致。")
+        task = bind_building_clusters(scene, bind_task(scene, task, check_request=True), check_request=True)
+        names = _objective_names(task)
+        distance = task.building_clearance_target_m or task.building_clearance_filter_m
+        validate_submitted_routes(frame, task, submitted)
+        live = _trusted_scene_version(metadata)
+        source_ok = _reuse_block_reason(metadata, task, original, source) is None
+        source_by_id = {route["id"]: route for route in original["routes"]}
+        trusted_by_id = _reports_by_id(trusted, live, task)
+        chosen, missing = {}, []
+        reused_source = set()
+        for item in submitted:
+            reviewed = next((route for route in reversed(trusted_by_id.get(item["id"], []))
+                             if _same_xy(route, item) and _complete_route(route, names, distance)), None)
+            stored = source_by_id.get(item["id"])
+            if reviewed is not None:
+                chosen[item["id"]] = {**reviewed, "number": item["number"]}
+                if stored and "terrain_refinement" in stored and _same_xy(stored, reviewed):
+                    chosen[item["id"]]["terrain_refinement"] = stored["terrain_refinement"]
+            elif source_ok and stored and _same_xy(stored, item):
+                reused_source.add(item["id"])
+                chosen[item["id"]] = {**stored, "number": item["number"]}
+            else:
+                missing.append({key: item[key] for key in ("id", "number", "points")})
+        prepared = evaluation_metadata(scene, metadata, task) if missing or not source_ok else None
+        if missing:
+            problem = problem_from_snapshot(scene, task, prepared)
+            evaluated, _pareto_s = evaluate_submitted_routes(problem, missing)
+            for route in evaluated:
+                chosen[route["id"]] = route
+        ordered = [chosen[item["id"]] for item in submitted]
+        fill_missing_clearances(ordered, task.tower_radius_m, lambda: np.load(scene / "landuse_1m.npy", allow_pickle=False))
+        if len(reused_source) != len(ordered) or reused_source != source_by_id.keys():
+            _assign_pareto(ordered, names)
+        version = original["data_version"] if source_ok and not missing and isinstance(original.get("data_version"), dict) else scene_data_version(scene, metadata)
+        summary = _summary(name, task, source, version, ordered, "fast_save" if not missing else "reevaluation")
+        start, end = frame.to_local(task.start.lng, task.start.lat), frame.to_local(task.end.lng, task.end.lat)
+        published = {**(prepared if prepared is not None else _copied_provenance(source)), "data_version": version,
+                     "evaluation_source_experiment_id": source.parent.name}
+        return _publish(output_root, name, task, frame, ordered, published, summary, start, end)
+
+
 def save_routing_workspace(output_root: Path, name: str, task, source: Path, edited_towers=None, retained_route_ids=None) -> tuple[str, int]:
     started = time.perf_counter()
     read_s = validate_s = evaluate_s = write_s = 0.0
@@ -124,13 +198,11 @@ def save_routing_workspace(output_root: Path, name: str, task, source: Path, edi
         with scene_write_lock(task.scene_name, scene.parent, blocking=True):
             validate_started = time.perf_counter()
             ensure_scene_readable(scene)
-            metadata = _read_json(scene / "data_metadata.json")
-            if (metadata.get("protected_farmland") or (scene / FARMLAND_METADATA).exists()) and not (scene / FARMLAND_MASK).is_file():
-                raise FileNotFoundError(scene / FARMLAND_MASK)
+            metadata = _live_metadata(scene)
             frame = RoutingFrame.from_metadata(metadata)
             if json_safe(asdict(frame)) != original.get("frame"):
                 raise ValueError("线路结果与当前场景的坐标网格不一致。")
-            task = bind_building_clusters(scene, bind_task(scene, task), check_request=True)
+            task = bind_building_clusters(scene, bind_task(scene, task, check_request=True), check_request=True)
             _require_endpoints(frame, task, routes)
             fallback = _reuse_block_reason(metadata, task, original, source)
             validate_s = time.perf_counter() - validate_started
@@ -138,11 +210,7 @@ def save_routing_workspace(output_root: Path, name: str, task, source: Path, edi
                 path = "fast_save"
                 fill_missing_clearances(routes, task.tower_radius_m, lambda: np.load(scene / "landuse_1m.npy", allow_pickle=False))
                 if subset_changed:
-                    keys = _objective_names(task)
-                    values = np.asarray([[row["objectives"][key] for key in keys] for row in routes])
-                    front = set(routing_front_indices(values, np.asarray([row["is_feasible"] for row in routes])))
-                    for index, row in enumerate(routes):
-                        row["is_pareto"] = index in front
+                    _assign_pareto(routes, _objective_names(task))
                 write_started = time.perf_counter()
                 experiment_id, count = _publish_reused(output_root, name, task, source, original, frame)
                 write_s = time.perf_counter() - write_started
@@ -162,6 +230,13 @@ def save_routing_workspace(output_root: Path, name: str, task, source: Path, edi
             path, source.parent.name, experiment_id or "-", count, fallback or "-",
             read_s, validate_s, evaluate_s, write_s, time.perf_counter() - started,
         )
+
+
+def _live_metadata(scene: Path) -> dict:
+    metadata = _read_json(scene / "data_metadata.json")
+    if (metadata.get("protected_farmland") or (scene / FARMLAND_METADATA).exists()) and not (scene / FARMLAND_MASK).is_file():
+        raise FileNotFoundError(scene / FARMLAND_MASK)
+    return metadata
 
 
 def _read_json(path: Path) -> dict:
@@ -328,36 +403,13 @@ def _publish_reused(output_root, name, task, source, original, frame) -> tuple[s
 
 
 def _reevaluate(scene, task, routes, metadata, source) -> tuple[list[dict], dict]:
-    metadata = {**metadata, **snapshot_for_task(scene, task, metadata)}
-    metadata["data_version"] = scene_data_version(scene, metadata)
-    names = [*INPUT_FILES, *([FARMLAND_MASK] if (scene / FARMLAND_MASK).is_file() else []),
-             *([FARMLAND_METADATA] if (scene / FARMLAND_METADATA).is_file() else [])]
-    metadata["input_hashes"] = {}
-    for filename in names:
-        with (scene / filename).open("rb") as stream:
-            metadata["input_hashes"][filename] = hashlib.file_digest(stream, "sha256").hexdigest()
+    metadata = evaluation_metadata(scene, metadata, task)
     source_metadata = source.parent / "data_metadata.json"
     metadata.pop("source_input_hashes", None)
     if source_metadata.is_file():
         metadata["source_input_hashes"] = json.loads(source_metadata.read_text(encoding="utf-8")).get("input_hashes", {})
-    # Do not cache mutable live-scene inputs; hashes still describe this evaluation.
-    problem = problem_from_snapshot(scene, task, {key: value for key, value in metadata.items() if key != "input_hashes"})
-    evaluator = RouteEvaluator(problem)
-    saved, evaluations = [], []
-    for item in routes:
-        coords = np.asarray([[point["x"], point["y"]] for point in item["points"]], dtype=float)
-        route = Route(coords[1:-1])
-        evaluation = evaluator.evaluate(route, report=True)
-        evaluations.append(evaluation)
-        record = evaluated_route_report(problem, route, evaluation, item["id"], is_pareto=False)
-        k = horizontal_tortuosity(coords)
-        record.update(number=item["number"], tortuosity_k=k, tortuosity_status="invalid" if k is None else "ok")
-        if "terrain_refinement" in item and not item.get("manual_edit_pending_evaluation"):
-            record["terrain_refinement"] = item["terrain_refinement"]
-        saved.append(record)
-    front = routing_front_indices(np.asarray([item.objectives for item in evaluations]), np.asarray([item.is_feasible for item in evaluations]))
-    for index in front:
-        saved[index]["is_pareto"] = True
+    problem = problem_from_snapshot(scene, task, metadata)
+    saved, _pareto_s = evaluate_submitted_routes(problem, routes)
     summary = _summary("", task, source, metadata["data_version"], saved, "reevaluation")
     return saved, {"metadata": metadata, "summary": summary, "start": problem.start, "end": problem.end}
 
@@ -367,7 +419,7 @@ def _summary(name, task, source, version, routes, evaluation_path: str) -> dict:
         "display_name": name, "scene_name": task.scene_name, "source_experiment_id": source.parent.name,
         "evaluation_source_experiment_id": source.parent.name, "evaluation_path": evaluation_path,
         "saved_at": datetime.now(timezone.utc).isoformat(), "data_version": version,
-        "objective_names": list(routes[0]["objectives"]), "building_clearance_target_m": task.building_clearance_target_m,
+        "objective_names": list(_objective_names(task)), "building_clearance_target_m": task.building_clearance_target_m,
         "building_clearance_filter_m": task.building_clearance_filter_m, "n_solutions": len(routes),
         "n_feasible": sum(bool(route["is_feasible"]) for route in routes),
         "n_pareto": sum(bool(route["is_pareto"]) for route in routes), "clearance_status": "净空未校核"}

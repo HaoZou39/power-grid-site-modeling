@@ -1,4 +1,4 @@
-import { ROUTING_DISPLAY_FIELDS, routeRankingValue, showLineCrossings } from "./routing_result.js";
+import { ROUTING_DISPLAY_FIELDS, routeRankingValue, routeMetricsPending, showLineCrossings } from "./routing_result.js";
 import type { RoutingSolution, RoutingSortKey } from "./routing_result.js";
 
 export { ROUTING_DISPLAY_FIELDS as ROUTING_COMPARE_AXES };
@@ -26,7 +26,7 @@ export function routingComparison(routes: readonly RoutingSolution[], compared: 
     let min = Infinity, max = -Infinity;
     for (const route of routes) {
       const value = routeRankingValue(route, key) ?? NaN;
-      if (route.is_feasible && Number.isFinite(value)) {
+      if (route.is_feasible && !routeMetricsPending(route) && Number.isFinite(value)) {
         min = Math.min(min, value);
         max = Math.max(max, value);
       }
@@ -35,7 +35,7 @@ export function routingComparison(routes: readonly RoutingSolution[], compared: 
   });
   return compared.flatMap((id, index) => {
     const route = routes.find((item) => item.id === id);
-    if (!route || route.manual_edit_pending_evaluation) return [];
+    if (!route || !route.is_feasible || routeMetricsPending(route)) return [];
     const values = axes.map(({ key }, axis) => {
       const value = routeRankingValue(route, key) ?? NaN;
       const { min, max } = bounds[axis];

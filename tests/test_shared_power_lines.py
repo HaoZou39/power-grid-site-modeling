@@ -163,6 +163,36 @@ def test_queued_task_replays_old_snapshot_and_ordinary_save_uses_current_version
     assert metadata["shared_power_sha256"] == read(out / "scene_snapshot", "data_metadata.json")["shared_power_sha256"]
 
 
+def test_review_job_pins_imported_lines_and_reports_all_five_objectives(source_scene):
+    from experiments.scene_version import scene_data_version
+    from modeling.routing.types import BUILDING_DEFICIT, routing_objective_names
+
+    client, scene, frame, task = source_scene
+    dataset = confirm(client, preview(client, scene, archive(frame, [LINE]))).json()
+    version = scene_data_version(scene)
+    geometry = {"id": "edited", "number": 7, "points": [
+        {"x": x, "y": 8, "role": role} for x, role in [(2, "start"), (10, "tower"), (28, "end")]]}
+    config = {**task.model_dump(exclude_unset=True), "building_clearance_target_m": 12.,
+              "routes": [geometry], "expected_revision": version["scene_revision"], "expected_frame_id": version["frame_id"]}
+    def submit(settings):
+        return client.post("/api/v1/jobs", json={"plugin_id": "routing.reevaluate_routes", "config": settings})
+    assert submit({**config, "shared_power_lines": None}).status_code == 409
+    queued = submit(config)
+    assert queued.status_code == 202, queued.text
+    job = queued.json()
+    assert job["config"]["shared_power_lines"]["versions"][dataset["id"]] == dataset["version"]
+    client.app.state.job_service.execute_job(job["job_id"])
+    result = client.get("/api/v1/jobs/" + job["job_id"]).json()
+    assert result["status"] == "succeeded", result["error"]
+    data = result["result"]["data"]
+    assert data["objective_names"] == list(routing_objective_names(12., True))
+    report, = data["routes"]
+    assert report["objectives"][BUILDING_DEFICIT] == 0
+    assert report["existing_line_crossing_count"] == report["objectives"][EXISTING_LINE_CROSSINGS] == 1
+    assert report["existing_line_crossings"][0]["dataset_id"] == dataset["id"]
+    assert [(p["x"], p["y"]) for p in report["points"]] == [(2, 8), (10, 8), (28, 8)]
+
+
 def geometry_record(parts):
     return {"record_id": 11, "dataset_id": "province", "version": "original", "name": "验证源",
             "parts": [{"points": part, "number": i + 1} for i, part in enumerate(parts)]}

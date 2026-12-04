@@ -37,7 +37,7 @@ def number_routing_routes(routes: list[dict]) -> list[dict]:
 
 def write_routing_case(directory: Path, routes: list[dict], task: dict, frame: dict, metadata: dict, summary: dict) -> None:
     routes = number_routing_routes(routes)
-    rows = [{"number": route["number"], **route["objectives"],
+    rows = [{"number": route["number"], **{name: route["objectives"].get(name) for name in summary["objective_names"]},
              "existing_line_crossing_count": route.get("existing_line_crossing_count"),
              "min_building_clearance_m": route.get("min_building_clearance_m"), "is_feasible": route["is_feasible"],
              "is_pareto": route["is_pareto"], **route["violations"]} for route in routes]

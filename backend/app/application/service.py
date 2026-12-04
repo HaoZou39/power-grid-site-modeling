@@ -70,18 +70,22 @@ class JobService:
                     raise SceneBusyError("该场景已有排队、运行或取消中的任务。")
                 from experiments.scene_store import ensure_scene_writable, scene_directory, scenes_root
                 ensure_scene_writable(scene_directory(scenes_root(), str(scene_name)))
-                if plugin_id == "routing.nsga2":
+                if plugin_id in {"routing.nsga2", "routing.reevaluate_routes"}:
                     from config.routing_task import RoutingRunConfig
                     from experiments.power_line_catalog import bind_task
                     from experiments.building_cluster_zones import bind_building_clusters
                     scene = scene_directory(scenes_root(), str(scene_name))
-                    task = bind_task(scene, RoutingRunConfig.model_validate(config), check_request=True)
+                    routing_config = {key: value for key, value in config.items() if key in RoutingRunConfig.model_fields}
+                    task = bind_task(scene, RoutingRunConfig.model_validate(routing_config), check_request=True)
                     task = bind_building_clusters(scene, task, check_request=True)
                     config = {**config, **task.model_dump(include={"shared_power_lines", "building_cluster_zones"})}
-                if plugin_id == "site.reevaluate_poses":
+                if plugin_id in {"site.reevaluate_poses", "routing.reevaluate_routes"}:
                     from experiments.scene_version import scene_data_version
-                    if scene_data_version(scene_directory(scenes_root(), str(scene_name)))["scene_revision"] != config["expected_revision"]:
+                    version = scene_data_version(scene_directory(scenes_root(), str(scene_name)))
+                    if version["scene_revision"] != config["expected_revision"]:
                         raise SceneBusyError("场景版本已变化，请刷新后重新评价。")
+                    if plugin_id == "routing.reevaluate_routes" and version.get("frame_id") != config.get("expected_frame_id"):
+                        raise SceneBusyError("坐标网格已变化，请刷新后重新评价。")
             record = self.repository.create_job(job_id, plugin.id, plugin.version, config)
         self.queue.enqueue(job_id)
         return record

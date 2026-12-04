@@ -1,6 +1,6 @@
 import type { LocalPoint, SiteFrame } from "../map/site_frame.js";
 import type { RoutingMapState } from "./routing_layer.js";
-import { lineCrossingText, finiteNumber, formatFinite, routeTortuosity } from "./routing_result.js";
+import { lineCrossingText, routeMetricsPending, finiteNumber, formatFinite, routeTortuosity } from "./routing_result.js";
 import type { RoutingSolution } from "./routing_result.js";
 
 type ScreenPoint = { x: number; y: number };
@@ -27,8 +27,11 @@ export function routingHoverText(properties: Record<string, unknown>, state: Rou
   const route = state.routes.find((item) => item.id === properties.route_id);
   const label = route && state.routeNumbers?.[route.id] ? `线路 ${state.routeNumbers[route.id]}` : "线路";
   const stale = state.resultStale ? "\n线路指标属于修改前的配置" : "";
+  if (properties.kind === "route" && route && routeMetricsPending(route)) {
+    const towers = finiteNumber(route.objectives.tower_count);
+    return `${label}\n新增塔位 ${towers === null ? "不可用" : formatFinite(route.objectives.tower_count, 0)} 座\n工程指标待重新评价${stale}`;
+  }
   if (properties.kind === "route" && route) {
-    if (route.manual_edit_pending_evaluation) return `${label} · 几何已编辑，待重新评价`;
     const o = route.objectives;
     const span = spanIndex !== null ? route.spans[spanIndex] : undefined;
     const spanParts = span ? [metric("水平长度", span.horizontal_m, " m"), metric("线路长度", span.length_3d_m, " m"), metric("跨越长度", span.crossing_3d_m, " m")].filter(Boolean) : [];
@@ -59,6 +62,7 @@ export function routingHoverText(properties: Record<string, unknown>, state: Rou
   if (!point || point.role !== "tower") return null;
   const index = route.points.slice(0, properties.point_index).filter((item) => item.role === "tower").length;
   const location = frame.localToLngLat(point);
+  if (routeMetricsPending(route)) return `${label} · 塔位 ${index + 1}\n经度 ${location.lng.toFixed(7)}° · 纬度 ${location.lat.toFixed(7)}°\n工程指标待重新评价`;
   const elevation = metric("地面高程", point.z, " m");
   const turn = metric("水平转角", route.turns_deg[index], "°");
   const slope = metric("塔基最大坡度", route.tower_slopes_deg[index], "°");

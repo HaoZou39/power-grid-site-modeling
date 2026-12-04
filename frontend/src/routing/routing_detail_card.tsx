@@ -8,17 +8,18 @@ import type { SiteFrame } from "../map/site_frame";
 import { useSchemePanel } from "../map/use_scheme_panel";
 import { routingHoverText } from "./routing_hover";
 import type { RoutingInspection, RoutingMapState } from "./routing_layer";
-import { formatFinite, maxTurnText, visibleSpanColumns } from "./routing_result";
+import { formatFinite, maxTurnText, routeMetricsPending, visibleSpanColumns } from "./routing_result";
 import type { RoutingSolution } from "./routing_result";
 
-export function RoutingDetailCard({ positionRef, obstacles, projection, workspaceBounds, selectionKey, route, target, state, frame, busy, towerEdit, addingTower,
-  onToggleTowerEdit, onAddTower, compared, onToggleCompare, onAsk, onClose, zIndex, onBringToFront }: {
+export function RoutingDetailCard({ positionRef, obstacles, projection, workspaceBounds, selectionKey, route, target, state, frame, busy, towerEdit, addingTower, outsideFilter = false,
+  onToggleTowerEdit, onAddTower, onRetry, onReview, compared, onToggleCompare, onAsk, onClose, zIndex, onBringToFront }: {
   positionRef: RefObject<SchemePanelPlacement | null>;
   obstacles: readonly SchemeScreenRect[] | null;
   projection: SchemeProjection | null; workspaceBounds: WorkspaceBounds | null;
   selectionKey: string;
   route: RoutingSolution; target: RoutingInspection; state: RoutingMapState; frame: SiteFrame;
-  busy: boolean; towerEdit: boolean; addingTower: boolean; onToggleTowerEdit: () => void; onAddTower: () => void;
+  busy: boolean; towerEdit: boolean; addingTower: boolean; outsideFilter?: boolean; onToggleTowerEdit: () => void; onAddTower: () => void;
+  onRetry: () => void; onReview: () => void;
   compared: boolean; onToggleCompare: () => void; onAsk: () => void; onClose: () => void;
   zIndex: number; onBringToFront: () => void;
 }) {
@@ -36,9 +37,12 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
   const routeSummary = target.kind === "route" ? null : routingHoverText({ kind: "route", route_id: route.id }, state, frame);
   const maxTurn = maxTurnText(route);
   const number = state.routeNumbers?.[route.id];
-  const spanColumns = visibleSpanColumns(route.spans);
+  const spanSource = routeMetricsPending(route)
+    ? route.spans.map((span) => ({ horizontal_m: span.horizontal_m, length_3d_m: null, crossing_3d_m: null }))
+    : route.spans;
+  const spanColumns = visibleSpanColumns(spanSource);
   return <><SchemeConnector target={currentProjection?.target ?? null} cardBounds={panel.bounds} workspaceBounds={workspaceBounds} visible={true} /><aside ref={panelRef} aria-label="线路详情"
-    className={["scheme-card scheme-detail-panel", panel.dragging ? "panel-dragging" : "", panel.resizing ? "panel-resizing" : ""].filter(Boolean).join(" ")}
+    className={["scheme-card scheme-detail-panel routing-detail-card", panel.dragging ? "panel-dragging" : "", panel.resizing ? "panel-resizing" : ""].filter(Boolean).join(" ")}
     style={{ ...panel.style, zIndex, visibility: panel.placed ? undefined : "hidden" }} onPointerDownCapture={onBringToFront} onFocusCapture={onBringToFront}
     onWheel={(event) => event.stopPropagation()}>
     <div className="scheme-card-head panel-drag-handle" {...panel.dragHandleProps}>
@@ -49,9 +53,13 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
       {detail && <p className="routing-inspection-text">{detail}</p>}
       {routeSummary && <><p className="hud-kicker">线路指标</p><p className="routing-inspection-text">{routeSummary}</p></>}
       {maxTurn && <p>{maxTurn}</p>}
-      {route.manual_edit_pending_evaluation && <p role="status">几何已编辑，高程、跨越和工程指标待重新评价。</p>}
+      {towerEdit && <p className="hud-evaluation">结束塔位编辑后重新评价。</p>}
+      {route.evaluation_error && <p className="hud-evaluation error">重新评价失败：{route.evaluation_error} <button type="button" onClick={onRetry}>重试</button></p>}
+      {!towerEdit && route.constraint_review_pending && <p className="hud-evaluation">当前工程约束已修改，本线路指标待重新评价。 <button type="button" onClick={onReview}>重新评价旧方案</button></p>}
+      {!towerEdit && route.manual_edit_pending_evaluation && !route.evaluation_error && <p className="hud-evaluation">工程指标待重新评价。</p>}
+      {outsideFilter && <p className="hud-evaluation">已超出当前筛选条件</p>}
       <div className="hud-actions">
-        <button type="button" disabled={!route.is_feasible} onClick={onToggleCompare}>{compared ? "移出对比" : "加入对比"}</button>
+        <button type="button" disabled={routeMetricsPending(route) || !route.is_feasible} onClick={onToggleCompare}>{compared ? "移出对比" : "加入对比"}</button>
         <button type="button" onClick={onAsk}>问 AI</button>
       </div>
       <div className="hud-actions">
@@ -61,7 +69,7 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
       {towerEdit && <p className="hud-note">拖动线路上的塔位调整位置；点击“添加塔位”后再点地图上的线路档段。编辑后指标待重新评价。</p>}
       {spanColumns.length > 0 && <details><summary>逐档指标</summary>
         <table><thead><tr><th>档</th>{spanColumns.map((column) => <th key={column.key}>{column.label}</th>)}</tr></thead><tbody>
-          {route.spans.map((span, index) => <tr key={index}><td>{index + 1}</td>{spanColumns.map((column) => <td key={column.key}>{formatFinite(span[column.key])}</td>)}</tr>)}
+          {spanSource.map((span, index) => <tr key={index}><td>{index + 1}</td>{spanColumns.map((column) => <td key={column.key}>{formatFinite(span[column.key])}</td>)}</tr>)}
         </tbody></table>
       </details>}
     </div>

@@ -325,9 +325,14 @@ class SaveRoutingExperimentRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     source_experiment_id: str = Field(min_length=1)
     task: dict[str, Any]
+    routes: list[dict[str, Any]] | None = None
+    evaluation_job_id: str | None = None
+    evaluation_job_ids: list[str] = Field(default_factory=list, max_length=64)
 
     @model_validator(mode="after")
     def validate_name(self) -> "SaveRoutingExperimentRequest":
+        if self.routes is not None and (self.edited_towers or self.retained_route_ids is not None):
+            raise ValueError("提交整条线路时不能同时指定待移动塔位或保留编号。")
         self.name = self.name.strip()
         if not self.name or not self.name.isprintable():
             raise ValueError("实验名称不能为空或包含控制字符。")
@@ -1123,9 +1128,12 @@ def router() -> APIRouter:
             catalog = experiments(request)
             experiment_id, count = await asyncio.to_thread(
                 save_routing_case, catalog, service(request).repository, payload.name, payload.task,
-                payload.source_experiment_id, payload.edited_towers, payload.retained_route_ids)
+                payload.source_experiment_id, edited_towers=payload.edited_towers, retained_route_ids=payload.retained_route_ids,
+                routes=payload.routes, evaluation_job_id=payload.evaluation_job_id, evaluation_job_ids=payload.evaluation_job_ids)
         except SelectionChanged as exc:
             raise HTTPException(409, detail={"code": "building_clusters_changed", "message": str(exc)}) from exc
+        except SourceChanged as exc:
+            raise HTTPException(409, detail={"code": "power_line_source_changed", "message": str(exc)}) from exc
         except ActiveSceneJobs as exc:
             raise _active_scene_jobs_error(exc) from exc
         except (FileNotFoundError, ValueError) as exc:

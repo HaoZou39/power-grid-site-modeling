@@ -84,6 +84,25 @@ def save_site_case(
     return experiment_id
 
 
+def _review_payload(repository: JobRepository, job_id: str | None) -> dict[str, Any] | None:
+    if not job_id:
+        return None
+    record = repository.get_job(job_id)
+    if record is None or record.plugin_id != "routing.reevaluate_routes" or record.status.value != "succeeded" or not isinstance(record.result, dict):
+        return None
+    data = record.result.get("data")
+    return data if isinstance(data, dict) else None
+
+
+def _review_payloads(repository: JobRepository, job_ids: list[str]) -> list[dict[str, Any]]:
+    payloads = []
+    for job_id in job_ids:
+        payload = _review_payload(repository, job_id)
+        if payload is not None:
+            payloads.append(payload)
+    return payloads
+
+
 def save_routing_case(
     catalog: ExperimentCatalog,
     repository: JobRepository,
@@ -92,9 +111,12 @@ def save_routing_case(
     source_id: str,
     edited_towers: dict[str, list[tuple[float, float]]] | None = None,
     retained_route_ids: list[str] | None = None,
+    routes: list[dict[str, Any]] | None = None,
+    evaluation_job_id: str | None = None,
+    evaluation_job_ids: list[str] | None = None,
 ) -> tuple[str, int]:
     from config.routing_task import RoutingRunConfig
-    from experiments.save_routing_workspace import save_routing_workspace
+    from experiments.save_routing_workspace import save_routing_workspace, save_submitted_routes
 
     # The display name is stored separately from the task's directory name.
     task = RoutingRunConfig.model_validate({**task_config, "experiment_name": "routing-workspace"})
@@ -103,4 +125,10 @@ def save_routing_case(
         record = catalog.get_experiment(source_id)
         source_name = "filter_snapshot.json" if record.summary.get("case_kind") == "filter_result" else "routes.json"
         source, _ = catalog.resolve_artifact(source_id, source_name)
-        return save_routing_workspace(catalog.root, name, task, source, edited_towers, retained_route_ids)
+        if routes is None:
+            return save_routing_workspace(catalog.root, name, task, source, edited_towers, retained_route_ids)
+        job_ids = []
+        for job_id in [*(evaluation_job_ids or []), evaluation_job_id]:
+            if job_id and job_id not in job_ids:
+                job_ids.append(job_id)
+        return save_submitted_routes(catalog.root, name, task, source, routes, _review_payloads(repository, job_ids))

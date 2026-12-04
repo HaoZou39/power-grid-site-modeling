@@ -29,6 +29,7 @@ def test_registry_includes_siting_plugins_beside_demo() -> None:
     assert ids == [
         "demo.algorithm",
         "routing.nsga2",
+        "routing.reevaluate_routes",
         "site.build_scene",
         "site.cma_es",
         "site.guided_search",

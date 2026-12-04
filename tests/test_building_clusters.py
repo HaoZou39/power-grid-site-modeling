@@ -100,6 +100,12 @@ def test_review_revision_and_queued_geometry(tmp_path, monkeypatch):
     # A stale, explicitly empty selection cannot accidentally admit a new job.
     stale = client.post("/api/v1/jobs", json={"plugin_id": "routing.nsga2", "config": {**params, "building_cluster_zones": None}})
     assert stale.status_code == 409 and stale.json()["detail"]["code"] == "building_clusters_changed"
+    version = scene_data_version(scene, meta)
+    old_review = client.post("/api/v1/jobs", json={"plugin_id": "routing.reevaluate_routes", "config": {
+        **params, "building_cluster_zones": None, "expected_revision": version["scene_revision"],
+        "expected_frame_id": version["frame_id"], "routes": [{"id": "old", "number": 1, "points": [
+            {"x": 4, "y": 50, "role": "start"}, {"x": 141, "y": 50, "role": "end"}]}]}})
+    assert old_review.status_code == 409 and old_review.json()["detail"]["code"] == "building_clusters_changed"
     job = client.post("/api/v1/jobs", json={"plugin_id": "routing.nsga2", "config": params})
     assert job.status_code == 202
     queued = RoutingRunConfig.model_validate(job.json()["config"])

@@ -101,6 +101,12 @@
 .routing-results .routing-table-toolbar button { padding:3px 6px; font-size:11px; }
 .routing-results tr[aria-selected="true"] { background:#1d514e; }
 .routing-results details { margin-top:16px; }
+.routing-detail-card .hud-actions { flex-wrap: wrap; }
+.routing-detail-card .hud-actions + .hud-actions { margin-top: 8px; }
+.routing-detail-card .hud-evaluation { margin: 8px 0; }
+.routing-detail-card .routing-inspection-text + .hud-kicker { margin-top: 12px; }
+.routing-detail-card details { margin-top: 14px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent); }
+.routing-detail-card details table { width: 100%; }
 [data-theme="light"] .routing-results { background:#f8fbffff; color:#1e3544; }
 @media(max-width:800px) { .routing-results { right:0; bottom:0; top:auto; width:100%; max-width:none; max-height:52dvh; box-sizing:border-box; } .routing-results .corridor-group-button { width:100%; } .routing-controls { max-height:48vh; } }
 
