@@ -2,6 +2,9 @@
 .workspace-mode button[aria-pressed="true"] { background:#136d65; color:#fff; border-color:#49e4cf; }
 .routing-controls { overflow:hidden; max-height:calc(100vh - var(--map-chrome-bottom) - 30px); container-type:inline-size; }
 .routing-controls .hud-panel-body { scrollbar-gutter: stable; }
+.routing-controls.minimized { container-type: normal; width: max-content; max-width: calc(100vw - 36px); }
+.routing-controls.minimized .hud-panel-head { white-space: nowrap; }
+.routing-controls.minimized .agent-min { flex-shrink: 0; }
 .routing-coordinate { pointer-events:none; }
 .routing-coordinate .maplibregl-popup-content { padding:6px 9px; color:#e7fbff; background:#10232f; border:1px solid #49e4cf; font-size:12px; }
 .routing-hover { pointer-events:none; }

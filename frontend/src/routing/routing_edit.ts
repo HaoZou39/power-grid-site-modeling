@@ -192,7 +192,7 @@ export class RoutingEdit {
   defaults(schema: JsonSchema): RoutingEdit {
     const properties = schema.properties ?? {};
     const values = { ...this.values };
-    for (const name of ["road_setback_m", "highway_setback_m"] as const) {
+    for (const name of Object.keys(ROUTING_FIELD_LABELS) as RoutingFields[]) {
       if (!values[name] && typeof properties[name]?.default === "number") values[name] = String(properties[name].default);
     }
     const algorithmDefaults = properties.algorithm?.default as Record<string, unknown> | undefined;

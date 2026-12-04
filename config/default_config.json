@@ -1,4 +1,11 @@
 {
+    "routing_constraints": {
+        "max_span_m": 400.0,
+        "tower_radius_m": 10.0,
+        "max_turn_deg": 90.0,
+        "road_setback_m": 10.0,
+        "highway_setback_m": 50.0
+    },
     "default_scene": "cangnan-utm-v2",
     "experiment_name":  "validate_modeling",
     "data":  {

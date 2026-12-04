@@ -13,8 +13,7 @@
 .ranking-map-options { margin-left:auto; display:flex; align-items:center; gap:8px; flex-shrink:0; font-size:11px; }
 .ranking-map-options label { display:flex; align-items:center; gap:3px; white-space:nowrap; cursor:pointer; }
 .ranking-map-options input[type=checkbox] { width:12px; height:12px; margin:0; accent-color:var(--ok, #49e4cf); }
-.filter-file-count { white-space:nowrap; font-size:12px; opacity:.8; }
-.filter-file-group { display:flex; flex:0 0 auto; align-items:center; gap:6px; padding:4px 8px; border:1px solid var(--line); border-radius:10px; background:color-mix(in srgb, var(--accent) 5%, transparent); }
+.filter-file-group { display:flex; flex:0 0 auto; align-items:center; gap:6px; }
 .ranking-results-table { width:100%; min-width:560px; table-layout:fixed; }
 .ranking-results-table th { vertical-align:top; }
 :is(.site-results,.routing-results) .ranking-results-table th[colspan] { width:auto; text-align:left; }

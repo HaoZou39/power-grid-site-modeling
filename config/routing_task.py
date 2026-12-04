@@ -163,15 +163,15 @@ class RoutingRunConfig(BaseModel):
     overwrite_existing: bool = False
     start: ConnectionPoint
     end: ConnectionPoint
-    max_span_m: float = Field(gt=0, strict=True, title="最大档距（m）")
-    tower_radius_m: float = Field(gt=0, strict=True, title="塔基控制半径（m）")
-    max_turn_deg: float = Field(ge=0, le=180, strict=True, title="最大允许转角（°）")
+    max_span_m: float = Field(default=_DEFAULTS.routing_constraints.max_span_m, gt=0, strict=True, title="最大档距（m）")
+    tower_radius_m: float = Field(default=_DEFAULTS.routing_constraints.tower_radius_m, gt=0, strict=True, title="塔基控制半径（m）")
+    max_turn_deg: float = Field(default=_DEFAULTS.routing_constraints.max_turn_deg, ge=0, le=180, strict=True, title="最大允许转角（°）")
     building_clearance_target_m: float | None = Field(default=_DEFAULTS.routing_building_clearance_target_m,
         gt=0, strict=True, title="建筑期望退距（m）")
     building_clearance_filter_m: float | None = Field(default=_DEFAULTS.routing_building_clearance_filter_m,
         gt=0, strict=True, title="搜索后的建筑净距门槛（m）")
-    road_setback_m: float = Field(default=_DEFAULTS.modeling.road_setback_m, ge=0, title="普通道路控制距离（m）")
-    highway_setback_m: float = Field(default=_DEFAULTS.modeling.highway_setback_m, ge=0, title="高速及匝道控制距离（m）")
+    road_setback_m: float = Field(default=_DEFAULTS.routing_constraints.road_setback_m, ge=0, title="普通道路控制距离（m）")
+    highway_setback_m: float = Field(default=_DEFAULTS.routing_constraints.highway_setback_m, ge=0, title="高速及匝道控制距离（m）")
     algorithm: RoutingParameters = Field(default_factory=RoutingParameters, title="算法配置")
     no_tower_zones: list[list[tuple[float, float]]] = Field(default_factory=list, title="禁止落塔区域（局部米坐标）")
     no_cross_zones: list[list[tuple[float, float]]] = Field(default_factory=list, title="禁止跨越区域（局部米坐标）")
