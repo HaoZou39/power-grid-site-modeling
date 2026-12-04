@@ -605,6 +605,8 @@ assert.equal(dialogSource.includes("statusText ?? (filtered"), true);
 assert.equal(dialogSource.includes("正在评价并保存方案，请稍候…"), true);
 const saveTask = { scene_name: "s", start: { lng: 1, lat: 2 }, end: { lng: 3, lat: 4 }, max_span_m: 400, tower_radius_m: 10, max_turn_deg: 90, road_setback_m: 10, highway_setback_m: 50, no_tower_zones: [], no_cross_zones: [], existing_power_lines: [], existing_line_crossing_buffer_m: 0, algorithm: { popsize: 1536, cpu_threads: 16, devices: ["cpu"] } };
 const saveVersion = { frame_id: "frame", scene_revision: "revision" };
+assert.equal(routingSaveNeedsReevaluation({ ...saveTask, building_cluster_zones: { digest: "review-a" } }, saveTask, saveVersion, saveVersion), true);
+assert.equal(routingSaveNeedsReevaluation({ ...saveTask, building_cluster_zones: null }, saveTask, saveVersion, saveVersion), false);
 assert.equal(routingSaveNeedsReevaluation({ ...saveTask, algorithm: { popsize: 8, cpu_threads: 1, devices: ["cuda"], max_generations: 3 } }, saveTask, saveVersion, saveVersion), false);
 assert.equal(routingSaveNeedsReevaluation({ ...saveTask, no_cross_zones: [[[0, 0], [1, 0], [1, 1]]] }, saveTask, saveVersion, saveVersion), true);
 assert.equal(routingSaveNeedsReevaluation(saveTask, saveTask, saveVersion, { frame_id: "frame", scene_revision: "edited-landuse" }), true);
@@ -721,6 +723,16 @@ assert.equal(routingFeatures(frame, { ...state, active: false }).features.length
 const regionFeatures = routingFeatures(frame, { ...state, regions: [{ kind: "no_cross", index: 3,
   points: [{ x: 2, y: 2 }, { x: 8, y: 2 }, { x: 8, y: 8 }] }] }).features;
 assert.equal(regionFeatures.find((feature) => feature.properties.kind === "zone").properties.region_index, 3);
+const reviewedZone = { id: "cluster-1", rings: [[[1, 1], [10, 1], [10, 10], [1, 10], [1, 1]],
+  [[2, 2], [2, 3], [3, 3], [3, 2], [2, 2]]] };
+for (const stage of ["candidate", "selected", "active"]) {
+  const cluster = routingFeatures(frame, { ...state, clusters: [{ zone: reviewedZone, stage, pendingRemoval: false, selectable: true }] })
+    .features.find(f => f.properties.kind === "building-cluster");
+  assert.equal(cluster.geometry.coordinates.length, 2);
+  assert.equal(cluster.properties.cluster_id, reviewedZone.id);
+  assert.equal(cluster.properties.region_index, undefined);
+  assert.equal(cluster.properties.color, { candidate: "#f6b83e", selected: "#2dbaea", active: "#e76887" }[stage]);
+}
 assert.equal(regionFeatures.find((feature) => feature.properties.kind === "zone").properties.color, "#ff5a6a");
 for (const kind of ["no_tower", "no_cross"]) {
   const zone = routingFeatures(frame, { ...state, mode: kind, draft: [{ x: 1, y: 1 }, { x: 2, y: 2 }],

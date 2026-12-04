@@ -73,9 +73,11 @@ class JobService:
                 if plugin_id == "routing.nsga2":
                     from config.routing_task import RoutingRunConfig
                     from experiments.power_line_catalog import bind_task
-                    task = bind_task(scene_directory(scenes_root(), str(scene_name)),
-                                     RoutingRunConfig.model_validate(config), check_request=True)
-                    config = {**config, "shared_power_lines": task.shared_power_lines.model_dump() if task.shared_power_lines else None}
+                    from experiments.building_cluster_zones import bind_building_clusters
+                    scene = scene_directory(scenes_root(), str(scene_name))
+                    task = bind_task(scene, RoutingRunConfig.model_validate(config), check_request=True)
+                    task = bind_building_clusters(scene, task, check_request=True)
+                    config = {**config, **task.model_dump(include={"shared_power_lines", "building_cluster_zones"})}
                 if plugin_id == "site.reevaluate_poses":
                     from experiments.scene_version import scene_data_version
                     if scene_data_version(scene_directory(scenes_root(), str(scene_name)))["scene_revision"] != config["expected_revision"]:

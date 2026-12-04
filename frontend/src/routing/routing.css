@@ -103,3 +103,26 @@
 .routing-results details { margin-top:16px; }
 [data-theme="light"] .routing-results { background:#f8fbffff; color:#1e3544; }
 @media(max-width:800px) { .routing-results { right:0; bottom:0; top:auto; width:100%; max-width:none; max-height:52dvh; box-sizing:border-box; } .routing-results .corridor-group-button { width:100%; } .routing-controls { max-height:48vh; } }
+
+.cluster-review { margin: 12px 0; padding: 10px; border: 1px solid var(--line, #647c8560); border-radius: 7px; }
+.cluster-heading, .cluster-summary, .cluster-bulk, .cluster-pages, .cluster-row { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.cluster-heading span, .cluster-summary span, .cluster-pages span, .cluster-legend, .cluster-parameters summary { font-size: 12px; }
+.cluster-review .hud-note { margin: 6px 0 8px; }
+.cluster-parameters { margin: 8px 0; }
+.cluster-parameters summary { cursor:pointer; }
+.cluster-legend { display:flex; flex-wrap:wrap; gap:10px; margin:10px 0; }
+.cluster-legend span::before { display:inline-block; content:""; width:9px; height:9px; border-radius:2px; background:#f6b83e; margin-right:4px; }
+.cluster-legend span:nth-child(2)::before { background:#2dbaea; }
+.cluster-legend span:nth-child(3)::before { background:#e76887; }
+.cluster-bulk { justify-content:flex-start; }
+.cluster-review .cluster-row label { display:flex; align-items:center; flex:1; gap:6px; cursor:pointer; margin:0; }
+.cluster-review .cluster-row input { width:15px; height:15px; margin:0; }
+.cluster-row { padding:5px 2px; border-bottom:1px solid #889ca233; }
+.cluster-row.inspecting { background:#4698ad22; }
+.cluster-row small { display:block; font-size:11px; }
+.cluster-row b { font-size:12px; }
+.cluster-pages { margin:6px 0; }
+.cluster-review .hud-actions { margin-top:8px; }
+
+.cluster-review label.cluster-mask { display:flex; align-items:center; gap:6px; font-size:12px; }
+.cluster-mask input { width:15px; height:15px; margin:0; }

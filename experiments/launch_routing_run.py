@@ -18,6 +18,7 @@ from config.project_config import RoutingConfig
 from experiments.output_writer import prepare_output_dir, staged_experiment
 from experiments.protected_farmland import MASK_NAME as FARMLAND_MASK, META_NAME as FARMLAND_METADATA
 from experiments.routing_output import write_routing_json, write_routing_outputs
+from experiments.building_cluster_zones import bind_building_clusters
 from experiments.power_line_catalog import bind_task, snapshot_for_task, snapshot_records
 from experiments.scene_lock import scene_write_lock
 from experiments.scene_store import ensure_scene_readable, scene_directory, scenes_root
@@ -116,8 +117,12 @@ def problem_from_snapshot(directory: Path, task, metadata: dict, *, cache_report
     buildings = RASTER_CACHE.building_index(rasters["landuse"], max_bytes) if task.building_clearance_target_m or task.building_clearance_filter_m else None
     if cache_report is not None:
         cache_report.update(hit=hit, raster_bytes=size, level=level)
+    clusters = task.building_cluster_zones
+    if clusters and clusters.source != (metadata.get("data_version") or scene_data_version(directory, metadata)):
+        raise ValueError("楼群禁跨区与评价场景的网格或数据版本不一致。")
+    zones = tuple(zone.polygon() for zone in clusters.zones) if clusters else ()
     problem = RoutingProblem(**rasters, start=readonly(start), end=readonly(end), frame=frame, constraints=constraints,
-                             no_tower_zones=polygons(task.no_tower_zones), no_cross_zones=polygons(task.no_cross_zones),
+                             no_tower_zones=polygons(task.no_tower_zones) + zones, no_cross_zones=polygons(task.no_cross_zones) + zones,
                              building_clearance_target_m=task.building_clearance_target_m,
                              building_clearance_filter_m=task.building_clearance_filter_m, cached_buildings=buildings)
     return overlay_existing_lines(problem, task.existing_power_lines, task.existing_line_crossing_buffer_m,
@@ -141,10 +146,13 @@ def _launch_routing_run(task, reporter, output_root, routing_search, thread_repo
         snapshot = staged / "scene_snapshot"
         rgb_cache_report = {}
         flow_options = {"flow_task": task, "rgb_cache_report": rgb_cache_report} if task.algorithm.flow_matching.mode != "off" else {}
-        if "shared_power_lines" not in task.model_fields_set:
+        if not {"building_cluster_zones", "shared_power_lines"} <= task.model_fields_set:
             scene = scene_directory(scenes_root(), task.scene_name)
             with scene_write_lock(task.scene_name, scene.parent, blocking=True):
-                task = bind_task(scene, task)
+                if "shared_power_lines" not in task.model_fields_set:
+                    task = bind_task(scene, task)
+                if "building_cluster_zones" not in task.model_fields_set:
+                    task = bind_building_clusters(scene, task)
         if task.shared_power_lines is not None:
             flow_options["power_task"] = task
         metadata = snapshot_routing_scene(task.scene_name, snapshot, **flow_options)
@@ -203,6 +211,8 @@ def main() -> None:
     raw = json.loads(args.config.read_text(encoding="utf-8"))
     if raw.get("shared_power_lines") is None:
         raw.pop("shared_power_lines", None)  # A new CLI task resolves the active scene sources.
+    if raw.get("building_cluster_zones") is None:
+        raw.pop("building_cluster_zones", None)
     task = RoutingRunConfig.model_validate(new_routing_task(raw, compute_inventory()))
     directory = launch_routing_run(task, lambda p, stage, message: print(f"{p:.0%} {stage}: {message}", flush=True), output_root=args.output_root)
     print(directory)

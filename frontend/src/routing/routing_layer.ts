@@ -1,5 +1,6 @@
 import type { Feature, FeatureCollection, Geometry, LineString, Polygon } from "geojson";
 import maplibregl, { type Map, type GeoJSONSource, type ExpressionSpecification, type LineLayerSpecification, type FilterSpecification } from "maplibre-gl";
+import type { BuildingCluster, ClusterOverlay } from "./building_cluster_types.js";
 import type { LocalPoint, SiteFrame } from "../map/site_frame.js";
 import type { ExistingPowerLine, RoutingRegion } from "./routing_edit.js";
 import { EXISTING_LINE_COLOR } from "./routing_edit.js";
@@ -36,6 +37,10 @@ export type RoutingMapState = {
   start: LocalPoint | null;
   end: LocalPoint | null;
   regions: (RoutingRegion & { index: number })[];
+  clusters?: ClusterOverlay[];
+  clusterFocus?: { zone: BuildingCluster } | null;
+  inspectedCluster?: string;
+  onCluster?: (id: string) => void;
   existingLines?: readonly ExistingPowerLine[];
   cursor?: LocalPoint | null;
   draft: LocalPoint[];
@@ -110,6 +115,19 @@ function visibleTowerRoutes(state: RoutingMapState | null): Set<string> {
   return ids;
 }
 
+const clusterColors = { candidate: "#f6b83e", selected: "#2dbaea", active: "#e76887" };
+const clusterShapes = new WeakMap<SiteFrame, WeakMap<BuildingCluster, Polygon>>();
+function clusterShape(frame: SiteFrame, zone: BuildingCluster): Polygon {
+  let cache = clusterShapes.get(frame);
+  if (!cache) { cache = new WeakMap(); clusterShapes.set(frame, cache); }
+  let polygon = cache.get(zone);
+  if (!polygon) {
+    polygon = { type: "Polygon", coordinates: zone.rings.map(ring => ring.map(([x, y]) => projectPoint(frame, { x, y }))) };
+    cache.set(zone, polygon);
+  }
+  return polygon;
+}
+
 export function routingFeatures(frame: SiteFrame, state: RoutingMapState | null): FeatureCollection {
   const features: Feature[] = [];
   if (!state?.active) return { type: "FeatureCollection", features };
@@ -131,6 +149,11 @@ export function routingFeatures(frame: SiteFrame, state: RoutingMapState | null)
         add({ type: "Point", coordinates: line.coordinates[index] }, { kind: "corridor-tower-density" });
       }
     }
+  }
+  for (const { zone, stage, pendingRemoval, selectable } of state.clusters ?? []) {
+    add(clusterShape(frame, zone), { kind: "building-cluster", cluster_id: zone.id, selectable,
+      color: clusterColors[stage], fill_opacity: pendingRemoval ? .06 : stage === "candidate" ? .16 : .34,
+      boundary_width: state.inspectedCluster === zone.id ? 4 : stage === "candidate" ? 1.5 : 2.5 });
   }
   for (const region of state.regions) {
     if (region.points.length < 3) continue;
@@ -183,6 +206,7 @@ function selectedCrossings(state: RoutingMapState) {
 function sameGeometry(a: RoutingMapState | null, b: RoutingMapState | null): boolean {
   if (a === b) return true;
   if (!a || !b || !samePoint(a.start, b.start) || !samePoint(a.end, b.end) || a.towerRadius !== b.towerRadius) return false;
+  if (a.clusters !== b.clusters || a.inspectedCluster !== b.inspectedCluster) return false;
   if (!sameItems(a.regions, b.regions, (left, right) => left.index === right.index && left.kind === right.kind && left.points === right.points)) return false;
   if (!sameItems(a.existingLines ?? [], b.existingLines ?? [], (left, right) => left.id === right.id && left.points === right.points)) return false;
   const drawLine = a.mode === "existing_line";
@@ -240,7 +264,7 @@ export function syncRoutingLayer(map: Map, frame: SiteFrame, state: RoutingMapSt
     map.addLayer({ id: "routing-fill", source: "routing", type: "fill", filter: ["==", ["geometry-type"], "Polygon"],
       paint: { "fill-color": ["get", "color"], "fill-opacity": ["coalesce", ["get", "fill_opacity"], .18] } });
     map.addLayer({ id: "routing-boundaries", source: "routing", type: "line", filter: BOUNDARY_FILTER,
-      paint: { "line-color": ["get", "color"], "line-width": ["case", ["==", ["get", "kind"], "existing-line"], 3, 1.5],
+      paint: { "line-color": ["get", "color"], "line-width": ["coalesce", ["get", "boundary_width"], ["case", ["==", ["get", "kind"], "existing-line"], 3, 1.5]],
         "line-opacity": ["coalesce", ["get", "boundary_opacity"], 1] } });
     map.addLayer({ id: "routing-zone-highlight", source: "routing", type: "line", filter: ["==", ["get", "region_index"], -1],
       paint: { "line-color": "#ffe08a", "line-width": 4 } });

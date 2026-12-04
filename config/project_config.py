@@ -14,7 +14,25 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True)
+class BuildingClusterConfig:
+    cell_m: int
+    gap_m: float
+    min_patches: int
+    min_patch_m2: float
+    min_coverage: float
+    min_neighborhood_coverage: float
+
+    def __post_init__(self):
+        if type(self.cell_m) is not int or self.cell_m < 1 or type(self.min_patches) is not int or self.min_patches < 2:
+            raise ValueError("building cluster cell and patch counts must be positive integers (at least two patches)")
+        if (not 0 < self.gap_m <= 100 or not 0 < self.min_coverage <= 1 or not 0 < self.min_neighborhood_coverage <= 1
+                or not math.isfinite(self.min_patch_m2) or self.min_patch_m2 <= 0):
+            raise ValueError("invalid building cluster gap, coverage or minimum patch area")
+
+
+@dataclass(frozen=True)
 class DataConfig:
+    building_clusters: BuildingClusterConfig
     dem_path: Path
     landuse_path: Path
     osm_roads_path: Path
@@ -599,7 +617,8 @@ def load_project_config(path: str | Path) -> ProjectConfig:
     scene_name = raw["default_scene"]
     if not isinstance(scene_name,str) or not scene_name.strip() or scene_name in {".",".."} or "/" in scene_name or "\\" in scene_name:
         raise ValueError("default_scene must be a single scene name")
-    data_raw = raw["data"]
+    data_raw = dict(raw["data"])
+    data_raw["building_clusters"] = BuildingClusterConfig(**data_raw["building_clusters"])
     if "display_max_size_px" in data_raw and (
         type(data_raw["display_max_size_px"]) is not int or data_raw["display_max_size_px"] <= 0
     ):

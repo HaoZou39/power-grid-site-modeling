@@ -423,6 +423,14 @@ export const choosePowerSource = (scene: string, id: string, reach: number) =>
     method: "PUT", body: JSON.stringify({ dataset_id: id, reach_m: reach }),
   });
 
+import type { ClusterState, ClusterPreview } from "./routing/building_cluster_types";
+const clusterPath = (scene: string) => `/api/v1/scenes/${encodeURIComponent(scene)}/building-clusters`;
+export const getBuildingClusters = (scene: string, signal?: AbortSignal) => request<ClusterState>(clusterPath(scene), { signal });
+export const previewBuildingClusters = (scene: string, gap_m?: number, min_coverage?: number) =>
+  request<ClusterPreview>(clusterPath(scene) + "/preview", { method: "POST", body: JSON.stringify({ gap_m, min_coverage }) });
+export const publishBuildingClusters = (scene: string, generation: string, expected_revision: string | null, ids: string[]) =>
+  request<ClusterState>(clusterPath(scene) + "/selection", { method: "PUT", body: JSON.stringify({ generation, expected_revision, ids }) });
+
 export type AdminBoundaryCollection = GeoJSON.FeatureCollection & { source?: string };
 
 export const getAdminBoundaries = (sceneId: string) =>

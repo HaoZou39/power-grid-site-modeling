@@ -11,12 +11,11 @@ import shutil
 import tempfile
 from uuid import uuid4
 
-from data_tools.io_utils import write_json
+from data_tools.io_utils import atomic_json, write_json
 from data_tools.metric_grid import frame_id
 from data_tools.power_lines import build_index, extract_records, map_features
 from data_tools.shapefile_archive import MAX_ZIP_BYTES, ShapefileImportError, extract_shapefile_zip
-from experiments.import_retention import preview_lock, prune_previews, release_preview_payload
-from experiments.scene_data_import import preview_directory
+from experiments.import_retention import preview_directory, preview_lock, prune_previews, release_preview_payload
 from experiments.scene_files import ensure_scene_readable, ensure_scene_writable, read_scene_json
 from experiments.scene_lock import file_lock, scene_write_lock
 
@@ -25,16 +24,6 @@ LIBRARY = ".power-lines"
 
 class SourceChanged(ValueError):
     pass
-
-
-def atomic_json(path, payload):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_name(f".{uuid4().hex}.tmp")
-    try:
-        write_json(temp, payload)
-        temp.replace(path)
-    finally:
-        temp.unlink(missing_ok=True)
 
 
 def datasets(root: Path) -> dict:

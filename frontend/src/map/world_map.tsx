@@ -473,6 +473,11 @@ export function WorldMap({
         currentRouting.onAddTower?.(currentRouting.addingTowerRouteId, frame.lngLatToLocal({ lng: event.lngLat.lng, lat: event.lngLat.lat }));
         return;
       }
+      if (currentRouting?.active && currentRouting.onCluster && tool === "pan" && map.getLayer("routing-fill")) {
+        const hit = map.queryRenderedFeatures(event.point, { layers: ["routing-fill"] })
+          .find(feature => feature.properties?.kind === "building-cluster" && feature.properties.selectable);
+        if (hit) { currentRouting.onCluster(String(hit.properties.cluster_id)); return; }
+      }
       if (currentRouting?.active && tool === "pan") {
         const point = event.point;
         const box: [[number, number], [number, number]] = [[point.x - 7, point.y - 7], [point.x + 7, point.y + 7]];
@@ -987,6 +992,15 @@ export function WorldMap({
   useEffect(() => {
     if (editingTower && ready) mapRef.current?.stop();
   }, [editingTower, ready]);
+
+  const clusterFocus = routing?.active ? routing.clusterFocus : null;
+  useEffect(() => {
+    const map = mapRef.current, container = containerRef.current;
+    if (!map || !container || !ready || !clusterFocus) return;
+    const bounds = new maplibregl.LngLatBounds();
+    for (const [x, y] of clusterFocus.zone.rings[0]) bounds.extend(frame.localToLngLat({ x, y }));
+    map.fitBounds(bounds, { padding: measureMapPadding(container, true), maxZoom: 18, duration: 450 });
+  }, [clusterFocus, frame, ready]);
 
   const corridorCommand = routing?.corridorView?.cameraCommand;
   useEffect(() => {

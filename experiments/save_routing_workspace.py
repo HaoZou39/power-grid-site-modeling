@@ -23,6 +23,7 @@ from data_tools.metric_grid import frame_id
 from experiments.case_artifacts import number_routing_routes, write_routing_case
 from experiments.launch_routing_run import INPUT_FILES, problem_from_snapshot
 from experiments.protected_farmland import MASK_NAME as FARMLAND_MASK, META_NAME as FARMLAND_METADATA
+from experiments.building_cluster_zones import bind_building_clusters
 from experiments.power_line_catalog import bind_task, snapshot_for_task
 from experiments.routing_output import evaluated_route_report, json_safe
 from experiments.routing_table_metrics import fill_missing_clearances
@@ -40,7 +41,7 @@ logger = logging.getLogger("site-modeling.routing-save")
 _EVALUATION_FIELDS = (
     "scene_name", "start", "end", "max_span_m", "tower_radius_m", "max_turn_deg",
     "road_setback_m", "highway_setback_m", "no_tower_zones", "no_cross_zones",
-    "shared_power_lines", "existing_power_lines", "existing_line_crossing_buffer_m", "building_clearance_target_m", "building_clearance_filter_m",
+    "building_cluster_zones", "shared_power_lines", "existing_power_lines", "existing_line_crossing_buffer_m", "building_clearance_target_m", "building_clearance_filter_m",
 )
 
 
@@ -129,7 +130,7 @@ def save_routing_workspace(output_root: Path, name: str, task, source: Path, edi
             frame = RoutingFrame.from_metadata(metadata)
             if json_safe(asdict(frame)) != original.get("frame"):
                 raise ValueError("线路结果与当前场景的坐标网格不一致。")
-            task = bind_task(scene, task)
+            task = bind_building_clusters(scene, bind_task(scene, task), check_request=True)
             _require_endpoints(frame, task, routes)
             fallback = _reuse_block_reason(metadata, task, original, source)
             validate_s = time.perf_counter() - validate_started

@@ -14,6 +14,13 @@ BACKUP_KEEP = 5
 RECEIPT = "publication.json"
 
 
+def preview_directory(scene: Path, token: str) -> Path:
+    if len(token) != 32 or any(c not in "0123456789abcdef" for c in token):
+        from experiments.protected_farmland import FarmlandImportError
+        raise FarmlandImportError("预览令牌无效，请重新预览", 404)
+    return scene.parent / ".import-previews" / scene.name / token
+
+
 def _read_receipt(path: Path) -> dict:
     try:
         record = json.loads(path.read_text(encoding="utf-8"))

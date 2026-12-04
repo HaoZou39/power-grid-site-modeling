@@ -9,14 +9,14 @@ import type { SchemePanelPlacement } from "../map/use_scheme_panel";
 import type { RoutingController, RoutingWorkspaceProps } from "./use_routing_controller";
 import "./routing.css";
 
-export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: RoutingController; resizeHandle?: ReactNode; children?: ReactNode;
+export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: RoutingController; buildingMaskControl: ReactNode; resizeHandle?: ReactNode; children?: ReactNode;
   obstacles: readonly SchemeScreenRect[] | null;
   positionRef: RefObject<SchemePanelPlacement | null>;
   projection: SchemeProjection | null; workspaceBounds: WorkspaceBounds | null;
   onAsk: () => void; zIndex: number; onBringToFront: () => void; compareZIndex: number; onCompareBringToFront: () => void }) {
   const { state } = props;
   return <div style={{ display: props.active ? "contents" : "none" }}>
-    <RoutingControls state={state} scene={props.scene} landuseBlocked={props.landuseBlocked} resizeHandle={props.resizeHandle}>{props.children}</RoutingControls>
+    <RoutingControls buildingMaskControl={props.buildingMaskControl} state={state} scene={props.scene} landuseBlocked={props.landuseBlocked} resizeHandle={props.resizeHandle}>{props.children}</RoutingControls>
     {state.bundle && <RoutingResults key={state.resultLoad} active={props.active} state={state}
       sceneName={props.scene?.title ?? "当前场景"} frame={props.scene?.frame ?? null}
       onDisplayedRoutesChange={props.onDisplayedRoutesChange} onCorridorViewChange={props.onCorridorViewChange}

@@ -128,6 +128,34 @@ class PowerLinePin(BaseModel):
         return self
 
 
+class BuildingClusterZone(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    id: str = Field(pattern=r"^[0-9a-f]{16}$")
+    rings: list[list[tuple[float, float]]] = Field(min_length=1)
+    area_m2: float = Field(gt=0)
+    patches: int = Field(ge=2)
+    coverage: float = Field(gt=0, le=1)
+
+    def polygon(self):
+        from shapely.geometry import Polygon
+        return Polygon(self.rings[0], self.rings[1:])
+
+    @model_validator(mode="after")
+    def valid_polygon(self):
+        polygon = self.polygon()
+        if not polygon.is_valid or polygon.area <= 0:
+            raise ValueError("楼群边界必须为面积大于零的有效多边形。")
+        return self
+
+
+class BuildingClusterPin(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    source: dict[str, str | None]
+    parameters: dict[str, float | int]
+    zones: list[BuildingClusterZone] = Field(min_length=1)
+
+
 class RoutingRunConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     scene_name: str = Field(default=_DEFAULTS.default_scene, min_length=1, title="场景")
@@ -147,6 +175,7 @@ class RoutingRunConfig(BaseModel):
     algorithm: RoutingParameters = Field(default_factory=RoutingParameters, title="算法配置")
     no_tower_zones: list[list[tuple[float, float]]] = Field(default_factory=list, title="禁止落塔区域（局部米坐标）")
     no_cross_zones: list[list[tuple[float, float]]] = Field(default_factory=list, title="禁止跨越区域（局部米坐标）")
+    building_cluster_zones: BuildingClusterPin | None = Field(default=None, title="已确认楼群禁跨区")
     shared_power_lines: PowerLinePin | None = Field(default=None, title="共享电力线版本")
     existing_power_lines: list[ExistingPowerLine] = Field(default_factory=list, title="既有输电线路（局部米坐标）")
     existing_line_crossing_buffer_m: float = Field(

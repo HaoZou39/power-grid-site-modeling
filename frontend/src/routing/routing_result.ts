@@ -284,7 +284,7 @@ export const ROUTING_REEVALUATE_STATUS = "正在评价并保存方案，请稍�
 
 const ROUTING_EVALUATION_FIELDS = ["scene_name", "start", "end", "max_span_m", "tower_radius_m", "max_turn_deg",
   "road_setback_m", "highway_setback_m", "no_tower_zones", "no_cross_zones", "existing_power_lines",
-  "existing_line_crossing_buffer_m", "shared_power_lines", "building_clearance_target_m", "building_clearance_filter_m"] as const;
+  "existing_line_crossing_buffer_m", "shared_power_lines", "building_cluster_zones", "building_clearance_target_m", "building_clearance_filter_m"] as const;
 
 function canonicalSaveValue(value: unknown): unknown {
   if (typeof value === "number") return Object.is(value, -0) ? 0 : Math.round(value * 1e9) / 1e9;

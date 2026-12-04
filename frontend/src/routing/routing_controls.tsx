@@ -2,18 +2,19 @@ import type { SceneRecord } from "../api";
 import { formatElapsedTime, jobElapsedSeconds, JOB_STATUS_LABEL } from "../run_status";
 import { ROUTING_FIELD_LABELS } from "./routing_edit";
 import { powerLayerLabel } from "../map/power_lines";
+import { BuildingClusterPanel } from "./building_cluster_panel";
 import { RoutingAlgorithmControls } from "./routing_algorithm_controls";
 import type { RoutingEdit, RoutingFields } from "./routing_edit";
 import type { RoutingController } from "./use_routing_controller";
 import type { ReactNode } from "react";
 import { useState } from "react";
 
-type Controls = Pick<RoutingController, "edit" | "sharedPower" | "computeInventory" | "pick" | "draft" | "busy" | "endpointsLocked" | "resultRead" | "jobId" | "job" | "error" | "notice" |
+type Controls = Pick<RoutingController, "edit" | "clusters" | "beginClusterReview" | "sharedPower" | "computeInventory" | "pick" | "draft" | "busy" | "endpointsLocked" | "resultRead" | "jobId" | "job" | "error" | "notice" |
   "update" | "beginPick" | "removeRegion" | "removeExistingLine" | "start" | "cancel" | "clearRoutes" | "clearRoutesDisabled">;
 
-export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, children }: {
+export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, buildingMaskControl, children }: {
   state: Controls; scene: SceneRecord | null;
-  landuseBlocked: boolean; resizeHandle?: ReactNode; children?: ReactNode;
+  landuseBlocked: boolean; buildingMaskControl: ReactNode; resizeHandle?: ReactNode; children?: ReactNode;
 }) {
   const { edit, computeInventory, pick, draft, busy, endpointsLocked, resultRead, jobId, job, error, notice, update,
     beginPick, removeRegion, removeExistingLine, start, cancel, clearRoutes, clearRoutesDisabled } = state;
@@ -26,6 +27,7 @@ export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, ch
           onClick={() => setMinimized((current) => !current)}>{minimized ? "▢" : "–"}</button></div>
       {!minimized && <div className="hud-panel-body">
       <fieldset disabled={busy || !scene?.ready || scene.read_only === true}>
+        <BuildingClusterPanel buildingMaskControl={buildingMaskControl} clusters={state.clusters} beginReview={state.beginClusterReview} locked={landuseBlocked || busy} />
         {(["start", "end"] as const).map((which) => <section key={which} className="routing-connection">
           <div className="routing-connection-head">
             <strong>{which === "start" ? "起点" : "终点"} · 固定接入点</strong>
@@ -87,7 +89,7 @@ export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, ch
         <RoutingAlgorithmControls edit={edit} update={update} budget={routingBudget(edit)} inventory={computeInventory} />
       </fieldset>
       <div className="routing-actions">
-        <button type="button" className="primary" onClick={() => void start()} disabled={busy || !scene?.ready || scene?.read_only === true || landuseBlocked || state.sharedPower.blocked}>开始选线</button>
+        <button type="button" className="primary" onClick={() => void start()} disabled={busy || !scene?.ready || scene?.read_only === true || landuseBlocked || state.sharedPower.blocked || state.clusters.blocked}>开始选线</button>
         <button type="button" onClick={clearRoutes} disabled={clearRoutesDisabled}>清空方案</button>
         {busy && jobId && <button type="button" disabled={job?.status === "cancelling"} onClick={cancel}>
           {job?.status === "cancelling" ? "等待取消完成…" : "取消选线"}</button>}

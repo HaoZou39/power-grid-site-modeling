@@ -17,6 +17,7 @@ class RoutingPlugin:
     def describe(self) -> PluginSpec:
         schema = plugin_schema(RoutingRunConfig)
         schema["properties"].pop("shared_power_lines")  # Server-owned source/version reference.
+        schema["properties"].pop("building_cluster_zones")
         # Generic forms and the routing UI share the resolved schema defaults.
         algorithm = schema["properties"]["algorithm"]
         algorithm["default"] = RoutingParameters().model_dump()
@@ -31,7 +32,7 @@ class RoutingPlugin:
         from experiments.launch_routing_run import launch_routing_run
         started = time.perf_counter()
         # Persisted Jobs from before shared imports have no source pin.
-        task = RoutingRunConfig.model_validate({"shared_power_lines": None, **config})
+        task = RoutingRunConfig.model_validate({"shared_power_lines": None, "building_cluster_zones": None, **config})
         directory = launch_routing_run(task, reporter)
         summary = json.loads((directory / "run_summary.json").read_text(encoding="utf-8"))
         return PluginResult("succeeded", {}, {"experiment_id": directory.name, "problem_type": "routing",

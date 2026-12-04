@@ -337,3 +337,5 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 选线 FM-Steer 实现在 `algorithms/routing/flow_matching/`。任务选择由 `policy.py` 计算，模型、设备场景、引导推理与局部改写由同一包维护。快照对齐由 `experiments/routing_flow_input.py` 完成。算法口径见 `markdown/ALGORITHMS_MODULE_SUMMARY.md`。
 
 共享电力线的 ZIP 读取与分段索引位于 `data_tools/shapefile_archive.py` 和 `data_tools/power_lines.py`。`experiments/power_line_catalog.py` 管理发布版本、场景来源及任务快照，`backend/app/api/power_lines.py` 提供导入和图层接口。地图组件位于 `frontend/src/map/power_line_import.tsx`、`power_line_controls.tsx` 和 `power_line_overlay.ts`。CPU 与张量选线共用 `modeling/routing/existing_lines.py` 和 `line_crossings.py` 的几何口径。
+
+楼群聚合位于 `data_tools/building_clusters.py`，场景预览、确认和任务绑定由 `experiments/building_cluster_zones.py` 管理。`backend/app/api/building_clusters.py` 提供接口。选线工作栏使用 `frontend/src/routing/building_cluster_panel.tsx` 和 `use_building_clusters.ts`。

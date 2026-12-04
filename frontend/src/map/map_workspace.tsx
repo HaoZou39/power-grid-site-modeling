@@ -1881,7 +1881,7 @@ export function MapWorkspace({ health }: { health: string }) {
     if (!saveExperimentOpen || problemType !== "routing" || filterSave || !scene || !sceneFrame) return undefined;
     try {
       if (routingGeometryPending(routing.fileRoutes)) return routingOrdinarySaveStatus(null, null, null, null);
-      return routingOrdinarySaveStatus({ ...routing.edit.task(scene.id, "routing-workspace", sceneFrame), shared_power_lines: routing.sharedPower.layer?.pin ?? null },
+      return routingOrdinarySaveStatus({ ...routing.edit.task(scene.id, "routing-workspace", sceneFrame), building_cluster_zones: routing.clusters.data?.pin ?? null, shared_power_lines: routing.sharedPower.layer?.pin ?? null },
         routing.resultTask, routing.bundle?.data_version, dataVersion);
     } catch {
       return routingOrdinarySaveStatus(null, null, null, null);
@@ -1907,8 +1907,9 @@ export function MapWorkspace({ health }: { health: string }) {
         if (routingProps.landuseBlocked) throw new Error("请先保存或放弃土地类型修改。");
         const editedTowers = Object.fromEntries(routing.fileRoutes.filter(route => route.manual_edit_pending_evaluation)
           .map(route => [route.id, route.points.slice(1, -1).map(p => [p.x, p.y])]));
+        if (routing.clusters.blocked) throw new Error(routing.clusters.error || "请等候楼群禁跨区状态刷新。");
         if (routing.sharedPower.blocked) throw new Error(routing.sharedPower.error || "请先确认共享电力线来源。");
-        const task = { ...routing.edit.task(scene.id, name, sceneFrame), shared_power_lines: routing.sharedPower.layer?.pin ?? null };
+        const task = { ...routing.edit.task(scene.id, name, sceneFrame), building_cluster_zones: routing.clusters.data?.pin ?? null, shared_power_lines: routing.sharedPower.layer?.pin ?? null };
         savingExperimentRef.current = true; setSavingExperiment(true); setSaveExperimentError("");
         const saved = await saveRoutingExperiment({ name, source_experiment_id: routing.loadedExperimentId, task,
           edited_towers: editedTowers, retained_route_ids: routing.fileRoutes.map(route => route.id) });
@@ -1939,6 +1940,7 @@ export function MapWorkspace({ health }: { health: string }) {
       setHistory(null);
       setNotice(`已保存「${saved.name}」，共 ${saved.solution_count} 个方案，可从「导入案例」重新打开。`);
     } catch (reason) {
+      if (reason instanceof ApiRequestError && reason.code === "building_clusters_changed") routing.clusters.refresh();
       setSaveExperimentError(reason instanceof Error ? reason.message : "无法保存实验");
     } finally {
       savingExperimentRef.current = false;
@@ -3223,7 +3225,7 @@ export function MapWorkspace({ health }: { health: string }) {
     setRoutingCorridorView(view);
   }, []);
   const routingProps = {
-    active: problemType === "routing", scene, scenes, frame: sceneFrame,
+    active: problemType === "routing", scene, scenes, frame: sceneFrame, sceneRevision: dataVersion.scene_revision,
     onSceneChange: (id: string) => { const next = scenes.find((item) => item.id === id); if (next) switchScene(next); },
     onFocus: focusCurrentSite, onLayer: setRoutingLayer, onBusy: setRoutingBusy,
     onDisplayedRoutesChange: reportDisplayedRoutes,
@@ -3234,6 +3236,17 @@ export function MapWorkspace({ health }: { health: string }) {
     externalBusy: running || landuseState.saving || savingExperiment,
   };
   const routing = useRoutingController(routingProps);
+  const buildingMaskControl = <label className="cluster-mask"><input type="checkbox"
+    checked={landuseClassVisible.building} disabled={!layerInfo?.landuse.building}
+    onChange={() => setLanduseLayers(current => toggleLanduseVisibility(
+      current.manual, editingLanduseClass(tool, landuseTargetClass), current.suppressed, "building"))} />
+    对照原始建筑图层</label>;
+  const clusterReview = {
+    active: routing.clusters.data ? routing.clusters.data.pin?.zones.length ?? 0 : null,
+    candidates: routing.clusters.preview?.zones.length ?? null,
+    selected_for_review: routing.clusters.preview ? routing.clusters.ids.length : null,
+    needs_review: !!routing.clusters.data?.needs_review,
+  };
   const hasPowerHistory = problemType === "routing" && !!routing.resultTask && routing.resultTask.scene_name === scene?.id;
   const showPowerHistory = hasPowerHistory && livePowerFor !== routing.resultLoad;
   const archivedPower = routing.resultTask?.shared_power_layer as PowerLayer | undefined;
@@ -3474,7 +3487,7 @@ export function MapWorkspace({ health }: { health: string }) {
           <img src={theme === "light" ? "/westlake-logo-ink.png" : "/westlake-logo.png"} alt="西湖大学" />
         </div>
       </header>
-      <RoutingWorkspace positionRef={schemePosition} obstacles={routingSchemeSnapshot?.boxes ?? null}
+      <RoutingWorkspace buildingMaskControl={buildingMaskControl} positionRef={schemePosition} obstacles={routingSchemeSnapshot?.boxes ?? null}
         projection={routingSchemeSnapshot ? routingProjection : null} workspaceBounds={workspaceBounds} {...routingProps} state={routing} resizeHandle={resizeHandle}
         zIndex={floatingPanelZIndex(panelOrder, "scheme")} onBringToFront={() => bringToFront("scheme")}
         compareZIndex={floatingPanelZIndex(panelOrder, "compare")} onCompareBringToFront={() => bringToFront("compare")}
@@ -3485,7 +3498,7 @@ export function MapWorkspace({ health }: { health: string }) {
           const part = target.kind === "tower" ? ` · 塔位 ${routing.selected.points.slice(0, target.pointIndex).filter((point) => point.role === "tower").length + 1}`
             : target.kind === "endpoint" ? (target.endpoint === "start" ? " · 起点" : " · 终点")
             : target.spanIndex !== undefined ? ` · 第 ${target.spanIndex + 1} 档` : "";
-          const context = routingContext({ sceneName: scene?.id ?? edit.sceneName, edit: routing.edit, selected: routing.selected,
+          const context = routingContext({ clusterReview, sceneName: scene?.id ?? edit.sceneName, edit: routing.edit, selected: routing.selected,
             resultStale: routing.resultStale, jobStatus: routing.job?.status ?? null, regionVisibility: routing.regionVisibility });
           setAskRouting({ label: `线路 ${number}${part}`, nonce: Date.now(), context: routingAttachment(context, target) });
           bringToFront("agent"); setAgentOpen(true);
@@ -3540,7 +3553,7 @@ export function MapWorkspace({ health }: { health: string }) {
         onImportData={() => setFarmlandImportOpen(true)}
         importDataDisabled={!sceneReady || scene?.read_only === true || routingBusy}
         optimizeLabel={problemType === "routing" ? (routingBusy ? "正在选线…" : "开始选线") : running && !preparing ? "正在优化…" : "开始优化"}
-        optimizeDisabled={running || routingBusy || !sceneReady || scene?.read_only === true || landuseBusy || (problemType === "routing" && (routingProps.landuseBlocked || routing.sharedPower.blocked))}
+        optimizeDisabled={running || routingBusy || !sceneReady || scene?.read_only === true || landuseBusy || (problemType === "routing" && (routingProps.landuseBlocked || routing.sharedPower.blocked || routing.clusters.blocked))}
         onOptimize={() => void (problemType === "routing" ? routing.start() : startOptimization())}
         clearSolutionsDisabled={problemType === "routing" ? routing.clearRoutesDisabled : running || retainedCount === 0}
         onClearSolutions={problemType === "routing" ? routing.clearRoutes : clearDisplayedSolutionsFromUi}
@@ -3826,7 +3839,7 @@ export function MapWorkspace({ health }: { health: string }) {
       {agentOpen && (
         <AgentPanel
           problemType={problemType}
-          routeContext={problemType === "routing" ? routingContext({
+          routeContext={problemType === "routing" ? routingContext({ clusterReview,
             sceneName: scene?.id ?? edit.sceneName, edit: routing.edit, selected: routing.selected,
             resultStale: routing.resultStale, jobStatus: routing.job?.status ?? null, regionVisibility: routing.regionVisibility,
           }) : null}
