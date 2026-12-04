@@ -135,6 +135,10 @@ async function run() {
   check(!document.querySelector("#root")!.textContent!.includes("局部流匹配（FM-Steer）"), "界面不应显示 FM 模式选择");
   check(!document.querySelector("#root")!.textContent!.includes("支持 CPU 参考执行"), "界面不应显示执行说明");
   check(!document.querySelector('[aria-label="已启用选线机制"]'), "界面不应显示机制列表");
+  check(!document.querySelector("#root")!.textContent!.includes("随机种子"), "界面不应显示随机种子");
+  const device = document.querySelector('[aria-label="计算设备"]');
+  const advanced = document.querySelector("details.routing-algorithm");
+  check(device && !device.closest("details") && advanced && Boolean(device.compareDocumentPosition(advanced) & Node.DOCUMENT_POSITION_FOLLOWING), "计算设备应位于算法折叠区之前和外部");
   prepareStart = async () => { throw new Error("模拟土地保存失败"); };
   flushSync(() => root.render(<Harness key="start" sceneId="start" />));
   await until(() => controller.routeFavorites.ready && !controller.clusters.blocked && !controller.sharedPower.blocked && Boolean(controller.computeInventory) && Object.keys(controller.edit.algorithm).length > 0);

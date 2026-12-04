@@ -7,7 +7,7 @@ export function RoutingAlgorithmControls({ edit, update, budget, inventory }: {
 }) {
   const flow = edit.flowMatchingParameters;
   const presets = edit.generationPresets;
-  return <details className="routing-algorithm">
+  return <><DeviceChoice edit={edit} update={update} inventory={inventory ?? null} /><details className="routing-algorithm">
     <summary>
       <span className="routing-algorithm-title">算法参数</span>
       {budget && <span className="routing-budget" aria-label="选线计算预算">{budget}</span>}
@@ -53,8 +53,7 @@ export function RoutingAlgorithmControls({ edit, update, budget, inventory }: {
             onChange={(event) => update(edit.pilotParameter("rrt_min_step_ratio", Number(event.target.value)))} /></label>
         </>}
       </>}
-      {Object.entries(ROUTING_ALGORITHM_LABELS).filter(([name]) => name in edit.algorithm).map(([name, label]) => name === "devices" ? <DeviceChoice key={name} edit={edit} update={update} inventory={inventory ?? null} />
-        : name === "cpu_threads" ? <label key={name}>{label}<input className="routing-algorithm-control" type="number" min={1}
+      {Object.entries(ROUTING_ALGORITHM_LABELS).filter(([name]) => name !== "seed" && name !== "devices" && name in edit.algorithm).map(([name, label]) => name === "cpu_threads" ? <label key={name}>{label}<input className="routing-algorithm-control" type="number" min={1}
           max={inventory?.available_cpus} step={1} aria-label={label} value={String(edit.algorithm.cpu_threads ?? "")}
           onChange={(event) => update(edit.algorithmParameter(name, event.target.value))} /></label>
         : <label key={name}>{label}
@@ -66,7 +65,7 @@ export function RoutingAlgorithmControls({ edit, update, budget, inventory }: {
             onChange={(event) => update(edit.algorithmParameter(name, event.target.value))} />}
         </label>)}
     </div>
-  </details>;
+  </details></>;
 }
 
 function DeviceChoice({ edit, update, inventory }: { edit: RoutingEdit; update: (edit: RoutingEdit) => void; inventory: ComputeInventory | null }) {

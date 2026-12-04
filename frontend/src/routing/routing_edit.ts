@@ -280,6 +280,7 @@ export class RoutingEdit {
   searchTask(sceneName: string, experimentName: string, frame: SiteFrame): Record<string, unknown> {
     const mechanisms = (this.pilotParameters.enabled_mechanisms as string[] ?? []).filter((name) => name !== "cd_rl" && name !== "cd_ql");
     return this.copy({ algorithm: { ...this.algorithm,
+      seed: this.algorithmDefaults.seed,
       pilot: { ...this.pilotParameters, enabled_mechanisms: mechanisms },
       flow_matching: { ...this.flowMatchingParameters, mode: this.tensorPilot ? "auto" : "off" },
     } }).task(sceneName, experimentName, frame);

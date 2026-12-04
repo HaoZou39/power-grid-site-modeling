@@ -3593,7 +3593,7 @@ export function MapWorkspace({ health }: { health: string }) {
           }
         })()}
         sceneSwitchDisabled={running || routingBusy || exportingScene || savingExperiment}
-        sceneLabel={preparing ? "终止构建" : "准备当前场景数据"}
+        sceneLabel={preparing ? "终止构建" : "数据有效性检查"}
         sceneDisabled={scene?.read_only === true || routingBusy || (!preparing && running)}
         onPrepare={() => void (preparing ? stopPrepare() : prepareScene())}
         onNewScene={() => setSceneBuildOpen(true)}

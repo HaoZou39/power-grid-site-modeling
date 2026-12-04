@@ -128,6 +128,8 @@ assert.equal(tensorPilot.tensorPilot, true);
 const retired = tensorPilot.toggleMechanism("cd_rl", true);
 const activeSearch = retired.searchTask("test", "new-search", frame);
 assert.equal(activeSearch.algorithm.flow_matching.mode, "auto");
+assert.equal(retired.algorithmParameter("seed", 999).searchTask("test", "default-seed", frame).algorithm.seed, retired.algorithmDefaults.seed);
+assert.equal(retired.algorithmParameter("seed", 999).task("test", "saved-seed", frame).algorithm.seed, 999);
 assert.equal(activeSearch.algorithm.pilot.enabled_mechanisms.includes("cd_rl"), false);
 assert.equal(retired.task("test", "history", frame).algorithm.pilot.enabled_mechanisms.includes("cd_rl"), true);
 assert.equal(retired.toggleMechanism("cd_ql", true).searchTask("test", "new-search", frame).algorithm.pilot.enabled_mechanisms.includes("cd_ql"), false);
