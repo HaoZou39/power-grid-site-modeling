@@ -101,6 +101,14 @@ class RoutingProblem:
             return mask_distance(covered_zone_mask(self.no_tower_zones, self.dem.shape))
         return None
 
+    @cached_property
+    def span_zone_distance(self):
+        if not self.no_cross_zones:
+            return None
+        if self.no_cross_zones == self.no_tower_zones or set(self.no_cross_zones) == set(self.no_tower_zones):
+            return self.tower_zone_distance
+        return mask_distance(covered_zone_mask(self.no_cross_zones, self.dem.shape))
+
     @property
     def building_index(self):
         return self.report_building_index if self.clearance_distance is not None else None

@@ -6,6 +6,7 @@ import torch
 from shapely.geometry import Polygon, box
 
 from modeling.routing.compiled_evaluator import CompiledRouteEvaluator
+from modeling.routing.compiled_geometry import span_misses_zones
 from modeling.routing.evaluator import RouteEvaluator
 from modeling.routing.existing_lines import overlay_existing_lines
 from modeling.routing.geometry import DISTANCE_TOL_M
@@ -99,6 +100,40 @@ def test_centerlines_without_a_raster_distance_use_exact_tower_geometry():
         assert value.violations["blocked_tower_count"] == ref.evaluate(Route(tower)).violations["blocked_tower_count"] == 1
     finally:
         engine.close()
+
+
+def test_span_distance_cover_certifies_only_clear_segments_of_this_task():
+    from shapely.geometry import LineString
+
+    original = zone_problem()
+    assert original.span_zone_distance is original.tower_zone_distance
+    assert replace(original, no_cross_zones=()).span_zone_distance is None
+    # The target spans touch the courtyard boundary and cross the subpixel strip respectively.
+    task = replace(original, no_tower_zones=(box(2, 2, 4, 4),))
+    field = task.span_zone_distance
+    assert field is not task.tower_zone_distance
+    assert not span_misses_zones(field, 22., 22., 27., 22.)
+    assert not span_misses_zones(field, 37., 28., 47., 28.)
+    assert span_misses_zones(field, 4., 45., 40., 45.)
+    assert not span_misses_zones(np.empty((0, 0), np.float32), 4., 45., 40., 45.)
+    rng = np.random.default_rng(17)
+    for start, end in rng.uniform(0, 64, (256, 2, 2)):
+        if span_misses_zones(field, *start, *end):
+            span = LineString((start, end))
+            assert all(span.disjoint(zone) for zone in task.no_cross_zones)
+
+
+def test_indexed_tower_distances_retain_every_candidate_within_each_limit():
+    from shapely.geometry import Point
+
+    task = zone_problem()
+    points = np.array([[10., 18.], [22., 22.], [42., 25.], [6., 41.], [0., 55.]])
+    limits = np.array([2., 5., .1, 1., .5])
+    exact = [min(Point(xy).distance(z) for z in (*task.no_tower_zones, *task.existing_lines)) for xy in points]
+    for workspace in (1, 2**18):
+        distances = task.zone_index.tower_distances(points, limits, workspace)
+        np.testing.assert_array_equal(np.minimum(distances, limits), np.minimum(exact, limits))
+        np.testing.assert_array_equal(distances <= limits, exact <= limits)
 
 
 @pytest.mark.skipif(torch.cuda.device_count() < 2, reason="two CUDA devices required")

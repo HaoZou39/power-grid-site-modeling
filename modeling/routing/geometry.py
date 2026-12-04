@@ -16,12 +16,8 @@ def box_gap(x, y, bounds) -> float:
     return math.hypot(max(minx - x, 0.0, x - maxx), max(miny - y, 0.0, y - maxy))
 
 
-def search_squares_meet(origins, reach, radius, edge, geometries, base_clearance=None) -> np.ndarray:
-    """Row-wise ``search_square_meets``. A box gap is still only a lower bound."""
-    from shapely import distance as shapely_distance
-    from shapely import points as shapely_points
-
-    origins = np.asarray(origins, dtype=float)
+def projection_zone_limits(reach, radius, edge, base_clearance=None):
+    """Outer radius of geometry that can affect legality or the clearance tie-break."""
     reach = np.asarray(reach, dtype=float)
     edge = np.asarray(edge, dtype=float)
     if base_clearance is None:
@@ -30,7 +26,16 @@ def search_squares_meet(origins, reach, radius, edge, geometries, base_clearance
         clearance = np.asarray(base_clearance, dtype=float)
         base = np.where(np.isfinite(clearance), np.minimum(edge, clearance), edge)
     diagonal = math.sqrt(2)
-    limit = np.maximum(radius + DISTANCE_TOL_M + reach * diagonal, base + reach * (1 + diagonal))
+    return np.maximum(radius + DISTANCE_TOL_M + reach * diagonal, base + reach * (1 + diagonal))
+
+
+def search_squares_meet(origins, reach, radius, edge, geometries, base_clearance=None) -> np.ndarray:
+    """Row-wise ``search_square_meets``. A box gap is still only a lower bound."""
+    from shapely import distance as shapely_distance
+    from shapely import points as shapely_points
+
+    origins = np.asarray(origins, dtype=float)
+    limit = projection_zone_limits(reach, radius, edge, base_clearance)
     finite = np.isfinite(origins).all(axis=1)
     affected = ~finite
     x, y = origins[:, 0], origins[:, 1]

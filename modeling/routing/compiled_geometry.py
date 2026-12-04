@@ -55,6 +55,21 @@ def _clearance_class(field, x, y, limit, margin):
 
 
 @njit(cache=True, nogil=True)
+def span_misses_zones(field, ax, ay, bx, by):
+    """Four enclosing disks must all clear the conservative cover of the forbidden polygons."""
+    if field.size == 0:
+        return False
+    dx, dy = bx - ax, by - ay
+    radius = math.hypot(dx, dy) / 8
+    slack = DISTANCE_TOL_M + 16 * np.finfo(np.float64).eps * max(1., abs(ax), abs(ay), abs(bx), abs(by))
+    for part in range(4):
+        t = (part + .5) / 4
+        if _clearance_class(field, ax + t * dx, ay + t * dy, radius, slack) != 0:
+            return False
+    return True
+
+
+@njit(cache=True, nogil=True)
 def clearance_tower_flags(blocked_distance, missing_distance, dem, blocked, x, y, radius):
     height, width = dem.shape
     scale = max(1., abs(x), abs(y), radius)

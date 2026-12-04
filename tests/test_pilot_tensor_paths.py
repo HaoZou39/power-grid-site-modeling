@@ -73,6 +73,24 @@ def test_table_projection_matches_the_reference_neighborhood(device):
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_projection_restores_repeated_rows_and_distinguishes_radii(device):
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    state, engine, geometry = path_geometry(device, True, 1024)
+    centers = np.array([[14., 14.], [21., 20.], [14., 14.], [21., 20.], [np.nextafter(14., 15.), 14.]])
+    coords = np.tile(centers, (4, 1))
+    radii = np.tile([.5, 6., 8., 6., 8.], 4)
+    try:
+        for bias in (0., state.core.mutation_clearance_bias):
+            expected = np.asarray([state.project(xy, r, prefer_clearance=bias) for xy, r in zip(coords, radii)])
+            actual = geometry.project(torch.tensor(coords, device=device), torch.tensor(radii, device=device),
+                                      prefer_clearance=bias).cpu().numpy()
+            np.testing.assert_array_equal(actual.view(np.uint64), expected.view(np.uint64))
+    finally:
+        engine.close()
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
 def test_resampling_variable_counts_matches_cpu_and_preserves_input(device):
     if device.startswith("cuda") and not torch.cuda.is_available():
         pytest.skip("CUDA unavailable")

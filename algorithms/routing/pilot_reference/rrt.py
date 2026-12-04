@@ -10,7 +10,7 @@ import time
 import numpy as np
 from numba import njit
 
-from modeling.routing.compiled_geometry import _placeable
+from modeling.routing.compiled_geometry import _placeable, span_misses_zones
 from modeling.routing.existing_lines import CENTERLINE_RASTER_SLACK_M
 from modeling.routing.geometry import DISTANCE_TOL_M
 from ..initialization import prune_reference
@@ -237,23 +237,33 @@ def _steer(nodes, counts, numpy_state, tx, ty, hold, phase_state, min_step, max_
 
 @njit(cache=True, nogil=True)
 def _queue_extension(nodes, parents, counts, last, tx, ty, fixed, corridor, max_span, frame_w, frame_h, min_gap,
-                     max_turn, blocked_distance, missing_distance, dem, blocked, radius, zone_bounds, cross_bounds,
+                     max_turn, blocked_distance, missing_distance, dem, blocked, radius, zone_bounds, span_geometry,
                      line_field, cell_slack, line_margin, force_line, phase_state, hold, trace, cursor, waiting):
     """1 pauses for an exact answer, 2 rejects, 3 accepts. Edge checks follow adapter.extension_allowed."""
     ax, ay = nodes[last, 0], nodes[last, 1]
     if not corridor:
         counts[2] += 1
+    cross_bounds, span_field = span_geometry
     span_exact = (not corridor) and _span_needs_exact(ax, ay, tx, ty, cross_bounds)
     tower_exact = (not fixed) and _point_needs_exact(tx, ty, zone_bounds, line_field, radius, cell_slack, line_margin, force_line)
     if not span_exact and not fixed and not _placeable(blocked_distance, missing_distance, dem, blocked, tx, ty, radius):
         _trace(trace, cursor, 2, tx, ty, 0, ax, ay, 0)
         return 2
+    proven_clear = False
+    if span_exact:
+        if not _extension_allowed(nodes, parents, last, tx, ty, fixed, corridor, max_span, frame_w, frame_h,
+                                  min_gap, max_turn, blocked_distance, missing_distance, dem, blocked, radius):
+            _trace(trace, cursor, 2, tx, ty, 0, ax, ay, 1 if fixed else 0)
+            return 2
+        proven_clear = span_misses_zones(span_field, ax, ay, tx, ty)
+        span_exact = not proven_clear
     if span_exact or tower_exact:
         hold[2], hold[3] = tx, ty
         phase_state[0] = waiting
-        phase_state[6] = int(tower_exact) + 2 * int(span_exact)
+        # Bit 4 means the prefix and span passed and only the target tower needs an exact answer.
+        phase_state[6] = int(tower_exact) + 2 * int(span_exact) + 4 * int(proven_clear)
         return 1
-    ok = _extension_allowed(nodes, parents, last, tx, ty, fixed, corridor, max_span, frame_w, frame_h, min_gap,
+    ok = proven_clear or _extension_allowed(nodes, parents, last, tx, ty, fixed, corridor, max_span, frame_w, frame_h, min_gap,
                             max_turn, blocked_distance, missing_distance, dem, blocked, radius)
     _trace(trace, cursor, 2, tx, ty, 1 if ok else 0, ax, ay, 1 if fixed else 0)
     return 3 if ok else 2
@@ -262,7 +272,7 @@ def _queue_extension(nodes, parents, counts, last, tx, ty, fixed, corridor, max_
 @njit(cache=True, nogil=True)
 def _rrt_kernel(nodes, parents, counts, python_state, numpy_state, phase_state, hold, verdict, stop, end, upper,
                 goal_bias, min_step, max_step, free_attempts, corridor, max_span, min_gap, max_turn,
-                blocked_distance, missing_distance, dem, blocked, radius, zone_bounds, cross_bounds, line_field,
+                blocked_distance, missing_distance, dem, blocked, radius, zone_bounds, span_geometry, line_field,
                 cell_slack, line_margin, force_line, trace, cursor):
     """Continue rrt_path until `stop`, a path, or an exact-check pause.
 
@@ -290,7 +300,7 @@ def _rrt_kernel(nodes, parents, counts, python_state, numpy_state, phase_state, 
             if _norm2(hold[2] - ex, hold[3] - ey) <= max_step:
                 goal = _queue_extension(nodes, parents, counts, new, ex, ey, True, corridor, max_span, frame_w,
                     frame_h, min_gap, max_turn, blocked_distance, missing_distance, dem, blocked, radius,
-                    zone_bounds, cross_bounds, line_field, cell_slack, line_margin, force_line, phase_state, hold,
+                    zone_bounds, span_geometry, line_field, cell_slack, line_margin, force_line, phase_state, hold,
                     trace, cursor, 21)
                 if goal == 1:
                     return -1, started
@@ -338,7 +348,7 @@ def _rrt_kernel(nodes, parents, counts, python_state, numpy_state, phase_state, 
             fixed = hold[2] == ex and hold[3] == ey
             result = _queue_extension(nodes, parents, counts, phase_state[3], hold[2], hold[3], fixed, corridor,
                 max_span, frame_w, frame_h, min_gap, max_turn, blocked_distance, missing_distance, dem, blocked, radius,
-                zone_bounds, cross_bounds, line_field, cell_slack, line_margin, force_line, phase_state, hold, trace,
+                zone_bounds, span_geometry, line_field, cell_slack, line_margin, force_line, phase_state, hold, trace,
                 cursor, 12 if corridor else 11)
             if result == 1:
                 return -1, started
@@ -356,7 +366,7 @@ def _rrt_kernel(nodes, parents, counts, python_state, numpy_state, phase_state, 
             if _norm2(hold[2] - ex, hold[3] - ey) <= max_step:
                 goal = _queue_extension(nodes, parents, counts, new, ex, ey, True, corridor, max_span, frame_w,
                     frame_h, min_gap, max_turn, blocked_distance, missing_distance, dem, blocked, radius,
-                    zone_bounds, cross_bounds, line_field, cell_slack, line_margin, force_line, phase_state, hold,
+                    zone_bounds, span_geometry, line_field, cell_slack, line_margin, force_line, phase_state, hold,
                     trace, cursor, 21)
                 if goal == 1:
                     return -1, started
@@ -390,10 +400,13 @@ def _exact_resume(evaluator, nodes, parents, phase_state, hold, end, trace, curs
         elapsed = time.perf_counter() - started
         _trace(trace, cursor, 1, point[0], point[1], 1.0 if ok else 0.0, np.nan, np.nan, 0.0)
         return ok, "tower", elapsed, back
-    if phase == 12:
+    if phase == 12 or phase_state[6] & 4:
         parent = nodes[int(phase_state[3])]
         started = time.perf_counter()
-        ok = corridor_extension_allowed(evaluator, parent.reshape(1, 2), hold[2:4].copy(), fixed_endpoint=False)
+        if phase == 12:
+            ok = corridor_extension_allowed(evaluator, parent.reshape(1, 2), hold[2:4].copy(), fixed_endpoint=False)
+        else:
+            ok = bool(evaluator.tower_allowed(hold[2:4]))
         elapsed = time.perf_counter() - started
         _trace(trace, cursor, 2, hold[2], hold[3], 1.0 if ok else 0.0, parent[0], parent[1], 0.0)
         return ok, "tower", elapsed, back
@@ -431,6 +444,8 @@ def compiled_rrt_path(adapter, upper, *, max_iters, goal_bias, min_step, max_ste
     zone_bounds = np.array([zone.bounds for zone in problem.no_tower_zones], dtype=np.float64).reshape(-1, 4)
     cross_source = () if corridor else problem.no_cross_zones
     cross_bounds = np.array([zone.bounds for zone in cross_source], dtype=np.float64).reshape(-1, 4)
+    span_field = problem.span_zone_distance if cross_source else None
+    span_geometry = (cross_bounds, np.empty((0, 0), np.float32) if span_field is None else span_field)
     field = problem.existing_line_distance
     force_line = bool(problem.existing_lines) and not (getattr(field, "ndim", 0) == 2)
     line_field = np.zeros((0, 0), np.float32) if force_line or getattr(field, "ndim", 0) != 2 else np.asarray(field)
@@ -454,7 +469,7 @@ def compiled_rrt_path(adapter, upper, *, max_iters, goal_bias, min_step, max_ste
                 free_attempts, corridor, constraints.max_span_m + DISTANCE_TOL_M,
                 2 * constraints.tower_radius_m - DISTANCE_TOL_M, math.radians(constraints.max_turn_deg),
                 blocked_distance, missing_distance, evaluator._dem, evaluator._blocked, float(constraints.tower_radius_m),
-                zone_bounds, cross_bounds, line_field, cell_slack, line_margin, force_line, trace, cursor)
+                zone_bounds, span_geometry, line_field, cell_slack, line_margin, force_line, trace, cursor)
             profile["kernel_s"] += time.perf_counter() - started_at
             started_total += int(started)
             if phase_state[0] == 0:

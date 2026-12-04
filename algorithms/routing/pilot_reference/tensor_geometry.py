@@ -2,13 +2,11 @@
 
 import numpy as np
 import torch
-from shapely import distance as shapely_distance
-from shapely import points as shapely_points
 
 from modeling.routing.compiled_geometry import project_clearance_points
 from modeling.routing.context import tower_clearance
 from modeling.routing.device_memory import require_workspace
-from modeling.routing.geometry import DISTANCE_TOL_M, FIELD_BASE_SLACK_M, search_squares_meet
+from modeling.routing.geometry import DISTANCE_TOL_M, FIELD_BASE_SLACK_M, projection_zone_limits
 from modeling.routing.tensor_types import TowerBatch, connected_points
 
 
@@ -51,18 +49,11 @@ class PilotTensorGeometry:
         if self.tower_geometries and len(points):
             xy = points.detach().cpu().numpy()
             base = margin.detach().cpu().numpy()
+            active = base > 0
             zone_margin = np.full(len(xy), np.inf)
-            x, y = xy[:, 0], xy[:, 1]
-            for zone in self.tower_geometries:
-                minx, miny, maxx, maxy = zone.bounds
-                gap = np.hypot(np.maximum(np.maximum(minx - x, 0), x - maxx),
-                               np.maximum(np.maximum(miny - y, 0), y - maxy))
-                # A box gap above the current margin cannot reduce it. The distance itself stays exact.
-                pending = gap - radius < np.minimum(base, zone_margin)
-                if not pending.any():
-                    continue
-                zone_margin[pending] = np.minimum(
-                    zone_margin[pending], shapely_distance(shapely_points(x[pending], y[pending]), zone) - radius)
+            limits = np.nextafter(base[active] + radius, np.inf)
+            zone_margin[active] = self.problem.zone_index.tower_distances(
+                xy[active], limits, self.geometry.workspace_bytes) - radius
             margin = margin.minimum(points.new_tensor(zone_margin))
         return margin.clamp_min(0)
 
@@ -86,11 +77,6 @@ class PilotTensorGeometry:
             self._score_distance_values = np.zeros(1, np.float32) if field is None else np.ascontiguousarray(field)
         return self._score_distance_values
 
-    def _search_reach(self, points, radii):
-        radii_t = torch.as_tensor(radii, device=points.device, dtype=points.dtype).expand(len(points))
-        reach = (radii_t / self.scale).ceil().clamp_min(1) * self.scale
-        return radii_t, reach
-
     def _zone_can_change_projection(self, points, reach):
         """A zone matters inside the chebyshev search square, not only at the original point."""
         xy = points.detach().cpu().numpy()
@@ -104,14 +90,35 @@ class PilotTensorGeometry:
             rows = np.clip(np.floor(xy[:, 1]).astype(np.int64), 0, field.shape[0] - 1)
             cols = np.clip(np.floor(xy[:, 0]).astype(np.int64), 0, field.shape[1] - 1)
             clearance = field[rows, cols].astype(np.float64) + FIELD_BASE_SLACK_M
-        affected = search_squares_meet(xy, reach_m, radius, edge, self.tower_geometries, clearance)
+        limits = projection_zone_limits(reach_m, radius, edge, clearance)
+        finite = np.isfinite(xy).all(axis=1)
+        affected = ~finite
+        affected[finite] = self.problem.zone_index.tower_distances(
+            xy[finite], limits[finite], self.geometry.workspace_bytes) <= limits[finite]
         return torch.tensor(affected, device=points.device)
 
     @torch.no_grad()
     def project(self, points, radii, *, prefer_clearance=0.):
         if not len(points) or not self.tower_geometries:
             return self._project_table(points, radii, prefer_clearance=prefer_clearance)
-        radii_t, reach = self._search_reach(points, radii)
+        radii_t = torch.as_tensor(radii, device=points.device, dtype=points.dtype).expand(len(points))
+        tile = max(1, self.geometry.workspace_bytes // 128)
+        result = torch.empty_like(points)
+        for begin in range(0, len(points), tile):
+            xy, radius = points[begin:begin + tile], radii_t[begin:begin + tile]
+            # A projection is pointwise at fixed preference. Compare all three float64 bit patterns.
+            keys = torch.cat((xy, radius[:, None]), dim=1).view(torch.int64)
+            unique, inverse = torch.unique(keys, dim=0, return_inverse=True)
+            if len(unique) < len(xy):
+                values = unique.view(points.dtype)
+                repaired = self._project_zones(values[:, :2], values[:, 2], prefer_clearance)
+                result[begin:begin + tile] = repaired[inverse]
+            else:
+                result[begin:begin + tile] = self._project_zones(xy, radius, prefer_clearance)
+        return result
+
+    def _project_zones(self, points, radii_t, prefer_clearance):
+        reach = (radii_t / self.scale).ceil().clamp_min(1) * self.scale
         affected = self._zone_can_change_projection(points, reach)
         if not bool(affected.any()):
             return self._project_table(points, radii_t, prefer_clearance=prefer_clearance)
@@ -158,7 +165,8 @@ class PilotTensorGeometry:
         limit = int(rings[chosen].max())
         pending = torch.ones(len(chosen), device=points.device, dtype=torch.bool)
         point_rings = rings[chosen]
-        for ring in range(limit + 1):
+        # These centers already failed the identical ring-zero tower check above.
+        for ring in range(1, limit + 1):
             live = pending & (point_rings >= ring)
             if not bool(live.any()):
                 continue

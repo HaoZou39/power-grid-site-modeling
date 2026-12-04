@@ -39,6 +39,21 @@ class RouteZoneIndex:
             hits[rows[distances <= limit]] = True
         return hits
 
+    def tower_distances(self, xy, limits, workspace_bytes):
+        """Minimum original-geometry distance in each query square, or infinity if empty."""
+        result = np.full(len(xy), np.inf)
+        tile = zone_query_rows(workspace_bytes, len(self._towers), 256)
+        for begin in range(0, len(xy), tile):
+            points = xy[begin:begin + tile]
+            reach = limits[begin:begin + tile, None]
+            lo = np.nextafter(points - reach, -np.inf)
+            hi = np.nextafter(points + reach, np.inf)
+            rows, zones = self._towers.query(shapely.box(lo[:, 0], lo[:, 1], hi[:, 0], hi[:, 1]))
+            if len(rows):
+                distances = shapely.distance(shapely.points(points)[rows], self._towers.geometries.take(zones))
+                np.minimum.at(result[begin:begin + tile], rows, distances)
+        return result
+
     def span_hit(self, start, end):
         return bool(len(self._spans.query(shapely.LineString((start, end)), predicate="intersects")))
 
