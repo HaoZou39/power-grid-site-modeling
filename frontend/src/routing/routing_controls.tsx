@@ -9,7 +9,7 @@ import { useState } from "react";
 
 type Controls = Pick<RoutingController, "edit" | "computeInventory" | "pick" | "draft" | "busy" | "endpointsLocked" | "resultRead" | "jobId" | "job" | "error" | "notice" |
   "update" | "beginPick" | "removeRegion" | "removeExistingLine" | "start" | "cancel" | "clearRoutes" | "clearRoutesDisabled" |
-  "constraintsPending" | "catalog" | "reviewRoutes" | "reviewJob" | "reviewJobId" | "towerEditRouteId">;
+  "constraintsPending" | "catalog" | "reviewRoutes" | "reviewJob" | "reviewJobId" | "towerEditRouteId" | "sketchPending">;
 
 export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, children }: {
   state: Controls; scene: SceneRecord | null;
@@ -17,7 +17,7 @@ export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, ch
 }) {
   const { edit, computeInventory, pick, draft, busy, endpointsLocked, resultRead, jobId, job, error, notice, update,
     beginPick, removeRegion, removeExistingLine, start, cancel, clearRoutes, clearRoutesDisabled,
-    constraintsPending, catalog, reviewRoutes, reviewJob, reviewJobId, towerEditRouteId } = state;
+    constraintsPending, catalog, reviewRoutes, reviewJob, reviewJobId, towerEditRouteId, sketchPending } = state;
   const shownJob = reviewJobId ? reviewJob : job;
   const shownJobId = reviewJobId ?? jobId;
   const reviewingLines = shownJob?.plugin_id === "routing.reevaluate_routes";
@@ -79,7 +79,8 @@ export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, ch
       </fieldset>
       <div className="routing-actions">
         <button type="button" className="primary" onClick={() => void start()} disabled={busy || !scene?.ready || scene?.read_only === true || landuseBlocked}>开始选线</button>
-        {needsReview && <button type="button" onClick={() => void reviewRoutes(catalog)} disabled={busy || Boolean(pick) || Boolean(towerEditRouteId) || !scene?.ready || scene?.read_only === true || landuseBlocked}>重新评价旧方案</button>}
+        {needsReview && <button type="button" onClick={() => void reviewRoutes(catalog)} disabled={busy || sketchPending || Boolean(towerEditRouteId) || !scene?.ready || scene?.read_only === true || landuseBlocked}>重新评价旧方案</button>}
+        {needsReview && sketchPending && <p className="hud-note" role="status">请先完成或取消当前绘制</p>}
         <button type="button" onClick={clearRoutes} disabled={clearRoutesDisabled}>清空方案</button>
         {busy && shownJobId && <button type="button" disabled={shownJob?.status === "cancelling"} onClick={cancel}>
           {shownJob?.status === "cancelling" ? "等待取消完成…" : reviewingLines ? "取消评价" : "取消选线"}</button>}

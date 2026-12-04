@@ -24,6 +24,14 @@ export function routingBox(tool: RoutingTool | null): boolean {
   return tool === "no_tower-box" || tool === "no_cross-box";
 }
 
+/** An active drawing tool is not an unfinished sketch. */
+export function routingSketchPending(tool: RoutingTool | null, draftCount: number, boxAnchor: boolean): boolean {
+  if (routingLoop(tool)) return draftCount > 0;
+  if (routingBox(tool)) return boxAnchor || draftCount > 0;
+  if (tool === "existing_line") return draftCount > 0;
+  return false;
+}
+
 export function routingStroke(points: readonly LocalPoint[]): LocalPoint[] {
   const ring = simplifyStroke(points, 4);
   if (ring.length < 3) throw new Error("请沿区域画一圈，松手后会自动闭合。");

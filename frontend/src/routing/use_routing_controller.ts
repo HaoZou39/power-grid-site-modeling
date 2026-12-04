@@ -8,7 +8,7 @@ import type { LocalPoint, SiteFrame } from "../map/site_frame";
 import { RoutingEdit, commitExistingLine, defaultCpuThreads, nextExistingLineId, routingRunCheck } from "./routing_edit";
 import type { ComputeInventory, RoutingRegion } from "./routing_edit";
 import { rectangleCorners } from "../map/site_edit";
-import { routingBox, routingLoop, routingRectangle, routingRegionKind, routingStroke } from "./routing_interaction";
+import { routingBox, routingLoop, routingRectangle, routingRegionKind, routingSketchPending, routingStroke } from "./routing_interaction";
 import type { RoutingTool } from "./routing_interaction";
 import { readRoutingExperiment } from "./routing_experiment";
 import type { FilterSnapshot } from "../results/filter_snapshot";
@@ -556,7 +556,8 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
   async function reviewRoutes(routes: RoutingBundle["routes"]) {
     if (!scene?.ready || scene.read_only || !frame || !bundle || reviewing || routingBusy) return;
     if (landuseBlocked) { setError("请先保存或放弃土地类型修改，再重新评价。"); return; }
-    if (pick) { setError("请先完成当前绘制，再重新评价。"); return; }
+    if (routingSketchPending(pick, draft.length, boxAnchor.current != null)) { setError("请先完成或取消当前绘制"); return; }
+    if (pick) beginPick(null);
     const revision = sceneVersion?.scene_revision;
     const frameId = sceneVersion?.frame_id;
     if (typeof revision !== "string" || !revision || typeof frameId !== "string" || !frameId) { setError("场景版本尚未加载，请稍后重试。"); return; }
@@ -645,7 +646,8 @@ export function useRoutingController({ active, scene, frame, onLayer, onBusy, on
     toggleCompared, clearCompared: () => setCompared([]), selectRoute, deselectRoute, inspection, inspectionToken,
     closeInspection: () => { finishTowerEditRef.current(); setInspection(null); }, resultLoad, layer, start, cancel, refreshHistory, loadHistory, clearRoutes, clearRoutesDisabled,
     towerEditRouteId, addingTowerRouteId, setTowerEditRouteId, setAddingTowerRouteId, beginTowerEdit, finishTowerEdit, reviewRoutes,
-    reviewJob, reviewJobId, reviewing, savedReviewJobId, constraintsPending: catalog.some((route) => route.constraint_review_pending === true) };
+    reviewJob, reviewJobId, reviewing, savedReviewJobId, constraintsPending: catalog.some((route) => route.constraint_review_pending === true),
+    sketchPending: routingSketchPending(pick, draft.length, boxAnchor.current != null) };
 }
 
 export type RoutingController = ReturnType<typeof useRoutingController>;
