@@ -19,7 +19,7 @@ import { SiteResults } from "./site_results";
 import { readFilterSnapshot, type FilterSnapshot } from "../results/filter_snapshot";
 import type { FilterCaseSource } from "../results/use_filter_case_source";
 import { exportFilterResult, retainedFilterData } from "../results/filter_export";
-import { routingGeometryPending, routingOrdinarySaveStatus, type RoutingSolution } from "../routing/routing_result";
+import { routingFilterCaseBlocked, routingGeometryPending, routingOrdinarySaveStatus, type RoutingSolution } from "../routing/routing_result";
 import { WorldMap } from "./world_map";
 import type { WorldMapCapture } from "./world_map";
 import { BuildingFootprint } from "./building_footprint";
@@ -1891,6 +1891,9 @@ export function MapWorkspace({ health }: { health: string }) {
       if (optimizationActive() || adjusting) throw new Error("请在优化和方案调整结束后保存。");
       if (!scene?.ready) throw new Error("请先准备当前场景数据。");
       if (filterSave) {
+        if (filterSave.snapshot.problem_type === "routing" && routingFilterCaseBlocked(filterSave.snapshot.candidates.map((item) => item.data as RoutingSolution))) {
+          throw new Error("线路尚未完成当前约束下的重新评价，请先重新评价后再保存。");
+        }
         savingExperimentRef.current = true; setSavingExperiment(true); setSaveExperimentError("");
         const saved = await saveFilterCase({ name, snapshot: filterSave.snapshot });
         setSaveExperimentOpen(false); setHistory(null);
@@ -1943,7 +1946,11 @@ export function MapWorkspace({ health }: { health: string }) {
   function openFilterSave() {
     if (!activeFilterSource?.hasFilter || !activeFilterSource.retained) return;
     try {
-      setFilterSave({ snapshot: activeFilterSource.capture(), name: filteredExperimentName(defaultExperimentName) });
+      const snapshot = activeFilterSource.capture();
+      if (snapshot.problem_type === "routing" && routingFilterCaseBlocked(snapshot.candidates.map((item) => item.data as RoutingSolution))) {
+        throw new Error("线路尚未完成当前约束下的重新评价，请先重新评价后再保存。");
+      }
+      setFilterSave({ snapshot, name: filteredExperimentName(defaultExperimentName) });
       setHistoryOpen(false); setSaveExperimentError(""); setSaveExperimentOpen(true);
     } catch (error) { setNotice(error instanceof Error ? error.message : String(error)); }
   }
@@ -1952,6 +1959,9 @@ export function MapWorkspace({ health }: { health: string }) {
     if (!activeFilterSource?.hasFilter || !activeFilterSource.retained) return;
     try {
       const snapshot = activeFilterSource.capture();
+      if (snapshot.problem_type === "routing" && routingFilterCaseBlocked(snapshot.candidates.map((item) => item.data as RoutingSolution))) {
+        throw new Error("线路尚未完成当前约束下的重新评价，请先重新评价后再保存。");
+      }
       if (format === "png") {
         setSceneExportFilter(snapshot);
         setSceneExportError("");

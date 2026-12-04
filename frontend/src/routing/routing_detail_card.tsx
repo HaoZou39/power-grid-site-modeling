@@ -36,7 +36,10 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
   const detail = routingHoverText(properties, state, frame, target.spanIndex ?? null);
   const routeSummary = target.kind === "route" ? null : routingHoverText({ kind: "route", route_id: route.id }, state, frame);
   const number = state.routeNumbers?.[route.id];
-  const spanColumns = visibleSpanColumns(route.spans);
+  const spanSource = routeMetricsPending(route)
+    ? route.spans.map((span) => ({ horizontal_m: span.horizontal_m, length_3d_m: null, crossing_3d_m: null }))
+    : route.spans;
+  const spanColumns = visibleSpanColumns(spanSource);
   return <><SchemeConnector target={currentProjection?.target ?? null} cardBounds={panel.bounds} workspaceBounds={workspaceBounds} visible={true} /><aside ref={panelRef} aria-label="线路详情"
     className={["scheme-card scheme-detail-panel", panel.dragging ? "panel-dragging" : "", panel.resizing ? "panel-resizing" : ""].filter(Boolean).join(" ")}
     style={{ ...panel.style, zIndex, visibility: panel.placed ? undefined : "hidden" }} onPointerDownCapture={onBringToFront} onFocusCapture={onBringToFront}
@@ -64,7 +67,7 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
       {towerEdit && <p className="hud-note">拖动线路上的塔位调整位置；点击“添加塔位”后再点地图上的线路档段。编辑后指标待重新评价。</p>}
       {spanColumns.length > 0 && <details><summary>逐档指标</summary>
         <table><thead><tr><th>档</th>{spanColumns.map((column) => <th key={column.key}>{column.label}</th>)}</tr></thead><tbody>
-          {route.spans.map((span, index) => <tr key={index}><td>{index + 1}</td>{spanColumns.map((column) => <td key={column.key}>{formatFinite(span[column.key])}</td>)}</tr>)}
+          {spanSource.map((span, index) => <tr key={index}><td>{index + 1}</td>{spanColumns.map((column) => <td key={column.key}>{formatFinite(span[column.key])}</td>)}</tr>)}
         </tbody></table>
       </details>}
     </div>

@@ -89,9 +89,7 @@ export function sortRoutingSolutions(routes: readonly RoutingSolution[], sort: R
 }
 
 function sortValue(route: RoutingSolution, key: RoutingSortKey): number | null {
-  if (key === "tortuosity_k") return routeTortuosity(route).k;
-  const value = route.objectives[key];
-  return Number.isFinite(value) ? value : null;
+  return routingMetricValue(route, key);
 }
 
 export function parseRoutingResult(text: string, sceneName: string, frame: SceneFrameInfo): RoutingBundle {
@@ -215,6 +213,24 @@ function canonicalSaveValue(value: unknown): unknown {
 
 export function routeMetricsPending(route: { manual_edit_pending_evaluation?: boolean; constraint_review_pending?: boolean; evaluation_error?: string }): boolean {
   return route.manual_edit_pending_evaluation === true || route.constraint_review_pending === true || Boolean(route.evaluation_error);
+}
+
+const LIVE_ROUTING_METRICS = new Set<RoutingSortKey>(["tower_count", "tortuosity_k"]);
+
+/** Tower count and horizontal tortuosity follow the current geometry. Engineering metrics do not survive a pending review. */
+export function routingMetricValue(route: RoutingSolution, key: RoutingSortKey): number | null {
+  if (routeMetricsPending(route) && !LIVE_ROUTING_METRICS.has(key)) return null;
+  if (key === "tortuosity_k") {
+    if (routeMetricsPending(route)) return horizontalTortuosity(route.points);
+    const tortuosity = routeTortuosity(route);
+    return tortuosity.status === "ok" ? tortuosity.k : null;
+  }
+  const value = route.objectives[key];
+  return Number.isFinite(value) ? value : null;
+}
+
+export function routingFilterCaseBlocked(routes: readonly { manual_edit_pending_evaluation?: boolean; constraint_review_pending?: boolean; evaluation_error?: string }[]): boolean {
+  return routes.some((route) => routeMetricsPending(route));
 }
 
 /** Keep the edited line on the map without treating it as a filter pass. */

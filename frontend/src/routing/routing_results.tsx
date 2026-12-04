@@ -3,7 +3,7 @@ import { captureFilterSnapshot } from "../results/filter_snapshot.js";
 import type { RankingStage } from "../results/ranking_pipeline.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useDraggablePanel } from "../map/use_draggable_panel";
-import { finiteEntries, formatFinite, protectDisplayedRoutes, routeMetricsPending, routeTortuosity, routingFlowMatchingNotice, routingViewScope, visibleSpanColumns, ROUTING_DISPLAY_FIELDS as TABLE_RANKING_FIELDS } from "./routing_result";
+import { finiteEntries, formatFinite, protectDisplayedRoutes, routeMetricsPending, routingMetricValue, routingFlowMatchingNotice, routingViewScope, visibleSpanColumns, ROUTING_DISPLAY_FIELDS as TABLE_RANKING_FIELDS } from "./routing_result";
 import type { RoutingSolution, RoutingSortKey } from "./routing_result";
 import { FILTERED_EMPTY_MESSAGE, HISTORICAL_FILTER_MESSAGE, LEGACY_PORTFOLIO_MESSAGE, ROUTING_MODES, ROUTING_PAGE_SIZE, routingModeContent } from "./routing_portfolio";
 import type { RoutingDisplayMode, RoutingPortfolio } from "./routing_portfolio";
@@ -404,10 +404,10 @@ function averageCorridorMetrics(routes: readonly RoutingSolution[]) {
     return values.length ? Math.max(...values) : null;
   };
   return {
-    tortuosity: average(routes.map((route) => routeTortuosity(route).k)),
-    length: average(routes.filter((route) => !routeMetricsPending(route)).map((route) => route.objectives.length_3d_m)),
-    towers: average(routes.map((route) => route.objectives.tower_count)),
-    maxCrossing: average(routes.filter((route) => !routeMetricsPending(route)).map(maxCrossing)),
+    tortuosity: average(routes.map((route) => routingMetricValue(route, "tortuosity_k"))),
+    length: average(routes.map((route) => routingMetricValue(route, "length_3d_m"))),
+    towers: average(routes.map((route) => routingMetricValue(route, "tower_count"))),
+    maxCrossing: average(routes.map((route) => routeMetricsPending(route) ? null : maxCrossing(route))),
   };
 }
 
@@ -419,12 +419,8 @@ function tortuosityText(route: RoutingSolution): string {
 function routeId(route: RoutingSolution): string { return route.id; }
 
 function routeRankingValue(route: RoutingSolution, key: RoutingSortKey): number | null {
-  if (key === "tortuosity_k") {
-    const tortuosity = routeTortuosity(route);
-    return tortuosity.status === "ok" ? tortuosity.k : null;
-  }
-  const value = route.objectives[key];
-  if (!Number.isFinite(value)) return null;
+  const value = routingMetricValue(route, key);
+  if (value == null) return null;
   return key === "bend_sum_rad" ? value * 180 / Math.PI : value;
 }
 

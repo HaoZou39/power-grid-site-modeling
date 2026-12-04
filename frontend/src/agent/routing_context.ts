@@ -3,6 +3,7 @@ import type { RoutingSolution } from "../routing/routing_result.js";
 import type { AgentChatMessage } from "./agent_api.js";
 import type { RoutingPreference } from "./routing_preference.js";
 import type { RoutingInspection } from "../routing/routing_layer.js";
+import { routeMetricsPending } from "../routing/routing_result.js";
 
 /** A read-only summary; the server's workspace schema does not yet contain routing fields. */
 export function routingContext(input: {
@@ -25,18 +26,26 @@ export function routingContext(input: {
     region_visibility: { ...input.regionVisibility },
     regions_local_m: edit.regions.map((region) => ({ kind: region.kind, points: region.points })),
     job_status: input.jobStatus,
-    selected_route: selected ? {
-      id: selected.id,
-      is_feasible: selected.is_feasible,
-      objectives: selected.objectives,
-      points_local_m: selected.points,
-      spans: selected.spans,
-      turns_deg: selected.turns_deg,
-      tower_slopes_deg: selected.tower_slopes_deg,
-      result_stale: input.resultStale,
-    } : null,
+    selected_route: selected ? pendingRouteContext(selected, input.resultStale) : null,
     objective_units: { tower_count: "座", length_3d_m: "米", bend_sum_rad: "弧度", crossing_3d_m: "米" },
     clearance_status: "净空未校核",
+  };
+}
+
+function pendingRouteContext(route: RoutingSolution, resultStale: boolean) {
+  const pending = routeMetricsPending(route);
+  return {
+    id: route.id,
+    metrics_pending: pending,
+    is_feasible: pending ? null : route.is_feasible,
+    is_pareto: pending ? null : route.is_pareto,
+    objectives: pending ? { tower_count: route.objectives.tower_count, length_3d_m: null, bend_sum_rad: null, crossing_3d_m: null } : route.objectives,
+    points_local_m: route.points,
+    spans: pending ? route.spans.map((span) => ({ horizontal_m: span.horizontal_m, length_3d_m: null, crossing_3d_m: null })) : route.spans,
+    turns_deg: pending ? [] : route.turns_deg,
+    tower_slopes_deg: pending ? [] : route.tower_slopes_deg,
+    violations: pending ? null : route.violations,
+    result_stale: resultStale,
   };
 }
 
