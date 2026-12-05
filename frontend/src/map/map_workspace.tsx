@@ -7,7 +7,7 @@ import type { CSSProperties, ReactNode, RefObject } from "react";
 import { useRoutingController } from "../routing/use_routing_controller";
 import { rememberRoutingWorkspace, routingWorkspaceToResume } from "../routing/routing_recovery";
 import { routingEscapeAction } from "../routing/routing_interaction";
-import type { RoutingCorridorView, RoutingMapState } from "../routing/routing_layer";
+import type { RoutingCorridorView } from "../routing/routing_layer";
 import { SetbackInput } from "./setback_input";
 import { StationSizeInputs } from "./station_size_inputs";
 import { CoordinateDialog } from "./coordinate_dialog";
@@ -146,6 +146,7 @@ import {
 } from "./landuse_compute";
 import { simplifyStroke } from "./exclusion_sketch";
 import { MapShortcuts } from "./map_shortcuts";
+import { FINISH_TOWER_EDIT_NOTICE, resolveMapInteraction } from "./map_interaction";
 import type { MapCommands } from "./map_shortcuts";
 import { useDraggablePanel } from "./use_draggable_panel.js";
 import type { SchemePanelPlacement } from "./use_scheme_panel";
@@ -230,7 +231,6 @@ type ErasedItem =
 export function MapWorkspace({ health }: { health: string }) {
   const [routingSceneToRestore] = useState(() => routingWorkspaceToResume(sessionStorage));
   const [problemType, setProblemType] = useState<"site" | "routing">(routingSceneToRestore ? "routing" : "site");
-  const [routingLayer, setRoutingLayer] = useState<RoutingMapState | null>(null);
   const [displayedRoutes, setDisplayedRoutes] = useState<string[] | null>(null);
   const [routingCorridorView, setRoutingCorridorView] = useState<RoutingCorridorView | null>(null);
   const [retainedSiteIds, setRetainedSiteIds] = useState<string[] | null>(null);
@@ -1215,7 +1215,11 @@ export function MapWorkspace({ health }: { health: string }) {
     return kind;
   }
 
-  function selectTool(next: MapToolName) {
+  function selectTool(next: MapToolName, keepRoutingPick = false) {
+    if (next !== "pan" && interaction.kind === "tower") {
+      setNotice(FINISH_TOWER_EDIT_NOTICE);
+      return;
+    }
     if (scene?.read_only && next !== "pan") {
       setNotice("历史场景已封存，请切换到 UTM 场景编辑。");
       return;
@@ -1227,6 +1231,7 @@ export function MapWorkspace({ health }: { health: string }) {
         return;
       }
     }
+    if (!keepRoutingPick && interaction.kind === "routing") routing.beginPick(null);
     if (next !== tool) {
       boxAnchor.current = null;
       setEdit((current) => current.draft.length > 0 ? current.cancelDraft() : current);
@@ -1266,6 +1271,7 @@ export function MapWorkspace({ health }: { health: string }) {
   }
 
   function chooseLanduseOperation(next: LanduseOperation) {
+    if (interaction.kind === "tower") return;
     const selection = nextLanduseSelection(
       { operation: landuseOperationRef.current, target: landuseTargetRef.current },
       { operation: next },
@@ -1275,6 +1281,7 @@ export function MapWorkspace({ health }: { health: string }) {
   }
 
   function chooseLanduseClass(next: LanduseEditClass) {
+    if (interaction.kind === "tower") return;
     const selection = nextLanduseSelection(
       { operation: landuseOperationRef.current, target: landuseTargetRef.current },
       { target: next },
@@ -3390,11 +3397,11 @@ export function MapWorkspace({ health }: { health: string }) {
   const routingProps = {
     active: problemType === "routing", sceneRegions, requestRegionRemoval: regionRemoval.request, scene, scenes, frame: sceneFrame, sceneRevision: dataVersion.scene_revision,
     onSceneChange: (id: string) => { const next = scenes.find((item) => item.id === id); if (next) switchScene(next); },
-    onFocus: focusCurrentSite, onLayer: setRoutingLayer, onBusy: setRoutingBusy,
+    onFocus: focusCurrentSite, onBusy: setRoutingBusy,
     onDisplayedRoutesChange: reportDisplayedRoutes,
     onCorridorViewChange: reportCorridorView,
     onFilterSourceChange: setRoutingFilterSource,
-    onBeginPick: () => selectTool("pan"), onRegionErased: onRoutingRegionErased,
+    onBeginPick: () => selectTool("pan", true), onRegionErased: onRoutingRegionErased,
     landuseBlocked: landuseState.dirty || landuseState.saving || landuseState.conflict,
     landuseStartBlocked: landuseBusy,
     beforeStart: async () => {
@@ -3413,6 +3420,11 @@ export function MapWorkspace({ health }: { health: string }) {
     sceneVersion: dataVersion,
   };
   const routing = useRoutingController(routingProps);
+  const routingLayer = routing.layer;
+  const { pick, towerEditRouteId, addingTowerRouteId, deletingTowerRouteId } = routing;
+  const interaction = useMemo(() => resolveMapInteraction(tool, problemType === "routing"
+    ? { pick, towerEditRouteId, addingTowerRouteId, deletingTowerRouteId } : null),
+  [tool, problemType, pick, towerEditRouteId, addingTowerRouteId, deletingTowerRouteId]);
   if (routing.resultLoad !== seenRoutingLoad) {
     setSeenRoutingLoad(routing.resultLoad);
     const nextOpen = routing.bundle != null;
@@ -3430,7 +3442,7 @@ export function MapWorkspace({ health }: { health: string }) {
     const current = routingLive.current;
     const blocked = current.startBlockedReason()
       || (current.sketchPending || landuseDraft.length ? "请先完成或取消地图上正在绘制的区域或线路。" : null)
-      || (current.towerEditRouteId ? "请先结束塔位编辑。" : null);
+      || (current.towerEditRouteId ? FINISH_TOWER_EDIT_NOTICE : null);
     return routingSearchState(current.edit, sceneFrame, current.endpointsLocked, blocked);
   }
   const routingProposalRevision = useMemo(() => agentOpen && problemType === "routing" ? JSON.stringify([
@@ -3494,20 +3506,19 @@ export function MapWorkspace({ health }: { health: string }) {
           || routing.undoRegionErase() || undoLanduseDraftChange();
         if (undone) event.preventDefault();
       } else if (key === "escape") {
-        if (routing.towerEditRouteId) return;
-        if (routingEscapeAction(routing.pick !== null, tool === "pan") === "cancel-tool") {
-          routing.beginPick(null);
+        if (interaction.kind === "tower") return;
+        if (routingEscapeAction(interaction.kind === "routing", interaction.kind === "map" && interaction.tool === "pan") === "cancel-tool") {
           selectTool("pan");
         }
         else routing.deselectRoute();
       }
-      else if (key === "v") { routing.beginPick(null); selectTool("pan"); }
+      else if (key === "v") selectTool("pan");
       else if (key === "f") routingProps.onFocus();
       else if (key === "p") startRoutingFromMap();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [problemType, routing, tool, landuseState, startRoutingFromMap]);
+  }, [problemType, routing, interaction, landuseState, startRoutingFromMap]);
   const landuseFooter = landuseState.dirty && (
     <div className="landuse-draft-footer" role="status">
       <p className="landuse-draft-title">土地类型有未保存修改</p>
@@ -3553,7 +3564,7 @@ export function MapWorkspace({ health }: { health: string }) {
         key={scene?.id ?? "loading"}
         frame={sceneFrame}
         routing={problemType === "routing" ? routingDisplayLayer : null}
-        tool={tool}
+        interaction={interaction}
         zones={problemType === "site" ? edit.zones : []}
         draft={problemType === "site" ? edit.draft : []}
         footprints={mapFootprints}
@@ -3692,14 +3703,12 @@ export function MapWorkspace({ health }: { health: string }) {
         </div>
         <div className="workspace-mode" aria-label="问题模式">
           <button type="button" aria-pressed={problemType === "site"} disabled={running || routingBusy || savingExperiment || importingHistory}
-            onClick={() => { routing.beginPick(null); selectTool("pan"); setHistoryOpen(false); setProblemType("site"); }}>选址</button>
+            onClick={() => { selectTool("pan"); setHistoryOpen(false); setProblemType("site"); }}>选址</button>
           <button type="button" aria-pressed={problemType === "routing"} disabled={running || routingBusy || savingExperiment || importingHistory}
             onClick={() => { selectTool("pan"); setHistoryOpen(false); setProblemType("routing"); }}>选线</button>
         </div>
         <div className="hud-brand">
           <span className={health.includes("失败") ? "hud-health bad" : "hud-health"}>{health}</span>
-          <img className="lab-logo" src="/tgai-logo.png" alt="西湖大学可信及通用人工智能实验室" />
-          <img src={theme === "light" ? "/westlake-logo-ink.png" : "/westlake-logo.png"} alt="西湖大学" />
         </div>
       </header>
       {problemType === "site" && <SchemeConnector
@@ -3712,14 +3721,16 @@ export function MapWorkspace({ health }: { health: string }) {
         controlsOpen={controlsOpen} controlsButtonRef={controlsButton} onToggleControls={() => changeControlsOpen(!controlsOpen)}
         routing={problemType === "routing" ? {
           busy: routing.busy, endpointsLocked: routing.endpointsLocked, allowStopPrepare: preparing && !routingBusy,
-          editDisabled: !sceneReady || scene?.read_only === true, picking: routing.pick, beginPick: routing.beginPick,
+          editDisabled: !sceneReady || scene?.read_only === true, beginPick: routing.beginPick,
+          picking: interaction.kind === "routing" ? interaction.tool : null,
+          editBlockedReason: interaction.kind === "tower" ? FINISH_TOWER_EDIT_NOTICE : undefined,
         } : undefined}
         poseAddDisabled={!sceneReady || running || scene?.read_only === true}
         poseAddDisabledReason={!sceneReady ? "请先准备场景数据" : running ? "优化进行中" : undefined}
-        tool={tool}
+        tool={interaction.kind === "map" ? interaction.tool : null}
         notify={setNotice}
         focusSite={focusCurrentSite}
-        setTool={(next) => { if (problemType === "routing") routing.beginPick(null); selectTool(next); }}
+        setTool={selectTool}
         hasSelection={selected !== null}
         scenes={scenes}
         sceneId={scene?.id ?? null}

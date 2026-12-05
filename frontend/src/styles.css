@@ -315,8 +315,6 @@ pre { overflow: auto; padding: 14px; background: #f4f8f9; border-radius: 10px; f
 .agent-form button:disabled { cursor: default; opacity: 0.55; }
 .hud-health.bad { border-color: #ff5a6a; color: var(--danger); }
 .hud-brand { display: flex; align-items: center; gap: 14px; }
-.hud-brand img { height: 44px; width: auto; display: block; }
-.hud-brand img.lab-logo { height: 52px; background: #fff; border-radius: 4px; }
 .hud-panel, .hud-candidate { top: calc(var(--map-chrome-bottom) + 12px); width: min(340px, calc(100vw - 36px)); padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel-soft); box-shadow: var(--shadow); backdrop-filter: blur(8px); }
 .map-toolbar { position: absolute; z-index: 4; top: var(--hud-title-height); left: 0; right: 0; display: grid; gap: 6px; min-width: 0; max-width: 100%; padding: calc(6px + var(--map-chrome-gap)) 16px 8px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: var(--panel); }
 .ribbon-tabs, .ribbon-commands { min-width: 0; max-width: 100%; overscroll-behavior: contain; }

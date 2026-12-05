@@ -7,7 +7,10 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import "../src/styles.css";
 import "../src/routing/routing.css";
 
-const grid = { crs: "EPSG:3857", transform: [1, 0, 13400000, 0, -1, 3150000] as [number, number, number, number, number, number], width: 1800, height: 1800, frame_id: "grid" };
+const eraserCheck = location.search === "?routing-eraser";
+const grid = { crs: eraserCheck ? "EPSG:32651" : "EPSG:3857",
+  transform: (eraserCheck ? [1, 0, 221000, 0, -1, 3046000] : [1, 0, 13400000, 0, -1, 3150000]) as [number, number, number, number, number, number],
+  width: 1800, height: 1800, frame_id: "grid" };
 const frame = siteFrameFromInfo(grid);
 const scene = { id: "sample", title: "选址重评测试", ready: true, frame: grid };
 const version = { scene_revision: "v2", frame_id: "grid" };
@@ -25,13 +28,45 @@ const b = { ...a, id:"b", x:1080, y:920 };
 const artifacts = ["data_metadata.json", "workspace_solutions.json", "site_form_snapshot.json", "site_poses_edited.json", "resolved_config.json"]
   .map(name => ({ name, url: "/fixtures/" + name }));
 const experiment = {id:"source", name:"source", algorithm:"workspace_snapshot", summary:{scene_name:"sample"}, artifacts};
+const routePoints = [
+  { x: 820, y: 660, z: 0, role: "start" },
+  { x: 900, y: 900, z: 0, role: "tower" },
+  { x: 1040, y: 1100, z: 0, role: "end" },
+];
+const eraserArtifacts = {
+  "routes.json": { schema_version: 1, problem_type: "routing", scene_name: scene.id, frame: grid, data_version: version,
+    routes: [{ id: "test-route", number: 1, is_feasible: true, is_pareto: true, points: routePoints,
+      objectives: { tower_count: 1, length_3d_m: 500, crossing_3d_m: 0 }, spans: [], turns_deg: [], tower_slopes_deg: [] }] },
+  "resolved_config.json": { scene_name: scene.id, start: frame.localToLngLat(routePoints[0]), end: frame.localToLngLat(routePoints[2]),
+    max_span_m: 500, tower_radius_m: 8, max_turn_deg: 90, road_setback_m: 0, highway_setback_m: 0, algorithm: {} },
+};
+const eraserExperiment = { id: "eraser-case", name: "手绘区域擦除", algorithm: "routing.nsga2",
+  summary: { scene_name: scene.id, problem_type: "routing" },
+  artifacts: Object.keys(eraserArtifacts).map(name => ({ name, url: "/eraser-fixtures/" + name })) };
+function rectangle(x: number, y: number, w: number, h: number): [number, number][] {
+  return [[x,y], [x+w,y], [x+w,y+h], [x,y+h]];
+}
+function sceneRegion(id: string, kind: StoredSceneRegion["kind"], points: [number, number][]): StoredSceneRegion {
+  return { id, kind, points, frame_id: grid.frame_id, geographic_points: points.map(([x,y]) => {
+    const {lng,lat} = frame.localToLngLat({x,y}); return [lng,lat];
+  }) };
+}
+const eraserRegions = [
+  sceneRegion("site-zone", "exclusion", rectangle(670,720,100,80)),
+  sceneRegion("cross-zone", "no_cross", rectangle(780,950,100,80)),
+  sceneRegion("tower-zone", "no_tower", rectangle(970,720,100,80)),
+  sceneRegion("overlap-zone", "no_cross", rectangle(980,950,100,80)),
+];
+const regionRequests: SceneRegionEdit[] = [];
+let failRegionWrite = false;
 let job: Record<string, unknown> | null = null;
 let jobNumber = 0;
 const autoRequests: {poses: {id: string}[]; exclusion_zones: unknown[]; source_experiment_id: string}[] = [];
 let request: {config: {exclusion_zones: unknown[]; poses: {id: string}[]; source_experiment_id: string}} | null = null;
 let regionWrites = 0;
 let savedRegions: StoredSceneRegion[] = historyCheck ? [{ id:"live", kind:"exclusion", frame_id:grid.frame_id,
-  points:livePoints, geographic_points:livePoints.map(([x,y]) => {const {lng,lat}=frame.localToLngLat({x,y});return [lng,lat];}) }] : [];
+  points:livePoints, geographic_points:livePoints.map(([x,y]) => {const {lng,lat}=frame.localToLngLat({x,y});return [lng,lat];}) }]
+  : eraserCheck ? [...eraserRegions] : [];
 let map: maplibre.Map;
 const listen = maplibre.Map.prototype.on;
 maplibre.Map.prototype.on = function(...args: Parameters<typeof listen>) {
@@ -57,9 +92,15 @@ window.fetch = async (input, init) => {
   if (path === "/api/v1/scenes") data = [scene];
   else if (path === "/api/v1/experiments") data = [experiment];
   else if (path === "/api/v1/experiments/source") data = experiment;
+  else if (path === "/api/v1/experiments/eraser-case") data = eraserExperiment;
+  else if (path.startsWith("/eraser-fixtures/")) data = eraserArtifacts[path.split("/").at(-1) as keyof typeof eraserArtifacts];
+  else if (path.endsWith("/routing/resolve-parameters")) data = JSON.parse(String(init?.body));
+  else if (path.endsWith("/building-clusters")) data = { pin: null, needs_review: false, revision: null, defaults: {} };
+  else if (path.endsWith("/power-lines")) data = { status: "empty_catalog", pin: null, selected: null, sources: [], features: { type: "FeatureCollection", features: [] } };
+  else if (path.endsWith("/landuse-edits")) data = { items: eraserCheck ? [{ id: "landuse-patch", class_id: 2, points: rectangle(990,960,75,55) }] : [], scene_revision: version.scene_revision };
   else if (path === "/api/v1/plugins") data = {items:[{id:"site.guided_search", config_schema:{properties:
     Object.fromEntries(Object.entries(form).map(([name, value]) => [name, {default:value}]))}}]};
-  else if (path.endsWith("/map-layers")) data = {scene_id:"sample", data_version:version, dem:{available:false}, landuse:{available:false}, roads:{available:false}, protected_farmland:{available:false}};
+  else if (path.endsWith("/map-layers")) data = {scene_id:"sample", data_version:version, dem:{available:false}, landuse:{available:eraserCheck,building:eraserCheck}, roads:{available:false}, protected_farmland:{available:false}};
   else if (path.endsWith("/data_metadata.json")) data = {frame:grid, data_version:oldVersion};
   else if (path.endsWith("/workspace_solutions.json")) data = {format:"workspace-solutions-v1", solutions:[{...a,...metrics},{...b,...metrics}]};
   else if (path.endsWith("/site_form_snapshot.json")) data = form;
@@ -81,12 +122,14 @@ window.fetch = async (input, init) => {
     if (init?.method === "PATCH") {
       regionWrites++;
       const change: SceneRegionEdit = JSON.parse(String(init.body));
-      savedRegions = [...savedRegions.filter(r => !change.remove?.includes(r.id)), ...(change.add ?? []).map(r => ({
-        ...r, frame_id: grid.frame_id, geographic_points: r.points.map(([x,y]): [number, number] => {
-          const {lng,lat} = frame.localToLngLat({x,y});
-          return [lng,lat];
-        }),
-      }))];
+      regionRequests.push(change);
+      if (failRegionWrite) {
+        failRegionWrite = false;
+        return Response.json({ detail: "test region save failure" }, { status: 503 });
+      }
+      savedRegions = [...savedRegions.filter(r => !change.remove?.includes(r.id)),
+        ...(change.add ?? []).map(r => sceneRegion(r.id, r.kind, r.points)),
+        ...(change.restore ? [change.restore.region] : [])];
     }
     data = savedRegions;
   }
@@ -95,10 +138,17 @@ window.fetch = async (input, init) => {
   else return fetchReal(input, init);
   return Response.json(data);
 };
-sessionStorage.setItem("site-open-result", JSON.stringify({sceneId:"sample", experimentId:"source"}));
-localStorage.setItem("site-pending-reevaluation", JSON.stringify({format:2, jobId:"older-job", sceneId:"sample",
-  experimentId:"older-case", context:{scene_id:"sample", frame_id:"grid", frame:grid},
-  inputs:{...form, ...version}, poses:[a,b], diversityLevel:1, generation:1}));
+if (eraserCheck) {
+  sessionStorage.removeItem("site-open-result");
+  sessionStorage.removeItem("routing-workspace-scene");
+  localStorage.removeItem("site-pending-reevaluation");
+  sessionStorage.setItem("routing-experiment:sample", "eraser-case");
+} else {
+  sessionStorage.setItem("site-open-result", JSON.stringify({sceneId:"sample", experimentId:"source"}));
+  localStorage.setItem("site-pending-reevaluation", JSON.stringify({format:2, jobId:"older-job", sceneId:"sample",
+    experimentId:"older-case", context:{scene_id:"sample", frame_id:"grid", frame:grid},
+    inputs:{...form, ...version}, poses:[a,b], diversityLevel:1, generation:1}));
+}
 createRoot(document.getElementById("root")!).render(<MapWorkspace health="ok" />);
 const wait = (ms = 80) => new Promise(resolve => setTimeout(resolve, ms));
 function check(condition: unknown, message: string) { if (!condition) throw new Error(message); }
@@ -157,7 +207,127 @@ async function checkRoutingControls() {
   check(launcher.getAttribute("aria-expanded") === "true" && panel.getClientRects().length, "settings reopen from the map");
 }
 
+async function checkRoutingEraser() {
+  const center = { x: 900, y: 880 };
+  const site = { x: 710, y: 755 };
+  const cross = { x: 825, y: 985 };
+  const tower = { x: 1010, y: 760 };
+  const overlap = { x: 1030, y: 985 };
+  async function until(condition: () => unknown, message: string) {
+    for (let i = 0; i < 80 && !condition(); i++) await wait(50);
+    check(condition(), message);
+  }
+  function at(point: typeof center) { return map.project(frame.localToLngLat(point)); }
+  function hits(point: typeof center, layer: string, property: string, value: string) {
+    return map?.getLayer(layer) && map.queryRenderedFeatures(at(point), { layers: [layer] }).some(f => f.properties?.[property] === value);
+  }
+  function mouse(type: "mousemove" | "click", point: typeof center) {
+    const canvas = map.getCanvas(), rect = canvas.getBoundingClientRect(), pixel = at(point);
+    canvas.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientX: rect.left + pixel.x, clientY: rect.top + pixel.y }));
+  }
+  function focusMap() { map.stop(); map.jumpTo({ center: frame.localToLngLat(center), zoom: 16 }); }
+  function dialogAction(title: string, action: string) {
+    const dialog = [...document.querySelectorAll('[role="dialog"]')].find(el => el.querySelector("h2")?.textContent === title);
+    return [...dialog?.querySelectorAll("button") ?? []].find(el => el.textContent === action);
+  }
+  const ribbon = () => document.querySelector(".ribbon-commands")!;
+  const eraser = () => [...ribbon().querySelectorAll("button")].find(el => el.textContent === "橡皮擦")!;
+  const hint = () => document.querySelector(".erase-tip")?.textContent;
+  async function clickRegion(point: typeof center, kind: string) {
+    mouse("mousemove", point);
+    await until(() => hint() === "点击删除" + kind, "eraser hover identifies " + kind);
+    mouse("click", point);
+    await until(() => dialogAction("删除" + kind, "确认删除"), "map opens confirmation for " + kind);
+  }
+
+  await until(() => map?.getSource("footprints")
+    && document.querySelector(".site-constraints")?.textContent?.includes("禁区 1"), "scene regions and map ready");
+  button("编辑")!.click();
+  await wait();
+  eraser().click();
+  focusMap();
+  await until(() => hits(site, "forbidden-fill", "id", "site-zone"), "site region rendered");
+  mouse("click", site);
+  await until(() => dialogAction("删除选址禁区", "确认删除"), "site eraser opens the shared confirmation");
+  dialogAction("删除选址禁区", "取消")!.click();
+
+  const modes = document.querySelector(".workspace-mode")!;
+  modes.querySelectorAll("button")[1].click();
+  await until(() => map.getLayer("routing-lines"), "routing layer ready");
+  focusMap();
+  await until(() => hits({ x: 900, y: 900 }, "routing-lines", "route_id", "test-route")
+    && hits(cross, "routing-fill", "region_id", "cross-zone"), "route and constraints rendered");
+  mouse("click", { x: 900, y: 900 });
+  await until(() => button("编辑塔位"), "route details open");
+  eraser().click();
+  await wait();
+  mouse("mousemove", cross);
+  await until(hint, "eraser highlighted before tower editing");
+  button("编辑塔位")!.click();
+  await wait();
+  const lockedGeometry = map.getSource<maplibre.GeoJSONSource>("routing")!;
+  const originalGeometry = await lockedGeometry.getData();
+  for (const action of ["拖动塔位", "添加塔位", "删除塔位"]) {
+    button(action)!.click();
+    await wait();
+    check(eraser().disabled && !eraser().classList.contains("active"), action + " disables and deselects the eraser");
+    check(eraser().title.includes("请先结束塔位编辑"), "disabled eraser explains how to finish");
+    check(ribbon().querySelector('[role="status"]')?.textContent === "请先结束塔位编辑。", "the reason is visible in the edit ribbon");
+    check(map.dragPan.isEnabled() && map.scrollZoom.isEnabled(), "tower editing keeps pan and zoom available");
+    eraser().click();
+    mouse("mousemove", cross);
+    if (action !== "添加塔位") mouse("click", cross);
+    check(!hint() && !map.getCanvas().style.cursor.startsWith("url("), "tower mode owns hover and cursor");
+    check(!dialogAction("删除禁止跨越区", "确认删除") && !regionRequests.length, "tower mode starts no erase");
+  }
+  check(JSON.stringify(await lockedGeometry.getData()) === JSON.stringify(originalGeometry), "mode changes leave the route geometries intact");
+  button("结束塔位编辑")!.click();
+  await until(() => !eraser().disabled && !eraser().classList.contains("active"), "exit returns to pan");
+  eraser().click();
+  await wait();
+
+  for (const [point, kind, id] of [[cross, "禁止跨越区", "cross-zone"], [tower, "禁止建塔区", "tower-zone"]] as const) {
+    const before = regionRequests.length;
+    await clickRegion(point, kind);
+    dialogAction("删除" + kind, "取消")!.click();
+    await wait();
+    check(regionRequests.length === before, "cancel sends no write");
+    await clickRegion(point, kind);
+    failRegionWrite = id === "cross-zone";
+    dialogAction("删除" + kind, "确认删除")!.click();
+    if (id === "cross-zone") {
+      await until(() => document.querySelector(".scene-region-status button"), "failed save exposes retry");
+      check(hits(point, "routing-fill", "region_id", id), "failed write keeps the region visible");
+      document.querySelector<HTMLButtonElement>(".scene-region-status button")!.click();
+    }
+    await until(() => !hits(point, "routing-fill", "region_id", id), "confirmed region disappears from map");
+    const writes = regionRequests.slice(before);
+    check(writes.length === (id === "cross-zone" ? 2 : 1)
+      && writes.every(write => write.remove?.length === 1 && write.remove[0] === id && write.operation_id === writes[0].operation_id),
+      "only the hit region is written and retry uses the original operation");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true }));
+    await until(() => hits(point, "routing-fill", "region_id", id), "undo restores the region on the map");
+    const restored = regionRequests.at(-1)?.restore;
+    check(restored?.operation_id === writes[0].operation_id
+      && JSON.stringify(restored.region) === JSON.stringify(eraserRegions.find(region => region.id === id)), "undo sends exact original region");
+    check(eraser().classList.contains("active"), "confirmation and undo keep the selected eraser");
+  }
+
+  mouse("mousemove", overlap);
+  await until(() => hint() === "点击删除土地类型图斑", "overlap retains landuse hit priority");
+  // Undo may append restored regions in the fixture, so find the overlapping region by its current list position.
+  const overlapIndex = savedRegions.filter(region => region.kind === "no_cross" || region.kind === "no_tower").findIndex(region => region.id === "overlap-zone");
+  const overlapRow = [...document.querySelectorAll(".routing-region-row")].find(el => el.textContent?.startsWith("禁跨越区域 " + (overlapIndex + 1)));
+  check(overlapRow, "overlapping region is listed");
+  overlapRow!.querySelector("button")!.click();
+  await until(() => dialogAction("删除禁止跨越区", "确认删除"), "sidebar opens the shared confirmation");
+  dialogAction("删除禁止跨越区", "确认删除")!.click();
+  await until(() => !hits(overlap, "routing-fill", "region_id", "overlap-zone"), "sidebar removes the overlapping region");
+  check(regionRequests.at(-1)?.remove?.[0] === "overlap-zone", "sidebar uses the overlapping region's exact ID");
+}
+
 async function run() {
+  if (eraserCheck) return checkRoutingEraser();
   if (historyCheck) {
     for (let i=0; i<90 && !button("2 个方案待重评"); i++) await wait();
     const stale = button("2 个方案待重评");

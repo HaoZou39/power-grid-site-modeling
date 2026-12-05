@@ -70,7 +70,7 @@ function Harness({ sceneId, blockStart }: { sceneId: string; blockStart?: boolea
   const sceneRegions = useSceneRegions(sceneId, reviewVersion.frame_id, frame);
   controller = useRoutingController({ active: true, scene: { id: sceneId, title: sceneId, ready: true, frame: sceneId === "review" ? reviewFrame : null } as unknown as SceneRecord,
     sceneVersion: sceneId === "review" ? reviewVersion : undefined,
-    sceneRegions, requestRegionRemoval: noop, scenes: [], frame, onLayer: noop, onBusy: noop, onBeginPick: noop, onRegionErased: noop,
+    sceneRegions, requestRegionRemoval: noop, scenes: [], frame, onBusy: noop, onBeginPick: noop, onRegionErased: noop,
     onSceneChange: noop, onFocus: noop, onDisplayedRoutesChange: noop, onCorridorViewChange: noop,
     externalBusy: false, landuseBlocked: Boolean(prepareStart), landuseStartBlocked: blockStart, beforeStart: prepareStart } satisfies RoutingWorkspaceProps);
   const favorites = controller.routeFavorites;

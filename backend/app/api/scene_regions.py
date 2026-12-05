@@ -7,8 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
 
 from backend.app.api.favorites_routes import _validate_scene, _writable_scene
 from backend.app.infrastructure.scene_regions import RegionConflict
+from experiments.scene_files import scene_directory, scene_frame_info, scenes_root
 from experiments.scene_lock import SceneBusyError
-from experiments.scene_store import scene_directory, scene_frame_info, scenes_root
 
 router = APIRouter(prefix="/api/v1/scenes/{scene_id}/regions", tags=["scene regions"])
 Identity = Annotated[str, Field(min_length=1, max_length=128)]

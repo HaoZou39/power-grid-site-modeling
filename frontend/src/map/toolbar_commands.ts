@@ -129,7 +129,7 @@ export type FilterFileActions = {
 
 export function toolbarCommands(input: {
   filteredResults?: FilterFileActions;
-  tool: MapToolName;
+  tool: MapToolName | null;
   notify: (message: string) => void;
   focusSite: () => void;
   setTool: (tool: MapToolName) => void;

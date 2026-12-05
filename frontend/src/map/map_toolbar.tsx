@@ -68,7 +68,7 @@ export function MapToolbar({
   onToggleControls: () => void;
   poseAddDisabled?: boolean;
   poseAddDisabledReason?: string;
-  tool: MapToolName;
+  tool: MapToolName | null;
   notify: (message: string) => void;
   focusSite: () => void;
   setTool: (tool: MapToolName) => void;
@@ -194,6 +194,7 @@ export function MapToolbar({
             : tabCommands.filter((command) => command.id !== "new-scene" && !command.id.startsWith("filter-")).map((command) => (
               <ToolbarButton key={command.id} command={command} />
             ))}
+          {tab === "编辑" && routing?.editBlockedReason && <span role="status">{routing.editBlockedReason}</span>}
           {tab === "文件" && <div className="filter-file-group" role="group" aria-label="方案保存与导出">
             {commands.filter((command) => command.id.startsWith("filter-")).map((command) => <ToolbarButton key={command.id} command={command} />)}
           </div>}

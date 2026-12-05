@@ -40,7 +40,7 @@ export interface RoutingWorkspaceProps {
   sceneRevision?: string;
   active: boolean; scene: SceneRecord | null; scenes: SceneRecord[]; frame: SiteFrame | null;
   onSceneChange: (id: string) => void; onFocus: () => void;
-  onLayer: (state: RoutingMapState | null) => void; onBusy: (busy: boolean) => void;
+  onBusy: (busy: boolean) => void;
   onDisplayedRoutesChange: (ids: string[]) => void;
   onCorridorViewChange: (view: RoutingCorridorView | null) => void;
   onFilterSourceChange?: (source: FilterCaseSource | null) => void;
@@ -55,7 +55,7 @@ export interface RoutingWorkspaceProps {
   sceneVersion?: { frame_id?: string | null; scene_revision?: string } | null;
 }
 
-export function useRoutingController({ active, scene, sceneRevision, sceneVersion, frame, onLayer, onBusy, onBeginPick, onRegionErased, sceneRegions, requestRegionRemoval, landuseBlocked, landuseStartBlocked: landusePublishBlocked = false, beforeStart, externalBusy }: RoutingWorkspaceProps) {
+export function useRoutingController({ active, scene, sceneRevision, sceneVersion, frame, onBusy, onBeginPick, onRegionErased, sceneRegions, requestRegionRemoval, landuseBlocked, landuseStartBlocked: landusePublishBlocked = false, beforeStart, externalBusy }: RoutingWorkspaceProps) {
   const [storedEdit, setEdit] = useState(new RoutingEdit());
   const experimentIdRef = useRef<string | null>(null);
   const routeFavorites = useRouteFavorites(scene?.id, frame, experimentIdRef);
@@ -486,7 +486,6 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     },
     onSelect: selectRoute, onDeselect: deselectRoute }) : null,
   [frame, active, pick, edit, savedRegions, catalog, regionVisibility, clusters.overlay, clusters.focus, clusters.inspected, clusters.preview, clusters.work, clusters.toggle, busy, landuseBlocked, cursor, draft, front, routeNumbers, selectedId, compared, activePortfolio, resultTask, resultStale, towerEditRouteId, addingTowerRouteId, deletingTowerRouteId, onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onMoveTower, onAddTower, onDeleteTower, eraseRoute, removeRegion, eraseExistingLine, selectRoute, deselectRoute]);
-  useEffect(() => { onLayer(layer); }, [layer, onLayer]);
 
   const loadExperiment = useCallback(async (record: ExperimentRecord) => {
     if (!scene) throw new Error("当前场景没有有效网格。");
@@ -850,6 +849,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     if (towerEditRouteId) finishTowerEdit();
     const route = routesRef.current.find((item) => item.id === id);
     if (!route) return;
+    onBeginPick();
     towerBaseline.current = routeGeometryKey(route);
     boxAnchor.current = null;
     setDraft([]); setCursor(null); setPick(null);

@@ -350,6 +350,8 @@ and is evaluated as infeasible under those constraints.
 
 `tests/test_scene_regions.py` exercises all four scene-owned region types through FastAPI and file-backed SQLite. It covers independent clients, scene deletion and recreation, batch rollback, retry after deletion, exact undo across grid changes, job snapshots, local search windows and evaluation requests. The CAD tests cover manual and imported polygons in the same scene. The site-review and route-favorites browser fixtures reopen archived geometry against different current regions and inspect the submitted review.
 
+The site-review browser runner also exercises the routing eraser on the full MapLibre workspace with isolated fixtures. It checks the disabled toolbar and preserved map navigation in all three tower-edit modes. After ending tower editing, it checks cancel, ID-specific deletion, retry with the same operation ID, exact undo, land-use overlap priority, sidebar deletion, and the site-region eraser. Run `node frontend/tests/site_review_browser.mjs "<Chromium executable>" http://127.0.0.1:<port> --routing-eraser` for this case alone. The runner polls the browser in real time so MapLibre workers can finish rendering before hit testing.
+
 ## Assistant checks
 
 `tests/test_agent.py` uses a scripted model. It checks the edit-op contract,

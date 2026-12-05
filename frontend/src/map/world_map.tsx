@@ -14,7 +14,8 @@ import type { SchemeTarget, ViewportPoint } from "./scheme_connector";
 import type { SchemeAnchor, SchemeProjection, SchemeScreenRect } from "./scheme_panel_geometry";
 import { sameScreenRects } from "./scheme_panel_geometry";
 import { isBoxTool, isLanduseSketchTool, isLoopTool } from "./toolbar_commands";
-import type { MapToolName } from "./toolbar_commands";
+import type { MapInteraction } from "./map_interaction";
+import { regionNames } from "./scene_regions";
 import { pointInLanduseRing } from "./landuse_sketch";
 import { captureMapScene, paintWorkspace } from "./scene_export_map";
 import type { SceneCaptureRequest, WorkspacePaint } from "./scene_export_map";
@@ -46,7 +47,7 @@ export type WorldMapCapture = {
 
 export function WorldMap({
   frame,
-  tool,
+  interaction,
   zones,
   draft,
   footprints,
@@ -108,7 +109,7 @@ export function WorldMap({
   buildPreviewFocusToken = 0,
 }: {
   frame: SiteFrame;
-  tool: MapToolName;
+  interaction: MapInteraction;
   zones: readonly ExclusionZone[];
   draft: readonly LocalPoint[];
   footprints: readonly BuildingFootprint[];
@@ -179,6 +180,11 @@ export function WorldMap({
   const [ready, setReady] = useState(false);
   const powerPopup = useRef<maplibregl.Popup | null>(null);
   useEffect(() => () => { powerPopup.current?.remove(); powerPopup.current = null; }, [ready, sharedPowerFeatures]);
+  const tool = interaction.kind === "map" ? interaction.tool : "pan";
+  const routingTool = interaction.kind === "routing" ? interaction.tool : null;
+  const towerEdit = interaction.kind === "tower" ? interaction : null;
+  const interactionRef = useRef(interaction);
+  interactionRef.current = interaction;
   const routingRef = useRef(routing);
   const routingCursor = useRef<maplibregl.Popup | null>(null);
   const routingHover = useRef<maplibregl.Popup | null>(null);
@@ -186,15 +192,15 @@ export function WorldMap({
   useEffect(() => {
     if (mapRef.current && ready && !captureLock.current) {
       syncRoutingLayer(mapRef.current, frame, routing);
-      syncWorkspaceInteraction(mapRef.current, tool, routing);
+      syncWorkspaceInteraction(mapRef.current, interaction);
       routingHover.current?.remove();
       routingHover.current = null;
-      if (routing?.mode !== "start" && routing?.mode !== "end") {
+      if (routingTool !== "start" && routingTool !== "end") {
         routingCursor.current?.remove();
         routingCursor.current = null;
       }
     }
-  }, [ready, frame, routing, tool]);
+  }, [ready, frame, routing, interaction, routingTool]);
   const [hoveredZoneId, setHoveredZoneId] = useState<string | null>(null);
   const hoveredZone = useRef<string | null>(null);
   const [originHovered, setOriginHovered] = useState(false);
@@ -308,7 +314,7 @@ export function WorldMap({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready) return;
-    syncWorkspaceInteraction(map, tool, routingRef.current);
+    syncWorkspaceInteraction(map, interaction);
     if (tool !== "erase") {
       if (map.getLayer("footprint-erase")) map.setFilter("footprint-erase", ["==", ["get", "id"], ""]);
       if (map.getLayer("routing-zone-highlight")) map.setFilter("routing-zone-highlight", ["==", ["get", "region_id"], ""]);
@@ -320,7 +326,7 @@ export function WorldMap({
       erasePopup.current?.remove();
       erasePopup.current = null;
     }
-  }, [tool, ready]);
+  }, [interaction, tool, ready]);
 
   const captureLock = useRef(false);
   const paintRef = useRef<WorkspacePaint | null>(null);
@@ -365,7 +371,7 @@ export function WorldMap({
         return captureMapScene(map, () => paintRef.current ?? paint, request).finally(() => {
           captureLock.current = false;
           const current = mapRef.current;
-          if (current && paintRef.current) syncWorkspaceInteraction(current, paintRef.current.tool, routingRef.current);
+          if (current) syncWorkspaceInteraction(current, interactionRef.current);
         });
       },
     };
@@ -375,9 +381,8 @@ export function WorldMap({
     const map = mapRef.current;
     if (!map || !ready || captureLock.current || !paintRef.current) return;
     paintWorkspace(map, paintRef.current);
-    const currentRouting = routingRef.current;
-    if (currentRouting?.active && currentRouting.picking) syncWorkspaceInteraction(map, tool, currentRouting);
-  }, [tool, zones, hoveredZoneId, draft, footprints, haulPath, origin, originHovered, preview, favoritePoints, landuseEdits, landuseDraft, landuseDraftKind, showLanduseOutlines, landusePreview, landuseLayers, elevationLayer, protectedFarmlandLayer, roadSegments, roadKinds, roadsVisible, sharedPowerFeatures, adminBoundaries, adminBoundariesVisible, regionVisibility, ready, frame]);
+    if (routingTool) syncWorkspaceInteraction(map, interaction);
+  }, [interaction, routingTool, zones, hoveredZoneId, draft, footprints, haulPath, origin, originHovered, preview, favoritePoints, landuseEdits, landuseDraft, landuseDraftKind, showLanduseOutlines, landusePreview, landuseLayers, elevationLayer, protectedFarmlandLayer, roadSegments, roadKinds, roadsVisible, sharedPowerFeatures, adminBoundaries, adminBoundariesVisible, regionVisibility, ready, frame]);
 
   const feasibilityUrl = feasibilityLayer?.url ?? null;
   const feasibilityShown = feasibilityLayer?.visible ?? false;
@@ -467,7 +472,9 @@ export function WorldMap({
         className: "erase-tip",
       });
       erasePopup.current = popup;
-      popup.setLngLat(event.lngLat).setText(target.kind === "origin" ? "点击删除进货原点" : target.kind === "favorite" ? "点击删除收藏点" : target.kind === "pose" ? "点击删除优化方案" : target.kind === "landuse" ? "点击删除土地类型图斑" : target.kind === "routing-route" ? "点击删除整条线路" : target.kind === "routing-favorite-line" ? "点击取消收藏" : target.kind === "routing-existing-line" ? "点击删除整条既有线路" : "点击删除").addTo(map);
+      const regionKind = target.kind === "routing-region" ? routingRef.current?.regions.find(({ id }) => id === target.id)?.kind : undefined;
+      popup.setLngLat(event.lngLat).setText(regionKind ? `点击删除${regionNames[regionKind]}`
+        : target.kind === "origin" ? "点击删除进货原点" : target.kind === "favorite" ? "点击删除收藏点" : target.kind === "pose" ? "点击删除优化方案" : target.kind === "landuse" ? "点击删除土地类型图斑" : target.kind === "routing-route" ? "点击删除整条线路" : target.kind === "routing-favorite-line" ? "点击取消收藏" : target.kind === "routing-existing-line" ? "点击删除整条既有线路" : "点击删除").addTo(map);
     };
     const onClick = (event: maplibregl.MapMouseEvent) => {
       if (rectSelectingRef.current) return;
@@ -481,15 +488,15 @@ export function WorldMap({
         return;
       }
       const currentRouting = routingRef.current;
-      if (currentRouting?.active && currentRouting.picking) {
+      if (currentRouting && routingTool) {
         const point = frame.lngLatToLocal({ lng: event.lngLat.lng, lat: event.lngLat.lat });
-        if (currentRouting.mode === "start" || currentRouting.mode === "end" || currentRouting.mode === "existing_line") currentRouting.onPick(point);
-        else if (routingBox(currentRouting.mode)) currentRouting.onBoxClick(point);
+        if (routingTool === "start" || routingTool === "end" || routingTool === "existing_line") currentRouting.onPick(point);
+        else if (routingBox(routingTool)) currentRouting.onBoxClick(point);
         return;
       }
-      if (currentRouting?.active && currentRouting.towerEditRouteId) {
-        if (currentRouting.addingTowerRouteId) {
-          currentRouting.onAddTower?.(currentRouting.addingTowerRouteId, frame.lngLatToLocal({ lng: event.lngLat.lng, lat: event.lngLat.lat }));
+      if (towerEdit) {
+        if (towerEdit.action === "add") {
+          currentRouting?.onAddTower?.(towerEdit.routeId, frame.lngLatToLocal({ lng: event.lngLat.lng, lat: event.lngLat.lat }));
         }
         return;
       }
@@ -598,14 +605,14 @@ export function WorldMap({
       if (event.originalEvent.button !== 0) return;
       gesture.current.skipClick = false;
       const currentRouting = routingRef.current;
-      if (currentRouting?.active && currentRouting.picking) {
+      if (currentRouting && routingTool) {
         const point = frame.lngLatToLocal({ lng: event.lngLat.lng, lat: event.lngLat.lat });
-        if (routingLoop(currentRouting.mode)) {
+        if (routingLoop(routingTool)) {
           if (!frame.inside(point)) { handlers.current.onDrawOutside(); return; }
           gesture.current.drawing = true;
           gesture.current.stroke = [point];
           currentRouting.onPreviewStroke(gesture.current.stroke);
-        } else if (currentRouting.mode === "adjust-endpoints" && map.getLayer("routing-points")) {
+        } else if (routingTool === "adjust-endpoints" && map.getLayer("routing-points")) {
           const feature = map.queryRenderedFeatures(event.point, { layers: ["routing-points"] })
             .find((item) => item.properties?.kind === "endpoint");
           const endpoint = feature?.properties?.endpoint;
@@ -616,29 +623,22 @@ export function WorldMap({
         }
         return;
       }
-      if (currentRouting?.active && currentRouting.deletingTowerRouteId && map.getLayer("routing-points")) {
+      if (towerEdit) {
+        if (towerEdit.action === "add" || !map.getLayer("routing-points")) return;
         const hit = map.queryRenderedFeatures(event.point, { layers: ["routing-points"] }).find((item) => item.properties?.kind === "tower"
-          && item.properties?.route_id === currentRouting.deletingTowerRouteId);
+          && item.properties?.route_id === towerEdit.routeId);
         const index = hit?.properties?.point_index;
-        if (typeof index === "number") {
-          towerDragLock.set(map, true);
-          map.dragPan.disable();
-          currentRouting.onDeleteTower?.(currentRouting.deletingTowerRouteId, index);
-        }
-        return;
-      }
-      if (currentRouting?.active && currentRouting.towerEditRouteId && !currentRouting.addingTowerRouteId && !currentRouting.deletingTowerRouteId && map.getLayer("routing-points")) {
-        const hit = map.queryRenderedFeatures(event.point, { layers: ["routing-points"] }).find((item) => item.properties?.kind === "tower"
-          && item.properties?.route_id === currentRouting.towerEditRouteId);
-        const index = hit?.properties?.point_index;
-        if (typeof index === "number") {
+        if (typeof index !== "number") return;
+        towerDragLock.set(map, true);
+        map.dragPan.disable();
+        if (towerEdit.action === "delete") {
+          currentRouting?.onDeleteTower?.(towerEdit.routeId, index);
+        } else {
           event.preventDefault();
-          towerDragLock.set(map, true);
-          map.dragPan.disable();
           gesture.current.routingTowerIndex = index;
           gesture.current.moved = false;
-          return;
         }
+        return;
       }
       if (currentRouting?.active && !isLanduseSketchTool(tool)) return;
       const action = handlers.current;
@@ -667,21 +667,21 @@ export function WorldMap({
       const action = handlers.current;
       const current = gesture.current;
       const currentRouting = routingRef.current;
-      if (currentRouting?.active && currentRouting.picking) {
+      if (currentRouting && routingTool) {
         const point = frame.lngLatToLocal({ lng: event.lngLat.lng, lat: event.lngLat.lat });
-        if (currentRouting.mode === "start" || currentRouting.mode === "end") {
+        if (routingTool === "start" || routingTool === "end") {
           const isNew = routingCursor.current === null;
           const popup = routingCursor.current ?? new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 16, className: "routing-coordinate" });
           routingCursor.current = popup;
-          const label = currentRouting.mode === "start" ? "起点" : "终点";
+          const label = routingTool === "start" ? "起点" : "终点";
           popup.setLngLat(event.lngLat).setText(`${label}：经度 ${event.lngLat.lng.toFixed(7)}°，纬度 ${event.lngLat.lat.toFixed(7)}°${frame.inside(point) ? "" : " · 场景外"}`);
           if (isNew) popup.addTo(map);
         } else if (current.routingEndpoint) {
           if (frame.inside(point)) { currentRouting.onMoveEndpoint(current.routingEndpoint, point); current.moved = true; }
-        } else if (currentRouting.mode === "existing_line") {
+        } else if (routingTool === "existing_line") {
           if (frame.inside(point)) currentRouting.onCursor?.(point);
-        } else if (routingBox(currentRouting.mode)) currentRouting.onBoxMove(point);
-        else if (routingLoop(currentRouting.mode) && current.drawing && frame.inside(point)) {
+        } else if (routingBox(routingTool)) currentRouting.onBoxMove(point);
+        else if (routingLoop(routingTool) && current.drawing && frame.inside(point)) {
           const previous = current.stroke[current.stroke.length - 1];
           if (Math.hypot(point.x - previous.x, point.y - previous.y) >= 2) {
             current.stroke = [...current.stroke, point];
@@ -690,14 +690,14 @@ export function WorldMap({
         }
         return;
       }
-      if (current.routingTowerIndex !== null && currentRouting?.active && currentRouting.towerEditRouteId
+      if (current.routingTowerIndex !== null && towerEdit?.action === "move"
         && frame.inside(frame.lngLatToLocal({ lng: event.lngLat.lng, lat: event.lngLat.lat }))) {
-        currentRouting.onMoveTower?.(currentRouting.towerEditRouteId, current.routingTowerIndex,
+        currentRouting?.onMoveTower?.(towerEdit.routeId, current.routingTowerIndex,
           frame.lngLatToLocal({ lng: event.lngLat.lng, lat: event.lngLat.lat }));
         current.moved = true;
         return;
       }
-      if (currentRouting?.active && (tool === "pan" || currentRouting.towerEditRouteId)) {
+      if (currentRouting?.active && tool === "pan") {
         const point = event.point;
         const box: [[number, number], [number, number]] = [[point.x - 7, point.y - 7], [point.x + 7, point.y + 7]];
         const pointHit = !event.originalEvent.buttons ? routingPointAt(map, point, currentRouting.selectedId) : undefined;
@@ -717,7 +717,7 @@ export function WorldMap({
         } else if (routingHover.current) {
           routingHover.current.remove();
           routingHover.current = null;
-          syncWorkspaceInteraction(map, tool, currentRouting);
+          syncWorkspaceInteraction(map, interaction);
         }
         return;
       }
@@ -766,8 +766,8 @@ export function WorldMap({
         return;
       }
       if (towerDragLock.get(map)) {
-        towerDragLock.set(map, false);
-        map.dragPan.enable();
+        towerDragLock.delete(map);
+        syncWorkspaceInteraction(map, interaction);
       }
       if (current.routingTowerIndex !== null) {
         current.routingTowerIndex = null;
@@ -775,7 +775,7 @@ export function WorldMap({
         current.moved = false;
         return;
       }
-      if (currentRouting?.active && routingLoop(currentRouting.mode) && current.drawing) {
+      if (currentRouting && routingLoop(routingTool) && current.drawing) {
         const finished = current.stroke;
         current.drawing = false;
         current.stroke = [];
@@ -800,9 +800,9 @@ export function WorldMap({
       else action.onPreviewStroke([]);
     };
     const onDoubleClick = (event: maplibregl.MapMouseEvent) => {
-      if (routingRef.current?.active && routingRef.current.mode === "existing_line") {
+      if (routingTool === "existing_line") {
         event.preventDefault();
-        routingRef.current.onFinishStroke([]);
+        routingRef.current?.onFinishStroke([]);
         return;
       }
       if (!isLoopTool(tool)) return;
@@ -815,7 +815,7 @@ export function WorldMap({
       routingCursor.current = null;
       routingHover.current?.remove();
       routingHover.current = null;
-      if (routingRef.current?.active && tool === "pan") syncWorkspaceInteraction(map, tool, routingRef.current);
+      if (routingRef.current?.active && tool === "pan") syncWorkspaceInteraction(map, interaction);
     };
     const canvas = map.getCanvas();
     map.on("click", onClick);
@@ -826,7 +826,7 @@ export function WorldMap({
     window.addEventListener("mouseup", onMouseUp);
     return () => {
       if (gesture.current.drawing) {
-        if (routing?.active && routingLoop(routing.mode)) routing.onPreviewStroke([]);
+        if (routingLoop(routingTool)) routingRef.current?.onPreviewStroke([]);
         else if (isLanduseSketchTool(tool)) handlers.current.onPreviewLanduseDraft([]);
         else handlers.current.onPreviewStroke([]);
       }
@@ -837,6 +837,8 @@ export function WorldMap({
       gesture.current.stroke = [];
       gesture.current.last = null;
       gesture.current.routingEndpoint = null;
+      gesture.current.routingTowerIndex = null;
+      towerDragLock.delete(map);
       routingCursor.current?.remove();
       routingCursor.current = null;
       routingHover.current?.remove();
@@ -850,7 +852,7 @@ export function WorldMap({
       erasePopup.current?.remove();
       erasePopup.current = null;
     };
-  }, [tool, ready, frame, routing?.mode]);
+  }, [interaction, tool, routingTool, towerEdit, ready, frame]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -958,7 +960,7 @@ export function WorldMap({
 
     const clamp = () => {
       if (disposed || framing.current || clamping.current || buildPreviewActive.current
-        || routingRef.current?.towerEditRouteId || routingRef.current?.corridorView?.focusedGroupId != null) return;
+        || interactionRef.current.kind === "tower" || routingRef.current?.corridorView?.focusedGroupId != null) return;
       clamping.current = true;
       try {
         for (let step = 0; step < 4; step += 1) {
@@ -975,7 +977,7 @@ export function WorldMap({
     const fit = (animate: boolean) => {
       if (disposed || buildPreviewActive.current || container.clientWidth < 2 || container.clientHeight < 2) return;
       // An automatic layout resize must not replace the corridor the operator is inspecting.
-      if (!animate && (routingRef.current?.towerEditRouteId || routingRef.current?.corridorView?.focusedGroupId != null)) return;
+      if (!animate && (interactionRef.current.kind === "tower" || routingRef.current?.corridorView?.focusedGroupId != null)) return;
       const padding = measureMapPadding(container);
       const key = viewportKey(container, padding);
       if (!animate && key === lastKey) return;
@@ -1030,7 +1032,7 @@ export function WorldMap({
     };
   }, [focusToken, ready, frame]);
 
-  const editingTower = !!(routing?.active && routing.towerEditRouteId);
+  const editingTower = towerEdit !== null;
   useEffect(() => {
     if (editingTower && ready) mapRef.current?.stop();
   }, [editingTower, ready]);
@@ -1332,23 +1334,21 @@ function syncMapInteraction(map: maplibregl.Map, tool: string): void {
 
 const towerDragLock = new WeakMap<maplibregl.Map, boolean>();
 
-function syncWorkspaceInteraction(map: maplibregl.Map, tool: string, routing: RoutingMapState | null): void {
+function syncWorkspaceInteraction(map: maplibregl.Map, interaction: MapInteraction): void {
   if (towerDragLock.get(map)) {
     map.dragPan.disable();
     return;
   }
-  if (routing?.active && routing.towerEditRouteId) {
-    syncMapInteraction(map, "pan");
-    return;
-  }
-  const current = routing?.active ? routing.mode : null;
-  if (current === "existing_line") {
+  if (interaction.kind === "routing" && interaction.tool === "existing_line") {
     map.dragPan.enable();
     map.doubleClickZoom.disable();
     map.getCanvas().style.cursor = "crosshair";
     return;
   }
-  syncMapInteraction(map, current ? (current === "adjust-endpoints" ? "adjust" : "routing") : tool);
+  const tool = interaction.kind === "map" ? interaction.tool
+    : interaction.kind === "tower" ? "pan"
+    : interaction.tool === "adjust-endpoints" ? "adjust" : "routing";
+  syncMapInteraction(map, tool);
 }
 
 function sameProjectedPoint(

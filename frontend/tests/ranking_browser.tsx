@@ -170,12 +170,23 @@ async function verifyRouting() {
   }
   if (groupedFixture) {
     check(groups().length >= 2 && corridorView?.bands.length === groups().length, "Saved routes lost their corridor overview");
+    check(displayed.ids.length === routes.length && document.querySelector<HTMLInputElement>('input[aria-label="全选线路"]')!.checked, "Overview starts with every route selected");
     const index = 1, band = corridorView.bands[index];
+    const showGroup = document.querySelector<HTMLInputElement>('input[aria-label="显示走廊 2"]')!;
+    check(showGroup && !showGroup.closest("button"), "A corridor checkbox must be a separate interactive control");
+    showGroup.click(); await settle();
+    check(!corridorView?.focusedGroupId && displayed.ids.length === routes.length - band.routes.length, "A corridor checkbox must change visibility without entering its group");
+    showGroup.click(); await settle();
+    check(displayed.ids.length === routes.length, "A corridor checkbox must restore all group members");
     groups()[index].click(); await settle();
     check(corridorView?.focusedGroupId === band.id && corridorView.bands.length === 1, "Wrong corridor selected");
     check(rowNumbers().length === band.routes.length && !!back(), "Corridor rows do not match its mapped members");
+    check(displayed.ids.length === band.routes.length && band.routes.every(route => displayed.ids.includes(route.id)), "A focused corridor must hide checked routes outside it");
+    document.querySelector<HTMLInputElement>('input[aria-label="全选线路"]')!.click(); await settle();
+    check(displayed.ids.length === 0, "The focused list must hide all of its routes");
     back().click(); await settle();
     check(groups().length >= 2 && !corridorView?.focusedGroupId, "Back did not restore the overview");
+    check(displayed.ids.length === routes.length - band.routes.length, "A focused change must preserve checked routes in the other corridors");
     return;
   }
   check(displayed.ids.length === 60 && rowNumbers().length === 50, "Paging truncated the map");
@@ -208,6 +219,14 @@ async function verifyRouting() {
   check(displayed.ids.length === 55, "Reopened snapshot lost the retained routes");
   button("清空筛选").click(); await settle();
   check(displayed.ids.length === 60, "Clearing restored filters lost the full archive");
+  const selectAll = document.querySelector<HTMLInputElement>('input[aria-label="全选线路"]')!;
+  check(selectAll.checked, "Route list starts fully selected");
+  selectAll.click(); await settle();
+  check(!selectAll.checked && displayed.ids.length === 0, "Clearing select-all hides every route");
+  document.querySelector<HTMLInputElement>('input[aria-label="显示线路 1"]')!.click(); await settle();
+  check(displayed.ids.join() === "route-1", "A checked route is the only one displayed");
+  selectAll.click(); await settle();
+  check(selectAll.checked && displayed.ids.length === 60, "Select-all shows every route again");
 
   loadFilteredPortfolio(); await settle();
   check(groups().length >= 2 && !rowNumbers().length, "The overview must show corridor cards");

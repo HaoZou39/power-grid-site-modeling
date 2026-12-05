@@ -29,7 +29,9 @@ assert.equal(mapSource.includes("onPreviewFavoriteMove"), false);
 const selected = [], created = [];
 const context = {
   tool: "pan",
-  towerDragLock: new WeakMap(),
+  interaction: { kind: "map", tool: "pan" },
+  routingTool: null,
+  towerEdit: null,
   routingPointAt: (map, point) => map.getLayer("routing-points")
     ? map.queryRenderedFeatures(point, { layers: ["routing-points"] })[0] : undefined,
   powerFeatureAt: () => null,
@@ -110,20 +112,23 @@ assert.equal(run("eraseTargetAt", mouse(300, 400)).kind, "landuse");
 console.log("eraser gestures: solution deletion and overlapping-target priority passed");
 
 const routingPicks = [];
-context.routingRef.current = { active: true, picking: true, mode: "start", onPick: (point) => routingPicks.push(point) };
+context.routingTool = "start";
+context.routingRef.current = { active: true, onPick: (point) => routingPicks.push(point) };
 run("onMouseDown", mouse(120, 140));
 run("onClick", mouse(120, 140));
 assert.equal(routingPicks.length, 1);
 assert.equal(routingPicks[0].x, 120);
 assert.deepEqual(erased, ["footprint-fill", "favorite-fill"], "routing picks must not erase site objects");
-context.routingRef.current = { active: true, picking: false };
+context.routingTool = null;
+context.routingRef.current = { active: true };
 context.handlers.current.onDeleteLanduseEdit = (id) => erased.push(id);
 run("onClick", mouse(120, 140));
 assert.deepEqual(erased, ["footprint-fill", "favorite-fill", "patch"], "routing eraser edits shared landuse without touching site objects");
 console.log("routing gestures: site editing is isolated while picking routing connections");
 
 const strokes = [];
-context.routingRef.current = { active: true, picking: true, mode: "no_tower",
+context.routingTool = "no_tower";
+context.routingRef.current = { active: true,
   onPreviewStroke() {}, onFinishStroke: (points) => strokes.push(points) };
 run("onMouseDown", mouse(10, 10));
 run("onMouseMove", mouse(30, 10));
@@ -134,14 +139,16 @@ assert.equal(strokes[0].length, 3, "freehand points are passed to the routing re
 run("onClick", mouse(30, 30));
 
 const corners = [];
-context.routingRef.current = { active: true, picking: true, mode: "no_cross-box",
+context.routingTool = "no_cross-box";
+context.routingRef.current = { active: true,
   onBoxClick: (point) => corners.push(point), onBoxMove() {} };
 run("onClick", mouse(5, 7));
 run("onClick", mouse(20, 30));
 assert.equal(corners.length, 2);
 
 const movedEndpoints = [];
-context.routingRef.current = { active: true, picking: true, mode: "adjust-endpoints",
+context.routingTool = "adjust-endpoints";
+context.routingRef.current = { active: true,
   onMoveEndpoint: (which, point) => movedEndpoints.push({ which, point }) };
 context.map.queryRenderedFeatures = () => [{ properties: { kind: "endpoint", endpoint: "end" } }];
 run("onMouseDown", mouse(20, 30));
@@ -161,7 +168,8 @@ context.maplibregl = { Popup: class {
   addTo() { return this; }
   remove() {}
 } };
-context.routingRef.current = { active: true, picking: true, mode: "start" };
+context.routingTool = "start";
+context.routingRef.current = { active: true };
 run("onMouseMove", mouse(120.12345678, 27.12345678));
 assert.match(cursorText, /起点：经度 120\.1234568°，纬度 27\.1234568°/);
 run("onMouseMove", mouse(120.2, 27.5));
@@ -169,7 +177,8 @@ assert.match(cursorText, /经度 120\.2000000°，纬度 27\.5000000°/);
 assert.equal(popupCount, 1, "cursor tooltip updates in place while the mouse moves");
 
 const erasedRegions = [];
-context.routingRef.current = { active: true, picking: false, onEraseRegion: (id) => erasedRegions.push(id) };
+context.routingTool = null;
+context.routingRef.current = { active: true, onEraseRegion: (id) => erasedRegions.push(id) };
 context.pointInLanduseRing = () => false;
 context.map.queryRenderedFeatures = () => [{ properties: { kind: "zone", region_index: 2, region_id: "persisted-zone" } }];
 run("onClick", mouse(10, 10));
@@ -181,7 +190,7 @@ let hits = { "routing-points": [{ properties: { kind: "tower", route_id: "r", po
 const canvas = { style: {} };
 context.tool = "pan";
 context.routingHover = { current: null };
-context.routingRef.current = { active: true, picking: false, routes: [{ id: "r" }], onSelect: (id) => selected.push(id) };
+context.routingRef.current = { active: true, routes: [{ id: "r" }], onSelect: (id) => selected.push(id) };
 context.map = { getLayer: () => true, getCanvas: () => canvas,
   queryRenderedFeatures: (_box, { layers }) => { hoverQueries.push(layers[0]); return hits[layers[0]] ?? []; } };
 context.maplibregl.Popup = class {
