@@ -456,7 +456,9 @@ demand_metadata: dict
 | `HF_HOME` 或 `MASKING_MODEL_CACHE` | 模型缓存。同一路径上的后续任务复用已下载权重。 |
 | `MASKING_DEVICE` | `auto`、`cpu` 或 `cuda`。`auto` 在有 CUDA 时用 GPU，否则用 CPU。`cuda` 在没有 GPU 时直接失败。 |
 
-系统依赖是 `osmium-tool`。找不到时流水线会改用内置 PBF 读取器，并在元数据里记录这一点。分割权重不放进仓库。Docker worker 默认安装 CPU 版 PyTorch；要用 GPU，换成 CUDA wheel 并把 `MASKING_DEVICE` 设为 `cuda` 或 `auto`。区域数据用 `deploy/compose.masking.yaml` 只读挂载，不复制进镜像。
+Worker 优先用 `osmium-tool` 从区域 PBF 提取与节点搜索窗口相交的完整道路。节点窗口包含道路缓冲和边界外相邻节点的检索范围，局部提取只缩小送给内置读取器的输入。经纬度舍入、道路分类、节点断口和精确裁剪继续由内置读取器及裁剪函数处理。找不到工具或设置 `MASKING_OSM_BACKEND=full` 时直接读区域 PBF。道路缓存记录源文件、影像覆盖、裁剪参数和提取版本。旧的完整扫描产物可以复用，旧的窄范围预裁剪产物在下次构建时更新。
+
+分割权重不放进仓库。Docker worker 默认安装 CPU 版 PyTorch；要用 GPU，换成 CUDA wheel 并把 `MASKING_DEVICE` 设为 `cuda` 或 `auto`。区域数据用 `deploy/compose.masking.yaml` 只读挂载，不复制进镜像。
 
 预置旧场景封存后，通过坐标流水线重新生成覆盖标称尺寸的独立 UTM 场景；旧场景不能原地重建成不同坐标。优化插件的目标顺序、约束和结果字段不变。
 

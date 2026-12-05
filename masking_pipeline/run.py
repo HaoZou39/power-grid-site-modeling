@@ -34,7 +34,7 @@ try:
         canonical_parameters,
         resolve_site_directory,
     )
-    from osm import extract_osm_roads
+    from osm import OSM_EXTRACTION_VERSION, extract_osm_roads
     from render import build_palette, mask_to_rgb, save_legend_png
     from segment import run_segmentation
     from visualize import draw_alignment
@@ -52,7 +52,7 @@ except ImportError:
         canonical_parameters,
         resolve_site_directory,
     )
-    from .osm import extract_osm_roads
+    from .osm import OSM_EXTRACTION_VERSION, extract_osm_roads
     from .render import build_palette, mask_to_rgb, save_legend_png
     from .segment import run_segmentation
     from .visualize import draw_alignment
@@ -131,6 +131,23 @@ def _require_complete_coverage(meta_json: str) -> None:
             f"Satellite metadata says coverage is incomplete: {meta_json}. "
             "Refusing to segment placeholder imagery."
         )
+
+
+def _reuse_osm(site_dir: str, resume: bool, params: dict, paths: dict) -> bool:
+    if not resume:
+        return False
+    files = [paths["cache_osm"], paths["osm_preview"], paths["cache_osm_summary"]]
+    legacy_params = {key: value for key, value in params.items() if key != "extraction_version"}
+    legacy, _ = stage_is_reusable(load_manifest(site_dir), "osm", legacy_params, files)
+    if legacy:
+        try:
+            with open(paths["cache_osm_summary"], encoding="utf-8") as handle:
+                summary = json.load(handle)
+        except (OSError, ValueError):
+            summary = None
+        if isinstance(summary, dict) and summary.get("extract_method") == "builtin_pbf_reader":
+            record_stage(site_dir, "osm", params, files)
+    return _reuse(site_dir, True, "osm", params, files)
 
 
 def _satellite_matches(path: str, lat: float, lon: float, radius_km: float) -> bool:
@@ -329,12 +346,13 @@ def run_pipeline(
     if run_every or step == "osm":
         osm_params = {
             **download_params,
+            "extraction_version": OSM_EXTRACTION_VERSION,
             "road_buffer_m": params["road_buffer_m"],
             "max_outside_m": max_outside_m,
             "pbf": file_signature(osm_pbf),
             "reference": file_signature(tif_path),
         }
-        if _reuse(site_dir, resume, "osm", osm_params, [paths["cache_osm"], paths["osm_preview"]]):
+        if _reuse_osm(site_dir, resume, osm_params, paths):
             results["osm_geojson"] = paths["cache_osm"]
             reused.append("osm")
         else:
@@ -349,7 +367,7 @@ def run_pipeline(
                 )
                 with open(paths["cache_osm_summary"], "w", encoding="utf-8") as handle:
                     json.dump(summary, handle, ensure_ascii=False, indent=2)
-                record_stage(site_dir, "osm", osm_params, [paths["cache_osm"], paths["osm_preview"]])
+                record_stage(site_dir, "osm", osm_params, [paths["cache_osm"], paths["osm_preview"], paths["cache_osm_summary"]])
                 return summary
             results["osm_summary"] = _stage("osm", _osm)
             computed.append("osm")

@@ -17,6 +17,7 @@ import math
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from collections import defaultdict
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
@@ -36,6 +37,8 @@ from geo_utils import (
     transform_xy,
 )
 from osm_pbf import collect_highway_ways, read_pbf_header
+
+OSM_EXTRACTION_VERSION = 2
 
 INCLUDED_HIGHWAYS = frozenset(
     {
@@ -481,10 +484,18 @@ def read_reference_bounds(reference_geotiff_path: str) -> dict:
 
 
 def _osmium_executable() -> Optional[str]:
+    backend = os.environ.get("MASKING_OSM_BACKEND", "auto")
+    if backend == "full":
+        return None
+    if backend != "auto":
+        raise ValueError("MASKING_OSM_BACKEND must be auto or full")
     env_path = os.environ.get("OSMIUM")
-    if env_path and os.path.isfile(env_path):
-        return env_path
+    if env_path:
+        return shutil.which(env_path)
     found = shutil.which("osmium")
+    if found:
+        return found
+    found = shutil.which("osmium", path=os.path.dirname(sys.executable))
     if found:
         return found
     candidate = os.path.expanduser("~/miniconda3/envs/route_plan/bin/osmium")
@@ -497,28 +508,6 @@ def osmium_version(executable: str) -> str:
     result = subprocess.run([executable, "--version"], check=True, capture_output=True, text=True)
     line = (result.stdout or result.stderr).splitlines()
     return line[0].strip() if line else "unknown"
-
-
-def osmium_file_header(executable: str, pbf_path: str) -> dict:
-    result = subprocess.run(
-        [executable, "fileinfo", "-j", pbf_path],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    info = json.loads(result.stdout)
-    header = info.get("header") or {}
-    option = header.get("option") or {}
-    boxes = header.get("boxes") or []
-    return {
-        "bbox_lonlat": boxes[0] if boxes else None,
-        "writingprogram": option.get("generator"),
-        "source": option.get("osmosis_replication_base_url"),
-        "osmosis_replication_timestamp": option.get("osmosis_replication_timestamp") or option.get("timestamp"),
-        "osmosis_replication_sequence_number": option.get("osmosis_replication_sequence_number"),
-        "required_features": ["OsmSchema-V0.6", "DenseNodes"],
-        "optional_features": [option.get("pbf_optional_feature_0")] if option.get("pbf_optional_feature_0") else [],
-    }
 
 
 def extract_bbox_with_osmium(
@@ -586,24 +575,25 @@ def extract_osm_roads(
     print(f"Road buffer: {road_buffer_m} m in {ref['crs']} (projected units, not geodesic)")
     header = read_pbf_header(pbf_path)
     osmium_bin = _osmium_executable()
-    source_pbf = pbf_path
-    extract_method = "builtin_pbf_reader"
-    temp_dir = None
+    version = None
     if osmium_bin:
-        temp_dir = tempfile.mkdtemp(prefix="masking_osmium_")
-        source_pbf = os.path.join(temp_dir, "complete_ways.pbf")
         version = osmium_version(osmium_bin)
         print(f"Using {version}: extract --strategy complete_ways")
-        extract_bbox_with_osmium(osmium_bin, pbf_path, extraction_ll, source_pbf)
+        # Keep every node the full reader could see, including adjacent vertices
+        # outside the final clipping extent and nodes at the native bbox boundary.
+        west, south, east, north = window
+        margin = 1e-7
+        prefilter = (max(-180.0, west - margin), max(-90.0, south - margin),
+                     min(180.0, east + margin), min(90.0, north + margin))
+        with tempfile.TemporaryDirectory(prefix="masking_osmium_") as temporary:
+            local_pbf = os.path.join(temporary, "complete_ways.pbf")
+            extract_bbox_with_osmium(osmium_bin, pbf_path, prefilter, local_pbf)
+            _, nodes, ways = collect_highway_ways(local_pbf, window, allowed, progress=print)
         extract_method = "osmium_extract_complete_ways"
-        header = osmium_file_header(osmium_bin, pbf_path)
     else:
-        print("WARNING: osmium was not found. Reading the regional PBF with the built-in parser.")
-    try:
-        _extracted_header, nodes, ways = collect_highway_ways(source_pbf, window, allowed, progress=print)
-    finally:
-        if temp_dir:
-            shutil.rmtree(temp_dir, ignore_errors=True)
+        print("OSM: reading the regional PBF with the built-in parser.")
+        _, nodes, ways = collect_highway_ways(pbf_path, window, allowed, progress=print)
+        extract_method = "builtin_pbf_reader"
     features, raw_count = build_road_features(
         ways,
         nodes,
@@ -624,7 +614,8 @@ def extract_osm_roads(
         "pbf_path": os.path.abspath(pbf_path),
         "pbf_header": header,
         "extract_method": extract_method,
-        "osmium": osmium_version(osmium_bin) if osmium_bin else None,
+        "extraction_version": OSM_EXTRACTION_VERSION,
+        "osmium": version,
         "reference": ref,
         "road_buffer_m": float(road_buffer_m),
         "buffer_units": f"{ref['crs']} projected metres, not geodesic ground distance",
