@@ -11,12 +11,12 @@ try {
   const result = spawnSync(browser,
     ["--headless","--use-angle=swiftshader","--enable-unsafe-swiftshader","--no-first-run","--disable-extensions",
      "--host-resolver-rules=MAP server.arcgisonline.com ~NOTFOUND",
-     "--user-data-dir="+profile,"--window-size=1500,950","--virtual-time-budget=14000","--dump-dom",
+     "--user-data-dir="+profile,"--window-size=1500,950","--virtual-time-budget=30000","--dump-dom",
      `${url}/tests/site_review_browser.html`],{encoding:"utf8",timeout:35000,windowsHide:true});
   if (result.error) throw result.error;
   const outcome = /data-result="([^"]*)"/.exec(result.stdout)?.[1];
   if (outcome !== "PASS") throw new Error(/data-error="([^"]*)"/.exec(result.stdout)?.[1] ?? result.stderr);
-  console.log("site review browser: reload, pending count, rectangle, highlight and scoped submission passed");
+  console.log("site review browser: pending colors, exports, scoped submission, failure retention and retry passed");
 } finally {
   if (dirname(profile) === root && realpathSync(profile) === profile) rmSync(profile,{recursive:true,force:true,maxRetries:6,retryDelay:300});
 }

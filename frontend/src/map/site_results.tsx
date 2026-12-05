@@ -2,7 +2,7 @@ import { useFilterCaseSource, type FilterCaseSource } from "../results/use_filte
 import { captureFilterSnapshot, type FilterCaseContext, type FilterSnapshot } from "../results/filter_snapshot.js";
 import type { RankingStage } from "../results/ranking_pipeline.js";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { comparedFields, presentChoice, UNMEASURED, type ParetoChoice } from "./decision_run.js";
+import { comparedFields, presentChoice, unmeasured, type ParetoChoice } from "./decision_run.js";
 import type { PoseFreshness } from "./pose_evaluation.js";
 import { siteObjectiveValue, type SiteSortKey } from "./site_solution_sort.js";
 import { useDraggablePanel } from "./use_draggable_panel.js";
@@ -50,9 +50,7 @@ export function SiteResults({
   onToggleCompare: (id: string) => void;
   onSelect: (id: string) => void;
   review?: {
-    boxed: ReadonlySet<string>; pending: number; failed: number; selecting: boolean; busy: boolean; disabled: boolean;
-    onBox: () => void; onClearBox: () => void; onReviewBox: () => void; onReviewPending: () => void; onRetryFailed: () => void;
-    status?: string; onCancel?: () => void;
+    boxed: ReadonlySet<string>; pending: number; busy: boolean; onOpen: () => void;
   };
   sourceKey: string;
   onRetainedChange: (ids: string[]) => void;
@@ -69,14 +67,7 @@ export function SiteResults({
       const state = freshness(pose);
       const presented = presentChoice(pose, state);
       if (state !== "pending") return presented;
-      return {
-        ...presented,
-        demSoft: UNMEASURED,
-        offroadHaul: UNMEASURED,
-        haulRise: UNMEASURED,
-        roadHaul: UNMEASURED,
-        demandDistance: UNMEASURED,
-      };
+      return unmeasured(presented);
     }),
     [poses, freshness],
   );
@@ -99,9 +90,9 @@ export function SiteResults({
   useEffect(() => {
     if (!columns.some(({ key }) => key === activeMetric) && columns[0]) setActiveMetric(columns[0].key);
   }, [rankingSourceKey]);
-  const captureFilter = caseContext ? () => {
-    if (displayRows.some(({ item }) => !item.rawMetrics || freshness(item) !== "current")) {
-      throw new Error("全部候选需有完整精度的有效指标。请等待重算完成；旧页面数据请重新导入来源案例后再保存。");
+  const captureFilter = caseContext ? (purpose?: "csv") => {
+    if (purpose !== "csv" && poses.some(pose => !pose.rawMetrics || freshness(pose) !== "current")) {
+      throw new Error("请完成待重评或失败方案的评价，再另存当前结果。");
     }
     return captureFilterSnapshot({ ...caseContext, scope: { ...caseContext.scope, save_all_candidates: true, map_mode: mapMode } },
       shown.map((choice, index) => ({ id: choice.id, original_number: index + 1,
@@ -178,22 +169,9 @@ export function SiteResults({
       <button type="button" className="agent-min" aria-label="关闭选址方案" title="关闭"
         onClick={onClose}>×</button>
     </div>
-    {review && <div className="site-review-actions" aria-label="方案重评">
-      <button type="button" aria-pressed={review.selecting} disabled={review.disabled && !review.selecting}
-        onClick={review.onBox}>{review.selecting ? "取消框选" : "框选方案"}</button>
-      {review.boxed.size > 0 && <>
-        <button type="button" disabled={review.disabled} onClick={review.onReviewBox}>重评所选方案（{review.boxed.size}）</button>
-        <button type="button" onClick={review.onClearBox}>清除框选</button>
-      </>}
-      {review.pending > 0 && <button type="button" disabled={review.disabled} onClick={review.onReviewPending}>
-        重评全部待评方案（{review.pending}）
-      </button>}
-      {review.failed > 0 && <button type="button" disabled={review.disabled} onClick={review.onRetryFailed}>
-        重试失败方案（{review.failed}）
-      </button>}
-      {review.busy && <span role="status">{review.status || "正在重评方案…"}</span>}
-      {review.onCancel && <button type="button" onClick={review.onCancel}>取消重评</button>}
-    </div>}
+    {review && (review.pending > 0 || review.busy) && <button type="button" className="site-review-link" onClick={review.onOpen}>
+      {review.busy ? "方案重评进行中" : `${review.pending} 个方案待重评`}
+    </button>}
     <div className="site-results-body"><div className="site-results-meta">
       <p>地图随筛选实时更新；筛除项在列表中置灰。</p>
       {(extraLayers > 0 || manual > 0) && <p>

@@ -2657,3 +2657,9 @@ IGD+ 五 seed 中位数如下，越小越好；每列使用自己的共同经验
 - **结果** 浏览器恢复已保存结果，显示正确的待重评数量，框选只高亮和提交选定站址。后端从 artifact 接口读回两条完整记录及各自评价上下文，旧版本请求被拒绝，原始方案表保持原样。前端两组回归与生产构建通过。扩展后端回归 63 项通过，现有选线路线报告对 Pareto 标记的断言失败；Windows 无符号链接权限的目录清理用例被排除。
 - **临时文件** `.tmp-pytest-site-review`、`.tmp-site-review-edge`、`frontend/.tmp-site-review-openapi.json` 和 `frontend/.tmp-site-review-generated.ts` 仅为本轮测试或 OpenAPI 生成中间文件，验收后清除。
 - **相关提交与状态** 本条记录所在提交。状态 **有效**。
+
+## 2026-12-05 选址待重评弹窗、地图保留和导出验收
+
+- **目的与入口** 核对移动、框选、全部待评和失败重试四条路径，以及 CSV 和正式另存。入口为 `frontend/tests/site_review_browser.mjs`、`test:problem-snapshot`、`test:routing`、`build` 和 torch311 下的 `tests/test_scene_compute.py`、`tests/test_filter_cases.py`、`tests/test_agent_sync.py`。
+- **配置与结果** 隔离 Edge 使用本机 Vite 5199 和两候选测试场景。绘制禁区后自动弹窗并将两项标为待评；选择失败项、切换选中方案和成功重评验证了待评与失败颜色、方案保留和配色恢复。CSV 保留待评坐标及空指标，正式另存拦截未完成评价。浏览器、前端两组回归和生产构建通过，后端 29 项通过，覆盖真实评价记录写入和案例读取。
+- **输出与提交** 未使用正式场景或产生正式算法输出。浏览器夹具已清除测试配置。相关提交为本条记录所在提交，状态 **有效**。

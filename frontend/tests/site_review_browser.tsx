@@ -21,6 +21,7 @@ const b = { ...a, id:"b", x:1080, y:920 };
 const artifacts = ["data_metadata.json", "workspace_solutions.json", "site_form_snapshot.json", "site_poses_edited.json", "resolved_config.json"]
   .map(name => ({ name, url: "/fixtures/" + name }));
 let job: Record<string, unknown> | null = null;
+let jobNumber = 0;
 let request: {config: {poses: {id: string}[]; source_experiment_id: string}} | null = null;
 let map: maplibre.Map;
 const listen = maplibre.Map.prototype.on;
@@ -29,6 +30,12 @@ maplibre.Map.prototype.on = function(...args: Parameters<typeof listen>) {
   return Reflect.apply(listen, this, args);
 } as typeof listen;
 const fetchReal = window.fetch;
+let csv: Blob | undefined;
+const createObjectURL = URL.createObjectURL;
+URL.createObjectURL = (value) => {
+  if (value instanceof Blob && value.type.startsWith("text/csv")) csv = value;
+  return createObjectURL(value);
+};
 window.fetch = async (input, init) => {
   const url = new URL(typeof input === "string" ? input : input instanceof Request ? input.url : input.toString(), location.href);
   const path = url.pathname;
@@ -48,10 +55,10 @@ window.fetch = async (input, init) => {
   }};
   else if (path === "/api/v1/jobs" && init?.method === "POST") {
     request = JSON.parse(String(init.body));
-    job = {job_id:"job", plugin_id:"site.reevaluate_poses", status:"queued", config:request!.config,
+    job = {job_id:`job-${++jobNumber}`, plugin_id:"site.reevaluate_poses", status:"queued", config:request!.config,
       progress:0, stage:"queued", message:"已排队", error:null, result:null};
     data = job;
-  } else if (path === "/api/v1/jobs/job") data = job;
+  } else if (path.startsWith("/api/v1/jobs/job-")) data = job;
   else if (path.endsWith("/favorites") || path.endsWith("/route-favorites")) data = [];
   else if (path.startsWith("/api/")) return Response.json({}, {status:404});
   else return fetchReal(input, init);
@@ -63,13 +70,38 @@ const wait = (ms = 80) => new Promise(resolve => setTimeout(resolve, ms));
 function check(condition: unknown, message: string) { if (!condition) throw new Error(message); }
 function button(label: string) { return [...document.querySelectorAll<HTMLButtonElement>("button")].find(el => el.textContent!.trim().startsWith(label)); }
 async function run() {
-  for (let i = 0; i < 70 && (!button("框选方案") || !map?.getSource("footprints")); i++) await wait();
-  check(button("框选方案"), "restored results have box selection");
+  for (let i = 0; i < 70 && (!button("1 个方案待重评") || !map?.getSource("footprints")); i++) await wait();
+  check(button("1 个方案待重评"), "restored results show the pending count");
+  check(!document.querySelector(".site-results .site-review-actions"), "map actions are outside the results table");
+  button("1 个方案待重评")!.click();
+  await wait();
   check(document.querySelector(".map-app.panel-minimized"), "restored results open with the left panel collapsed");
   check(button("重评全部待评方案（1）"), "one unreviewed candidate retains its old version");
   map.stop();
   map.jumpTo({center:frame.localToLngLat({x:900,y:900}),zoom:16});
   await wait(450);
+  document.querySelector<HTMLButtonElement>('[aria-label="关闭方案重评"]')!.click();
+  button("编辑")!.click();
+  await wait();
+  const zone = [...document.querySelectorAll(".tool-nest")].find(group => group.firstElementChild?.textContent === "禁区");
+  [...zone!.querySelectorAll("button")].find(item => item.textContent === "方框")!.click();
+  await wait();
+  const drawCanvas = map.getCanvas();
+  const drawRect = drawCanvas.getBoundingClientRect();
+  for (const location of [{x:720,y:750},{x:810,y:815}]) {
+    const point = map.project(frame.localToLngLat(location));
+    drawCanvas.dispatchEvent(new MouseEvent("click", {bubbles:true, button:0, clientX:drawRect.left + point.x, clientY:drawRect.top + point.y}));
+    await wait();
+  }
+  check(button("重评全部待评方案（2）"), "committing a zone opens the dialog and marks all candidates pending");
+  button("文件")!.click();
+  await wait();
+  button("导出 CSV")!.click();
+  await wait();
+  check((await csv?.text())?.split("待评价").length === 3, "CSV includes both pending coordinates instead of stale scores");
+  button("另存当前实验")!.click();
+  await wait();
+  check(document.body.textContent?.includes("请完成待重评或失败方案的评价"), "case save requires completed evaluation");
   button("框选方案")!.click();
   await wait();
   check(document.querySelector(".map-rect-hint")?.textContent?.includes("框选站址"), "map gives the box hint");
@@ -94,13 +126,45 @@ async function run() {
     if (!highlighted) await wait();
   }
   check(highlighted, "boxed site has the live map highlight property");
-  const selected = button("重评所选方案（1）");
+  const selected = button("重评所选方案");
   check(selected && !selected.disabled, "submit button identifies the selected range");
   selected!.click();
   await wait(450);
   check(request?.config.source_experiment_id === "source" && request.config.poses.length === 1 && request.config.poses[0].id === "a",
     "boxed review submits only the selected pose and its source experiment");
-  check(document.querySelector(".site-review-actions [role=status]"), "review progress stays visible after submission");
+  check(document.querySelector(".site-review-dialog [role=status]"), "review progress stays visible after submission");
+  Object.assign(job!, {status:"failed", message:"失败", error:{message:"Failed to fetch"}});
+  for (let i = 0; i < 35 && document.querySelector(".site-review-dialog [role=status]"); i++) await wait();
+  const rows = [...document.querySelectorAll<HTMLButtonElement>(".site-results tbody tr td:nth-child(2) button")];
+  rows[0].click();
+  await wait();
+  const error = document.querySelector(".scheme-card .hud-evaluation.error");
+  check(error?.textContent?.includes("重新评价失败") && !error?.textContent?.includes("Failed to fetch"), "failed details use Chinese feedback");
+  rows[1].click();
+  await wait();
+  const afterSwitch = await source.getData();
+  check(afterSwitch.type === "FeatureCollection" && afterSwitch.features.some(feature =>
+    feature.properties?.id === "a" && feature.properties?.review_status === "failed"), "failed pose remains on the map after selection changes");
+  button("重评全部待评方案（2）")!.click();
+  for (let i = 0; i < 20 && jobNumber < 2; i++) await wait();
+  check(request?.config.poses.length === 2, "the all-pending action submits both candidates");
+  Object.assign(job!, {status:"failed", message:"失败", error:{message:"Failed to fetch"}});
+  for (let i = 0; i < 35 && document.querySelector(".site-review-dialog [role=status]"); i++) await wait();
+  rows[0].click();
+  await wait(450);
+  const retryAll = button("重评所有失败方案（2）");
+  check(retryAll?.closest(".scheme-card"), "retry-all belongs in the failed detail card");
+  retryAll!.click();
+  for (let i = 0; i < 20 && jobNumber < 3; i++) await wait();
+  check(jobNumber === 3 && request?.config.poses.length === 2, "retry-all submits the two failed IDs");
+  Object.assign(job!, {status:"succeeded", message:"已完成", error:null, result:{data:{
+    coordinate_context:{scene_id:"sample",frame_id:"grid",frame:grid}, data_version:version,
+    items:[{id:"a",metrics},{id:"b",metrics}],
+  }}});
+  for (let i = 0; i < 35 && document.querySelector(".site-review-dialog [role=status]"); i++) await wait();
+  const finished = await source.getData();
+  check(finished.type === "FeatureCollection" && finished.features.length === 2
+    && finished.features.every(feature => !feature.properties?.review_status), "successful review clears the status colors");
 }
 void run().then(() => document.body.dataset.result = "PASS").catch(reason => {
   document.body.dataset.result = "FAIL"; document.body.dataset.error = String(reason);

@@ -283,6 +283,9 @@ export function MapWorkspace({ health }: { health: string }) {
   const [rectSelecting, setRectSelecting] = useState(false);
   const [siteBoxSelecting, setSiteBoxSelecting] = useState(false);
   const [boxedSiteIds, setBoxedSiteIds] = useState<string[]>([]);
+  const [siteReviewOpen, setSiteReviewOpen] = useState(false);
+  const previousSiteZones = useRef<{ scope: string; zones: string } | null>(null);
+  const [zoneReview, setZoneReview] = useState<{ scope: string; ids: ReadonlySet<string> } | null>(null);
   const [buildPreviewRing, setBuildPreviewRing] = useState<readonly [number, number][] | null>(null);
   const [buildPreviewFocus, setBuildPreviewFocus] = useState(0);
   const [sceneExportOpen, setSceneExportOpen] = useState(false);
@@ -539,23 +542,43 @@ export function MapWorkspace({ health }: { health: string }) {
   const keyOf = (pose: ParetoChoice, current = edit) => evaluationKey(
     scene?.id ?? current.sceneName, { ...current.searchConfig(), ...dataVersion }, pose,
   );
-  const freshnessOf = (pose: ParetoChoice, current = edit) => publicationBlocked ? "revision-stale" as const : poseFreshness(
+  const zoneScope = JSON.stringify([scene?.id, loadedCaseId]);
+  const { exclusion_zones, feasible_zones } = edit.searchConfig();
+  const zoneSignature = JSON.stringify([exclusion_zones, feasible_zones]);
+  const zonesChanging = previousSiteZones.current?.scope === zoneScope && previousSiteZones.current.zones !== zoneSignature;
+  const freshnessOf = (pose: ParetoChoice, current = edit) => publicationBlocked ? "revision-stale" as const
+    : zoneReview?.scope === zoneScope && zoneReview.ids.has(pose.id) && pose.evaluatedFor !== keyOf(pose, current)
+      ? "zone-stale" as const : poseFreshness(
     pose.evaluatedFor, scene?.id ?? current.sceneName, { ...current.searchConfig(), ...dataVersion }, pose,
   );
   const retainedSitePoses = mergeDisplayedChoices(diversityPool.current, edit.poses);
+  useLayoutEffect(() => {
+    previousSiteZones.current = { scope: zoneScope, zones: zoneSignature };
+    if (zonesChanging && retainedSitePoses.length) {
+      setZoneReview({ scope: zoneScope, ids: new Set(retainedSitePoses.map(({ id }) => id)) });
+      setBoxedSiteIds([]);
+      setSiteReviewOpen(true);
+    } else if (zoneReview?.scope === zoneScope && zoneReview.ids.size) {
+      const ids = new Set(retainedSitePoses.filter(pose =>
+        zoneReview.ids.has(pose.id) && pose.evaluatedFor !== keyOf(pose)).map(({ id }) => id));
+      if (ids.size !== zoneReview.ids.size) setZoneReview(ids.size ? { scope: zoneScope, ids } : null);
+    }
+  }, [zoneScope, zoneSignature, zonesChanging, retainedSitePoses, zoneReview]);
   const staleRetained = stalePoses(
     retainedSitePoses,
     (pose) => freshnessOf(pose),
   );
   const selectedKey = selected ? keyOf(selected) : "";
   const requestKey = (pose: ParetoChoice) => JSON.stringify([pose.id, keyOf(pose)]);
-  const failedSiteIds = retainedSitePoses.filter(pose => evaluationFailed.current.has(requestKey(pose))).map(pose => pose.id);
+  const failedSiteIds = new Set(retainedSitePoses.filter(pose => evaluationFailed.current.has(requestKey(pose))).map(pose => pose.id));
   const boxedIds = useMemo(() => {
     const visible = new Set(edit.poses.map(pose => pose.id));
     return new Set(boxedSiteIds.filter(id => visible.has(id)));
   }, [boxedSiteIds, edit.poses]);
   const elevationProblem = edit.elevationProblem();
-  const evaluationError = elevationProblem ?? (selected && evaluationFailed.current.get(requestKey(selected))) ?? "";
+  const selectedFailed = !!selected && failedSiteIds.has(selected.id);
+  const evaluationError = elevationProblem ?? (selectedFailed
+    ? "重新评价失败。请重试。" : "");
   const selectedFreshness = selected ? freshnessOf(selected) : "current";
   const evaluationState: EvaluationState = !selected || scene?.read_only ? "idle"
     : evaluationError ? "error"
@@ -566,7 +589,7 @@ export function MapWorkspace({ health }: { health: string }) {
 
   useLayoutEffect(() => {
     if (!defaultSize || !scene?.ready || scene.read_only || !layerInfo || layerInfo.scene_id !== scene.id) return;
-    if (edit.elevationProblem()) return;
+    if (edit.elevationProblem() || zonesChanging) return;
     if (coordinateProblem || publicationPending.current || recoveryBlocking.current || optimizationActive() || reevaluatingRef.current || landuseComputeBlocked(landuseStateRef.current)) return;
     if (evaluationInFlight.current.size) return;
     if (loadedCaseId && !dataVersion.scene_revision) return;
@@ -577,7 +600,7 @@ export function MapWorkspace({ health }: { health: string }) {
       (pose) => keyOf(pose),
       evaluationInFlight.current,
       evaluationFailed.current,
-      (pose) => poseFreshness(pose.evaluatedFor, scene.id, inputs, pose),
+      freshnessOf,
       requestKey,
     );
     if (!pending.length) return;
@@ -631,7 +654,7 @@ export function MapWorkspace({ health }: { health: string }) {
         }
       }
     })();
-  }, [edit, scene?.id, scene?.ready, sceneVersion, layerInfo, adjusting, evaluationRevision, defaultSize, loadedCaseId, landuseState.dirty, landuseState.saving, landuseState.conflict]);
+  }, [edit, scene?.id, scene?.ready, sceneVersion, layerInfo, adjusting, evaluationRevision, defaultSize, loadedCaseId, zoneReview, landuseState.dirty, landuseState.saving, landuseState.conflict]);
 
   function retrySelectedEvaluation(pose: ParetoChoice) {
     void reevaluateStaleSolutions([pose.id]);
@@ -799,10 +822,10 @@ export function MapWorkspace({ health }: { health: string }) {
           return;
         }
         if (step.value === "failed" && published) setNotice(computeFailedAfterSave("重新评价"));
-      } catch (reason) {
+      } catch {
         setNotice(published
           ? computeFailedAfterSave("重新评价")
-          : (reason instanceof Error ? reason.message : "无法重新评价旧方案"));
+          : "无法提交方案重评，请稍后重试。");
       } finally {
         reevaluatingRef.current = false;
         setReevaluating(false);
@@ -897,10 +920,14 @@ export function MapWorkspace({ health }: { health: string }) {
     return [{ id, rank: rank + 1, name: `方案 ${index + 1}` }];
   });
   const recommendedKey = JSON.stringify(recommended.map((item) => item.id));
+  const siteReviewColors = new Map<string, "pending" | "failed">();
+  staleRetained.forEach(({ id }) => siteReviewColors.set(id, "pending"));
+  failedSiteIds.forEach(id => siteReviewColors.set(id, "failed"));
+  const reviewColorKey = JSON.stringify([...siteReviewColors]);
   const mapFootprints = useMemo(() => problemType === "site" && !coordinateProblem
     ? BuildingFootprint.layer(edit.poses, { widthM: edit.widthM, heightM: edit.heightM }, edit.selectedIndex,
-      recommended.map((item) => item.id), retainedSiteIds ? new Set(retainedSiteIds) : null, compared.map((item) => item.id), boxedIds)
-    : [], [problemType, coordinateProblem, edit.poses, edit.widthM, edit.heightM, edit.selectedPoseId, recommendedKey, retainedSiteIds, comparedIds, boxedIds]);
+      recommended.map((item) => item.id), retainedSiteIds ? new Set(retainedSiteIds) : null, compared.map((item) => item.id), boxedIds, siteReviewColors)
+    : [], [problemType, coordinateProblem, edit.poses, edit.widthM, edit.heightM, edit.selectedPoseId, recommendedKey, retainedSiteIds, comparedIds, boxedIds, reviewColorKey]);
   const running = jobStarting || (job !== null && JobFollowUp.isActive(job.status));
   const siteReviewJob = job?.plugin_id === "site.reevaluate_poses" && JobFollowUp.isActive(job.status) ? job : null;
   const sitePendingCount = landuseState.dirty ? retainedSitePoses.length : staleRetained.length;
@@ -910,7 +937,7 @@ export function MapWorkspace({ health }: { health: string }) {
     if (siteReviewDisabled) return;
     if (!mapFootprints.length) { setNotice("当前地图没有可框选的站址。"); return; }
     selectTool("pan");
-    setSiteResultsOpen(true);
+    setSiteReviewOpen(true);
     setSiteBoxSelecting(true);
   }
   const preparing = running && (job?.plugin_id === PREPARE_PLUGIN || job?.plugin_id === BUILD_SCENE_PLUGIN);
@@ -1153,6 +1180,8 @@ export function MapWorkspace({ health }: { health: string }) {
     setLoadedCaseId(null);
     setBoxedSiteIds([]);
     setSiteBoxSelecting(false);
+    setSiteReviewOpen(false);
+    setZoneReview(null);
     setSiteResultsOpen(false);
     if (leavingScene) {
       setRoutingResultsOpen(false);
@@ -1600,6 +1629,9 @@ export function MapWorkspace({ health }: { health: string }) {
     sessionStorage.removeItem("site-open-result");
     setBoxedSiteIds([]);
     setSiteBoxSelecting(false);
+    setSiteReviewOpen(false);
+    previousSiteZones.current = null;
+    setZoneReview(null);
     setSiteResultsOpen(false);
     fastSaveProvenance.current = null;
     setComparedIds([]);
@@ -1924,6 +1956,9 @@ export function MapWorkspace({ health }: { health: string }) {
       setRecommendedIds([]);
       setSchemeCardOpen(schemeCardShouldOpen("automatic", choices.length > 0));
       setLoadedCaseId(experimentId);
+      previousSiteZones.current = null;
+      setZoneReview(null);
+      setSiteReviewOpen(false);
       if (restoring) {
         sitePanelCollapsedAfterSubmit.current = true;
         setPanelMinimized(true);
@@ -2035,7 +2070,7 @@ export function MapWorkspace({ health }: { health: string }) {
   async function downloadFiltered(format: "csv" | "png") {
     if (!activeFilterSource?.total || routingAction.current) return;
     try {
-      let snapshot = activeFilterSource.capture();
+      let snapshot = activeFilterSource.capture(format === "csv" ? "csv" : undefined);
       if (snapshot.problem_type === "routing") {
         routingAction.current = true;
         setNotice("正在重新评价并导出");
@@ -2633,6 +2668,9 @@ export function MapWorkspace({ health }: { health: string }) {
     setRecommendedIds([]);
     setSchemeCardOpen(schemeCardShouldOpen("automatic", choices.length > 0));
     setLoadedCaseId(experimentId);
+    previousSiteZones.current = null;
+    setZoneReview(null);
+    setSiteReviewOpen(false);
     setBoxedSiteIds([]);
     setSiteBoxSelecting(false);
     if (edited) {
@@ -3522,6 +3560,7 @@ export function MapWorkspace({ health }: { health: string }) {
             }).map(({ id }) => id);
             setBoxedSiteIds(ids);
             setSiteBoxSelecting(false);
+          setSiteReviewOpen(true);
             if (!ids.length) setNotice("框内没有可见的站址方案。");
             return;
           }
@@ -4003,25 +4042,42 @@ export function MapWorkspace({ health }: { health: string }) {
         selectedId={edit.selectedPoseId}
         hasOrigin={origin !== null}
         includeDemand={edit.includeDemand}
-        freshness={(pose) => freshnessOf(pose)}
+        freshness={(pose) => failedSiteIds.has(pose.id) ? "pending" : freshnessOf(pose)}
         comparedIds={comparedIds}
         onToggleCompare={toggleSiteComparison}
         onSelect={selectPoseFromList}
-        review={{
-          boxed: boxedIds, pending: sitePendingCount, failed: failedSiteIds.length,
-          selecting: siteBoxSelecting, busy: !!siteReviewJob || reevaluating,
-          disabled: siteReviewDisabled,
-          onBox: toggleSiteBox, onClearBox: () => setBoxedSiteIds([]),
-          onReviewBox: () => void reevaluateStaleSolutions([...boxedIds]),
-          onReviewPending: () => void reevaluateStaleSolutions(),
-          onRetryFailed: () => void reevaluateStaleSolutions(failedSiteIds),
-          status: siteReviewJob ? mapJobStatusLine(siteReviewJob, false) ?? undefined : undefined,
-          onCancel: siteReviewJob && siteReviewJob.status !== "cancelling" ? () => {
-            void cancelJob(siteReviewJob.job_id).then(record => { jobRef.current = record; setJob(record); })
-              .catch(reason => setNotice(String(reason)));
-          } : undefined,
-        }}
+        review={{ boxed: boxedIds, pending: sitePendingCount, busy: !!siteReviewJob || reevaluating, onOpen: () => setSiteReviewOpen(true) }}
       />
+      {problemType === "site" && siteReviewOpen && edit.poses.length > 0 &&
+        <section className="site-review-dialog" role="dialog" aria-label="方案重评">
+          <header>
+            <strong>方案重评</strong>
+            <button type="button" className="agent-min" aria-label="关闭方案重评"
+              onClick={() => { setSiteReviewOpen(false); setSiteBoxSelecting(false); }}>×</button>
+          </header>
+          {sitePendingCount > 0 && <p>{sitePendingCount} 个方案待重评</p>}
+          {boxedIds.size > 0 && <p>已选 {boxedIds.size} 个方案</p>}
+          <div className="site-review-actions">
+            {sitePendingCount > 0 && <button type="button" disabled={siteReviewDisabled}
+              onClick={() => void reevaluateStaleSolutions(landuseState.dirty ? undefined : staleRetained.map(({ id }) => id))}>
+              重评全部待评方案（{sitePendingCount}）
+            </button>}
+            <button type="button" aria-pressed={siteBoxSelecting} disabled={siteReviewDisabled && !siteBoxSelecting}
+              onClick={toggleSiteBox}>{siteBoxSelecting ? "取消框选" : "框选方案"}</button>
+            {boxedIds.size > 0 && <>
+              <button type="button" disabled={siteReviewDisabled}
+                onClick={() => void reevaluateStaleSolutions([...boxedIds])}>重评所选方案</button>
+              <button type="button" onClick={() => setBoxedSiteIds([])}>清除框选</button>
+            </>}
+            {siteReviewJob && siteReviewJob.status !== "cancelling" && <button type="button" onClick={() => {
+              void cancelJob(siteReviewJob.job_id).then(record => { jobRef.current = record; setJob(record); })
+                .catch(() => setNotice("无法取消重评，请稍后重试。"));
+            }}>取消重评</button>}
+          </div>
+          {(siteReviewJob || reevaluating) && <p role="status">
+            {siteReviewJob ? mapJobStatusLine(siteReviewJob, false) : "正在提交重评…"}
+          </p>}
+        </section>}
       <div style={{ display: problemType === "site" ? "contents" : "none" }}>
       <aside className={panelMinimized ? "hud-panel minimized" : "hud-panel"}>
         {!panelMinimized && resizeHandle}
@@ -4190,7 +4246,8 @@ export function MapWorkspace({ health }: { health: string }) {
         <SchemeCard
           schemeId={selected.id}
           title={`方案 ${edit.selectedIndex + 1}/${edit.poses.length} · ${selected.manual ? "手动添加" : `第 ${selected.paretoLayer ?? 1} 层${isAwaitingReview(selectedFreshness) ? " · 旧优化结果" : ""}`}${derivedLabel(edit, selected)}${recommended.some((item) => item.id === selected.id) ? ` · 推荐第 ${recommended.find((item) => item.id === selected.id)?.rank} 名` : ""}`}
-          card={schemeCard(presentChoice(selected, selectedFreshness), liveReport, origin !== null, edit.includeDemand)}
+          card={schemeCard(presentChoice(selected, selectedFailed ? "zone-stale" : selectedFreshness),
+            selectedFailed ? null : liveReport, origin !== null, edit.includeDemand)}
           coordinateEditor={selectedCoordinates && <CoordinateInputs {...selectedCoordinates} />}
           azimuthDeg={azimuthDeg}
           evaluationState={evaluationState}
@@ -4201,6 +4258,8 @@ export function MapWorkspace({ health }: { health: string }) {
           onAzimuthBlur={resetAzimuth}
           onRestore={restoreOriginal}
           onRetry={() => retrySelectedEvaluation(selected)}
+          failedCount={failedSiteIds.size}
+          onRetryAll={() => void reevaluateStaleSolutions([...failedSiteIds])}
           staleMessage={selectedFreshness === "history-stale"
             ? "这是导入的历史结果，目标值尚未按当前约束评价。"
             : selectedFreshness === "revision-stale"
@@ -4308,6 +4367,8 @@ function SchemeCard({
   onAzimuthBlur,
   onRestore,
   onRetry,
+  failedCount,
+  onRetryAll,
   staleMessage,
   canReevaluate,
   onReevaluate,
@@ -4343,6 +4404,8 @@ function SchemeCard({
   onAzimuthBlur: () => void;
   onRestore: () => void;
   onRetry: () => void;
+  failedCount: number;
+  onRetryAll: () => void;
   staleMessage: string;
   canReevaluate: boolean;
   onReevaluate: () => void;
@@ -4419,7 +4482,13 @@ function SchemeCard({
           <p className="hud-evaluation loading">{adjusting ? "调整中，松手后重新评价…" : "正在重新评价目标与约束…"}</p>
         )}
         {evaluationState === "success" && <p className="hud-evaluation success">目标与约束已重新评价</p>}
-        {evaluationState === "error" && <p className="hud-evaluation error">重新评价失败：{evaluationError} <button type="button" disabled={!canReevaluate} onClick={onRetry}>重试本方案</button></p>}
+        {evaluationState === "error" && <div className="hud-evaluation error">
+          <div role="status">{evaluationError}</div>
+          {canReevaluate && <div className="site-review-actions">
+            <button type="button" onClick={onRetry}>重试本方案</button>
+            {failedCount > 1 && <button type="button" onClick={onRetryAll}>重评所有失败方案（{failedCount}）</button>}
+          </div>}
+        </div>}
         {evaluationState === "stale" && (
           <p className="hud-evaluation">{staleMessage}
             <button type="button" onClick={onReevaluate} disabled={!canReevaluate}>重评本方案</button>
