@@ -1,6 +1,6 @@
 import { manualChoice, measuredChoice, type ParetoChoice, type PoseObjectives } from "./decision_run.js";
 import { canonicalFrameId, type SceneFrameInfo } from "./site_frame.js";
-import { evaluationKey, type EvaluationInputs } from "./pose_evaluation.js";
+import { archivedEvaluationInputs, evaluationKey, type EvaluationInputs } from "./pose_evaluation.js";
 import type { SearchConfig } from "./site_edit.js";
 
 export type RecordedSitePose = { id: string; x: number; y: number; theta: number; manual?: boolean;
@@ -41,7 +41,7 @@ export function mergeSiteEdits(
     }
     const pose = { ...source, x, y, theta };
     // Scene revision is persisted by the evaluator. Layer metadata fills the optional UI cache fields.
-    const key = evaluationKey(sceneId, { ...row.form, ...currentVersion, ...row.data_version }, pose);
+    const key = evaluationKey(sceneId, { ...row.form, ...currentVersion, ...archivedEvaluationInputs(row.data_version, frame) }, pose);
     byId.set(id, measuredChoice(pose, row.metrics, key));
   }
   return [...byId.values()];

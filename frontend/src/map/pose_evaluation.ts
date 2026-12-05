@@ -1,3 +1,4 @@
+import { canonicalFrameId, type SceneFrameInfo } from "./site_frame.js";
 import type { SearchConfig } from "./site_edit.js";
 
 export const POSE_BATCH_LIMIT = 200;
@@ -8,6 +9,10 @@ export type EvaluationInputs = Partial<SearchConfig> & {
   frame_id?: string | null;
   scene_revision?: string;
 };
+
+export function archivedEvaluationInputs(inputs: EvaluationInputs, frame?: SceneFrameInfo | null): EvaluationInputs {
+  return inputs.frame_id ? {...inputs, frame_id: canonicalFrameId(inputs.frame_id, frame)} : inputs;
+}
 
 const FIELDS = [
   "rect_w_m", "rect_h_m", "mountain_policy", "field_policy", "field_cost",

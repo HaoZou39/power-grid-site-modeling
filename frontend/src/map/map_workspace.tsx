@@ -57,7 +57,7 @@ import {
   widthAzimuthDeg,
 } from "./decision_run";
 import type { ParetoChoice, SiteResultSummary, SiteRunKind, StatusRow } from "./decision_run";
-import { HISTORY_EVALUATION, acceptImportedPoses, autoPendingPoses, batches, evaluationKey, evaluationRequestKey, isAwaitingReview, poseFreshness, siteReviewStatuses } from "./pose_evaluation";
+import { HISTORY_EVALUATION, acceptImportedPoses, archivedEvaluationInputs, autoPendingPoses, batches, evaluationKey, evaluationRequestKey, isAwaitingReview, poseFreshness, siteReviewStatuses } from "./pose_evaluation";
 import { SiteEdit, defaultMaxElevationDraft, elevationLimitNote, elevationSliderEnds, rectangleCorners } from "./site_edit";
 import type { ImportedSiteForm, RegionKind } from "./site_edit";
 import { siteReportFailureNotice } from "./site_report_feedback";
@@ -1836,7 +1836,7 @@ export function MapWorkspace({ health }: { health: string }) {
       const base = acceptImportedPoses(
         loaded,
         scene?.id ?? restored.sceneName,
-        { ...restored.searchConfig(), ...evaluationSnapshot.current.dataVersion, ...baseVersion },
+        { ...restored.searchConfig(), ...evaluationSnapshot.current.dataVersion, ...archivedEvaluationInputs(baseVersion, scene?.frame) },
       );
       const pool = edited ? mergeSiteEdits(base, edited, historyScene, scene?.frame?.frame_id, evaluationSnapshot.current.dataVersion, scene?.frame) : base;
       const choices = filterSnapshot ? pool : pool.filter((choice) => visibleAtLevel(choice, 1));

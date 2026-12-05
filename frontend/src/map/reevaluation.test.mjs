@@ -54,6 +54,14 @@ assert.equal(Number(reopened[0].demSoft),7);
 assert.equal(reopened[1],b);
 assert.equal(evaluation.poseFreshness(reopened[0].evaluatedFor,"scene",{...inputs,...layerVersion},reopened[0]),"current");
 
+const sameGrid = {...frame, frame_id:"grid", legacy_frame_ids:["integer-grid"]};
+const historical = {...saved, frame_id:"integer-grid", records:{a:{...saved.records.a,
+  data_version:{frame_id:"integer-grid",scene_revision:"v2"}}}};
+const [historicalSite] = mergeSiteEdits([a], historical, "scene", "grid", layerVersion, sameGrid);
+assert.equal(evaluation.poseFreshness(historicalSite.evaluatedFor, "scene",
+  {...inputs,...layerVersion,frame_id:"grid"}, historicalSite), "current");
+assert.throws(() => mergeSiteEdits([a],historical,"scene","shifted",layerVersion,{...frame,frame_id:"shifted"}), /不一致/);
+
 const created = manualChoice("manual-1", {x:200, y:200}, 0);
 const moved = recordedSitePose({...created, x:205, theta:1});
 const row = {...saved.records.a, pose:moved, original_metrics:{...saved.records.a.metrics, dem_soft:2}};
