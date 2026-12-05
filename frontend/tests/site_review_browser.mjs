@@ -8,7 +8,7 @@ if (!browser) throw new Error("Pass the path to a Chromium-compatible browser");
 const url = process.argv[3] ?? "http://127.0.0.1:5176";
 const root = realpathSync(tmpdir());
 const pause = (ms) => new Promise(resolve => setTimeout(resolve, ms));
-const queries = process.argv.includes("--routing-eraser") ? ["?routing-eraser"] : ["", "?history-regions", "?routing-eraser"];
+const queries = process.argv.includes("--routing-eraser") ? ["?routing-eraser"] : ["", "?history-regions", "?review-owner", "?routing-eraser"];
 for (const query of queries) {
   const profile = realpathSync(mkdtempSync(join(root,"site-review-browser-")));
   const child = spawn(browser,

@@ -6,6 +6,8 @@ import type {EvaluationInputs} from "./pose_evaluation.js";
 import {evaluationKey} from "./pose_evaluation.js";
 import {requireSolutionContext} from "./solution_context.js";
 import type {SolutionContext} from "./solution_context.js";
+import type {SceneFrameInfo} from "./site_frame.js";
+import {recordedSitePose} from "./site_edited_result.js";
 import {mergeDisplayedChoices, visibleAtLevel} from "./solution_diversity.js";
 import type {ParetoLayer} from "./solution_diversity.js";
 
@@ -17,6 +19,28 @@ export type PendingReevaluation = {
   requestedIds?: string[];
   experimentId?: string | null;
 };
+
+export type ReviewWorkspace = {
+  sceneId?: string; frame?: SceneFrameInfo | null; edit: SiteEdit<ParetoChoice>; pool: readonly ParetoChoice[];
+  dataVersion: EvaluationInputs; experimentId: string | null; diversityLevel: ParetoLayer; generation: number;
+};
+
+export function prepareSiteReview(workspace: ReviewWorkspace, sceneId: string, ids: readonly string[]) {
+  const {edit, dataVersion, generation, experimentId, diversityLevel} = workspace;
+  const poses = mergeDisplayedChoices(workspace.pool, edit.poses);
+  const requested = new Set(ids);
+  const waiting = poses.filter(pose => requested.has(pose.id));
+  if (!waiting.length) return null;
+  if (workspace.sceneId !== sceneId) throw new Error("工作区已切换，请重新提交。");
+  const context = requireSolutionContext(edit.solutionContext, sceneId, workspace.frame ?? undefined);
+  if (!dataVersion.scene_revision) throw new Error("场景版本尚未加载，请稍后重试。");
+  const form = edit.searchConfig();
+  const pending: Omit<PendingReevaluation, "jobId"> = {format: 2, sceneId, context, inputs: {...form, ...dataVersion},
+    poses, diversityLevel, selectedId: edit.selectedPoseId, generation, requestedIds: waiting.map(pose => pose.id), experimentId};
+  const config = {...form, scene_name: sceneId, experiment_name: "reevaluation", expected_revision: dataVersion.scene_revision,
+    ...(experimentId ? {source_experiment_id: experimentId} : {}), poses: waiting.map(recordedSitePose)};
+  return {request: {plugin_id: "site.reevaluate_poses", config}, pending};
+}
 
 function requireSupportedInputs(inputs: PendingReevaluation["inputs"]): void {
   if (inputs.include_demand !== false || !["allowed", "blocked"].includes(inputs.field_policy) || inputs.field_cost !== 0.5) {

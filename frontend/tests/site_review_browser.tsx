@@ -16,6 +16,9 @@ const frame = siteFrameFromInfo(grid);
 const scene = { id: "sample", title: "选址重评测试", ready: true, frame: grid };
 const version = { scene_revision: "v2", frame_id: "grid" };
 const oldVersion = { ...version, scene_revision: "v1" };
+const ownerCheck = location.search === "?review-owner";
+let releaseOlderJob: (() => void) | undefined;
+const secondScene = { ...scene, id: "second", title: "第二个场景" };
 const historyCheck = location.search === "?history-regions";
 const archivePoints: [number, number][] = [[420,450],[500,450],[500,530]];
 const livePoints: [number, number][] = [[600,500],[680,500],[680,580]];
@@ -90,7 +93,7 @@ window.fetch = async (input, init) => {
   const path = url.pathname;
   let data: unknown;
   if (url.hostname.includes("arcgisonline.com")) return new Response("", {status:404});
-  if (path === "/api/v1/scenes") data = [scene];
+  if (path === "/api/v1/scenes") data = ownerCheck ? [scene, secondScene] : [scene];
   else if (path === "/api/v1/experiments") data = [experiment];
   else if (path === "/api/v1/experiments/source") data = experiment;
   else if (path === "/api/v1/experiments/eraser-case") data = eraserExperiment;
@@ -100,7 +103,7 @@ window.fetch = async (input, init) => {
   else if (path.endsWith("/landuse-edits")) data = { items: eraserCheck ? [{ id: "landuse-patch", class_id: 2, points: rectangle(990,960,75,55) }] : [], scene_revision: version.scene_revision };
   else if (path === "/api/v1/plugins") data = {items:[{id:"site.guided_search", config_schema:{properties:
     Object.fromEntries(Object.entries(form).map(([name, value]) => [name, {default:value}]))}}]};
-  else if (path.endsWith("/map-layers")) data = {scene_id:"sample", data_version:version, dem:{available:false}, landuse:{available:eraserCheck,building:eraserCheck}, roads:{available:false}, protected_farmland:{available:false}};
+  else if (path.endsWith("/map-layers")) data = {scene_id:path.split("/")[4], data_version:version, dem:{available:false}, landuse:{available:eraserCheck,building:eraserCheck}, roads:{available:false}, protected_farmland:{available:false}};
   else if (path.endsWith("/data_metadata.json")) data = {frame:grid, data_version:oldVersion};
   else if (path.endsWith("/workspace_solutions.json")) data = {format:"workspace-solutions-v1", solutions:[{...a,...metrics},{...b,...metrics}]};
   else if (path.endsWith("/site_form_snapshot.json")) data = form;
@@ -117,6 +120,10 @@ window.fetch = async (input, init) => {
     job = {job_id:`job-${++jobNumber}`, plugin_id:"site.reevaluate_poses", status:"queued", config:request!.config,
       progress:0, stage:"queued", message:"已排队", error:null, result:null};
     data = job;
+  } else if (path === "/api/v1/jobs/older-job" && ownerCheck) {
+    await new Promise<void>(resolve => { releaseOlderJob = resolve; });
+    data = {job_id:"older-job", plugin_id:"site.reevaluate_poses", status:"succeeded", config:form,
+      result:{data:{coordinate_context:{scene_id:scene.id,frame:grid}, data_version:version, items:[{id:"a",metrics}]}}};
   } else if (path.startsWith("/api/v1/jobs/job-")) data = job;
   else if (path.endsWith("/regions")) {
     if (init?.method === "PATCH") {
@@ -153,6 +160,11 @@ createRoot(document.getElementById("root")!).render(<MapWorkspace health="ok" />
 const wait = (ms = 80) => new Promise(resolve => setTimeout(resolve, ms));
 function check(condition: unknown, message: string) { if (!condition) throw new Error(message); }
 function button(label: string) { return [...document.querySelectorAll<HTMLButtonElement>("button")].find(el => el.textContent!.trim().startsWith(label)); }
+async function until(condition: () => unknown, message: string) {
+  for (let i = 0; i < 80 && !condition(); i++) await wait(50);
+  check(condition(), message);
+}
+
 async function moveSelectedSite() {
   const longitude = document.querySelector<HTMLInputElement>(".scheme-card form input")!;
   const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
@@ -213,10 +225,6 @@ async function checkRoutingEraser() {
   const cross = { x: 825, y: 985 };
   const tower = { x: 1010, y: 760 };
   const overlap = { x: 1030, y: 985 };
-  async function until(condition: () => unknown, message: string) {
-    for (let i = 0; i < 80 && !condition(); i++) await wait(50);
-    check(condition(), message);
-  }
   function at(point: typeof center) { return map.project(frame.localToLngLat(point)); }
   function hits(point: typeof center, layer: string, property: string, value: string) {
     return map?.getLayer(layer) && map.queryRenderedFeatures(at(point), { layers: [layer] }).some(f => f.properties?.[property] === value);
@@ -328,6 +336,22 @@ async function checkRoutingEraser() {
 
 async function run() {
   if (eraserCheck) return checkRoutingEraser();
+  if (ownerCheck) {
+    await until(() => button("1 个方案待重评") && button("恢复重评工作区"), "original site workspace restored");
+    button("恢复重评工作区")!.click();
+    await until(() => releaseOlderJob, "older review response in flight");
+    const selector = document.querySelector<HTMLButtonElement>(".scene-selector-current")!;
+    selector.click();
+    await until(() => button(secondScene.title), "second scene option available");
+    button(secondScene.title)!.click();
+    await until(() => selector.textContent?.includes(secondScene.title), "second workspace opened");
+    releaseOlderJob!();
+    await until(() => document.body.textContent?.includes("工作区已变化，重评记录已保留"), "out-of-order recovery rejected");
+    check(selector.textContent?.includes(secondScene.title) && !document.querySelector(".site-results tbody tr"),
+      "a late success from the first scene cannot restore its solutions over the second");
+    check(JSON.parse(localStorage.getItem("site-pending-reevaluation")!).jobId === "older-job", "recovery is still available");
+    return;
+  }
   if (historyCheck) {
     for (let i=0; i<90 && !button("2 个方案待重评"); i++) await wait();
     const stale = button("2 个方案待重评");

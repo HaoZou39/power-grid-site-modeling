@@ -79,7 +79,8 @@ import { activateSiteFrame, canonicalFrameId, clampFootprintCenter, sameSceneGri
 import type { SceneFrameInfo, SiteFrame } from "./site_frame";
 import {solutionContext, requireSolutionContext, contextFromMetadata} from "./solution_context";
 import type {SolutionContext} from "./solution_context";
-import {mergeReevaluation, readReevaluation, restoreReevaluation} from "./reevaluation_recovery";
+import {restoreReevaluation} from "./reevaluation_recovery";
+import {useSiteReevaluation} from "./use_site_reevaluation";
 import { mergeSiteEdits, recordedSitePose, type SiteEditedResult } from "./site_edited_result";
 import type {PendingReevaluation} from "./reevaluation_recovery";
 import { HistoryPanel } from "./history_panel";
@@ -365,7 +366,6 @@ export function MapWorkspace({ health }: { health: string }) {
   const azimuthPoseId = useRef<string | undefined>(undefined);
   const evaluationInFlight = useRef(new Set<string>());
   const evaluationFailed = useRef(new Map<string, string>());
-  const pendingReevaluation = useRef<PendingReevaluation | null>(null);
   const reevaluatingRef = useRef(false);
   const [reevaluating, setReevaluating] = useState(false);
   const actionGate = useRef(createActionGate());
@@ -454,11 +454,6 @@ export function MapWorkspace({ health }: { health: string }) {
   const publicationPending = useRef<{revision?: string} | null>(null);
   const [publicationBlocked, setPublicationBlocked] = useState(false);
   const reportController = useRef<AbortController | null>(null);
-  const [siteRecoveryAtStartup] = useState(() => Boolean(window.localStorage.getItem("site-pending-reevaluation")));
-  const recoveryBlocking = useRef(siteRecoveryAtStartup && !routingSceneToRestore);
-  const [recoveryAvailable, setRecoveryAvailable] = useState(siteRecoveryAtStartup && !!routingSceneToRestore);
-  const [recoveryError, setRecoveryError] = useState("");
-  const [recoveryJobId, setRecoveryJobId] = useState("");
   const pendingDisplaySize = useRef<SubmittedBuildingSize | null>(null);
   const mapCapture = useRef<WorldMapCapture | null>(null);
   const sceneExportToken = useRef(0);
@@ -567,6 +562,18 @@ export function MapWorkspace({ health }: { health: string }) {
   }, [zoneScope, zoneSignature, zonesChanging, retainedSitePoses]);
   const selectedKey = selected ? keyOf(selected) : "";
   const requestKey = (pose: ParetoChoice) => evaluationRequestKey(loadedCaseId, pose.id, keyOf(pose));
+  const siteReevaluation = useSiteReevaluation({
+    job, layersReady: !siteRegionProblem && !!layerInfo && layerInfo.scene_id === scene?.id,
+    routingAtStartup: !!routingSceneToRestore, openResult: siteResultToRestore.current,
+    workspace: () => ({ ...evaluationSnapshot.current, frame: sceneRef.current?.frame, edit: editRef.current,
+      pool: diversityPool.current, generation: solutionGeneration.current.capture(), experimentId: loadedCaseId, diversityLevel }),
+    navigation: () => workspaceGeneration.current, submitJob: createTrackedJob,
+    canRestore: id => !optimizationActive() || jobRef.current?.job_id === id,
+    restore: restoreReviewWorkspace, failures: evaluationFailed.current,
+    apply: ({edit: updated, pool}) => { diversityPool.current = pool; editRef.current = updated; setEdit(updated); },
+    onStartupError: navigation => { if (!sceneRef.current) void refreshScene(DEFAULT_SCENE, navigation); }, notice: setNotice,
+  });
+  const {recoveryBlocking} = siteReevaluation;
   const siteReviewColors = siteReviewStatuses(retainedSitePoses, freshnessOf, pose => evaluationFailed.current.has(requestKey(pose)));
   const failedSiteIds = [...siteReviewColors].filter(([, status]) => status === "failed").map(([id]) => id);
   const elevationProblem = edit.elevationProblem();
@@ -656,71 +663,8 @@ export function MapWorkspace({ health }: { health: string }) {
     void reevaluateStaleSolutions([pose.id]);
   }
 
-  async function scoreWaiting(sceneId: string, requestedIds: readonly string[]): Promise<"ok" | "failed" | "empty"> {
-    setLanduseAwaitingReview(false);
-    const current = editRef.current;
-    if (current.elevationProblem()) return "failed";
-    const inputs = { ...current.searchConfig(), ...evaluationSnapshot.current.dataVersion };
-    const retained = mergeDisplayedChoices(diversityPool.current, current.poses);
-    const requested = new Set(requestedIds);
-    const waiting = retained.filter(pose => requested.has(pose.id));
-    if (waiting.length === 0) return "empty";
-    const { scene_name: _scene, ...config } = current.searchConfig();
-    requireSolutionContext(current.solutionContext, sceneId, sceneRef.current?.frame ?? undefined);
-    const revision = evaluationSnapshot.current.dataVersion.scene_revision;
-    if (!revision) throw new Error("场景版本尚未加载，请稍后重试。");
-    const generation = solutionGeneration.current.capture();
-    const record = await createTrackedJob({plugin_id: "site.reevaluate_poses", config: {
-      ...config, scene_name: sceneId, experiment_name: "reevaluation", expected_revision: revision,
-      ...(loadedCaseId ? { source_experiment_id: loadedCaseId } : {}),
-      poses: waiting.map(recordedSitePose),
-    }});
-    const context = requireSolutionContext(current.solutionContext, sceneId, sceneRef.current?.frame ?? undefined);
-    const pending: PendingReevaluation = {format: 2, jobId: record.job_id, sceneId, context, inputs, poses: retained,
-      diversityLevel, selectedId: current.selectedPoseId, generation,
-      requestedIds: waiting.map(pose => pose.id), experimentId: loadedCaseId};
-    pendingReevaluation.current = pending;
-    setRecoveryJobId(record.job_id);
-    try {
-      window.localStorage.setItem("site-pending-reevaluation", JSON.stringify(pending));
-    } catch (reason) {
-      if (!(reason instanceof DOMException && reason.name === "QuotaExceededError")) throw reason;
-      window.localStorage.removeItem("site-pending-reevaluation");
-      setNotice(`已提交 ${waiting.length} 个方案重评。浏览器存储空间不足，请保留此页面查看结果。`);
-      return "ok";
-    }
-    setNotice(`已提交 ${waiting.length} 个方案重评，可查看进度或取消。`);
-    return "ok";
-  }
-
-  async function resumeReevaluation(expectedNavigation = workspaceGeneration.current, isCancelled = () => false,
-    openResult?: { sceneId: string; experimentId: string } | null) {
-    const raw = window.localStorage.getItem("site-pending-reevaluation");
-    if (!raw) return;
-    const parsed = JSON.parse(raw);
-    setRecoveryJobId(typeof parsed.jobId === "string" ? parsed.jobId : "");
-    const pending = readReevaluation(raw);
-    if (openResult && pending.experimentId !== undefined &&
-      (openResult.sceneId !== pending.sceneId || openResult.experimentId !== pending.experimentId)) {
-      recoveryBlocking.current = false;
-      setRecoveryAvailable(true);
-      return;
-    }
-    const available = await getScenes();
-    if (isCancelled()) return;
+  function restoreReviewWorkspace(owner: SceneRecord, pending: PendingReevaluation, record: JobRecord, available: SceneRecord[]) {
     setScenes(available);
-    const record = await getJob(pending.jobId);
-    if (isCancelled()) return;
-    if (expectedNavigation !== workspaceGeneration.current) {
-      recoveryBlocking.current = false;
-      setRecoveryAvailable(true);
-      setRecoveryError("工作区已变化，重评记录已保留，可显式恢复。");
-      return;
-    }
-    if (optimizationActive() && jobRef.current?.job_id !== pending.jobId) throw new Error("请先完成当前任务，再恢复重评工作区。");
-    const owner = available.find(item => item.id === pending.sceneId);
-    if (!owner?.frame) throw new Error("重评所属场景不存在或缺少坐标信息，任务记录已保留。");
-    requireSolutionContext(pending.context, owner.id, owner.frame);
     if (switchScene(owner, {reload: true, recovering: true}) !== true) throw new Error("请先保存或放弃当前草稿，再恢复重评。");
     const restored = restoreReevaluation(pending).withRegions(sceneRegions.sceneId === owner.id ? sceneRegions.snapshot().site : []);
     editRef.current = restored;
@@ -732,75 +676,10 @@ export function MapWorkspace({ health }: { health: string }) {
     diversityPool.current = pending.poses;
     setDiversityLevel(pending.diversityLevel);
     setRectW(String(restored.widthM)); setRectH(String(restored.heightM));
-    pendingReevaluation.current = {...pending, recovered: true, generation: solutionGeneration.current.capture()};
     jobWorkspace.current = {id: record.job_id, generation: workspaceGeneration.current};
     jobRef.current = record;
     setJob(record);
-    recoveryBlocking.current = false;
-    setRecoveryAvailable(false); setRecoveryError("");
   }
-
-  useEffect(() => {
-    if (!recoveryBlocking.current) return;
-    let disposed = false;
-    let timer = 0;
-    const navigation = workspaceGeneration.current;
-    const recover = async () => {
-      try { await resumeReevaluation(navigation, () => disposed, siteResultToRestore.current); }
-      catch (reason) {
-        if (disposed) return;
-        const transient = reason instanceof TypeError || (reason instanceof ApiRequestError && reason.status >= 500);
-        if (transient && navigation === workspaceGeneration.current) timer = window.setTimeout(() => void recover(), 1000);
-        else {
-          recoveryBlocking.current = false;
-          setRecoveryAvailable(true); setRecoveryError(reason instanceof Error ? reason.message : String(reason));
-          if (!sceneRef.current) void refreshScene(DEFAULT_SCENE, navigation);
-        }
-      }
-    };
-    void recover();
-    return () => {disposed = true; window.clearTimeout(timer);};
-  }, []);
-
-  useEffect(() => {
-    const pending = pendingReevaluation.current;
-    if (!pending || !job || job.job_id !== pending.jobId || JobFollowUp.isActive(job.status)) return;
-    if (job.status === "succeeded" && (siteRegionProblem || !layerInfo || layerInfo.scene_id !== scene?.id)) return;
-    if (job.status !== "succeeded") {
-      if (job.status === "failed" && pending.generation === solutionGeneration.current.capture()) {
-        const targets = new Set(pending.requestedIds ?? []);
-        const message = typeof job.error?.message === "string" ? job.error.message : "重评失败，请重试。";
-        for (const pose of pending.poses) if (targets.has(pose.id)) {
-          const key = evaluationKey(pending.sceneId, pending.inputs, pose);
-          evaluationFailed.current.set(evaluationRequestKey(pending.experimentId, pose.id, key), message);
-        }
-      }
-      setNotice(job.status === "cancelled" ? "已取消重评。" : "重评失败，可在方案详情中重试。");
-      pendingReevaluation.current = null;
-      setRecoveryAvailable(true);
-      return;
-    }
-    try {
-      const updated = mergeReevaluation(pending, job.result?.data, editRef.current, diversityPool.current,
-        evaluationSnapshot.current, solutionGeneration.current.capture());
-      diversityPool.current = updated.pool;
-      editRef.current = updated.edit;
-      setEdit(updated.edit);
-      const reviewed = new Set(pending.requestedIds);
-      for (const pose of updated.pool) {
-        if (reviewed.has(pose.id)) evaluationFailed.current.delete(requestKey(pose));
-      }
-    } catch (reason) {
-      pendingReevaluation.current = null;
-      setRecoveryAvailable(true);
-      setRecoveryError(reason instanceof Error ? reason.message : String(reason));
-      return;
-    }
-    pendingReevaluation.current = null;
-    window.localStorage.removeItem("site-pending-reevaluation");
-    setRecoveryAvailable(false);
-    setNotice(pending.experimentId ? "重评完成，已保存到实验记录。" : "方案重评完成。");
-  }, [job, layerInfo, scene?.id, siteRegionProblem]);
 
   async function reevaluateStaleSolutions(requestedIds: readonly string[]) {
     if (publicationPending.current) { setNotice("场景版本尚未确认，请等待或重试刷新。"); return; }
@@ -826,7 +705,7 @@ export function MapWorkspace({ health }: { health: string }) {
           sceneRevision: () => evaluationSnapshot.current.sceneId === sceneId
             ? evaluationSnapshot.current.dataVersion.scene_revision
             : undefined,
-          run: () => scoreWaiting(sceneId, requestedIds),
+          run: () => { setLanduseAwaitingReview(false); return siteReevaluation.submit(sceneId, requestedIds); },
         });
         if (!step.ran) {
           const stopped = computeStoppedNotice("重新评价", step.outcome);
@@ -1044,6 +923,7 @@ export function MapWorkspace({ health }: { health: string }) {
       if (shown) await sceneRegions.verify("site");
       if (requestedGeneration !== workspaceGeneration.current) throw new Error("场景已切换。");
       const record = await createJob(request);
+      if (requestedGeneration !== workspaceGeneration.current) return record;
       jobWorkspace.current = {id: record.job_id, generation: requestedGeneration};
       jobRef.current = record;
       setJob(record);
@@ -4193,10 +4073,10 @@ export function MapWorkspace({ health }: { health: string }) {
         {coordinateProblem && <p role="alert">{coordinateProblem} 已停止显示方案，请重新导入正确场景的结果。</p>}
         {shownJobLine && <p className="hud-note">{shownJobLine}</p>}
         {publicationBlocked && <p role="status">场景版本确认中，旧方案待重评。<button onClick={() => setSceneVersion(v => v + 1)}>重试刷新</button></p>}
-        {recoveryAvailable && <div role="status"><p>{recoveryError || "重评记录已保留，可恢复工作区或查看结果。"}</p>
-          <button disabled={running} onClick={() => void resumeReevaluation().catch(reason => setRecoveryError(String(reason)))}>恢复重评工作区</button>
-          {recoveryJobId && <a href={`/api/v1/jobs/${encodeURIComponent(recoveryJobId)}`} target="_blank" rel="noreferrer">查看重评结果</a>}
-          <button onClick={() => {window.localStorage.removeItem("site-pending-reevaluation"); pendingReevaluation.current = null; setRecoveryAvailable(false);}}>放弃恢复</button>
+        {siteReevaluation.available && <div role="status"><p>{siteReevaluation.error || "重评记录已保留，可恢复工作区或查看结果。"}</p>
+          <button disabled={running} onClick={() => void siteReevaluation.resume()}>恢复重评工作区</button>
+          {siteReevaluation.jobId && <a href={`/api/v1/jobs/${encodeURIComponent(siteReevaluation.jobId)}`} target="_blank" rel="noreferrer">查看重评结果</a>}
+          <button onClick={siteReevaluation.discard}>放弃恢复</button>
         </div>}
         {shownSiteOutcome && (
           <section className={`site-run-outcome ${shownSiteOutcome.tone}`} role="status" aria-live="polite">

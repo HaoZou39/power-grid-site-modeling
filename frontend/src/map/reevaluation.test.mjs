@@ -5,16 +5,13 @@ import {runInNewContext} from "node:vm";
 import ts from "typescript";
 import {SiteEdit} from "../../.tmp-problem-snapshot/map/site_edit.js";
 import * as evaluation from "../../.tmp-problem-snapshot/map/pose_evaluation.js";
-import {mergeReevaluation} from "../../.tmp-problem-snapshot/map/reevaluation_recovery.js";
+import {mergeReevaluation, prepareSiteReview} from "../../.tmp-problem-snapshot/map/reevaluation_recovery.js";
 import {mergeSiteEdits, recordedSitePose} from "../../.tmp-problem-snapshot/map/site_edited_result.js";
 import {manualChoice, restoreChoice} from "../../.tmp-problem-snapshot/map/decision_run.js";
 const text = readFileSync(new URL("./map_workspace.tsx", import.meta.url), "utf8");
 const tree = ts.createSourceFile("workspace.tsx", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-let submit, finish, layerEffect;
+let layerEffect;
 function visit(node) {
-  if (ts.isFunctionDeclaration(node) && node.name?.text === "scoreWaiting") submit = node.getText(tree);
-  if (ts.isCallExpression(node) && node.expression.getText(tree) === "useEffect"
-    && node.arguments[0].getText(tree).includes("const pending = pendingReevaluation.current;")) finish = node.getText(tree);
   if (ts.isCallExpression(node) && node.expression.getText(tree) === "useEffect"
     && node.arguments[0].getText(tree).includes("getSceneLayerInfo(scene.id)")) layerEffect = node.getText(tree);
   ts.forEachChild(node, visit);
@@ -29,32 +26,22 @@ const oldInputs = {...edit.searchConfig(),scene_revision:"v1"};
 const inputs = {...edit.searchConfig(),scene_revision:"v2"};
 const a = {...pose,evaluatedFor:evaluation.evaluationKey("scene",oldInputs,pose)};
 const b = {...a,id:"b",paretoLayer:2};
-const requests = [], storage = new Map();
-const pending = {current:null};
-const context = {...evaluation, requireSolutionContext, sceneRef:{current:{id:"scene",frame}},diversityLevel:1, setLanduseAwaitingReview() {},editRef:{current:edit.withPoses([a])},
-  evaluationSnapshot:{current:{sceneId:"scene",dataVersion:{scene_revision:"v2"}}},
-  diversityPool:{current:[a,b]},mergeDisplayedChoices:(pool,shown)=>[...new Map([...pool,...shown].map(p=>[p.id,p])).values()],
-  evaluationInFlight:{current:new Set()},pendingReevaluation:pending,solutionGeneration:{current:{capture:()=>3}},
-  loadedCaseId:"source", recordedSitePose, evaluationFailed:{current:new Map()},requestKey:p=>p.id,
-  createTrackedJob:async request=>{requests.push(request);return {job_id:"job"};},setNotice() {},
-  setRecoveryJobId() {},window:{localStorage:{setItem:(key,value)=>storage.set(key,value)}}};
-const score = runInNewContext(compile(submit)+"\nscoreWaiting",context);
-await score("scene", ["a","b"]);
-assert.equal(requests.length,1);
-assert.equal(requests[0].plugin_id,"site.reevaluate_poses");
-assert.equal(requests[0].config.expected_revision,"v2");
-assert.deepEqual(Array.from(requests[0].config.poses,p=>p.id),["a","b"]);
-assert.equal(requests[0].config.source_experiment_id,"source");
-assert.equal(storage.size,1);
-const allPending = pending.current;
-await score("scene",["a"]);
-assert.deepEqual(Array.from(requests[1].config.poses,p=>p.id),["a"]);
-const selectedOnly = mergeReevaluation(pending.current, {
+const workspace = {sceneId:"scene", frame, edit:edit.withPoses([a]), pool:[a,b], generation:3,
+  dataVersion:{scene_revision:"v2"}, experimentId:"source", diversityLevel:1};
+const review = prepareSiteReview(workspace, "scene", ["a","b"]);
+assert.equal(review.request.plugin_id,"site.reevaluate_poses");
+assert.equal(review.request.config.expected_revision,"v2");
+assert.deepEqual(review.request.config.poses.map(p=>p.id),["a","b"]);
+assert.equal(review.request.config.source_experiment_id,"source");
+assert.equal(prepareSiteReview(workspace, "scene", []), null);
+assert.throws(()=>prepareSiteReview({...workspace, sceneId:"other"}, "scene", ["a"]), /切换/);
+const one = prepareSiteReview(workspace, "scene", ["a"]);
+assert.deepEqual(one.request.config.poses.map(p=>p.id),["a"]);
+const selectedOnly = mergeReevaluation({...one.pending, jobId:"job"}, {
   coordinate_context:ownership, data_version:{scene_revision:"v2"}, items:[{id:"a",metrics:{dem_soft:7,is_feasible:true}}],
-}, edit.withPoses([a]), [a,b], context.evaluationSnapshot.current, 3);
+}, workspace.edit, workspace.pool, workspace, 3);
 assert.equal(Number(selectedOnly.pool[0].demSoft),7);
-assert.equal(selectedOnly.pool[1],b,"unselected hidden pose keeps its earlier evaluation");
-pending.current = allPending;
+assert.equal(selectedOnly.pool[1], b, "unselected hidden pose keeps its earlier evaluation");
 
 const saved = {format:1,scene_name:"scene",frame_id:"grid",form:edit.searchConfig(),records:{
   a:{pose:{...recordedSitePose(a),x:201},metrics:{dem_soft:7,is_feasible:true},
@@ -79,32 +66,18 @@ const [legacyManual] = mergeSiteEdits([], {...saved, records:{"manual-1":{...row
   original_metrics:undefined, pose:{...moved, original:undefined}}}}, "scene", "grid", layerVersion);
 assert.equal(legacyManual.original.x,205);
 
-for(const mode of ["success","success-without-close","version","generation","regions-loading","pose","incomplete","cancel","failure"]){
-  const state = {edit:edit.withPoses([a]),notices:[],removed:0};
-  const current = {...context,siteRegionProblem:mode==="regions-loading"?"读取中":"",pendingReevaluation:{current:{...pending.current}},
-    editRef:{current:state.edit},diversityPool:{current:[a,b]},
-    evaluationSnapshot:{current:{sceneId:"scene",dataVersion:{scene_revision:mode==="version"?"v3":"v2"}}},
-    solutionGeneration:{current:{capture:()=>mode==="generation"?4:3}},
-    scene:{id:"scene"},layerInfo:{scene_id:"scene"},JobFollowUp:{isActive:()=>false},
-    job:{job_id:"job",status:mode==="cancel"?"cancelled":mode==="failure"?"failed":"succeeded",
-      result:{data:{coordinate_context:ownership,data_version:{scene_revision:"v2"},
-        items:mode==="incomplete"?undefined:["a","b"].map(id=>({id,metrics:{dem_soft:7,is_feasible:true}}))}}},
-    window:{localStorage:{removeItem(){state.removed++;}}},mergeReevaluation,
-    setEdit:next=>{state.edit=next;},setNotice:message=>state.notices.push(message),useEffect:fn=>fn(),
-    };
-  if(mode==="pose")current.editRef.current=edit.withPoses([{...a,x:201}]);
-  for (const match of finish.matchAll(/\b(set\w+)\(/g)) if (!(match[1] in current)) current[match[1]]=()=>{};
-  runInNewContext(compile(finish),current);
-  if(mode.startsWith("success")){
-    assert.equal(Number(state.edit.poses[0].demSoft),7);
-    assert.equal(current.diversityPool.current.length,2);
-    assert.equal(Number(current.diversityPool.current[1].demSoft),7);
-    assert.equal(state.removed,1);
-  }else{
-    assert.equal(state.edit.poses[0].demSoft,"old",mode);
-    assert.equal(state.removed,0,mode);
-  }
-}
+const pending = {...review.pending,jobId:"job"};
+const report = {coordinate_context:ownership, data_version:{scene_revision:"v2"},
+  items:["a","b"].map(id=>({id,metrics:{dem_soft:7,is_feasible:true}}))};
+const merge = (data=report, live=workspace, generation=3) =>
+  mergeReevaluation(pending,data,live.edit,live.pool,live,generation);
+assert.deepEqual(merge().pool.map(p=>Number(p.demSoft)),[7,7]);
+assert.throws(()=>merge(report,{...workspace,sceneId:"other"}),/工作区已变化/);
+assert.throws(()=>merge(report,{...workspace,dataVersion:{scene_revision:"v3"}}),/工作区已变化/);
+assert.throws(()=>merge(report,workspace,4),/工作区已变化/);
+assert.throws(()=>merge(report,{...workspace,edit:edit.withPoses([{...a,x:201}])}),/方案或参数已变化/);
+assert.throws(()=>merge({...report,items:report.items.slice(1)}),/不一致/);
+assert.equal(workspace.edit.poses[0].demSoft,"old");
 const responses = [], received = [], cleanups = [];
 const layerContext = {publicationPending:{current:null},scene:{id:"scene"},sceneReady:true,sceneVersion:1,farmlandVersion:1,
   getSceneLayerInfo:()=>new Promise(resolve=>responses.push(resolve)),setLayerInfo:value=>received.push(value),
