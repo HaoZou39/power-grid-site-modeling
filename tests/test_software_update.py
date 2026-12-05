@@ -180,6 +180,35 @@ def test_status_message_with_quotes_stays_readable(tmp_path: Path) -> None:
     assert (status["id"], status["result"], status["message"]) == ("run-2", "failed", message)
 
 
+@pytest.mark.parametrize("build_exit", [0, 1])
+def test_shared_map_build_and_start(tmp_path: Path, build_exit: int) -> None:
+    (tmp_path / "frontend").mkdir()
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    script = """
+        source "$1"
+        ROOT="$2"
+        LOG_DIR="$ROOT/logs"
+        PYTHON=/test/python
+        build_exit="$3"
+        npm() { echo "npm $*" >> "$ROOT/commands"; return "$build_exit"; }
+        detach() { shift; echo "$*" >> "$ROOT/commands"; }
+        start_servers
+    """
+    result = subprocess.run(
+        ["bash", "-c", script, "bash", str(ROOT / "restart.sh"), str(tmp_path), str(build_exit)],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == build_exit, result.stderr
+    expected = ["npm run build"]
+    if not build_exit:
+        expected += [
+            "/test/python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8010",
+            "npm run preview -- --port 5176 --strictPort",
+        ]
+    assert (tmp_path / "commands").read_text().splitlines() == expected
+
+
 def test_started_servers_do_not_keep_the_update_lock(tmp_path: Path) -> None:
     repo = _repo(tmp_path, upstream=False)
     log_dir = repo / "outputs" / "dev-servers"

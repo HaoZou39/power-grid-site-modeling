@@ -3,6 +3,7 @@ import { OptimizationPanel } from "./optimization_panel";
 import { clampWorkPanelWidth, WorkPanelResize } from "./work_panel_resize";
 import type { CSSProperties, ReactNode, RefObject } from "react";
 import { useRoutingController } from "../routing/use_routing_controller";
+import { rememberRoutingWorkspace, routingWorkspaceToResume } from "../routing/routing_recovery";
 import { routingEscapeAction } from "../routing/routing_interaction";
 import type { RoutingCorridorView, RoutingMapState } from "../routing/routing_layer";
 import { SetbackInput } from "./setback_input";
@@ -225,7 +226,8 @@ type ErasedItem =
 
 /** Decision map. Scene data is prepared once. Optimization only reads that scene. */
 export function MapWorkspace({ health }: { health: string }) {
-  const [problemType, setProblemType] = useState<"site" | "routing">("site");
+  const [routingSceneToRestore] = useState(() => routingWorkspaceToResume(sessionStorage));
+  const [problemType, setProblemType] = useState<"site" | "routing">(routingSceneToRestore ? "routing" : "site");
   const [routingLayer, setRoutingLayer] = useState<RoutingMapState | null>(null);
   const [displayedRoutes, setDisplayedRoutes] = useState<string[] | null>(null);
   const [routingCorridorView, setRoutingCorridorView] = useState<RoutingCorridorView | null>(null);
@@ -441,8 +443,9 @@ export function MapWorkspace({ health }: { health: string }) {
   const publicationPending = useRef<{revision?: string} | null>(null);
   const [publicationBlocked, setPublicationBlocked] = useState(false);
   const reportController = useRef<AbortController | null>(null);
-  const recoveryBlocking = useRef(Boolean(window.localStorage.getItem("site-pending-reevaluation")));
-  const [recoveryAvailable, setRecoveryAvailable] = useState(false);
+  const [siteRecoveryAtStartup] = useState(() => Boolean(window.localStorage.getItem("site-pending-reevaluation")));
+  const recoveryBlocking = useRef(siteRecoveryAtStartup && !routingSceneToRestore);
+  const [recoveryAvailable, setRecoveryAvailable] = useState(siteRecoveryAtStartup && !!routingSceneToRestore);
   const [recoveryError, setRecoveryError] = useState("");
   const [recoveryJobId, setRecoveryJobId] = useState("");
   const pendingDisplaySize = useRef<SubmittedBuildingSize | null>(null);
@@ -1062,6 +1065,7 @@ export function MapWorkspace({ health }: { health: string }) {
     const nextScene = available.find(item => item.id === selectedId)
       ?? (!current ? available.find(item => item.default) ?? available[0] : null);
     if (!nextScene) return;
+    if (!current && selectedId === routingSceneToRestore && selectedId !== nextScene.id) setProblemType("site");
     if (current) {
       if (current.id !== nextScene.id || JSON.stringify([current.frame?.crs, current.frame?.transform, current.frame?.width, current.frame?.height])
         !== JSON.stringify([nextScene.frame?.crs, nextScene.frame?.transform, nextScene.frame?.width, nextScene.frame?.height])) {
@@ -2915,22 +2919,26 @@ export function MapWorkspace({ health }: { health: string }) {
   }, [job, siteOutcome?.jobId]);
 
   useEffect(() => {
+    if (scene?.id) rememberRoutingWorkspace(sessionStorage, problemType === "routing" ? scene.id : null);
+  }, [problemType, scene?.id]);
+
+  useEffect(() => {
     if (recoveryBlocking.current) return;
-    refreshScene(siteResultToRestore.current?.sceneId ?? DEFAULT_SCENE).catch((reason) => {
+    refreshScene(routingSceneToRestore ?? siteResultToRestore.current?.sceneId ?? DEFAULT_SCENE).catch((reason) => {
       setNotice(reason instanceof Error ? reason.message : "无法读取场景");
     });
   }, []);
 
   useEffect(() => {
     const saved = siteResultToRestore.current;
-    if (!saved || !scene?.id || layerInfo?.scene_id !== scene.id || !defaultSize || recoveryBlocking.current) return;
+    if (problemType !== "site" || !saved || !scene?.id || layerInfo?.scene_id !== scene.id || !defaultSize || recoveryBlocking.current) return;
     siteResultToRestore.current = null;
     if (saved.sceneId !== scene.id || editRef.current.poses.length) return;
     void importHistory(saved.experimentId, true).catch(reason => {
       sessionStorage.removeItem("site-open-result");
       setNotice(reason instanceof Error ? reason.message : "无法恢复选址结果。");
     });
-  }, [scene?.id, layerInfo, defaultSize]);
+  }, [problemType, scene?.id, layerInfo, defaultSize]);
 
   useEffect(() => {
     getPlugins()

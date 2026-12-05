@@ -23,7 +23,7 @@ import { defaultRoutingPreference, readRoutingPreference, writeRoutingPreference
 import { toolbarCommands } from "../../.tmp-routing/map/toolbar_commands.js";
 import { DEFAULT_ROUTING_MODE, FILTERED_EMPTY_MESSAGE, HISTORICAL_FILTER_MESSAGE, LEGACY_PORTFOLIO_MESSAGE, ROUTING_MODES, parseRoutingPortfolio, readRoutingPortfolio, routingModeContent, routingFileRoutes } from "../../.tmp-routing/routing/routing_portfolio.js";
 import { corridorMapRouteIds, groupRoutingCorridors, readCorridorSnapshot } from "../../.tmp-routing/routing/corridor_groups.js";
-import { ROUTING_JOB_INTERRUPTED, clearRoutingRecovery, missingRoutingJob, rememberCompletedRouting, rememberRoutingJob, routingExperimentKey, routingExperimentMatches, routingJobKey } from "../../.tmp-routing/routing/routing_recovery.js";
+import { ROUTING_JOB_INTERRUPTED, clearRoutingRecovery, missingRoutingJob, rememberCompletedRouting, rememberRoutingJob, rememberRoutingWorkspace, routingExperimentKey, routingExperimentMatches, routingJobKey, routingWorkspaceToResume } from "../../.tmp-routing/routing/routing_recovery.js";
 
 const defaults = JSON.parse(readFileSync(new URL("../../../config/default_config.json", import.meta.url), "utf8"));
 const reviewed = (id, tower, length, feasible = true) => ({ id, number: 1, is_feasible: feasible, is_pareto: true,
@@ -724,6 +724,19 @@ function memoryStorage(seed = {}) {
   return { getItem: (key) => data[key] ?? null, setItem: (key, value) => { data[key] = String(value); }, removeItem: (key) => { delete data[key]; }, data };
 }
 const sceneId = "scene-a";
+const tab = memoryStorage();
+rememberRoutingWorkspace(tab, sceneId);
+assert.equal(routingWorkspaceToResume(tab), null, "an unsubmitted draft is not a resumable run");
+rememberRoutingJob(tab, sceneId, "job-1");
+assert.equal(routingWorkspaceToResume(tab), sceneId);
+rememberRoutingWorkspace(tab, "scene-b");
+assert.equal(routingWorkspaceToResume(tab), null, "a job in a different scene must not take over the tab");
+rememberRoutingWorkspace(tab, sceneId);
+rememberCompletedRouting(tab, sceneId, "run-1");
+assert.equal(routingWorkspaceToResume(tab), sceneId, "a completed run reopens by its saved experiment");
+rememberRoutingWorkspace(tab, null);
+assert.equal(routingWorkspaceToResume(tab), null, "returning to siting restores the siting workspace");
+assert.equal(tab.getItem(routingExperimentKey(sceneId)), "run-1");
 const finished = memoryStorage({ [routingJobKey(sceneId)]: "job-old" });
 rememberCompletedRouting(finished, sceneId, "exp-finished");
 assert.equal(finished.getItem(routingExperimentKey(sceneId)), "exp-finished");

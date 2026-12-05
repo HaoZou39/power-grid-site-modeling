@@ -213,11 +213,13 @@ start_servers() {
     : > "$LOG_DIR/api.log"
     : > "$LOG_DIR/web.log"
   fi
+  cd "$ROOT/frontend"
+  npm run build >> "$LOG_DIR/web.log" 2>&1 || return 1
   cd "$ROOT"
   detach "$LOG_DIR/api.log" "$PYTHON" -m uvicorn backend.app.main:app --host 0.0.0.0 --port "$API_PORT"
   echo $! > "$LOG_DIR/api.pid"
   cd "$ROOT/frontend"
-  detach "$LOG_DIR/web.log" npm run dev
+  detach "$LOG_DIR/web.log" npm run preview -- --port "$WEB_PORT" --strictPort
   echo $! > "$LOG_DIR/web.pid"
   cd "$ROOT"
 }
@@ -247,8 +249,7 @@ rollback() {
       npm install --prefix "$ROOT/frontend" || true
     fi
   fi
-  start_servers append
-  if ! healthy; then
+  if ! start_servers append || ! healthy; then
     show_log "退回后的 API" "$LOG_DIR/api.log"
     show_log "退回后的决策地图" "$LOG_DIR/web.log"
     write_status failed "新版本没有就绪，退回后仍没有启动成功。日志在 outputs/dev-servers/。"
@@ -294,8 +295,7 @@ restart_listeners() {
     fi
     rollback
   fi
-  start_servers
-  if ! healthy; then
+  if ! start_servers || ! healthy; then
     show_log "API" "$LOG_DIR/api.log"
     show_log "决策地图" "$LOG_DIR/web.log"
     rollback

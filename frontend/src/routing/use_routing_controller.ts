@@ -144,8 +144,16 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   const clearRoutesDisabled = routingBusy || !endpointsLocked;
   useEffect(() => { onBusy(routingBusy); }, [routingBusy, onBusy]);
   useEffect(() => {
-    if (job && job.job_id === jobId && shouldPoll(job.status)) liveJob.current = job.job_id;
-  }, [job, jobId]);
+    if (!job || job.job_id !== jobId || job.plugin_id !== "routing.nsga2" || job.config.scene_name !== scene?.id
+      || !shouldPoll(job.status) || liveJob.current === jobId) return;
+    liveJob.current = job.job_id;
+    try {
+      const restored = RoutingEdit.fromTask(job.config);
+      setEdit(defaults.current ? restored.defaults(defaults.current) : restored);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "无法恢复选线任务的输入。");
+    }
+  }, [job, jobId, scene?.id]);
   useEffect(() => {
     if (!missing || !scene || !jobId) return;
     const key = routingJobKey(scene.id);

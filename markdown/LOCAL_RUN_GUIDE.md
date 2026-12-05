@@ -170,13 +170,16 @@ Start the API from the repository root:
 conda run -n torch311 python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8010
 ```
 
-In a second terminal, start the page:
+In a second terminal, build and serve the shared decision map:
 
 ```bash
 cd frontend
 npm install
-npm run dev
+npm run build
+npm run preview -- --port 5176 --strictPort
 ```
+
+Use `npm run dev` for frontend development on a separate port when the shared map is running, for example `npm run dev -- --port 5177`. The shared map serves built assets. A connection interruption during a routing job resumes polling without reloading the document. Reloading the same tab reopens its routing scene and job.
 
 Each optimization result's "收藏站址" button saves to the favorite collection.
 The edit toolbar does not add or drag favorites. Favorites use
@@ -217,7 +220,7 @@ To pull the current branch and restart both processes on that code:
 
 The script fast-forwards from the branch upstream first. If the pull fails, the listeners keep running. It then stops listeners on ports 8010 and 5176 only when their working directory is this repository, and starts the API with the `torch311` interpreter and the decision map again. A frontend dependency change in that pull runs `npm install` before the restart. Logs are `outputs/dev-servers/api.log` and `outputs/dev-servers/web.log`. In-memory jobs are cleared. Set `PYTHON` when the `torch311` interpreter is not the one Conda would select. Python environment changes in `environment.yml` are not applied by this script. The Settings tab button "软件更新" calls this same script. Set `UPDATE_PASSWORD` in the repo-root `.env`; the value stays on the server. A dirty worktree, a missing upstream, or an update already in progress is rejected and the current processes stay up. The started servers do not inherit the update lock, so the page sees the run as finished once the script exits. Stopping sends SIGTERM, waits up to 10 s for both ports to free, and only then sends SIGKILL. If the new processes do not pass the health checks, the script runs `git reset --hard` back to the pre-pull commit, reruns `npm install` when that pull had changed the frontend dependencies, and starts that code. After success or rollback the dialog offers a page reload. If no status for this run appears within 60 s and no update holds the lock, the dialog reports that the update never started; the reason is in `outputs/dev-servers/update.log`. The assistant cannot start an update.
 
-`frontend/package.json` asks for Node.js 22 or newer. The dev server listens on port 5176 and forwards `/api` to `http://127.0.0.1:8010`, so colleagues open only the page. The proxy opens a new connection per request; reusing idle connections raced uvicorn's 5 s keep-alive close and returned an occasional 502. On this machine that address is `http://10.28.0.176:5176`. On another machine, use that machine's LAN address with port 5176. The same page on the server itself is `http://127.0.0.1:5176`.
+`frontend/package.json` asks for Node.js 22 or newer. The shared map listens on port 5176 and forwards `/api` to `http://127.0.0.1:8010`, so colleagues open only the page. The proxy opens a new connection per request; reusing idle connections raced uvicorn's 5 s keep-alive close and returned an occasional 502. On this machine that address is `http://10.28.0.176:5176`. On another machine, use that machine's LAN address with port 5176. The same page on the server itself is `http://127.0.0.1:5176`.
 
 The frontend image builds from the repository root. Its Dockerfile copies
 `config/default_config.json` alongside the frontend sources so production

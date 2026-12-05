@@ -10,6 +10,19 @@ export function routingExperimentKey(sceneId: string): string {
   return `routing-experiment:${sceneId}`;
 }
 
+const ROUTING_WORKSPACE_SCENE = "routing-workspace-scene";
+
+export function rememberRoutingWorkspace(storage: Pick<Storage, "setItem" | "removeItem">, sceneId: string | null): void {
+  if (sceneId) storage.setItem(ROUTING_WORKSPACE_SCENE, sceneId);
+  else storage.removeItem(ROUTING_WORKSPACE_SCENE);
+}
+
+export function routingWorkspaceToResume(storage: Pick<Storage, "getItem">): string | null {
+  const sceneId = storage.getItem(ROUTING_WORKSPACE_SCENE);
+  if (!sceneId) return null;
+  return storage.getItem(routingJobKey(sceneId)) || storage.getItem(routingExperimentKey(sceneId)) ? sceneId : null;
+}
+
 export function rememberRoutingJob(storage: Pick<Storage, "setItem" | "removeItem">, sceneId: string, jobId: string): void {
   storage.setItem(routingJobKey(sceneId), jobId);
   storage.removeItem(routingExperimentKey(sceneId));

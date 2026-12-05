@@ -313,10 +313,10 @@ rectangles, the right results panel, placement outside the study area, a
 702-scheme adaptive sizing and no-space fallback that avoids information panels, observer idle
 stability and cleanup. The same command compiles the scheme connector and checks its endpoints, clipping, and workspace offsets.
 The generic drag/resize checks remain in `test:problem-snapshot`.
-With the Vite development server running, run this from `frontend/`:
+Browser fixtures under `/tests/` use a Vite development server. When the shared map occupies port 5176, start `npm run dev -- --port 5177` from `frontend/` and pass its URL to the browser runner:
 
 ```bash
-npm run test:scheme-panels-browser -- /path/to/chromium
+npm run test:scheme-panels-browser -- /path/to/chromium http://127.0.0.1:5177
 ```
 
 This runs an isolated real-browser fixture.
