@@ -8,7 +8,7 @@ import "../src/routing/routing.css";
 
 const grid = { crs: "EPSG:3857", transform: [1, 0, 13400000, 0, -1, 3150000] as [number, number, number, number, number, number], width: 1800, height: 1800, frame_id: "grid" };
 const frame = siteFrameFromInfo(grid);
-const scene = { id: "sample", title: "框选测试", ready: true, frame: grid };
+const scene = { id: "sample", title: "选址重评测试", ready: true, frame: grid };
 const version = { scene_revision: "v2", frame_id: "grid" };
 const oldVersion = { ...version, scene_revision: "v1" };
 const form = { scene_name: "sample", rect_w_m: 30, rect_h_m: 30, field_policy: "allowed", field_cost: 0.5,
@@ -97,15 +97,7 @@ async function run() {
   document.querySelector<HTMLButtonElement>('[aria-label="关闭方案重评"]')!.click();
   button("编辑")!.click();
   await wait();
-  const reviewToggle = [...document.querySelectorAll<HTMLButtonElement>('.ribbon-commands button')]
-    .find(item => item.textContent?.trim() === "框选重评方案")!;
-  check(reviewToggle?.getAttribute("aria-pressed") === "false", "the toolbar names the inactive review entry");
-  reviewToggle.click();
-  await wait();
-  check(reviewToggle.classList.contains("active") && document.querySelector(".site-review-dialog"), "opening the dialog highlights the entry");
-  reviewToggle.click();
-  await wait();
-  check(!reviewToggle.classList.contains("active") && !document.querySelector(".site-review-dialog"), "clicking again closes the dialog and removes highlight");
+  check(!button("框选重评方案"), "the edit toolbar has no site selection tool");
   const zone = [...document.querySelectorAll(".tool-nest")].find(group => group.firstElementChild?.textContent === "禁区");
   [...zone!.querySelectorAll("button")].find(item => item.textContent === "方框")!.click();
   await wait();
@@ -117,7 +109,6 @@ async function run() {
     await wait();
   }
   check(button("重评全部待评方案（2）"), "committing a zone opens the dialog and marks all candidates pending");
-  check(reviewToggle.getAttribute("aria-pressed") === "true", "automatic opening also highlights the entry");
   check(autoRequests.length === 0, "drawing the zone does not start evaluation");
   document.querySelector<HTMLButtonElement>(".site-results tbody tr td:nth-child(2) button")!.click();
   await wait();
@@ -143,38 +134,13 @@ async function run() {
       `${action} requires completed evaluation`);
   }
   check(!csv, "CSV is not created while evaluation is pending");
-  document.querySelector<HTMLButtonElement>(".site-review-dialog button[aria-pressed]")!.click();
-  await wait();
-  check(document.querySelector(".map-rect-hint")?.textContent?.includes("框选站址"), "map gives the box hint");
-  const canvas = map.getCanvas(), rect = canvas.getBoundingClientRect();
-  const point = map.project(frame.localToLngLat(a));
-  const mouse = (type: string, offset: number) => new MouseEvent(type, { bubbles:true, button:0, buttons:type === "mouseup" ? 0 : 1,
-    clientX:rect.left + point.x + offset, clientY:rect.top + point.y + offset });
-  canvas.dispatchEvent(mouse("mousedown", -20));
-  window.dispatchEvent(mouse("mousemove", 20));
-  await wait();
-  check(document.querySelector(".map-rect-select.site-box"), "drag preview uses the selection highlight");
-  window.dispatchEvent(mouse("mouseup", 20));
-  await wait(450);
-  check(document.querySelectorAll(".site-results tr[data-boxed=true]").length === 1,
-    `only the boxed candidate is highlighted in the results: ${document.querySelector(".site-review-actions")?.textContent}; ${JSON.stringify(point)}`);
+  const actions = document.querySelectorAll(".site-review-dialog .site-review-actions button");
+  check(actions.length === 1 && actions[0].textContent?.includes("重评全部待评方案"), "the dialog offers one review action");
   const source = map.getSource<maplibre.GeoJSONSource>("footprints")!;
-  let highlighted = false;
-  for (let i = 0; i < 20 && !highlighted; i++) {
-    const featureData = await source.getData();
-    highlighted = featureData.type === "FeatureCollection"
-      && featureData.features.some(feature => feature.properties?.id === "a" && feature.properties.boxed === true);
-    if (!highlighted) await wait();
-  }
-  check(highlighted, "boxed site has the live map highlight property");
-  const selected = button("重评所选方案");
-  const boxAction = () => document.querySelector(".site-review-dialog button[aria-pressed]")?.textContent?.trim();
-  check(boxAction() === "清除框选", "the box action becomes clear after a selection");
-  check(selected && !selected.disabled, "submit button identifies the selected range");
-  selected!.click();
-  await wait(450);
+  button("重试本方案")!.click();
+  for (let i = 0; i < 20 && !jobNumber; i++) await wait();
   check(request?.config.source_experiment_id === "source" && request.config.poses.length === 1 && request.config.poses[0].id === "a",
-    "boxed review submits only the selected pose and its source experiment");
+    "detail retry submits only the failed site and its source experiment");
   check(document.querySelector(".site-review-dialog [role=status]"), "review progress stays visible after submission");
   Object.assign(job!, {status:"failed", message:"失败", error:{message:"Failed to fetch"}});
   for (let i = 0; i < 35 && document.querySelector(".site-review-dialog [role=status]"); i++) await wait();
@@ -211,18 +177,7 @@ async function run() {
   button("导出 CSV")!.click();
   await wait();
   check((await csv?.text())?.includes("可行"), "CSV can be created after all candidates are evaluated");
-  check(button("重评所选方案")?.disabled, "reviewing the box is disabled once there are no pending candidates");
-  check(boxAction() === "清除框选", "the previous selection can still be cleared");
-  button("清除框选")!.click();
-  await wait();
-  check(document.querySelector<HTMLButtonElement>(".site-review-dialog button[aria-pressed]")?.disabled,
-    "the dialog cannot start another box when all results are current");
-  button("编辑")!.click();
-  await wait();
-  const finishedToggle = [...document.querySelectorAll<HTMLButtonElement>(".ribbon-commands button")]
-    .find(item => item.textContent?.trim() === "框选重评方案");
-  check(finishedToggle?.disabled && finishedToggle.getAttribute("aria-pressed") === "false",
-    "the toolbar entry is disabled and unhighlighted after the last review");
+  check(!document.querySelector(".site-review-dialog"), "all completed sites dismiss the review dialog");
 }
 void run().then(() => document.body.dataset.result = "PASS").catch(reason => {
   document.body.dataset.result = "FAIL"; document.body.dataset.error = String(reason);

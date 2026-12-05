@@ -2717,3 +2717,9 @@ IGD+ 五 seed 中位数如下，越小越好；每列使用自己的共同经验
 - **后端入口与配置** torch311 下运行 `tests/test_scene_compute.py`、`tests/test_v0_experiments.py`、`tests/test_filter_cases.py`、`tests/test_agent_analysis.py`、`tests/test_routing_reevaluation.py` 和 `tests/test_auto_result_retention.py`。选址使用隔离 CPU 场景，检查即时与后台评价写入的位姿、原始指标、场景归属与拒绝错场景后的文件内容。
 - **结果与输出** 56 项通过，2 项在相同环境的 GitHub 基线 `75be5ae` 上也失败。选线测试对第三条线路的 Pareto 标记期望为真，实际为假。自动清理测试在准备目录符号链接时缺少 Windows 权限。验收使用临时目录，无正式算法产物。
 - **相关提交与状态** 本条记录所在提交，状态 **有效**。
+
+## 2026-12-05 移除选址地图框选重评
+
+- **目的与入口** 精简重评弹窗，保留全部待评重评和详情卡失败重试。运行前端生产构建、`test:problem-snapshot`、`frontend/tests/site_review_browser.mjs` 与 `frontend/tests/saved_workspace_browser.mjs`。
+- **配置与结果** 本机 Vite、隔离 Edge 测试场景。验证编辑栏已移除框选重评，绘制禁区后弹窗只有一个重评操作，坐标修改只评价单站址。失败项重试、地图配色、案例重开、CSV 与 PNG 回归通过。首次界面断言误计了详情卡按钮，限定弹窗范围后通过。验收仅使用临时浏览器配置，无正式实验产物。
+- **相关提交与状态** 本条记录所在提交，状态 **有效**。

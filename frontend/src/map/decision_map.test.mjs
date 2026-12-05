@@ -25,10 +25,7 @@ const mapWorkspaceSource = readFileSync(new URL("./map_workspace.tsx", import.me
   assert.equal(cleared.every((feature) => !("compare_color" in feature.properties)), true);
   const retained = BuildingFootprint.layer(choices, { widthM: 10, heightM: 10 }, 2, [], new Set([choices[0].id]), order);
   assert.equal(retained.length, 1, "Comparison colors must not add filtered schemes back to the map");
-  const boxed = BuildingFootprint.layer(choices, { widthM: 10, heightM: 10 }, 2, [], null, order, new Set([choices[0].id]))
-    .map(item => item.toFeature(point => [point.x, point.y]));
-  assert.deepEqual(boxed.filter(feature => feature.properties.boxed).map(feature => feature.properties.id), [choices[0].id]);
-  const attention = BuildingFootprint.layer(choices, { widthM: 10, heightM: 10 }, 2, [], new Set([choices[0].id]), [], new Set(),
+  const attention = BuildingFootprint.layer(choices, { widthM: 10, heightM: 10 }, 2, [], new Set([choices[0].id]), [],
     new Map([[choices[1].id, "failed"], [choices[3].id, "pending"]]));
   assert.deepEqual(attention.filter(item => item.reviewStatus).map(item => item.reviewStatus), ["failed", "pending"]);
   const overlaySource = readFileSync(new URL("./site_overlay.tsx", import.meta.url), "utf8");
@@ -48,11 +45,9 @@ const mapWorkspaceSource = readFileSync(new URL("./map_workspace.tsx", import.me
     assert.equal(color[0], "case");
     assert.equal(color.at(-1)[0], "coalesce");
     assert.equal(color.at(-1)[1][1], "compare_color", "Comparison color must override ordinary selection, rank and layer colors");
-    const reviewColorBranch = property === "fill-color" ? color[1] : color[1][1];
-    assert.equal(JSON.stringify(reviewColorBranch), '["has","review_status"]');
+    assert.equal(JSON.stringify(color[1]), '["has","review_status"]');
     if (property === "fill-color") {
       assert.equal(color[2], "#df528b");
-      assert.doesNotMatch(JSON.stringify(color), /"boxed"/);
     }
   }
 }

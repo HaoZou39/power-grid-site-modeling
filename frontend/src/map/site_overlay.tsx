@@ -20,7 +20,6 @@ const layeredFootprintColors = ["match", ["get", "pareto_layer"], 2, PARETO_LAYE
 // Compared footprints stay visible even where an ordinary selected footprint overlaps them.
 const needsReview: ExpressionSpecification = ["has", "review_status"];
 const footprintOrder = ["case",
-  ["has", "boxed"], 5,
   needsReview, 4,
   ["all", ["==", ["get", "selected"], true], ["has", "compare_color"]], 3,
   ["has", "compare_color"], 2,
@@ -39,9 +38,9 @@ const footprintLayers: (FillLayerSpecification | LineLayerSpecification)[] = [
     id: "footprint-line", type: "line", source: "footprints",
     layout: { "line-sort-key": footprintOrder as never },
     paint: {
-      "line-color": ["case", ["any", needsReview, ["has", "boxed"]], "#ff9bc3", ["coalesce", ["get", "compare_color"], ["case", ["==", ["get", "selected"], true], "#ffffff", ["==", ["get", "manual"], true], MANUAL_POSE_COLOR, [...layeredFootprintColors, PARETO_LAYER_COLORS[0]]]]] as never,
-      "line-width": ["case", ["==", ["get", "selected"], true], 4, ["has", "boxed"], 4, needsReview, 3, ["has", "compare_color"], 3, [">", ["get", "rank"], 0], 3, 1.5],
-      "line-opacity": ["case", ["any", ["has", "boxed"], ["has", "review_status"]], 1, ["get", "dimmed"], 0.3, 1],
+      "line-color": ["case", needsReview, "#ff9bc3", ["coalesce", ["get", "compare_color"], ["case", ["==", ["get", "selected"], true], "#ffffff", ["==", ["get", "manual"], true], MANUAL_POSE_COLOR, [...layeredFootprintColors, PARETO_LAYER_COLORS[0]]]]] as never,
+      "line-width": ["case", ["==", ["get", "selected"], true], 4, needsReview, 3, ["has", "compare_color"], 3, [">", ["get", "rank"], 0], 3, 1.5],
+      "line-opacity": ["case", needsReview, 1, ["get", "dimmed"], 0.3, 1],
     },
   },
 ];

@@ -211,7 +211,6 @@ pre { overflow: auto; padding: 14px; background: #f4f8f9; border-radius: 10px; f
 
 .map-viewport-shell { position: absolute; inset: 0; overflow: hidden; }
 .map-rect-select { position: absolute; border: 2px dashed #4da3ff; background: rgba(77, 163, 255, 0.18); pointer-events: none; z-index: 5; }
-.map-rect-select.site-box { border-color: #ff9bc3; background: rgb(223 82 139 / 18%); }
 .map-rect-hint { position: absolute; left: 50%; bottom: 56px; transform: translateX(-50%); padding: 6px 12px; border-radius: 6px; background: rgba(4, 16, 24, 0.82); color: #cfe3f5; font-size: 13px; pointer-events: none; z-index: 5; }
 .scene-delete-confirm { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 6px; background: rgba(255, 123, 114, 0.12); }
 .scene-delete-confirm em { font-style: normal; color: #ffb3ad; font-size: 13px; }
@@ -511,7 +510,6 @@ pre { overflow: auto; padding: 14px; background: #f4f8f9; border-radius: 10px; f
   border: 1px solid var(--line); border-radius: 999px; background: transparent; font-size: 12px; }
 .site-review-actions button, .scheme-card .hud-evaluation button { border: 1px solid var(--line); border-radius: 999px; background: transparent; color: inherit; padding: 4px 10px; font: inherit; }
 .site-review-actions button:hover:enabled, .scheme-card .hud-evaluation button:hover:enabled { border-color: var(--accent); }
-.site-review-actions button[aria-pressed="true"] { border-color: #ff9bc3; background: rgb(223 82 139 / 18%); }
 .site-results-body { flex: 1; min-height: 0; overflow: auto; }
 .site-results .agent-min { flex: none; width: 28px; height: 28px; padding: 0; }
 .site-results .panel-resize { width: 18px; height: 18px; padding: 0; border: 0; border-radius: 0; background: linear-gradient(135deg, transparent 50%, var(--ok) 50%); cursor: nwse-resize; }
@@ -530,7 +528,6 @@ pre { overflow: auto; padding: 14px; background: #f4f8f9; border-radius: 10px; f
 .site-sort-button { border: 0; font-weight: 700; }
 .site-sort-button:hover, .site-sort-button:focus-visible, .site-sort-help button:hover { color: var(--ok); }
 .site-results tr[aria-selected="true"] { background: color-mix(in srgb, var(--ok) 28%, transparent); }
-.site-results tr[data-boxed="true"] { background: rgb(223 82 139 / 17%); }
 @media (max-width: 800px) { .site-results { right: 10px; bottom: 10px; width: calc(100% - 20px); max-height: 32vh; } }
 .hud-panel { left: 18px; bottom: 18px; display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
 @media (min-width: 901px) { .hud-panel:not(.minimized) { width: var(--work-panel-width, 340px); } }

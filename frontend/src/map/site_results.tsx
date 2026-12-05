@@ -50,7 +50,7 @@ export function SiteResults({
   onToggleCompare: (id: string) => void;
   onSelect: (id: string) => void;
   review?: {
-    boxed: ReadonlySet<string>; pending: number; busy: boolean; onOpen: () => void;
+    pending: number; busy: boolean; onOpen: () => void;
   };
   sourceKey: string;
   onRetainedChange: (ids: string[]) => void;
@@ -199,7 +199,7 @@ export function SiteResults({
       <tbody>
         {displayRows.map(({ item: choice, sourceIndex, state, filteredAt }) => <tr key={choice.id}
           className={state === "filtered" ? "ranking-filtered" : state === "unavailable" ? "ranking-unavailable" : undefined}
-          aria-selected={choice.id === selectedId} data-boxed={review?.boxed.has(choice.id) || undefined} onClick={() => onSelect(choice.id)}>
+          aria-selected={choice.id === selectedId} onClick={() => onSelect(choice.id)}>
           <td onClick={(event) => event.stopPropagation()}>
             <input type="checkbox" aria-label={`对比方案 ${sourceIndex + 1}`} checked={comparedIds.includes(choice.id)} onChange={() => onToggleCompare(choice.id)} />
           </td>

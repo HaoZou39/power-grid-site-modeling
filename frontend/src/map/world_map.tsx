@@ -102,7 +102,6 @@ export function WorldMap({
   captureRef,
   routing = null,
   rectSelecting = false,
-  rectSelectingSites = false,
   onRectSelect,
   onRectSelectCancel,
   buildPreviewRing = null,
@@ -164,9 +163,8 @@ export function WorldMap({
   onSelectFavorite: (favoriteId: string) => void;
   captureRef?: MutableRefObject<WorldMapCapture | null>;
   routing?: RoutingMapState | null;
-  /** A drag reports two WGS84 corners for scene creation or site selection. */
+  /** A drag reports two WGS84 corners for scene creation. */
   rectSelecting?: boolean;
-  rectSelectingSites?: boolean;
   onRectSelect?: (a: { lng: number; lat: number }, b: { lng: number; lat: number }) => void;
   onRectSelectCancel?: () => void;
   /** Closed WGS84 ring of a scene square that has not been built yet. */
@@ -1279,10 +1277,8 @@ export function WorldMap({
   return (
     <div className="map-viewport-shell">
       <div ref={containerRef} className="map-viewport" />
-      {rectSelecting && !rectBox && <div className="map-rect-hint">
-        {rectSelectingSites ? "按住左键框选站址，Esc 取消" : "按住左键拖出场景范围，Esc 取消"}
-      </div>}
-      {rectBox && <div className={`map-rect-select${rectSelectingSites ? " site-box" : ""}`} style={rectBox} />}
+      {rectSelecting && !rectBox && <div className="map-rect-hint">按住左键拖出场景范围，Esc 取消</div>}
+      {rectBox && <div className="map-rect-select" style={rectBox} />}
     </div>
   );
 }
