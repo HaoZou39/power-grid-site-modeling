@@ -43,9 +43,8 @@ function Fixture() {
     constraintsPending: false, selected: null, selectedId: null, towerEditRouteId: null, compared: [], toggleCompared: noop,
     selectRoute: noop, deselectRoute: noop, closeInspection: noop, portfolio: null, displayMode: "filtered", setDisplayMode: noop,
     paretoPage: 0, setParetoPage: noop, routeQuery: "", setRouteQuery: noop } as ComponentProps<typeof RoutingResults>["state"];
-  return <><RoutingResults key={version} state={state} sceneName="test" frame={frame as ComponentProps<typeof RoutingResults>["frame"]}
-    onDisplayedRoutesChange={noop} onCorridorViewChange={noop} onFilterSourceChange={onSource} />
-    <aside className="hud-panel routing-controls minimized"><div className="hud-panel-head"><p className="hud-kicker">选线优化</p><button className="agent-min">▢</button></div></aside></>;
+  return <RoutingResults key={version} state={state} sceneName="test" frame={frame as ComponentProps<typeof RoutingResults>["frame"]}
+    onDisplayedRoutesChange={noop} onCorridorViewChange={noop} onFilterSourceChange={onSource} />;
 }
 flushSync(() => createRoot(document.getElementById("root")!).render(<Fixture />));
 const wait = () => new Promise(resolve => setTimeout(resolve, 180));
@@ -122,10 +121,6 @@ async function run() {
   check(migrated.retained_ids.join() === "r1,r0,r2", "legacy rules and sort survive saving unvisited corridor");
   legacy.display_sort.direction = "ascending";
   check(migrated.ranking_scopes?.r2.display_sort?.direction === "descending", "saved sort does not alias the live rule");
-  const panel = document.querySelector<HTMLElement>(".routing-controls")!;
-  const title = panel.querySelector<HTMLElement>(".hud-kicker")!.getBoundingClientRect();
-  const button = panel.querySelector("button")!.getBoundingClientRect();
-  check(title.width > title.height && button.right <= panel.getBoundingClientRect().right, "collapsed controls remain horizontal and contain button");
   const exportRoot = document.createElement("div"); document.body.append(exportRoot);
   flushSync(() => createRoot(exportRoot).render(<SceneExportDialog open sceneTitle="test" layers={[]} paretoCounts={{ 1: 1, 2: 1, 3: 0 }}
     filteredCount={3} busy={false} error="" onClose={noop} onExport={noop} />));

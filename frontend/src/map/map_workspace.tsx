@@ -367,6 +367,8 @@ export function MapWorkspace({ health }: { health: string }) {
   const [agentOpen, setAgentOpen] = useState(false);
   const [siteResultsOpen, setSiteResultsOpen] = useState(false);
   const [routingResultsOpen, setRoutingResultsOpen] = useState(false);
+  const [routingControlsOpen, setRoutingControlsOpen] = useState(false);
+  const routingControlsButton = useRef<HTMLButtonElement>(null);
   const [seenRoutingLoad, setSeenRoutingLoad] = useState(0);
   const [askPose, setAskPose] = useState<AskPose | null>(null);
   const [askRouting, setAskRouting] = useState<AskRouting | null>(null);
@@ -2444,7 +2446,10 @@ export function MapWorkspace({ health }: { health: string }) {
   }
 
   async function confirmAgent(ops: readonly EditOp[]) {
-    if (problemType === "routing") return routingLive.current.submitRouting(agentRoutingEdit(ops));
+    if (problemType === "routing") {
+      setRoutingControlsOpen(true);
+      return routingLive.current.submitRouting(agentRoutingEdit(ops));
+    }
     validateAgentOps(ops);
     const before = editRef.current;
     const applied = applyOps(before, ops, agentLayersRef.current);
@@ -3340,6 +3345,10 @@ export function MapWorkspace({ health }: { health: string }) {
   }
   const routingLive = useRef(routing);
   routingLive.current = routing;
+  const startRoutingFromMap = useCallback(() => {
+    setRoutingControlsOpen(true);
+    void routingLive.current.start();
+  }, []);
   function agentRoutingState() {
     const current = routingLive.current;
     const blocked = current.startBlockedReason()
@@ -3417,11 +3426,11 @@ export function MapWorkspace({ health }: { health: string }) {
       }
       else if (key === "v") { routing.beginPick(null); selectTool("pan"); }
       else if (key === "f") routingProps.onFocus();
-      else if (key === "p") void routing.start();
+      else if (key === "p") startRoutingFromMap();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [problemType, routing, tool, landuseState]);
+  }, [problemType, routing, tool, landuseState, startRoutingFromMap]);
   const landuseFooter = landuseState.dirty && (
     <div className="landuse-draft-footer" role="status">
       <p className="landuse-draft-title">土地类型有未保存修改</p>
@@ -3604,22 +3613,6 @@ export function MapWorkspace({ health }: { health: string }) {
           <img src={theme === "light" ? "/westlake-logo-ink.png" : "/westlake-logo.png"} alt="西湖大学" />
         </div>
       </header>
-      <RoutingWorkspace buildingMaskControl={buildingMaskControl} resultsOpen={routingResultsOpen} onCloseResults={() => setRoutingResultsOpen(false)} positionRef={schemePosition} obstacles={routingSchemeSnapshot?.boxes ?? null}
-        projection={routingSchemeSnapshot ? routingProjection : null} workspaceBounds={workspaceBounds} {...routingProps} state={routing} resizeHandle={resizeHandle}
-        zIndex={floatingPanelZIndex(panelOrder, "scheme")} onBringToFront={() => bringToFront("scheme")}
-        compareZIndex={floatingPanelZIndex(panelOrder, "compare")} onCompareBringToFront={() => bringToFront("compare")}
-        onAsk={() => {
-          if (!routing.selected || !routing.inspection) return;
-          const target = routing.inspection;
-          const number = routing.routeNumbers[routing.selected.id];
-          const part = target.kind === "tower" ? ` · 塔位 ${routing.selected.points.slice(0, target.pointIndex).filter((point) => point.role === "tower").length + 1}`
-            : target.kind === "endpoint" ? (target.endpoint === "start" ? " · 起点" : " · 终点")
-            : target.spanIndex !== undefined ? ` · 第 ${target.spanIndex + 1} 档` : "";
-          const context = routingContext({ clusterReview, sceneName: scene?.id ?? edit.sceneName, edit: routing.edit, selected: routing.selected,
-            resultStale: routing.resultStale, jobStatus: routing.job?.status ?? null, regionVisibility: routing.regionVisibility });
-          setAskRouting({ label: `线路 ${number}${part}`, nonce: Date.now(), context: routingAttachment(context, target) });
-          bringToFront("agent"); setAgentOpen(true);
-        }}>{landuseFooter}</RoutingWorkspace>
       {problemType === "site" && <SchemeConnector
         target={schemeTarget?.schemeId === selected?.id ? schemeTarget : null}
         cardBounds={schemeCardBounds && schemeCardBounds.schemeId === selected?.id ? schemeCardBounds.bounds : null}
@@ -3627,7 +3620,12 @@ export function MapWorkspace({ health }: { health: string }) {
         visible={showSchemeCard}
       />}
       <MapToolbar
-        routing={problemType === "routing" ? { busy: routing.busy, endpointsLocked: routing.endpointsLocked, allowStopPrepare: preparing && !routingBusy, editDisabled: !sceneReady || scene?.read_only === true, picking: routing.pick, beginPick: routing.beginPick } : undefined}
+        routing={problemType === "routing" ? {
+          controlsOpen: routingControlsOpen, controlsButtonRef: routingControlsButton,
+          onToggleControls: () => setRoutingControlsOpen((open) => !open),
+          busy: routing.busy, endpointsLocked: routing.endpointsLocked, allowStopPrepare: preparing && !routingBusy,
+          editDisabled: !sceneReady || scene?.read_only === true, picking: routing.pick, beginPick: routing.beginPick,
+        } : undefined}
         poseAddDisabled={!sceneReady || running || scene?.read_only === true}
         poseAddDisabledReason={!sceneReady ? "请先准备场景数据" : running ? "优化进行中" : undefined}
         tool={tool}
@@ -3671,7 +3669,7 @@ export function MapWorkspace({ health }: { health: string }) {
         importDataDisabled={!sceneReady || scene?.read_only === true || routingBusy}
         optimizeLabel={problemType === "routing" ? (routingBusy ? "正在选线…" : "开始选线") : running && !preparing ? "正在优化…" : "开始优化"}
         optimizeDisabled={running || routingBusy || !sceneReady || scene?.read_only === true || landuseBusy || (problemType === "routing" && (routing.sharedPower.blocked || routing.clusters.blocked))}
-        onOptimize={() => void (problemType === "routing" ? routing.start() : startOptimization())}
+        onOptimize={problemType === "routing" ? startRoutingFromMap : startOptimization}
         clearSolutionsDisabled={problemType === "routing" ? routing.clearRoutesDisabled : running || retainedCount === 0}
         onClearSolutions={problemType === "routing" ? routing.clearRoutes : clearDisplayedSolutionsFromUi}
         historyOpen={historyOpen}
@@ -3715,6 +3713,24 @@ export function MapWorkspace({ health }: { health: string }) {
         onLanduseOperation={chooseLanduseOperation}
         onLanduseClass={chooseLanduseClass}
       />
+      <RoutingWorkspace buildingMaskControl={buildingMaskControl} controlsOpen={routingControlsOpen}
+        onCloseControls={() => { setRoutingControlsOpen(false); routingControlsButton.current?.focus(); }}
+        resultsOpen={routingResultsOpen} onCloseResults={() => setRoutingResultsOpen(false)} positionRef={schemePosition} obstacles={routingSchemeSnapshot?.boxes ?? null}
+        projection={routingSchemeSnapshot ? routingProjection : null} workspaceBounds={workspaceBounds} {...routingProps} state={routing} resizeHandle={resizeHandle}
+        zIndex={floatingPanelZIndex(panelOrder, "scheme")} onBringToFront={() => bringToFront("scheme")}
+        compareZIndex={floatingPanelZIndex(panelOrder, "compare")} onCompareBringToFront={() => bringToFront("compare")}
+        onAsk={() => {
+          if (!routing.selected || !routing.inspection) return;
+          const target = routing.inspection;
+          const number = routing.routeNumbers[routing.selected.id];
+          const part = target.kind === "tower" ? ` · 塔位 ${routing.selected.points.slice(0, target.pointIndex).filter((point) => point.role === "tower").length + 1}`
+            : target.kind === "endpoint" ? (target.endpoint === "start" ? " · 起点" : " · 终点")
+            : target.spanIndex !== undefined ? ` · 第 ${target.spanIndex + 1} 档` : "";
+          const context = routingContext({ clusterReview, sceneName: scene?.id ?? edit.sceneName, edit: routing.edit, selected: routing.selected,
+            resultStale: routing.resultStale, jobStatus: routing.job?.status ?? null, regionVisibility: routing.regionVisibility });
+          setAskRouting({ label: `线路 ${number}${part}`, nonce: Date.now(), context: routingAttachment(context, target) });
+          bringToFront("agent"); setAgentOpen(true);
+        }}>{landuseFooter}</RoutingWorkspace>
       {saveExperimentOpen && <SaveExperimentDialog
         count={filterSave?.snapshot.candidates.length ?? (problemType === "routing" ? routing.saveCount : retainedCount)}
         filtered={filterSave !== null}

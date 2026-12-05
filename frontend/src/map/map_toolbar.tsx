@@ -59,7 +59,11 @@ export function MapToolbar({
   filteredResults,
 }: {
   filteredResults?: FilterFileActions;
-  routing?: RoutingToolbar;
+  routing?: RoutingToolbar & {
+    controlsOpen: boolean;
+    onToggleControls: () => void;
+    controlsButtonRef: RefObject<HTMLButtonElement | null>;
+  };
   poseAddDisabled?: boolean;
   poseAddDisabledReason?: string;
   tool: MapToolName;
@@ -141,9 +145,28 @@ export function MapToolbar({
     poseAddDisabledReason,
   });
   const commands = routing ? routingToolbarCommands(baseCommands, routing) : baseCommands;
+  const tabCommands = commands.filter((command) => command.group === tab && (!routing || !command.quick));
+  const quickTools = <div className="map-quick" role="group" aria-label="地图快捷工具">
+    {routing && <button type="button" ref={routing.controlsButtonRef} className={routing.controlsOpen ? "active" : ""}
+      aria-expanded={routing.controlsOpen} aria-controls="routing-controls-body" onClick={routing.onToggleControls}>选线优化</button>}
+    {commands.filter((command) => command.quick).map((command) => (
+      <ToolbarButton key={command.id} command={command} />
+    ))}
+    <button
+      type="button"
+      className={resultsAvailable && resultsOpen ? "active" : ""}
+      disabled={!resultsAvailable}
+      aria-pressed={Boolean(resultsAvailable && resultsOpen)}
+      aria-label="方案展示"
+      title={resultsAvailable ? "显示或隐藏当前方案" : "当前没有方案结果"}
+      onClick={onToggleResults}
+    >
+      方案展示
+    </button>
+  </div>;
   return (
     <>
-      <div className="map-toolbar">
+      <div className={routing ? "map-toolbar routing-toolbar" : "map-toolbar"}>
         <div className="ribbon-tabs" role="tablist">
           <div className="ribbon-tab-group">
             {TOOLBAR_GROUPS.map((group) => (
@@ -183,8 +206,8 @@ export function MapToolbar({
         </div>
         <div className="ribbon-commands" role="tabpanel">
           {tab === "编辑"
-            ? <EditRibbon commands={commands.filter((command) => command.group === "编辑")} routing={!!routing} landuseOperation={landuseOperation} landuseTargetClass={landuseTargetClass} landuseEditing={landuseEditing} onLanduseOperation={onLanduseOperation} onLanduseClass={onLanduseClass} />
-            : commands.filter((command) => command.group === tab && command.id !== "new-scene" && !command.id.startsWith("filter-")).map((command) => (
+            ? <EditRibbon commands={tabCommands} routing={!!routing} landuseOperation={landuseOperation} landuseTargetClass={landuseTargetClass} landuseEditing={landuseEditing} onLanduseOperation={onLanduseOperation} onLanduseClass={onLanduseClass} />
+            : tabCommands.filter((command) => command.id !== "new-scene" && !command.id.startsWith("filter-")).map((command) => (
               <ToolbarButton key={command.id} command={command} />
             ))}
           {tab === "文件" && <div className="filter-file-group" role="group" aria-label="方案保存与导出">
@@ -203,23 +226,9 @@ export function MapToolbar({
             </>
           ) : null}
         </div>
+        {routing && quickTools}
       </div>
-      <div className="map-quick">
-        {commands.filter((command) => command.quick).map((command) => (
-          <ToolbarButton key={command.id} command={command} />
-        ))}
-        <button
-          type="button"
-          className={resultsAvailable && resultsOpen ? "active" : ""}
-          disabled={!resultsAvailable}
-          aria-pressed={Boolean(resultsAvailable && resultsOpen)}
-          aria-label="方案展示"
-          title={resultsAvailable ? "显示或隐藏当前方案" : "当前没有方案结果"}
-          onClick={onToggleResults}
-        >
-          方案展示
-        </button>
-      </div>
+      {!routing && quickTools}
     </>
   );
 }

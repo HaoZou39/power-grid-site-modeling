@@ -7,13 +7,13 @@ import { RoutingAlgorithmControls } from "./routing_algorithm_controls";
 import type { RoutingEdit, RoutingFields } from "./routing_edit";
 import type { RoutingController } from "./use_routing_controller";
 import type { ReactNode } from "react";
-import { useState } from "react";
 
 type Controls = Pick<RoutingController, "edit" | "clusters" | "beginClusterReview" | "sharedPower" | "computeInventory" | "pick" | "draft" | "busy" | "endpointsLocked" | "resultRead" | "jobId" | "job" | "error" | "notice" |
   "update" | "beginPick" | "removeRegion" | "removeExistingLine" | "start" | "landuseStartBlocked" | "cancel" | "clearRoutes" | "clearRoutesDisabled" |
   "routeFavorites" | "constraintsPending" | "catalog" | "reviewRoutes" | "reviewJob" | "reviewJobId" | "towerEditRouteId" | "sketchPending">;
 
-export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, buildingMaskControl, children }: {
+export function RoutingControls({ open, onClose, state, scene, landuseBlocked, resizeHandle, buildingMaskControl, children }: {
+  open: boolean; onClose: () => void;
   state: Controls; scene: SceneRecord | null;
   landuseBlocked: boolean; buildingMaskControl: ReactNode; resizeHandle?: ReactNode; children?: ReactNode;
 }) {
@@ -23,14 +23,15 @@ export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, bu
   const shownJob = reviewJobId ? reviewJob : job;
   const shownJobId = reviewJobId ?? jobId;
   const reviewingLines = shownJob?.plugin_id === "routing.reevaluate_routes";
-  const [minimized, setMinimized] = useState(false);
   const elapsed = shownJob ? jobElapsedSeconds(shownJob) : null;
-  return <aside className={`hud-panel routing-controls${minimized ? " minimized" : ""}`} aria-label="选线配置">
-      {!minimized && resizeHandle}
-      <div className="hud-panel-head"><p className="hud-kicker">选线优化</p>
-        <button type="button" className="agent-min" aria-label={minimized ? "展开工作栏" : "最小化工作栏"}
-          onClick={() => setMinimized((current) => !current)}>{minimized ? "▢" : "–"}</button></div>
-      {!minimized && <div className="hud-panel-body">
+  return <aside className={`hud-panel routing-controls${open ? "" : " minimized"}`} hidden={!open && !children}
+    aria-label={open ? "选线配置" : "土地类型修改"}>
+      {open && <>{resizeHandle}
+        <div className="hud-panel-head"><p className="hud-kicker">选线优化</p>
+          <button type="button" className="drawer-close" aria-label="收起选线优化" onClick={onClose}>收起</button>
+        </div>
+      </>}
+      <div className="hud-panel-body" id="routing-controls-body" hidden={!open}>
       <fieldset disabled={busy || !scene?.ready || scene.read_only === true}>
         <BuildingClusterPanel buildingMaskControl={buildingMaskControl} clusters={state.clusters} beginReview={state.beginClusterReview} locked={landuseBlocked || busy} />
         {(["start", "end"] as const).map((which) => <section key={which} className="routing-connection">
@@ -117,7 +118,7 @@ export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, bu
         {busy && shownJobId && <button type="button" disabled={shownJob?.status === "cancelling"} onClick={cancel}>
           {shownJob?.status === "cancelling" ? "等待取消完成…" : reviewingLines ? "取消评价" : "取消选线"}</button>}
       </div>
-      {children}
+      {open && children}
       {(landuseBlocked || job || error || notice) && <section className="routing-status">
         {landuseBlocked && <p className="hud-note">开始选线时会先自动保存土地类型修改；保存失败或冲突时不会启动选线。</p>}
         {shownJob && <>
@@ -130,8 +131,8 @@ export function RoutingControls({ state, scene, landuseBlocked, resizeHandle, bu
         {error && <p className="error" role="alert">{error}</p>}
         {notice && <p className="hud-note">{notice}</p>}
       </section>}
-      </div>}
-      {minimized && children}
+      </div>
+      {!open && children}
     </aside>;
 }
 

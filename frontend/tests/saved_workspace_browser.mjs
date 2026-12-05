@@ -15,7 +15,7 @@ try {
   { encoding: "utf8", timeout: 40000, windowsHide: true });
   if (result.error) throw result.error;
   assert.equal(/data-result="([^"]*)"/.exec(result.stdout)?.[1], "PASS", /data-error="([^"]*)"/.exec(result.stdout)?.[1] ?? result.stderr);
-  console.log("saved workspace browser: independent corridor filters, reopen, CSV/PNG and collapsed controls passed");
+  console.log("saved workspace browser: independent corridor filters, reopen and CSV/PNG passed");
 } finally {
   const resolved = realpathSync(profile);
   if (resolved !== profile || dirname(resolved) !== tempRoot) throw new Error("Browser profile path changed");

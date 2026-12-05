@@ -91,6 +91,23 @@ async function moveSelectedSite() {
   await wait();
   document.querySelector<HTMLButtonElement>(".scheme-card form button[type=submit]")!.click();
 }
+async function checkRoutingControls() {
+  const routingMode = [...document.querySelectorAll<HTMLButtonElement>(".workspace-mode button")].find(el => el.textContent === "选线")!;
+  routingMode.click();
+  await wait();
+  const quick = document.querySelector<HTMLElement>(".map-toolbar .map-quick")!;
+  const launcher = quick.querySelector<HTMLButtonElement>('[aria-controls="routing-controls-body"]')!;
+  const panel = document.getElementById("routing-controls-body")!.closest("aside")!;
+  check(launcher.textContent === "选线优化" && quick.textContent?.includes("定位选线区"), "routing settings share the location toolbar");
+  check(launcher.getAttribute("aria-expanded") === "false" && !panel.getClientRects().length, "collapsed controls leave the map unobstructed");
+  launcher.click();
+  await wait();
+  check(launcher.getAttribute("aria-expanded") === "true" && panel.getClientRects().length, "the shortcut opens the routing settings");
+  panel.querySelector<HTMLButtonElement>('[aria-label="收起选线优化"]')!.click();
+  await wait();
+  check(!panel.getClientRects().length && document.activeElement === launcher, "closing the panel returns focus to its shortcut");
+}
+
 async function run() {
   for (let i = 0; i < 70 && (!button("1 个方案待重评") || !map?.getSource("footprints")); i++) await wait();
   check(button("1 个方案待重评"), "restored results show the pending count");
@@ -188,6 +205,7 @@ async function run() {
   for (let i = 0; i < 30 && !button("重试本方案"); i++) await wait();
   check(autoRequests.length === 2 && button("重试本方案") && !panel.textContent?.includes("重新评价旧方案"),
     "a site-only failure offers detail retry without the left-panel review action");
+  await checkRoutingControls();
 }
 void run().then(() => document.body.dataset.result = "PASS").catch(reason => {
   document.body.dataset.result = "FAIL"; document.body.dataset.error = String(reason);
