@@ -940,10 +940,11 @@ export function MapWorkspace({ health }: { health: string }) {
   const running = jobStarting || (job !== null && JobFollowUp.isActive(job.status));
   const siteReviewJob = job?.plugin_id === "site.reevaluate_poses" && JobFollowUp.isActive(job.status) ? job : null;
   const sitePendingCount = landuseState.dirty ? retainedSitePoses.length : staleRetained.length;
+  const hasSiteReviewCandidates = sitePendingCount > 0 || failedSiteIds.size > 0;
 
   function toggleSiteBox() {
     if (siteBoxSelecting) { setSiteBoxSelecting(false); return; }
-    if (siteReviewDisabled) return;
+    if (!hasSiteReviewCandidates || siteReviewDisabled) return;
     if (!mapFootprints.length) { setNotice("当前地图没有可框选的站址。"); return; }
     selectTool("pan");
     setSiteReviewOpen(true);
@@ -3683,7 +3684,8 @@ export function MapWorkspace({ health }: { health: string }) {
       />}
       <MapToolbar
         siteBoxSelection={problemType === "site" ? {
-          active: siteReviewOpen, disabled: !edit.poses.length,
+          active: siteReviewOpen && hasSiteReviewCandidates,
+          disabled: !edit.poses.length || !hasSiteReviewCandidates,
           onToggle: () => siteReviewOpen ? closeSiteReview() : setSiteReviewOpen(true),
         } : undefined}
         routing={problemType === "routing" ? { busy: routing.busy, endpointsLocked: routing.endpointsLocked, allowStopPrepare: preparing && !routingBusy, editDisabled: !sceneReady || scene?.read_only === true, picking: routing.pick, beginPick: routing.beginPick } : undefined}
@@ -4079,12 +4081,12 @@ export function MapWorkspace({ health }: { health: string }) {
               重评全部待评方案（{sitePendingCount}）
             </button>}
             <button type="button" aria-pressed={siteBoxSelecting}
-              disabled={siteReviewDisabled && !siteBoxSelecting && !boxedIds.size}
+              disabled={(!hasSiteReviewCandidates || siteReviewDisabled) && !siteBoxSelecting && !boxedIds.size}
               onClick={siteBoxSelecting || !boxedIds.size ? toggleSiteBox : () => setBoxedSiteIds([])}>
               {siteBoxSelecting ? "取消框选" : boxedIds.size > 0 ? "清除框选" : "框选重评方案"}
             </button>
             {boxedIds.size > 0 && <>
-              <button type="button" disabled={siteReviewDisabled}
+              <button type="button" disabled={siteReviewDisabled || !hasSiteReviewCandidates}
                 onClick={() => void reevaluateStaleSolutions([...boxedIds], { clearBoxOnSuccess: true })}>重评所选方案</button>
             </>}
             {siteReviewJob && siteReviewJob.status !== "cancelling" && <button type="button" onClick={() => {

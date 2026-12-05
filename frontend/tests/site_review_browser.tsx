@@ -177,20 +177,18 @@ async function run() {
   const finished = await source.getData();
   check(finished.type === "FeatureCollection" && finished.features.length === 2
     && finished.features.every(feature => !feature.properties?.review_status), "successful review clears the status colors");
-  check(button("重评所选方案"), "retrying all failures leaves the box selection available");
-  button("重评所选方案")!.click();
-  for (let i = 0; i < 20 && jobNumber < 4; i++) await wait();
-  check(jobNumber === 4 && request?.config.poses.length === 1, "the box still targets one candidate");
-  Object.assign(job!, {status:"succeeded", message:"已完成", error:null, result:{data:{
-    coordinate_context:{scene_id:"sample",frame_id:"grid",frame:grid}, data_version:version,
-    items:[{id:"a",metrics}],
-  }}});
-  for (let i = 0; i < 35 && button("重评所选方案"); i++) await wait();
-  check(!button("重评所选方案"), "successful scoped review clears the active selection");
-  check(boxAction() === "框选重评方案", "the box action returns to start after a successful review");
-  const unboxed = await source.getData();
-  check(unboxed.type === "FeatureCollection" && unboxed.features.every(feature => !feature.properties?.boxed),
-    "successful scoped review removes the highlight from the map");
+  check(button("重评所选方案")?.disabled, "reviewing the box is disabled once there are no pending candidates");
+  check(boxAction() === "清除框选", "the previous selection can still be cleared");
+  button("清除框选")!.click();
+  await wait();
+  check(document.querySelector<HTMLButtonElement>(".site-review-dialog button[aria-pressed]")?.disabled,
+    "the dialog cannot start another box when all results are current");
+  button("编辑")!.click();
+  await wait();
+  const finishedToggle = [...document.querySelectorAll<HTMLButtonElement>(".ribbon-commands button")]
+    .find(item => item.textContent?.trim() === "框选重评方案");
+  check(finishedToggle?.disabled && finishedToggle.getAttribute("aria-pressed") === "false",
+    "the toolbar entry is disabled and unhighlighted after the last review");
 }
 void run().then(() => document.body.dataset.result = "PASS").catch(reason => {
   document.body.dataset.result = "FAIL"; document.body.dataset.error = String(reason);

@@ -68,8 +68,9 @@ assert.equal(reopened[1],b);
 assert.equal(evaluation.poseFreshness(reopened[0].evaluatedFor,"scene",{...inputs,...layerVersion},reopened[0]),"current");
 
 for(const mode of ["success","success-without-close","version","generation","pose","incomplete","cancel","failure"]){
-  const state = {edit:edit.withPoses([a]),notices:[],removed:0,closed:0};
-  const current = {...context,pendingReevaluation:{current:{...pending.current,closeDialogOnSuccess:mode!=="success-without-close"}},
+  const state = {edit:edit.withPoses([a]),notices:[],removed:0,closed:0,boxed:["a","b","other"]};
+  const current = {...context,pendingReevaluation:{current:{...pending.current,
+    closeDialogOnSuccess:mode!=="success-without-close", clearBoxOnSuccess:mode==="success-without-close"}},
     editRef:{current:state.edit},diversityPool:{current:[a,b]},
     evaluationSnapshot:{current:{sceneId:"scene",dataVersion:{scene_revision:mode==="version"?"v3":"v2"}}},
     solutionGeneration:{current:{capture:()=>mode==="generation"?4:3}},
@@ -79,11 +80,12 @@ for(const mode of ["success","success-without-close","version","generation","pos
         items:mode==="incomplete"?undefined:["a","b"].map(id=>({id,metrics:{dem_soft:7,is_feasible:true}}))}}},
     window:{localStorage:{removeItem(){state.removed++;}}},mergeReevaluation,
     setEdit:next=>{state.edit=next;},setNotice:message=>state.notices.push(message),useEffect:fn=>fn(),
-    closeSiteReview:()=>{state.closed++;}};
+    closeSiteReview:()=>{state.closed++;},setBoxedSiteIds:update=>{state.boxed=update(state.boxed);}};
   if(mode==="pose")current.editRef.current=edit.withPoses([{...a,x:201}]);
   for (const match of finish.matchAll(/\b(set\w+)\(/g)) if (!(match[1] in current)) current[match[1]]=()=>{};
   runInNewContext(compile(finish),current);
   assert.equal(state.closed, mode==="success" ? 1 : 0, mode);
+  assert.equal(state.boxed.join(","), mode==="success-without-close" ? "other" : "a,b,other", mode);
   if(mode.startsWith("success")){
     assert.equal(Number(state.edit.poses[0].demSoft),7);
     assert.equal(current.diversityPool.current.length,2);
