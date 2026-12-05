@@ -1,4 +1,5 @@
 import type { SceneRecord } from "../api";
+import { OptimizationPanel } from "../map/optimization_panel";
 import { formatElapsedTime, jobElapsedSeconds, JOB_STATUS_LABEL } from "../run_status";
 import { ROUTING_FIELD_LABELS } from "./routing_edit";
 import { powerLayerLabel } from "../map/power_lines";
@@ -24,14 +25,7 @@ export function RoutingControls({ open, onClose, state, scene, landuseBlocked, r
   const shownJobId = reviewJobId ?? jobId;
   const reviewingLines = shownJob?.plugin_id === "routing.reevaluate_routes";
   const elapsed = shownJob ? jobElapsedSeconds(shownJob) : null;
-  return <aside className={`hud-panel routing-controls${open ? "" : " minimized"}`} hidden={!open && !children}
-    aria-label={open ? "选线配置" : "土地类型修改"}>
-      {open && <>{resizeHandle}
-        <div className="hud-panel-head"><p className="hud-kicker">选线优化</p>
-          <button type="button" className="drawer-close" aria-label="收起选线优化" onClick={onClose}>收起</button>
-        </div>
-      </>}
-      <div className="hud-panel-body" id="routing-controls-body" hidden={!open}>
+  return <OptimizationPanel mode="routing" open={open} onClose={onClose} resizeHandle={resizeHandle} footer={children}>
       <fieldset disabled={busy || !scene?.ready || scene.read_only === true}>
         <BuildingClusterPanel buildingMaskControl={buildingMaskControl} clusters={state.clusters} beginReview={state.beginClusterReview} locked={landuseBlocked || busy} />
         {(["start", "end"] as const).map((which) => <section key={which} className="routing-connection">
@@ -118,7 +112,6 @@ export function RoutingControls({ open, onClose, state, scene, landuseBlocked, r
         {busy && shownJobId && <button type="button" disabled={shownJob?.status === "cancelling"} onClick={cancel}>
           {shownJob?.status === "cancelling" ? "等待取消完成…" : reviewingLines ? "取消评价" : "取消选线"}</button>}
       </div>
-      {open && children}
       {(landuseBlocked || job || error || notice) && <section className="routing-status">
         {landuseBlocked && <p className="hud-note">开始选线时会先自动保存土地类型修改；保存失败或冲突时不会启动选线。</p>}
         {shownJob && <>
@@ -131,9 +124,7 @@ export function RoutingControls({ open, onClose, state, scene, landuseBlocked, r
         {error && <p className="error" role="alert">{error}</p>}
         {notice && <p className="hud-note">{notice}</p>}
       </section>}
-      </div>
-      {!open && children}
-    </aside>;
+    </OptimizationPanel>;
 }
 
 function routingBudget(edit: RoutingEdit): string | undefined {

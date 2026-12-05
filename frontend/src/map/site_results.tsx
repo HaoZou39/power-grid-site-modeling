@@ -22,6 +22,7 @@ const COLUMNS: readonly { key: SiteSortKey; label: string }[] = [
 export function SiteResults({
   active = true,
   open = true,
+  topInset = 0,
   onClose,
   poses,
   selectedId,
@@ -37,6 +38,7 @@ export function SiteResults({
 }: {
   active?: boolean;
   open?: boolean;
+  topInset?: number;
   onClose?: () => void;
   onFilterSourceChange?: (source: FilterCaseSource | null) => void;
   caseContext?: FilterCaseContext;
@@ -150,6 +152,7 @@ export function SiteResults({
     defaultSize: { width: 720, height: 320 },
     minSize: { width: 320, height: 160 },
     margin: 18,
+    topInset,
     positionKey: poses.length === 0 ? "hidden" : "shown",
     initialPosition: (bounds, size) => ({
       x: bounds.width - size.width - 18,
@@ -160,7 +163,7 @@ export function SiteResults({
   return <section
     ref={panelRef}
     className={["site-results", panel.dragging ? "panel-dragging" : "", panel.resizing ? "panel-resizing" : ""].filter(Boolean).join(" ")}
-    style={{ ...panel.style, maxHeight: "none", display: active && open ? undefined : "none" }}
+    style={{ ...panel.style, maxHeight: panel.desktop ? "none" : undefined, display: active && open ? undefined : "none" }}
     aria-label="选址方案"
   >
     <div className="site-results-head panel-drag-handle" title="拖动选址列表" {...panel.dragHandleProps}>

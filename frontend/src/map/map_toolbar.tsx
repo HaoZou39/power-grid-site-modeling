@@ -56,14 +56,16 @@ export function MapToolbar({
   poseAddDisabled,
   poseAddDisabledReason,
   routing,
+  controlsOpen,
+  controlsButtonRef,
+  onToggleControls,
   filteredResults,
 }: {
   filteredResults?: FilterFileActions;
-  routing?: RoutingToolbar & {
-    controlsOpen: boolean;
-    onToggleControls: () => void;
-    controlsButtonRef: RefObject<HTMLButtonElement | null>;
-  };
+  routing?: RoutingToolbar;
+  controlsOpen: boolean;
+  controlsButtonRef?: RefObject<HTMLButtonElement | null>;
+  onToggleControls: () => void;
   poseAddDisabled?: boolean;
   poseAddDisabledReason?: string;
   tool: MapToolName;
@@ -145,28 +147,10 @@ export function MapToolbar({
     poseAddDisabledReason,
   });
   const commands = routing ? routingToolbarCommands(baseCommands, routing) : baseCommands;
-  const tabCommands = commands.filter((command) => command.group === tab && (!routing || !command.quick));
-  const quickTools = <div className="map-quick" role="group" aria-label="地图快捷工具">
-    {routing && <button type="button" ref={routing.controlsButtonRef} className={routing.controlsOpen ? "active" : ""}
-      aria-expanded={routing.controlsOpen} aria-controls="routing-controls-body" onClick={routing.onToggleControls}>选线优化</button>}
-    {commands.filter((command) => command.quick).map((command) => (
-      <ToolbarButton key={command.id} command={command} />
-    ))}
-    <button
-      type="button"
-      className={resultsAvailable && resultsOpen ? "active" : ""}
-      disabled={!resultsAvailable}
-      aria-pressed={Boolean(resultsAvailable && resultsOpen)}
-      aria-label="方案展示"
-      title={resultsAvailable ? "显示或隐藏当前方案" : "当前没有方案结果"}
-      onClick={onToggleResults}
-    >
-      方案展示
-    </button>
-  </div>;
+  const tabCommands = commands.filter((command) => command.group === tab);
   return (
     <>
-      <div className={routing ? "map-toolbar routing-toolbar" : "map-toolbar"}>
+      <div className="map-toolbar">
         <div className="ribbon-tabs" role="tablist">
           <div className="ribbon-tab-group">
             {TOOLBAR_GROUPS.map((group) => (
@@ -226,9 +210,25 @@ export function MapToolbar({
             </>
           ) : null}
         </div>
-        {routing && quickTools}
       </div>
-      {!routing && quickTools}
+      <div className="map-quick" role="group" aria-label="地图快捷工具">
+        <button type="button" ref={controlsButtonRef} aria-expanded={controlsOpen}
+          aria-controls={routing ? "routing-controls-body" : "site-controls-body"} onClick={onToggleControls}>优化参数设置</button>
+        {commands.filter((command) => command.quick).map((command) => (
+          <ToolbarButton key={command.id} command={command} />
+        ))}
+        <button
+          type="button"
+          className={resultsAvailable && resultsOpen ? "active" : ""}
+          disabled={!resultsAvailable}
+          aria-pressed={Boolean(resultsAvailable && resultsOpen)}
+          aria-label="方案展示"
+          title={resultsAvailable ? "显示或隐藏当前方案" : "当前没有方案结果"}
+          onClick={onToggleResults}
+        >
+          方案展示
+        </button>
+      </div>
     </>
   );
 }

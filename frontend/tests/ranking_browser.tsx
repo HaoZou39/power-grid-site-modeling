@@ -88,7 +88,7 @@ function Fixture() {
   const [png, setPng] = useState<FilterSnapshot | null>(null);
   const baseName = site ? siteExperimentName("测试", 10, 20) : routingExperimentName("测试", { lng: 120, lat: 27 }, { lng: 121, lat: 28 });
   const toolbar = { tool: "pan", scenes: [], sceneId: null, sceneLabel: "测试", notify: noop, focusSite: noop, setTool: noop,
-    landuseOperation: "paint", landuseTargetClass: "field", landuseEditDisabled: {} } as ComponentProps<typeof MapToolbar>;
+    landuseOperation: "paint", landuseTargetClass: "field", landuseEditDisabled: {}, controlsOpen: false, onToggleControls: noop } as ComponentProps<typeof MapToolbar>;
   return <><MapToolbar {...toolbar} filteredResults={{ total: source?.total ?? 0, retained: source?.retained ?? 0,
     disabled: !source?.total, onSave: () => setPending(source!.capture()),
     onExport: (format) => { if (format === "png") setPng(source!.capture()); } }} />

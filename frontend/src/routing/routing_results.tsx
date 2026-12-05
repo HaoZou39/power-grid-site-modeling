@@ -26,9 +26,10 @@ const DEFAULT_DETAIL_WIDTH = 400;
 const DEFAULT_OVERVIEW_WIDTH = 560;
 const objectiveText = (value: unknown, digits = 1) => formatFinite(value, digits) || "不可用";
 
-export function RoutingResults({ active = true, open = true, onClose, state, sceneName, frame, onDisplayedRoutesChange, onCorridorViewChange, onFilterSourceChange, onOutsideFilterChange }: {
+export function RoutingResults({ active = true, open = true, topInset = 0, onClose, state, sceneName, frame, onDisplayedRoutesChange, onCorridorViewChange, onFilterSourceChange, onOutsideFilterChange }: {
   active?: boolean;
   open?: boolean;
+  topInset?: number;
   onClose?: () => void;
   sceneName: string;
   frame: SceneFrameInfo | null;
@@ -232,18 +233,20 @@ export function RoutingResults({ active = true, open = true, onClose, state, sce
   // A restored case may start in detail view; never record that first frame as overview.
   const panelSizes = useRef<{ focused: boolean; overview: { width: number; height: number } | null; detail: { width: number; height: number } | null }>({ focused: activeFocusGroupId !== null, overview: null, detail: null });
   const [fixedHeights, setFixedHeights] = useState({ overview: false, detail: false });
+  const panelView = activeFocusGroupId ? "detail" : "overview";
   const panel = useDraggablePanel(panelRef, {
     defaultSize: { width: DEFAULT_DETAIL_WIDTH, height: 600 },
     minSize: { width: 320, height: 160 },
     manageSize: false,
-    topInset: 180,
+    topInset,
     margin: 0,
     resizeAnchor: "left",
     pinToRight: true,
-    positionKey: activeFocusGroupId ? "detail" : "overview",
+    dockBottom: fixedHeights[panelView] ? undefined : 18,
+    positionKey: panelView,
     initialPosition: (bounds, size) => ({
       x: Math.max(0, bounds.width - size.width),
-      y: 180,
+      y: bounds.height - size.height - 18,
     }),
   });
   useLayoutEffect(() => {
@@ -281,7 +284,6 @@ export function RoutingResults({ active = true, open = true, onClose, state, sce
   function toggleCorridorRoutes() {
     updateView((current) => ({ ...current, mapMode: "grouped", showAllCorridorRoutes: !current.showAllCorridorRoutes }));
   }
-  const panelView = activeFocusGroupId ? "detail" : "overview";
   return <section ref={panelRef} className={["routing-results", panel.dragging ? "panel-dragging" : ""].filter(Boolean).join(" ")}
     style={{ ...panel.style, "--routing-panel-width": `${panel.frame?.width ?? DEFAULT_DETAIL_WIDTH}px`, width: !activeFocusGroupId && !fixedHeights.overview ? "max-content" : panel.frame?.width ?? DEFAULT_DETAIL_WIDTH, ...(panel.frame && fixedHeights[panelView] ? { height: panel.frame.height } : {}), display: active && open ? undefined : "none" } as CSSProperties} aria-label="选线结果">
       <div className="routing-results-head panel-drag-handle" title="拖动选线结果" {...panel.dragHandleProps}>

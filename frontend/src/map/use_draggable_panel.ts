@@ -16,6 +16,7 @@ type DraggablePanelOptions = {
   topInset?: number;
   resizeAnchor?: "left" | "right";
   pinToRight?: boolean;
+  dockBottom?: number;
 };
 
 const DEFAULT_MARGIN = 8;
@@ -89,6 +90,7 @@ export function useDraggablePanel<T extends HTMLElement>(
     topInset = 0,
     resizeAnchor = "right",
     pinToRight = false,
+    dockBottom,
   }: DraggablePanelOptions,
 ) {
   const [desktop, setDesktop] = useState(() => (
@@ -276,7 +278,7 @@ export function useDraggablePanel<T extends HTMLElement>(
       kind === "move"
       && (event.target as HTMLElement).closest("button, a, input, select, textarea, [data-panel-drag-ignore]")
     ) return;
-    const current = frameRef.current ?? captureFrame();
+    const current = dockBottom !== undefined ? captureFrame() : frameRef.current ?? captureFrame();
     if (!current) return;
     event.preventDefault();
     event.stopPropagation();
@@ -359,13 +361,15 @@ export function useDraggablePanel<T extends HTMLElement>(
     }
   }
 
+  const pinnedToRight = pinToRight && !manuallyPositioned.current;
+  const bottom = pinnedToRight && !resizing ? dockBottom : undefined;
   const style: CSSProperties | undefined = desktop && frame
     ? {
         position: "absolute",
-        left: pinToRight && !manuallyPositioned.current ? "auto" : frame.x,
-        top: frame.y,
-        right: pinToRight && !manuallyPositioned.current ? margin : "auto",
-        bottom: "auto",
+        left: pinnedToRight ? "auto" : frame.x,
+        top: bottom === undefined ? frame.y : "auto",
+        right: pinnedToRight ? margin : "auto",
+        bottom: bottom ?? "auto",
         ...(manageSize ? { width: frame.width, height: frame.height } : {}),
         margin: 0,
       }

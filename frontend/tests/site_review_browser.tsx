@@ -91,21 +91,41 @@ async function moveSelectedSite() {
   await wait();
   document.querySelector<HTMLButtonElement>(".scheme-card form button[type=submit]")!.click();
 }
+function settingsShortcut(mode: "site" | "routing") {
+  const quick = document.querySelector<HTMLElement>(".map-app > .map-quick")!;
+  check(quick, "both modes should float shortcuts over the map, outside the ribbon");
+  const settings = quick.querySelector<HTMLButtonElement>(`[aria-controls="${mode}-controls-body"]`)!;
+  const locate = [...quick.querySelectorAll("button")].find(el => el.textContent === (mode === "site" ? "定位选址区" : "定位选线区"))!;
+  check(settings?.textContent === "优化参数设置" && locate, "settings and location are in the same dock");
+  for (const control of [settings, locate]) {
+    check(getComputedStyle(control).backgroundColor === "rgba(0, 0, 0, 0)", "settings and location must remain transparent");
+  }
+  return settings;
+}
+
 async function checkRoutingControls() {
-  const routingMode = [...document.querySelectorAll<HTMLButtonElement>(".workspace-mode button")].find(el => el.textContent === "选线")!;
-  routingMode.click();
+  const modes = document.querySelector<HTMLElement>(".workspace-mode")!;
+  const site = settingsShortcut("site");
+  const siteOpen = site.getAttribute("aria-expanded");
+  const siteBox = site.getBoundingClientRect();
+  modes.querySelectorAll("button")[1].click();
   await wait();
-  const quick = document.querySelector<HTMLElement>(".map-toolbar .map-quick")!;
-  const launcher = quick.querySelector<HTMLButtonElement>('[aria-controls="routing-controls-body"]')!;
+  const launcher = settingsShortcut("routing");
   const panel = document.getElementById("routing-controls-body")!.closest("aside")!;
-  check(launcher.textContent === "选线优化" && quick.textContent?.includes("定位选线区"), "routing settings share the location toolbar");
-  check(launcher.getAttribute("aria-expanded") === "false" && !panel.getClientRects().length, "collapsed controls leave the map unobstructed");
-  launcher.click();
-  await wait();
-  check(launcher.getAttribute("aria-expanded") === "true" && panel.getClientRects().length, "the shortcut opens the routing settings");
-  panel.querySelector<HTMLButtonElement>('[aria-label="收起选线优化"]')!.click();
+  check(siteBox.x === launcher.getBoundingClientRect().x && siteBox.y === launcher.getBoundingClientRect().y, "switching modes keeps the settings in place");
+  check(launcher.getAttribute("aria-expanded") === "true" && panel.getClientRects().length, "the routing workspace first opens with its parameters");
+  panel.querySelector<HTMLButtonElement>('[aria-label="收起优化参数设置"]')!.click();
   await wait();
   check(!panel.getClientRects().length && document.activeElement === launcher, "closing the panel returns focus to its shortcut");
+  modes.querySelectorAll("button")[0].click();
+  await wait();
+  check(settingsShortcut("site").getAttribute("aria-expanded") === siteOpen, "site settings keep their own state");
+  modes.querySelectorAll("button")[1].click();
+  await wait();
+  check(settingsShortcut("routing").getAttribute("aria-expanded") === "false", "routing settings stay collapsed across mode switches");
+  launcher.click();
+  await wait();
+  check(launcher.getAttribute("aria-expanded") === "true" && panel.getClientRects().length, "settings reopen from the map");
 }
 
 async function run() {
@@ -134,8 +154,10 @@ async function run() {
     await wait();
   }
   check(button("重评全部待评方案（2）"), "committing a zone opens the dialog and marks all candidates pending");
-  const panel = document.querySelector<HTMLElement>("aside.hud-panel.minimized:not(.routing-controls)")!;
-  panel.querySelector<HTMLButtonElement>('[aria-label="展开工作栏"]')!.click();
+  const siteSettings = settingsShortcut("site");
+  check(siteSettings.getAttribute("aria-expanded") === "false", "the restored case keeps its parameter panel collapsed");
+  siteSettings.click();
+  const panel = document.getElementById("site-controls-body")!.closest("aside")!;
   await wait();
   check(panel.textContent?.includes("重新评价旧方案"), "shared constraints expose the left-panel review action");
   check(autoRequests.length === 0, "drawing the zone does not start evaluation");

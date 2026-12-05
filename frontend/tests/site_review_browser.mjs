@@ -16,7 +16,7 @@ try {
   if (result.error) throw result.error;
   const outcome = /data-result="([^"]*)"/.exec(result.stdout)?.[1];
   if (outcome !== "PASS") throw new Error(/data-error="([^"]*)"/.exec(result.stdout)?.[1] ?? result.stderr);
-  console.log("site review browser: pending colors, exports, scoped submission, failure retention, retry and routing settings toggle passed");
+  console.log("site review browser: pending colors, exports, scoped submission, failure retention, retry and shared transparent map settings passed");
 } finally {
   if (dirname(profile) === root && realpathSync(profile) === profile) rmSync(profile,{recursive:true,force:true,maxRetries:6,retryDelay:300});
 }

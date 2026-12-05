@@ -1,4 +1,5 @@
 import { RoutingWorkspace } from "../routing/routing_workspace";
+import { OptimizationPanel } from "./optimization_panel";
 import { clampWorkPanelWidth, WorkPanelResize } from "./work_panel_resize";
 import type { CSSProperties, ReactNode, RefObject } from "react";
 import { useRoutingController } from "../routing/use_routing_controller";
@@ -367,8 +368,9 @@ export function MapWorkspace({ health }: { health: string }) {
   const [agentOpen, setAgentOpen] = useState(false);
   const [siteResultsOpen, setSiteResultsOpen] = useState(false);
   const [routingResultsOpen, setRoutingResultsOpen] = useState(false);
-  const [routingControlsOpen, setRoutingControlsOpen] = useState(false);
-  const routingControlsButton = useRef<HTMLButtonElement>(null);
+  const [routingControlsOpen, setRoutingControlsOpen] = useState(true);
+  const controlsButton = useRef<HTMLButtonElement>(null);
+  const [resultsTopInset, setResultsTopInset] = useState(0);
   const [seenRoutingLoad, setSeenRoutingLoad] = useState(0);
   const [askPose, setAskPose] = useState<AskPose | null>(null);
   const [askRouting, setAskRouting] = useState<AskRouting | null>(null);
@@ -3279,23 +3281,24 @@ export function MapWorkspace({ health }: { health: string }) {
 
   useLayoutEffect(() => {
     const root = workspaceRef.current;
-    if (!root) return;
+    const title = root?.querySelector(".hud-top");
+    const toolbar = root?.querySelector(".map-toolbar");
+    const dock = root?.querySelector(".map-quick");
+    if (!root || !title || !toolbar || !dock) return;
     const measure = () => {
-      const title = root.querySelector<HTMLElement>(".hud-top");
-      const toolbar = root.querySelector<HTMLElement>(".map-toolbar");
-      if (!title || !toolbar) return;
       const rootTop = root.getBoundingClientRect().top;
       const titleHeight = title.getBoundingClientRect().bottom - rootTop;
       root.style.setProperty("--hud-title-height", `${titleHeight}px`);
       const chromeBottom = toolbar.getBoundingClientRect().bottom - rootTop;
       root.style.setProperty("--map-chrome-bottom", `${chromeBottom}px`);
+      setResultsTopInset(getComputedStyle(dock).position === "absolute"
+        ? Math.ceil(dock.getBoundingClientRect().bottom - rootTop) + 12 : 0);
     };
     measure();
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
-    const title = root.querySelector(".hud-top");
-    const toolbar = root.querySelector(".map-toolbar");
-    if (title) observer?.observe(title);
-    if (toolbar) observer?.observe(toolbar);
+    observer?.observe(title);
+    observer?.observe(toolbar);
+    observer?.observe(dock);
     window.addEventListener("resize", measure);
     return () => {
       observer?.disconnect();
@@ -3451,6 +3454,15 @@ export function MapWorkspace({ health }: { health: string }) {
   const viewportWidth = workspaceBounds ? workspaceBounds.right - workspaceBounds.left : window.innerWidth;
   const workPanelWidth = clampWorkPanelWidth(requestedPanelWidth, viewportWidth);
   const resizeHandle = <WorkPanelResize width={workPanelWidth} viewportWidth={viewportWidth} onChange={setRequestedPanelWidth} />;
+  const controlsOpen = problemType === "site" ? !panelMinimized : routingControlsOpen;
+  function changeControlsOpen(open: boolean) {
+    if (problemType === "site") setPanelMinimized(!open);
+    else setRoutingControlsOpen(open);
+  }
+  function closeControls() {
+    changeControlsOpen(false);
+    controlsButton.current?.focus();
+  }
   const selectedCoordinates = selected && sceneFrame ? {
     value: sceneFrame.localToLngLat(selected),
     resetKey: `${edit.sceneName}:${selected.id}`,
@@ -3458,8 +3470,8 @@ export function MapWorkspace({ health }: { health: string }) {
     onConfirm: (longitude: string, latitude: string) => applyPoseCoordinates(longitude, latitude, selected.id),
   } : null;
   return (
-    <div ref={workspaceRef} className={panelMinimized ? "map-app panel-minimized" : "map-app"} data-theme={theme}
-      style={{ "--work-panel-width": `${workPanelWidth}px` } as CSSProperties}>
+    <div ref={workspaceRef} className={controlsOpen ? "map-app" : "map-app panel-minimized"} data-theme={theme}
+      style={{ "--work-panel-width": `${workPanelWidth}px`, "--results-top-inset": `${resultsTopInset}px` } as CSSProperties}>
       {sceneFrame ? <WorldMap
         key={scene?.id ?? "loading"}
         frame={sceneFrame}
@@ -3620,9 +3632,8 @@ export function MapWorkspace({ health }: { health: string }) {
         visible={showSchemeCard}
       />}
       <MapToolbar
+        controlsOpen={controlsOpen} controlsButtonRef={controlsButton} onToggleControls={() => changeControlsOpen(!controlsOpen)}
         routing={problemType === "routing" ? {
-          controlsOpen: routingControlsOpen, controlsButtonRef: routingControlsButton,
-          onToggleControls: () => setRoutingControlsOpen((open) => !open),
           busy: routing.busy, endpointsLocked: routing.endpointsLocked, allowStopPrepare: preparing && !routingBusy,
           editDisabled: !sceneReady || scene?.read_only === true, picking: routing.pick, beginPick: routing.beginPick,
         } : undefined}
@@ -3714,7 +3725,7 @@ export function MapWorkspace({ health }: { health: string }) {
         onLanduseClass={chooseLanduseClass}
       />
       <RoutingWorkspace buildingMaskControl={buildingMaskControl} controlsOpen={routingControlsOpen}
-        onCloseControls={() => { setRoutingControlsOpen(false); routingControlsButton.current?.focus(); }}
+        onCloseControls={closeControls} resultsTopInset={resultsTopInset}
         resultsOpen={routingResultsOpen} onCloseResults={() => setRoutingResultsOpen(false)} positionRef={schemePosition} obstacles={routingSchemeSnapshot?.boxes ?? null}
         projection={routingSchemeSnapshot ? routingProjection : null} workspaceBounds={workspaceBounds} {...routingProps} state={routing} resizeHandle={resizeHandle}
         zIndex={floatingPanelZIndex(panelOrder, "scheme")} onBringToFront={() => bringToFront("scheme")}
@@ -3996,52 +4007,8 @@ export function MapWorkspace({ health }: { health: string }) {
           onCancelDelete={() => setPendingDeleteId(null)}
         />
       )}
-      <SiteResults
-        active={problemType === "site"}
-        open={siteResultsOpen}
-        onClose={() => setSiteResultsOpen(false)}
-        key={`${scene?.id}:${loadedCaseId}:${siteFilterCase?.load ?? 0}`}
-        poses={edit.poses}
-        restoredSnapshot={siteFilterCase?.id === loadedCaseId ? siteFilterCase.snapshot : null}
-        caseContext={scene ? { problem_type: "site", scene_name: scene.id,
-          source_experiment_id: loadedCaseId ?? siteOutcome?.experimentId ?? null,
-          scene_version: siteFilterCase?.id === loadedCaseId && !edit.poses.some((pose) => pose.reevaluated)
-            ? siteFilterCase.snapshot.scene_version : { ...dataVersion }, scope: { diversity_level: diversityLevel },
-          context: { frame: scene.frame, widthM: edit.widthM, heightM: edit.heightM, form: edit.searchConfig(),
-            coordinate_system: "local_meters", theta_unit: "radian" },
-        } : undefined}
-        sourceKey={`${scene?.id ?? ""}:${loadedCaseId ?? siteOutcome?.experimentId ?? "current"}:${diversityLevel}`}
-        onRetainedChange={setRetainedSiteIds}
-        onFilterSourceChange={setSiteFilterSource}
-        selectedId={edit.selectedPoseId}
-        hasOrigin={origin !== null}
-        includeDemand={edit.includeDemand}
-        freshness={(pose) => siteReviewColors.get(pose.id) === "failed" ? "pending" : freshnessOf(pose)}
-        comparedIds={comparedIds}
-        onToggleCompare={toggleSiteComparison}
-        onSelect={selectPoseFromList}
-        review={{ pending: sitePendingCount, busy: !!siteReviewJob || reevaluating, onOpen: () => {
-          const pose = edit.poses.find(item => siteReviewColors.has(item.id)) ?? edit.poses[0];
-          if (pose) selectPoseAndOpen(pose.id);
-        } }}
-      />
       <div style={{ display: problemType === "site" ? "contents" : "none" }}>
-      <aside className={panelMinimized ? "hud-panel minimized" : "hud-panel"}>
-        {!panelMinimized && resizeHandle}
-        <div className="hud-panel-head">
-          <p className="hud-kicker">选址优化</p>
-          <button
-            type="button"
-            className="agent-min"
-            aria-label={panelMinimized ? "展开工作栏" : "最小化工作栏"}
-            title={panelMinimized ? "展开工作栏" : "最小化工作栏"}
-            onClick={() => setPanelMinimized((current) => !current)}
-          >
-            {panelMinimized ? "▢" : "–"}
-          </button>
-        </div>
-        {!panelMinimized && (
-        <div className="hud-panel-body">
+      <OptimizationPanel mode="site" open={!panelMinimized} onClose={closeControls} resizeHandle={resizeHandle} footer={landuseFooter}>
         <p className="hud-note">{scene ? `${scene.title} · ${scene.ready ? "已准备" : "尚未构建"}` : "正在读取场景"}</p>
         <StationSizeInputs length={rectW} width={rectH} ready={defaultSize !== null} onChange={(length, width) => {
           setRectW(length);
@@ -4187,10 +4154,36 @@ export function MapWorkspace({ health }: { health: string }) {
             <li>Ctrl+Z：撤销支持的编辑操作</li>
           </ul>
         </details>
-        </div>
-        )}
-        {landuseFooter}
-      </aside>
+      </OptimizationPanel>
+      <SiteResults
+        active={problemType === "site"}
+        open={siteResultsOpen} topInset={resultsTopInset}
+        onClose={() => setSiteResultsOpen(false)}
+        key={`${scene?.id}:${loadedCaseId}:${siteFilterCase?.load ?? 0}`}
+        poses={edit.poses}
+        restoredSnapshot={siteFilterCase?.id === loadedCaseId ? siteFilterCase.snapshot : null}
+        caseContext={scene ? { problem_type: "site", scene_name: scene.id,
+          source_experiment_id: loadedCaseId ?? siteOutcome?.experimentId ?? null,
+          scene_version: siteFilterCase?.id === loadedCaseId && !edit.poses.some((pose) => pose.reevaluated)
+            ? siteFilterCase.snapshot.scene_version : { ...dataVersion }, scope: { diversity_level: diversityLevel },
+          context: { frame: scene.frame, widthM: edit.widthM, heightM: edit.heightM, form: edit.searchConfig(),
+            coordinate_system: "local_meters", theta_unit: "radian" },
+        } : undefined}
+        sourceKey={`${scene?.id ?? ""}:${loadedCaseId ?? siteOutcome?.experimentId ?? "current"}:${diversityLevel}`}
+        onRetainedChange={setRetainedSiteIds}
+        onFilterSourceChange={setSiteFilterSource}
+        selectedId={edit.selectedPoseId}
+        hasOrigin={origin !== null}
+        includeDemand={edit.includeDemand}
+        freshness={(pose) => siteReviewColors.get(pose.id) === "failed" ? "pending" : freshnessOf(pose)}
+        comparedIds={comparedIds}
+        onToggleCompare={toggleSiteComparison}
+        onSelect={selectPoseFromList}
+        review={{ pending: sitePendingCount, busy: !!siteReviewJob || reevaluating, onOpen: () => {
+          const pose = edit.poses.find(item => siteReviewColors.has(item.id)) ?? edit.poses[0];
+          if (pose) selectPoseAndOpen(pose.id);
+        } }}
+      />
       {showSchemeCard && selected && (
         <SchemeCard
           schemeId={selected.id}

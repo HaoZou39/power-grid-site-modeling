@@ -58,6 +58,18 @@ async function run() {
   check(document.querySelectorAll("tbody tr").length === 2, "restore focused corridor");
   check(source?.total === 4 && source.retained === 3, "workspace counts include the other corridor");
   check(!document.querySelector(".routing-mode-switch"), "no Pareto tabs");
+  const resultPanel = document.querySelector<HTMLElement>(".routing-results")!;
+  const resize = resultPanel.querySelector<HTMLElement>(".panel-resize")!;
+  resize.setPointerCapture = () => {};
+  const before = resultPanel.getBoundingClientRect();
+  for (const [type, delta] of [["pointerdown", 0], ["pointermove", -32], ["pointerup", -32]] as const) {
+    flushSync(() => resize.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 2, isPrimary: true, button: 0,
+      clientX: before.left + delta, clientY: before.bottom + delta })));
+  }
+  await wait();
+  const resized = resultPanel.getBoundingClientRect();
+  check(Math.abs(resized.top - before.top) < 2 && Math.abs(resized.right - before.right) < 2
+    && resized.width > before.width + 25 && resized.height < before.height - 25, "resizing a docked panel starts at its visible corner");
   const dragHead = document.querySelector<HTMLElement>(".routing-results-head")!;
   // Synthetic pointer events do not create a native active pointer for capture.
   dragHead.setPointerCapture = () => {};
@@ -73,6 +85,7 @@ async function run() {
   const cardsRect = document.querySelector(".corridor-groups")!.getBoundingClientRect();
   check(overviewRect.right - cardsRect.right < 80, "overview has no oversized blank area beside cards");
   check(overviewRect.width <= 560 && Math.abs(overviewRect.right - window.innerWidth) < 2, `imported case overview stays compact and right aligned: ${JSON.stringify(overviewRect.toJSON())} viewport=${window.innerWidth}`);
+  check(overviewRect.bottom <= window.innerHeight && overviewRect.bottom > window.innerHeight - 24, "switching views docks the full overview above the bottom edge");
   await click('.corridor-group-button:nth-child(2)');
   await click('thead th:nth-child(4) button');
   const upper = document.querySelector<HTMLInputElement>('.ranking-range-header input[aria-label$="区间上界"]')!;

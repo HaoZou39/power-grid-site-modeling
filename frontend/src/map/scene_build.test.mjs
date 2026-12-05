@@ -91,7 +91,7 @@ assert.equal(workspace.includes("onRetry={() => void retryBuild()}"), true);
 assert.equal(workspace.includes('job={job?.plugin_id === BUILD_SCENE_PLUGIN ? job : null}'), true);
 assert.equal(workspace.includes("1. 场景数据"), false);
 assert.equal(workspace.includes('className="scene-build"'), false);
-assert.equal(workspace.includes("选址优化"), true);
+assert.equal(workspace.includes('<OptimizationPanel mode="site"'), true);
 assert.equal(workspace.includes("道路最小退距（m）"), true);
 assert.equal(workspace.includes("方案多样性"), true);
 assert.equal(dialog.includes('role="dialog"'), true);
