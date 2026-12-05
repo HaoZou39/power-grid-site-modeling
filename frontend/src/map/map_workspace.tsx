@@ -936,6 +936,10 @@ export function MapWorkspace({ health }: { health: string }) {
   const running = jobStarting || (job !== null && JobFollowUp.isActive(job.status));
   const siteReviewJob = job?.plugin_id === "site.reevaluate_poses" && JobFollowUp.isActive(job.status) ? job : null;
   const sitePendingCount = landuseState.dirty ? retainedSitePoses.length : siteReviewColors.size;
+  const siteConstraintsPending = sitePendingCount > 0 && (landuseState.dirty || retainedSitePoses.some(pose => {
+    const freshness = freshnessOf(pose);
+    return freshness === "zone-stale" || freshness === "revision-stale";
+  }));
 
   function reviewAllPendingSitePoses() {
     void reevaluateStaleSolutions(landuseState.dirty ? retainedSitePoses.map(({ id }) => id) : [...siteReviewColors.keys()],
@@ -4149,7 +4153,7 @@ export function MapWorkspace({ health }: { health: string }) {
             disabled={job.status === "cancelling"} onClick={() => void cancelSiteOptimization()}>
             {job.status === "cancelling" ? "正在取消优化…" : "取消优化"}
           </button>}
-          {sitePendingCount > 0 && <button type="button" onClick={reviewAllPendingSitePoses}
+          {siteConstraintsPending && <button type="button" onClick={reviewAllPendingSitePoses}
             disabled={siteReviewDisabled}>重新评价旧方案</button>}
           <button type="button" onClick={clearDisplayedSolutionsFromUi} disabled={running || retainedCount === 0}>清空方案</button>
         </div>

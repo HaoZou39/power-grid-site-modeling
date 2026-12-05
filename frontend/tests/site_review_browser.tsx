@@ -83,6 +83,14 @@ createRoot(document.getElementById("root")!).render(<MapWorkspace health="ok" />
 const wait = (ms = 80) => new Promise(resolve => setTimeout(resolve, ms));
 function check(condition: unknown, message: string) { if (!condition) throw new Error(message); }
 function button(label: string) { return [...document.querySelectorAll<HTMLButtonElement>("button")].find(el => el.textContent!.trim().startsWith(label)); }
+async function moveSelectedSite() {
+  const longitude = document.querySelector<HTMLInputElement>(".scheme-card form input")!;
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  setValue.call(longitude, String(Number(longitude.value) + 0.00001));
+  longitude.dispatchEvent(new Event("input", {bubbles:true}));
+  await wait();
+  document.querySelector<HTMLButtonElement>(".scheme-card form button[type=submit]")!.click();
+}
 async function run() {
   for (let i = 0; i < 70 && (!button("1 个方案待重评") || !map?.getSource("footprints")); i++) await wait();
   check(button("1 个方案待重评"), "restored results show the pending count");
@@ -109,16 +117,15 @@ async function run() {
     await wait();
   }
   check(button("重评全部待评方案（2）"), "committing a zone opens the dialog and marks all candidates pending");
+  const panel = document.querySelector<HTMLElement>("aside.hud-panel.minimized:not(.routing-controls)")!;
+  panel.querySelector<HTMLButtonElement>('[aria-label="展开工作栏"]')!.click();
+  await wait();
+  check(panel.textContent?.includes("重新评价旧方案"), "shared constraints expose the left-panel review action");
   check(autoRequests.length === 0, "drawing the zone does not start evaluation");
   document.querySelector<HTMLButtonElement>(".site-results tbody tr td:nth-child(2) button")!.click();
   await wait();
-  const longitude = document.querySelector<HTMLInputElement>(".scheme-card form input")!;
-  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-  setValue.call(longitude, String(Number(longitude.value) + 0.00001));
-  longitude.dispatchEvent(new Event("input", {bubbles:true}));
-  await wait();
-  document.querySelector<HTMLButtonElement>(".scheme-card form button[type=submit]")!.click();
-  for (let i = 0; i < 30 && !autoRequests.length; i++) await wait();
+  await moveSelectedSite();
+  for (let i = 0; i < 30 && !button("重试本方案"); i++) await wait();
   check(autoRequests.length === 1 && autoRequests[0].poses.length === 1 && autoRequests[0].poses[0].id === "a"
     && autoRequests[0].source_experiment_id === "source" && autoRequests[0].exclusion_zones.length === 1,
     "moving a pending site evaluates only that site with the new zone and correct source");
@@ -178,6 +185,10 @@ async function run() {
   await wait();
   check((await csv?.text())?.includes("可行"), "CSV can be created after all candidates are evaluated");
   check(!document.querySelector(".site-review-dialog"), "all completed sites dismiss the review dialog");
+  await moveSelectedSite();
+  for (let i = 0; i < 30 && !button("重试本方案"); i++) await wait();
+  check(autoRequests.length === 2 && button("重试本方案") && !panel.textContent?.includes("重新评价旧方案"),
+    "a site-only failure offers detail retry without the left-panel review action");
 }
 void run().then(() => document.body.dataset.result = "PASS").catch(reason => {
   document.body.dataset.result = "FAIL"; document.body.dataset.error = String(reason);
