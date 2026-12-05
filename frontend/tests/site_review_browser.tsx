@@ -165,6 +165,19 @@ async function run() {
   const finished = await source.getData();
   check(finished.type === "FeatureCollection" && finished.features.length === 2
     && finished.features.every(feature => !feature.properties?.review_status), "successful review clears the status colors");
+  check(button("重评所选方案"), "retrying all failures leaves the box selection available");
+  button("重评所选方案")!.click();
+  for (let i = 0; i < 20 && jobNumber < 4; i++) await wait();
+  check(jobNumber === 4 && request?.config.poses.length === 1, "the box still targets one candidate");
+  Object.assign(job!, {status:"succeeded", message:"已完成", error:null, result:{data:{
+    coordinate_context:{scene_id:"sample",frame_id:"grid",frame:grid}, data_version:version,
+    items:[{id:"a",metrics}],
+  }}});
+  for (let i = 0; i < 35 && button("重评所选方案"); i++) await wait();
+  check(!button("重评所选方案"), "successful scoped review clears the active selection");
+  const unboxed = await source.getData();
+  check(unboxed.type === "FeatureCollection" && unboxed.features.every(feature => !feature.properties?.boxed),
+    "successful scoped review removes the highlight from the map");
 }
 void run().then(() => document.body.dataset.result = "PASS").catch(reason => {
   document.body.dataset.result = "FAIL"; document.body.dataset.error = String(reason);
