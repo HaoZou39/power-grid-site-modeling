@@ -1,4 +1,4 @@
-import type { SceneFrameInfo } from "../map/site_frame.js";
+import type { SceneFrameInfo, SiteFrame } from "../map/site_frame.js";
 import { sameSceneGrid } from "../map/site_frame.js";
 import { FAVORITE_ROUTE_PREFIX } from "./route_favorites.js";
 
@@ -20,7 +20,7 @@ export type RoutingSolution = {
   is_feasible: boolean | null;
   is_pareto: boolean;
   violations: Record<string, number>;
-  points: { x: number; y: number; z: number | null; role: "start" | "tower" | "end" }[];
+  points: { x: number; y: number; z: number | null; role: "start" | "tower" | "end"; longitude_deg?: number; latitude_deg?: number }[];
   spans: { horizontal_m: number | null; length_3d_m: number | null; crossing_3d_m: number | null }[];
   max_turn_deg?: number;
   max_turn_tower?: number | null;
@@ -232,6 +232,12 @@ function normalizeOptionalReport(route: RoutingSolution) {
   if (!Array.isArray(route.spans) || !Array.isArray(route.turns_deg) || !Array.isArray(route.tower_slopes_deg)) {
     throw new Error("线路逐档或塔基报告无效。");
   }
+}
+
+export function routingPointLocation(point: RoutingSolution["points"][number], frame: SiteFrame) {
+  const { longitude_deg: lng, latitude_deg: lat } = point;
+  if (typeof lng === "number" && Math.abs(lng) <= 180 && typeof lat === "number" && Math.abs(lat) <= 90) return { lng, lat };
+  return frame.localToLngLat(point);
 }
 
 export function horizontalTortuosity(points: readonly { x: number; y: number }[]): number | null {

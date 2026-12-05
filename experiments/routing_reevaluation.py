@@ -1,11 +1,11 @@
 """Evaluate submitted routing polylines. This does not search or move towers."""
 
+from dataclasses import replace
 import time
 
 import numpy as np
 
 from algorithms.routing.pareto import routing_front_indices
-from algorithms.routing.three_mode import horizontal_tortuosity
 from experiments.routing_output import evaluated_route_report
 from modeling.routing.evaluator import RouteEvaluator
 from modeling.routing.types import Route
@@ -58,14 +58,14 @@ def evaluate_submitted_routes(problem, routes, *, reporter=None) -> tuple[list[d
         if reporter is not None:
             reporter(index, total)
         coords = np.asarray([[point["x"], point["y"]] for point in item["points"]], dtype=float)
+        # A geographic round trip can move an endpoint by a few ulps. Evaluate the submitted coordinates exactly.
+        if not (np.array_equal(coords[0], evaluator.problem.start) and np.array_equal(coords[-1], evaluator.problem.end)):
+            evaluator = RouteEvaluator(replace(problem, start=coords[0], end=coords[-1]))
         route = Route(coords[1:-1])
         evaluation = evaluator.evaluate(route, report=True)
         evaluations.append(evaluation)
-        record = evaluated_route_report(problem, route, evaluation, item["id"], is_pareto=False)
-        for point, (x, y) in zip(record["points"], coords, strict=True):
-            point.update(x=float(x), y=float(y))
-        tortuosity = horizontal_tortuosity(coords)
-        record.update(number=item["number"], tortuosity_k=tortuosity, tortuosity_status="invalid" if tortuosity is None else "ok")
+        record = evaluated_route_report(evaluator.problem, route, evaluation, item["id"], is_pareto=False)
+        record["number"] = item["number"]
         if "terrain_refinement" in item and not item.get("manual_edit_pending_evaluation"):
             record["terrain_refinement"] = item["terrain_refinement"]
         saved.append(record)

@@ -11,7 +11,7 @@ from backend.app.main import create_app
 
 
 def test_snapshot_writer_does_not_load_modeling_or_tensor_runtime():
-    result = subprocess.run([sys.executable, "-c", "import sys; import experiments.filter_case_artifacts; "
+    result = subprocess.run([sys.executable, "-c", "import sys; import experiments.filter_case_artifacts, experiments.routing_table_metrics; "
         "assert 'modeling.context' not in sys.modules; assert 'torch' not in sys.modules"],
         cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
@@ -53,7 +53,18 @@ def test_save_reopen_and_version_without_source(tmp_path, problem_type):
         assert records[0]["summary"]["case_kind"] == "filter_result"
         artifact = next(item for item in records[0]["artifacts"] if item["name"] == "filter_snapshot.json")
         reopened = client.get(artifact["url"]).json()
-        assert reopened["candidates"] == payload["snapshot"]["candidates"]
+        if problem_type == "site":
+            assert reopened["candidates"] == payload["snapshot"]["candidates"]
+        else:
+            for old, candidate in zip(payload["snapshot"]["candidates"], reopened["candidates"], strict=True):
+                assert candidate["id"] == old["id"] and candidate["original_number"] == old["original_number"]
+                assert candidate["data"]["points"] == candidate["geometry"]["points"]
+                assert candidate["data"]["tortuosity_k"] == candidate["metrics"]["tortuosity_k"] == 1
+                assert candidate["data"]["objectives"] == old["data"]["objectives"]
+                for point, original in zip(candidate["data"]["points"], old["data"]["points"], strict=True):
+                    assert (point["x"], point["y"]) == (original["x"], original["y"])
+                    assert -180 <= point["longitude_deg"] <= 180 and -90 <= point["latitude_deg"] <= 90
+                    assert point["z"] is None
         assert reopened["retained_ids"] == payload["snapshot"]["retained_ids"]
         assert reopened["stages"] == payload["snapshot"]["stages"]
         second = client.post("/api/v1/filter-cases", json=payload)
@@ -106,5 +117,5 @@ def test_edited_geometry_is_preserved_without_counting_it_as_feasible(tmp_path):
     summary = json.loads((directory / "run_summary.json").read_text())
     assert summary["n_feasible"] == summary["n_pareto"] == len(value["retained_ids"]) - 1
     saved = json.loads((directory / "routes.json").read_text())["routes"][-1]
-    assert saved["id"] == row["id"] and saved["points"] == row["points"]
+    assert saved["id"] == row["id"] and [(p["x"], p["y"]) for p in saved["points"]] == [(p["x"], p["y"]) for p in row["points"]]
     assert saved["is_feasible"] is None and saved["manual_edit_pending_evaluation"] is True

@@ -239,7 +239,7 @@ API 层不读取算法代码，Worker 不处理 HTTP，插件不读取数据库�
 - `GET /api/v1/experiments`
 - `POST /api/v1/experiments`
 - `GET /api/v1/experiments/{experiment_id}`
-- `GET /api/v1/experiments/{experiment_id}/artifacts/{artifact_id}`。选线表格可附 `routing_table=true` 读取带实际建筑净距的历史线路或筛选快照，原产物按原样保存。
+- `GET /api/v1/experiments/{experiment_id}/artifacts/{artifact_id}`。选线表格可附 `routing_table=true` 读取补全显示字段的历史线路或筛选快照。补读使用归档的坐标网格，高程和实际建筑净距只从对应版本的栅格恢复，历史文件保持原样。
 - `DELETE /api/v1/experiments/{experiment_id}`
 - `POST /api/v1/jobs`
 - `POST /api/v1/jobs/{job_id}/cancel`
@@ -322,6 +322,8 @@ API 层不读取算法代码，Worker 不处理 HTTP，插件不读取数据库�
 `routing.nsga2` 通过现有 Jobs API 注册，配置为 `plugins/routing_plugin.py` 的 `RoutingRunConfig`，两端经纬度、最大水平档距、塔基半径、最大转角必填。它复用 Worker、取消、场景占用、实验目录和 artifact 查询，不新增队列或任务状态。`plugins/schema.py` 与站址共用嵌套 schema 展开。
 
 `experiments/launch_routing_run.py` 在场景锁内保存独立输入快照，之后只读计算；输入哈希及数据版本保存在 metadata。`routes.json` 保存有序线路和报告，`run_summary.json` 的 `problem_type=routing` 区分站址。`experiments/output_writer.py` 的 `staged_experiment` 由两类实验共同使用，发布失败恢复原目录；发布前进度回调是取消检查点。净空未校核。
+
+后端按线路 id 和有序点位归档几何。发布集、完整 Pareto 集、筛选变体、重评报告与另存案例中，每条线路记录自己的水平绕行系数 `tortuosity_k` 和 `tortuosity_status`。每个接入点和中间塔点一并保存局部米坐标 `x/y`、角色 `role`、WGS84 十进制度 `longitude_deg/latitude_deg` 和 DEM 地面海拔 `z`（米）。经纬度取自该方案自己的仿射网格。高程按建模文档的 DEM 像元中心双线性采样，无数据记为 null。K 用本条折线各档水平长度之和除以首末点水平直线距离，两端重合记为 null 和 invalid。结束编辑后的后端重评以提交的几何重新生成这些值。筛选快照中的点位和排序指标与归档线路同步；可读取原版本 DEM 时在后端取样，独立历史快照沿用已有高程。
 
 ## 筛选案例接口
 

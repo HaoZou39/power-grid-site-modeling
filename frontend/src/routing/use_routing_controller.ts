@@ -650,7 +650,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     try {
       const task = liveTask;
       const created = await createJob({ plugin_id: "routing.reevaluate_routes", config: { ...task, expected_revision: revision, expected_frame_id: frameId,
-        routes: numbered.map((route) => ({ id: route.id, number: route.number, points: route.points.map(({ x, y, z, role }) => ({ x, y, z, role })) })) } });
+        routes: numbered.map((route) => ({ id: route.id, number: route.number, points: route.points.map(({ x, y, role }) => ({ x, y, role })) })) } });
       if (!reviewGeneration.current.isCurrent(token)) { void cancelJob(created.job_id); return; }
       reviewRequest.current = { keys, task, token, catalog: submittedCatalog };
       setReviewJobId(created.job_id);

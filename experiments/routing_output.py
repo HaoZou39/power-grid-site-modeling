@@ -16,6 +16,7 @@ import torch
 from algorithms.routing.types import RoutingResult
 from experiments.auto_result_retention import auto_marker_fields
 from experiments.output_writer import write_csv
+from experiments.routing_geometry_report import route_geometry_fields
 from modeling.routing.types import EXISTING_LINE_CROSSINGS
 from modeling.routing.context import RoutingProblem
 from modeling.routing.evaluator import RouteEvaluator, tower_cache_budget
@@ -63,9 +64,8 @@ def evaluated_route_report(problem, route, evaluation, route_id, *, is_pareto, s
         "is_feasible": saved.is_feasible, "is_pareto": is_pareto, "violations": saved.violations,
         **clearance_report(problem, route.towers),
         **lines,
-        "points": [{"x": point[0], "y": point[1], "z": z,
-            "role": "start" if i == 0 else "end" if i == len(points) - 1 else "tower"}
-            for i, (point, z) in enumerate(zip(points, evaluation.elevations))],
+        **route_geometry_fields(asdict(problem.frame), [
+            {"x": x, "y": y, "z": z} for (x, y), z in zip(points, evaluation.elevations, strict=True)]),
         "spans": evaluation.spans, **turn_report(points),
         "tower_slopes_deg": evaluation.tower_slopes_deg})
 
@@ -78,7 +78,8 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
     def solution_record(index):
         evaluation = result.evaluations[index]
         return json_safe({"route_id": f"route-{index + 1:06d}", **reports[index]["objectives"],
-            "min_building_clearance_m": reports[index]["min_building_clearance_m"], "is_feasible": evaluation.is_feasible, "is_pareto": True, **evaluation.violations})
+            "tortuosity_k": reports[index]["tortuosity_k"], "min_building_clearance_m": reports[index]["min_building_clearance_m"],
+            "is_feasible": evaluation.is_feasible, "is_pareto": True, **evaluation.violations})
 
     header = {"schema_version": 1, "problem_type": "routing", "scene_name": form["scene_name"],
               "objective_names": problem.objective_names, "building_clearance_target_m": problem.building_clearance_target_m,
@@ -97,7 +98,7 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
             json.dump(reports[index], stream, ensure_ascii=False, allow_nan=False)
         stream.write('\n]}\n')
     records = [solution_record(i) for i in published]
-    fields = list(records[0]) if records else ["route_id", *problem.objective_names, "min_building_clearance_m", "is_feasible", "is_pareto"]
+    fields = list(records[0]) if records else ["route_id", *problem.objective_names, "tortuosity_k", "min_building_clearance_m", "is_feasible", "is_pareto"]
     write_csv(directory / "solutions.csv", records, fields)
     write_csv(directory / "pareto_solutions.csv", records, fields)
     repository = Path(__file__).resolve().parents[1]
@@ -109,7 +110,7 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
     sources.extend(repository / name for name in ("algorithms/common/nsga2.py", "algorithms/common/tensor_nsga2.py", "algorithms/common/pareto.py",
         "modeling/context.py", "config/project_config.py", "config/routing_task.py", "config/default_config.json",
         "experiments/launch_routing_run.py", "experiments/routing_output.py", "experiments/routing_three_mode_output.py",
-        "experiments/compute_resources.py",
+        "experiments/routing_geometry_report.py", "data_tools/scene_coordinates.py", "experiments/compute_resources.py",
         "plugins/routing_plugin.py"))
     source_hashes = {str(path.relative_to(repository)): hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(sources)}
     output_s = time.perf_counter() - write_started

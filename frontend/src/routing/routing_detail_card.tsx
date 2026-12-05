@@ -33,7 +33,7 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
     anchor, obstacles, positionRef, selectionKey, waitForAnchor: true,
   });
   const properties = target.kind === "tower" ? { kind: "tower", route_id: route.id, point_index: target.pointIndex }
-    : target.kind === "endpoint" ? { kind: "endpoint", endpoint: target.endpoint }
+    : target.kind === "endpoint" ? { kind: "endpoint", route_id: route.id, endpoint: target.endpoint }
     : { kind: "route", route_id: route.id };
   const detail = routingHoverText(properties, state, frame, target.spanIndex ?? null);
   const routeSummary = target.kind === "route" ? null : routingHoverText({ kind: "route", route_id: route.id }, state, frame);

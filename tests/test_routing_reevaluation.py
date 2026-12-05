@@ -59,6 +59,19 @@ def test_reports_match_the_exact_evaluator_including_infeasible_geometry():
     assert "manual_edit_pending_evaluation" not in reports[1]
 
 
+def test_submitted_endpoint_and_its_elevation_share_the_same_geometry():
+    y, x = np.indices((32, 32)) + 0.5
+    problem = make_problem(dem=x + 2 * y)
+    submitted = _route(1, [(8, 12)])
+    submitted["points"][0]["x"] += 4e-6
+    validate_submitted_routes(problem.frame, _task(problem.frame), [submitted])
+    reports, _ = evaluate_submitted_routes(problem, [submitted])
+    start = reports[0]["points"][0]
+    assert start["x"] == submitted["points"][0]["x"]
+    assert start["z"] == pytest.approx(start["x"] + 2 * start["y"], abs=1e-12, rel=0)
+    assert reports[0]["spans"][0]["horizontal_m"] == pytest.approx(np.hypot(8 - start["x"], 4), abs=1e-12, rel=0)
+
+
 def test_request_errors_are_not_engineering_violations():
     problem = make_problem()
     task = _task(problem.frame)
@@ -105,6 +118,7 @@ def test_plugin_evaluates_the_batch_once_and_refuses_a_stale_scene(tmp_path, mon
     task = _task(frame).model_dump()
     config = {**task, "expected_revision": version["scene_revision"], "expected_frame_id": version["frame_id"],
               "routes": [_route(1, [(10, 8)]), _route(2, [(2, 30)])]}
+    config["routes"][0]["points"][1].update(z=900, longitude_deg=0, latitude_deg=0)
     calls = []
     original = __import__("experiments.launch_routing_run", fromlist=["problem_from_snapshot"]).problem_from_snapshot
 
@@ -116,6 +130,8 @@ def test_plugin_evaluates_the_batch_once_and_refuses_a_stale_scene(tmp_path, mon
     messages = []
     result = ReevaluateRoutesPlugin().run(config, lambda progress, stage, message: messages.append(message))
     assert calls == [1]
+    tower = result.data["routes"][0]["points"][1]
+    assert tower["z"] == 0 and tower["longitude_deg"] > 120 and tower["latitude_deg"] > 27
     assert result.data["routes"][1]["is_feasible"] is False
     assert result.data["clearance_status"] == "净空未校核"
     assert any(message == "正在评价 1/2 条线路" for message in messages)

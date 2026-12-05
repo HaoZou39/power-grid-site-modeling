@@ -1,6 +1,7 @@
 import type { LocalPoint, SiteFrame } from "../map/site_frame.js";
+import type { Map as MapLibreMap } from "maplibre-gl";
 import type { RoutingMapState } from "./routing_layer.js";
-import { lineCrossingText, routeMetricsPending, finiteNumber, formatFinite, routeTortuosity } from "./routing_result.js";
+import { lineCrossingText, routeMetricsPending, finiteNumber, formatFinite, routingMetricValue, routingPointLocation, routeTortuosity } from "./routing_result.js";
 import type { RoutingSolution } from "./routing_result.js";
 
 type ScreenPoint = { x: number; y: number };
@@ -8,6 +9,33 @@ const metric = (label: string, value: unknown, unit: string) => {
   const text = formatFinite(value);
   return text === "" ? "" : `${label} ${text}${unit}`;
 };
+
+function pointDetails(point: RoutingSolution["points"][number], route: RoutingSolution, frame: SiteFrame) {
+  const { lng, lat } = routingPointLocation(point, frame);
+  const z = formatFinite(point.z, 2);
+  const pending = routeMetricsPending(route);
+  const elevation = z ? `${z} m${pending ? "（上次评价）" : ""}` : pending ? "待重新评价" : "无高程数据";
+  return `经度 ${lng.toFixed(7)}° · 纬度 ${lat.toFixed(7)}°\n地面海拔 ${elevation}`;
+}
+
+/** When markers overlap, inspect the nearest screen pixel, preferring the selected route on a tie. */
+export function routingPointAt(map: MapLibreMap, cursor: ScreenPoint, selectedId: string | null) {
+  if (!map.getLayer("routing-points")) return;
+  const hits = map.queryRenderedFeatures([[cursor.x - 7, cursor.y - 7], [cursor.x + 7, cursor.y + 7]], { layers: ["routing-points"] });
+  if (hits.length <= 1) return hits[0];
+  let best = hits[0], distance = Infinity;
+  for (const hit of hits) {
+    if (hit.geometry.type !== "Point") continue;
+    const [lng, lat] = hit.geometry.coordinates;
+    const point = map.project([lng, lat]);
+    const pixels = Math.round(Math.hypot(point.x - cursor.x, point.y - cursor.y));
+    if (pixels < distance || (pixels === distance && hit.properties?.route_id === selectedId && best.properties?.route_id !== selectedId)) {
+      best = hit;
+      distance = pixels;
+    }
+  }
+  return best;
+}
 
 /** Match the closest displayed segment in screen pixels; the report keeps the saved values. */
 export function nearestRoutingSpan(route: RoutingSolution, cursor: ScreenPoint, project: (point: LocalPoint) => ScreenPoint): number | null {
@@ -29,7 +57,8 @@ export function routingHoverText(properties: Record<string, unknown>, state: Rou
   const stale = state.resultStale ? "\n线路指标属于修改前的配置" : "";
   if (properties.kind === "route" && route && routeMetricsPending(route)) {
     const towers = finiteNumber(route.objectives.tower_count);
-    return `${label}\n新增塔位 ${towers === null ? "不可用" : formatFinite(route.objectives.tower_count, 0)} 座\n工程指标待重新评价${stale}`;
+    const k = formatFinite(routingMetricValue(route, "tortuosity_k"), 3) || "不可用";
+    return `${label}\n绕行系数 K ${k} · 新增塔位 ${towers === null ? "不可用" : formatFinite(route.objectives.tower_count, 0)} 座\n工程指标待重新评价${stale}`;
   }
   if (properties.kind === "route" && route) {
     const o = route.objectives;
@@ -54,16 +83,21 @@ export function routingHoverText(properties: Record<string, unknown>, state: Rou
   if (properties.kind === "endpoint" && (properties.endpoint === "start" || properties.endpoint === "end")) {
     const point = state[properties.endpoint];
     if (!point) return null;
+    const owner = route ?? state.routes.find((item) => item.id === state.selectedId);
+    const saved = owner?.points.at(properties.endpoint === "start" ? 0 : -1);
+    const title = `${properties.endpoint === "start" ? "起点" : "终点"}（当前接入点）`;
+    if (owner && saved && Math.hypot(saved.x - point.x, saved.y - point.y) <= 1e-5) {
+      return `${title}\n${pointDetails(saved, owner, frame)}`;
+    }
     const location = frame.localToLngLat(point);
-    return `${properties.endpoint === "start" ? "起点" : "终点"}（当前接入点）\n经度 ${location.lng.toFixed(7)}° · 纬度 ${location.lat.toFixed(7)}°`;
+    return `${title}\n经度 ${location.lng.toFixed(7)}° · 纬度 ${location.lat.toFixed(7)}°`;
   }
   if (properties.kind !== "tower" || !route || typeof properties.point_index !== "number") return null;
   const point = route.points[properties.point_index];
   if (!point || point.role !== "tower") return null;
   const index = route.points.slice(0, properties.point_index).filter((item) => item.role === "tower").length;
-  const location = frame.localToLngLat(point);
-  if (routeMetricsPending(route)) return `${label} · 塔位 ${index + 1}\n经度 ${location.lng.toFixed(7)}° · 纬度 ${location.lat.toFixed(7)}°\n工程指标待重新评价`;
-  const elevation = metric("地面高程", point.z, " m");
+  const detail = `${label} · 塔位 ${index + 1}\n${pointDetails(point, route, frame)}`;
+  if (routeMetricsPending(route)) return `${detail}\n工程指标待重新评价${stale}`;
   const turn = metric("水平转角", route.turns_deg[index], "°");
   const slope = metric("塔基最大坡度", route.tower_slopes_deg[index], "°");
   const terrain = route.terrain_refinement;
@@ -72,6 +106,6 @@ export function routingHoverText(properties: Record<string, unknown>, state: Rou
   const gap = report?.capped_tower_gaps_m[index];
   const setback = gap === undefined || !report ? "" : report.status === "no_buildings" ? "无已识别建筑" :
     gap >= report.target_m ? `距建筑 ≥ ${report.target_m} m` : metric("距建筑", gap, " m");
-  const metrics = [elevation, turn, slope, range, setback].filter(Boolean);
-  return `${label} · 塔位 ${index + 1}\n经度 ${location.lng.toFixed(7)}° · 纬度 ${location.lat.toFixed(7)}°${metrics.length ? `\n${metrics.join(" · ")}` : ""}${stale}`;
+  const metrics = [turn, slope, range, setback].filter(Boolean);
+  return `${detail}${metrics.length ? `\n${metrics.join(" · ")}` : ""}${stale}`;
 }

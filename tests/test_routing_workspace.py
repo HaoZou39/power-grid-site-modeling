@@ -293,6 +293,53 @@ def test_archived_clearance_uses_each_geometry_and_the_original_landuse(routing_
     assert json.loads(artifact.read_text()) == archived
 
 
+def test_tower_geometry_uses_the_original_dem_in_legacy_and_filtered_cases(routing_workspace):
+    client, root, scene, source, task = routing_workspace
+    route = complete_route("r1", 1)
+    route["points"][1].pop("z")
+    version = install_trusted(scene, source, task, [route], manifest=False)
+    artifact = source / "routes.json"
+    archived = artifact.read_bytes()
+    frame = json.loads(archived)["frame"]
+    old = source / "scene_snapshot"
+    old.mkdir()
+    dem = np.full((32, 32), -3.25)
+    dem[20, 20] = np.nan
+    np.save(old / "dem_1m.npy", dem)
+    metadata = json.loads((scene / "data_metadata.json").read_text())
+    (scene / "data_metadata.json").write_text(json.dumps({**metadata, "scene_revision": "changed"}))
+    url = f"/api/v1/experiments/{source.name}/artifacts/routes.json"
+    assert client.get(url, params={"routing_table": True}).json()["routes"][0]["points"][1]["z"] is None
+    (old / "data_metadata.json").write_text(json.dumps({**metadata, "scene_id": scene.name, "data_version": version}))
+    legacy = client.get(url, params={"routing_table": True}).json()["routes"][0]
+    assert legacy["points"][1]["z"] == -3.25 and legacy["tortuosity_k"] == 1
+    assert artifact.read_bytes() == archived
+
+    moved = {**route, "id": "r2", "number": 2, "points": [route["points"][0],
+        {**route["points"][1], "x": 20.5, "y": 20.5, "z": 110, "longitude_deg": 0}, route["points"][-1]]}
+    candidates = [{"id": row["id"], "original_number": n, "data": row, "geometry": {"points": []},
+                   "metrics": {"tower_count": 1, "tortuosity_k": 99}} for n, row in enumerate([route, moved], 1)]
+    snapshot = {"schema_version": 1, "problem_type": "routing", "scene_name": scene.name, "scene_version": version,
+        "source_experiment_id": source.name, "captured_at": "2026-12-05T00:00:00Z", "scope": {},
+        "context": {"frame": frame, "task": task}, "candidates": candidates, "retained_ids": ["r1", "r2"],
+        "stages": [], "display_sort": None}
+    result = client.post("/api/v1/filter-cases", json={"name": "塔位核对", "snapshot": snapshot})
+    assert result.status_code == 201, result.text
+    case = root / result.json()["id"]
+    rows = json.loads((case / "routes.json").read_text())["routes"]
+    candidates = json.loads((case / "filter_snapshot.json").read_text())["candidates"]
+    for row, candidate in zip(rows, candidates, strict=True):
+        assert row["points"] == candidate["geometry"]["points"] == candidate["data"]["points"]
+        assert row["tortuosity_k"] == candidate["metrics"]["tortuosity_k"] == candidate["data"]["tortuosity_k"]
+    assert rows[0]["points"][1]["z"] == -3.25 and rows[1]["points"][1]["z"] is None
+    assert rows[1]["points"][1]["longitude_deg"] != rows[0]["points"][1]["longitude_deg"]
+    assert rows[1]["tortuosity_k"] > rows[0]["tortuosity_k"] == 1
+
+    snapshot.update(stages=[{"key": "tortuosity_k", "direction": "ascending", "lower": 98, "upper": 100, "retained_count": 2}])
+    assert client.post("/api/v1/filter-cases", json={"name": "过期筛选", "snapshot": snapshot}).status_code == 422
+    assert list(root.glob("saved-*")) == [case]
+
+
 def forbid_reevaluation(monkeypatch):
     def rejected(*_args, **_kwargs):
         raise AssertionError("fast save must not rebuild or re-evaluate")
@@ -323,9 +370,12 @@ def test_fast_save_reuses_filtered_evaluations(routing_workspace, monkeypatch):
     assert saved["routes"][-1]["is_pareto"] is True
     assert saved["routes"][0]["is_pareto"] is False
     assert saved["routes"][0]["objectives"]["length_3d_m"] == 12345.6
-    assert saved["routes"][0]["tortuosity_k"] == 1.25
+    assert saved["routes"][0]["tortuosity_k"] == 1.0
     assert saved["routes"][0]["min_building_clearance_m"] is None
-    assert saved["routes"][0]["points"][1] == {"x": 10, "y": 8, "z": 4.0, "role": "tower"}
+    tower = saved["routes"][0]["points"][1]
+    assert (tower["x"], tower["y"], tower["z"], tower["role"]) == (10, 8, 4.0, "tower")
+    lng, lat = RoutingFrame(**saved["frame"]).to_wgs84([10, 8])
+    assert (tower["longitude_deg"], tower["latitude_deg"]) == pytest.approx((lng, lat), rel=0, abs=1e-10)
     assert saved["data_version"] == version
     summary = json.loads((case / "run_summary.json").read_text(encoding="utf-8"))
     assert summary["evaluation_path"] == "fast_save"
@@ -385,20 +435,34 @@ def test_landuse_change_reevaluates(routing_workspace):
 
 
 def test_submitted_workspace_geometry_is_evaluated_and_pending_is_rejected(routing_workspace):
-    client, root, _, source, task = routing_workspace
+    import csv
+    from pyproj import Transformer
+
+    client, root, scene, source, task = routing_workspace
+    y, x = np.indices((32, 32)) + 0.5
+    np.save(scene / "dem_1m.npy", x + 2 * y - 50)
     moved = {"id": "route-1", "number": 1, "points": [
-        {"x": 2, "y": 8, "role": "start"}, {"x": 14, "y": 8, "role": "tower"}, {"x": 28, "y": 8, "role": "end"}]}
+        {"x": 2, "y": 8, "role": "start"}, {"x": 14, "y": 11, "role": "tower",
+        "z": 999, "longitude_deg": 0, "latitude_deg": 0}, {"x": 28, "y": 8, "role": "end"}], "tortuosity_k": 99}
     rejected = client.post("/api/v1/routing-experiments", json={"name": "待评价", "source_experiment_id": source.name,
         "task": task, "routes": [{**moved, "manual_edit_pending_evaluation": True}]})
     assert rejected.status_code == 422 and "重新评价" in rejected.text
     accepted = client.post("/api/v1/routing-experiments", json={"name": "已评价", "source_experiment_id": source.name,
         "task": task, "routes": [moved]})
     assert accepted.status_code == 201, accepted.text
-    saved = json.loads((root / accepted.json()["id"] / "routes.json").read_text(encoding="utf-8"))["routes"]
-    assert len(saved) == 1 and saved[0]["points"][1]["x"] == 14
+    case = root / accepted.json()["id"]
+    saved = client.get(f"/api/v1/experiments/{case.name}/artifacts/routes.json").json()["routes"]
+    assert saved == json.loads((case / "routes.json").read_text())["routes"]
+    point = saved[0]["points"][1]
+    assert (point["x"], point["y"], point["z"], point["role"]) == (14, 11, -14, "tower")
+    expected = Transformer.from_crs(32651, 4326, always_xy=True).transform(221014, 3045989)
+    assert (point["longitude_deg"], point["latitude_deg"]) == pytest.approx(expected, rel=0, abs=1e-11)
+    assert saved[0]["tortuosity_k"] == pytest.approx((np.hypot(12, 3) + np.hypot(14, 3)) / 26, rel=1e-14)
+    with (case / "solutions.csv").open() as table:
+        assert float(next(csv.DictReader(table))["tortuosity_k"]) == saved[0]["tortuosity_k"]
     assert saved[0]["objectives"]["tower_count"] == 1
     assert saved[0].get("manual_edit_pending_evaluation") is not True
-    assert (source / "routes.json").read_text(encoding="utf-8").find('"x": 10')
+    assert json.loads((source / "routes.json").read_text())["routes"][0]["points"][1]["x"] == 10
 
 
 def test_edited_geometry_flag_is_rechecked_not_copied(routing_workspace):

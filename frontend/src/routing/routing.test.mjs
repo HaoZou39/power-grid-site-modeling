@@ -9,13 +9,14 @@ import { activateSiteFrame, siteFrame, siteFrameFromInfo } from "../../.tmp-rout
 import { SolutionGeneration } from "../../.tmp-routing/map/solution_generation.js";
 import { readRoutingExperiment } from "../../.tmp-routing/routing/routing_experiment.js";
 import { routingCsv, routingJson } from "../../.tmp-routing/routing/routing_export.js";
+import { addTower, moveTower } from "../../.tmp-routing/routing/routing_manual_edit.js";
 import { markConstraintReview, refreshConstraintStatus, reportGeometryId, routeGeometryKey, withPareto } from "../../.tmp-routing/routing/routing_review.js";
 import { exportFilterResult } from "../../.tmp-routing/results/filter_export.js";
 import { routingToolbarCommands } from "../../.tmp-routing/routing/routing_toolbar.js";
 import { routingEscapeAction, routingRectangle, routingRegionKind, routingSketchPending, routingStroke } from "../../.tmp-routing/routing/routing_interaction.js";
 import { validateRoutingPolygon } from "../../.tmp-routing/routing/routing_polygon.js";
 import { routingCompareColor, routingComparison } from "../../.tmp-routing/routing/routing_compare.js";
-import { nearestRoutingSpan, routingHoverText } from "../../.tmp-routing/routing/routing_hover.js";
+import { nearestRoutingSpan, routingHoverText, routingPointAt } from "../../.tmp-routing/routing/routing_hover.js";
 import { routingAttachment, routingContext, routingMessages } from "../../.tmp-routing/agent/routing_context.js";
 import { defaultRoutingPreference, readRoutingPreference, writeRoutingPreference } from "../../.tmp-routing/agent/routing_preference.js";
 import { toolbarCommands } from "../../.tmp-routing/map/toolbar_commands.js";
@@ -880,7 +881,32 @@ const crossingHover = routingHoverText({ kind: "route", route_id: solution.id },
   ...hoverState, routes: [{ ...hoverRoute, existing_line_crossing_length_m: 4.5, existing_line_crossing_count: 1 }],
 }, frame, 1);
 assert.match(crossingHover, /既有线路影响带 4\.5 m · 既有线路平面交叉 1 次/);
-assert.match(routingHoverText(towerFeature.properties, hoverState, frame), /塔位 1[\s\S]*地面高程 1.0 m[\s\S]*水平转角 8.0°[\s\S]*塔基最大坡度 3.0°/);
+assert.match(routingHoverText(towerFeature.properties, hoverState, frame), /塔位 1[\s\S]*地面海拔 1\.00 m[\s\S]*水平转角 8.0°[\s\S]*塔基最大坡度 3.0°/);
+const locatedRoute = { ...hoverRoute, points: hoverRoute.points.map((p, i) => ({ ...p, longitude_deg: 120 + i / 100,
+  latitude_deg: 27 + i / 10, z: i === 0 ? 0 : -3.25 })) };
+const towerText = route => routingHoverText(towerFeature.properties, { ...hoverState, routes: [route] }, frame);
+assert.match(towerText(locatedRoute), /经度 120\.0100000° · 纬度 27\.1000000°\n地面海拔 -3\.25 m/);
+assert.match(towerText({ ...locatedRoute, constraint_review_pending: true }), /地面海拔 -3\.25 m[\s\S]*待重新评价/);
+const movedTowerRoute = moveTower(locatedRoute, 1, { x: 10, y: 12 });
+assert.equal(movedTowerRoute.points[1].longitude_deg, undefined);
+assert.equal(movedTowerRoute.points[1].latitude_deg, undefined);
+assert.equal(movedTowerRoute.points[0], locatedRoute.points[0]);
+assert.match(towerText(movedTowerRoute), /地面海拔 待重新评价/);
+assert.ok(towerText(movedTowerRoute).includes(frame.localToLngLat({ x: 10, y: 12 }).lng.toFixed(7)));
+assert.equal(addTower(movedTowerRoute, { x: 15, y: 12 }).points.filter(p => p.z === null).length, 2);
+assert.match(towerText({ ...locatedRoute, points: locatedRoute.points.map(p => ({ ...p, z: null })) }), /地面海拔 无高程数据/);
+const endpointText = routingHoverText({ kind: "endpoint", endpoint: "start", route_id: locatedRoute.id },
+  { ...hoverState, start: locatedRoute.points[0], routes: [locatedRoute] }, frame);
+assert.match(endpointText, /经度 120\.0000000°[\s\S]*地面海拔 0\.00 m/);
+const storedCsv = routingCsv({ ...bundle, routes: [locatedRoute] });
+assert.equal(csvGeographicPoints(storedCsv)[1].longitude_deg, 120.01);
+assert.equal(csvRows(storedCsv)[0].at(-2), "绕行系数 K");
+assert.equal(Number(csvRows(storedCsv)[1].at(-2)), routeTortuosity(locatedRoute).k);
+const overlapping = focusedTowers.map(feature => ({ ...feature, geometry: { type: "Point", coordinates: [10, 10] } }));
+const hitMap = { getLayer: () => true, queryRenderedFeatures: () => overlapping, project: ([x, y]) => ({ x, y }) };
+assert.equal(routingPointAt(hitMap, { x: 10, y: 10 }, "route-2").properties.route_id, "route-2");
+overlapping[1].geometry.coordinates = [16, 10];
+assert.equal(routingPointAt(hitMap, { x: 10, y: 10 }, "route-2").properties.route_id, "route-1");
 assert.match(routingHoverText({ kind: "endpoint", endpoint: "start" }, hoverState, frame), /起点（当前接入点）[\s\S]*经度[\s\S]*纬度/);
 assert.equal(routingHoverText({ kind: "tower", route_id: "missing", point_index: 1 }, hoverState, frame), null);
 assert.equal(routingFeatures(frame, { ...state, active: false }).features.length, 0);

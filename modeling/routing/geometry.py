@@ -120,6 +120,21 @@ def sample_dem(dem: np.ndarray, points: np.ndarray) -> np.ndarray:
     return result
 
 
+def horizontal_tortuosity(line: np.ndarray) -> float | None:
+    """Horizontal path length divided by endpoint separation, in local metres."""
+    points = np.asarray(line, dtype=float)
+    if points.ndim != 2 or points.shape[0] < 2 or points.shape[1] < 2:
+        return None
+    xy = points[:, :2]
+    if not np.isfinite(xy).all():
+        return None
+    length = float(np.linalg.norm(np.diff(xy, axis=0), axis=1).sum())
+    straight = float(np.linalg.norm(xy[-1] - xy[0]))
+    if not np.isfinite(length) or not np.isfinite(straight) or straight <= 0:
+        return None
+    return length / straight
+
+
 def turn_angles(points: np.ndarray) -> np.ndarray:
     edges = np.diff(points, axis=0)
     lengths = np.linalg.norm(edges, axis=1)

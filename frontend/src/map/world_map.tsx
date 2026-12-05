@@ -22,7 +22,7 @@ import { syncRoutingLayer } from "../routing/routing_layer";
 import type { RoutingCorridorView, RoutingInspection, RoutingMapState } from "../routing/routing_layer";
 import { routingBox, routingLoop } from "../routing/routing_interaction";
 import { showPowerDetails, powerFeatureAt } from "./power_line_overlay";
-import { nearestRoutingSpan, routingHoverText } from "../routing/routing_hover";
+import { nearestRoutingSpan, routingHoverText, routingPointAt } from "../routing/routing_hover";
 
 const ERASER_CURSOR_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path d="M5 21 17 5a3 3 0 0 1 4.2-.6l5.4 4.2a3 3 0 0 1 .5 4.2L17.5 25H8.2Z" fill="#f6fbff" stroke="#06202b" stroke-width="2"/><path d="m11 18 7 5" fill="none" stroke="#ff7d8c" stroke-width="4"/><circle cx="6" cy="25" r="2.2" fill="#ffe08a" stroke="#06202b"/></svg>`;
 const ERASER_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(ERASER_CURSOR_SVG)}") 6 25, pointer`;
@@ -481,15 +481,12 @@ export function WorldMap({
       if (currentRouting?.active && tool === "pan") {
         const point = event.point;
         const box: [[number, number], [number, number]] = [[point.x - 7, point.y - 7], [point.x + 7, point.y + 7]];
-        const hit = map.getLayer("routing-points") ? map.queryRenderedFeatures(box, { layers: ["routing-points"] })[0]?.properties : null;
+        const hit = routingPointAt(map, point, currentRouting.selectedId)?.properties;
         if (hit?.kind === "existing-crossing" && hit.dataset_id) {
           inspectPower(hit);
           return;
         }
         const anchor = { x: point.x, y: point.y };
-        const favoriteHit = map.getLayer("routing-boundaries") ? map.queryRenderedFeatures(box, { layers: ["routing-boundaries"] })
-          .find((feature) => String(feature.properties?.line_id ?? "").startsWith("favorite-route:")) : null;
-        if (favoriteHit) { currentRouting.onSelectFavorite?.(String(favoriteHit.properties!.line_id)); return; }
         if (hit?.kind === "tower" && typeof hit.route_id === "string" && typeof hit.point_index === "number") {
           currentRouting.onSelect(hit.route_id, { kind: "tower", pointIndex: hit.point_index, anchor });
         } else if (hit?.kind === "endpoint" && (hit.endpoint === "start" || hit.endpoint === "end")) {
@@ -497,6 +494,9 @@ export function WorldMap({
             currentRouting.onSelect(currentRouting.selectedId, { kind: "endpoint", endpoint: hit.endpoint, anchor });
           }
         } else {
+          const favoriteHit = map.getLayer("routing-boundaries") ? map.queryRenderedFeatures(box, { layers: ["routing-boundaries"] })
+            .find((feature) => String(feature.properties?.line_id ?? "").startsWith("favorite-route:")) : null;
+          if (favoriteHit) { currentRouting.onSelectFavorite?.(String(favoriteHit.properties!.line_id)); return; }
           const id = map.getLayer("routing-lines") && map.queryRenderedFeatures(box, { layers: ["routing-lines"] })[0]?.properties?.route_id;
           const route = currentRouting.routes.find((item) => item.id === id);
           if (route) {
@@ -664,8 +664,7 @@ export function WorldMap({
       if (currentRouting?.active && tool === "pan") {
         const point = event.point;
         const box: [[number, number], [number, number]] = [[point.x - 7, point.y - 7], [point.x + 7, point.y + 7]];
-        const pointHit = !event.originalEvent.buttons && map.getLayer("routing-points")
-          ? map.queryRenderedFeatures(box, { layers: ["routing-points"] })[0] : undefined;
+        const pointHit = !event.originalEvent.buttons ? routingPointAt(map, point, currentRouting.selectedId) : undefined;
         const lineHit = !pointHit && !event.originalEvent.buttons && map.getLayer("routing-lines")
           ? map.queryRenderedFeatures(box, { layers: ["routing-lines"] })[0] : undefined;
         const properties = pointHit?.properties ?? lineHit?.properties;

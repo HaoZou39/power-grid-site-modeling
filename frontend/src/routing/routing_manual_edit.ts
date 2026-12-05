@@ -4,7 +4,7 @@ import type { RoutingSolution } from "./routing_result.js";
 export function moveTower(route: RoutingSolution, index: number, point: LocalPoint): RoutingSolution {
   if (route.points[index]?.role !== "tower") return route;
   return edited(route, route.points.map((item, itemIndex) => itemIndex === index
-    ? { ...item, x: point.x, y: point.y, z: null } : item));
+    ? { role: item.role, x: point.x, y: point.y, z: null } : item));
 }
 
 export function addTower(route: RoutingSolution, point: LocalPoint): RoutingSolution {

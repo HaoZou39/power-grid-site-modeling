@@ -1,4 +1,4 @@
-"""Restore the actual tower-to-building clearance for archived routing tables."""
+"""Restore routing reports using the geometry and scene version of the original result."""
 
 import math
 from pathlib import Path
@@ -9,6 +9,7 @@ import numpy as np
 from experiments.scene_files import ROAD_REBUILD_MARKER, read_scene_json, scene_directory, scenes_root
 from experiments.scene_lock import scene_write_lock
 from experiments.scene_version import scene_data_version
+from experiments.routing_geometry_report import route_geometry_fields
 from modeling.routing.building_clearance import BuildingIndex
 
 METRIC = "min_building_clearance_m"
@@ -46,7 +47,15 @@ def fill_missing_clearances(routes, radius, load_landuse: Callable[[], np.ndarra
     return True
 
 
-def _original_landuse(directory, name, version, source_id):
+def original_routing_raster(directory, name, version, source_id, filename, frame=None):
+    def read_grid(raster, metadata, *, immutable):
+        dem = metadata.get("dem")
+        if frame and dem and (dem.get("reference_crs") != frame.get("crs")
+                or dem.get("target_transform") != frame.get("transform")
+                or dem.get("shape") != [frame.get("height"), frame.get("width")]):
+            raise ValueError("线路坐标网格与对应版本的地形数据不一致。")
+        return np.load(raster, allow_pickle=False, mmap_mode="r" if immutable else None)
+
     snapshots = [directory / "scene_snapshot"]
     known_version = version.get("scene_revision") and version.get("frame_id")
     if (known_version and isinstance(source_id, str) and source_id and not source_id.startswith(".")
@@ -55,20 +64,40 @@ def _original_landuse(directory, name, version, source_id):
         if source.parent == directory.parent.resolve():
             snapshots.append(source / "scene_snapshot")
     for snapshot in snapshots:
-        raster, info = snapshot / "landuse_1m.npy", snapshot / "data_metadata.json"
+        raster, info = snapshot / filename, snapshot / "data_metadata.json"
         if raster.is_file() and info.is_file():
             metadata = read_scene_json(info)
             if metadata.get("scene_id") == name and metadata.get("data_version") == version:
-                return np.load(raster, allow_pickle=False)
+                return read_grid(raster, metadata, immutable=True)
     if not known_version:
         return None
     scene = scene_directory(scenes_root(), name)
     if scene.is_dir():
         with scene_write_lock(name, scene.parent, blocking=True):
-            raster = scene / "landuse_1m.npy"
-            if raster.is_file() and not (scene / ROAD_REBUILD_MARKER).exists() and scene_data_version(scene) == version:
-                return np.load(raster, allow_pickle=False)
+            raster = scene / filename
+            if raster.is_file() and not (scene / ROAD_REBUILD_MARKER).exists():
+                metadata = read_scene_json(scene / "data_metadata.json")
+                if scene_data_version(scene, metadata) == version:
+                    return read_grid(raster, metadata, immutable=False)
     return None
+
+
+def _sync_candidate(item):
+    route = item["data"]
+    item.setdefault("geometry", {})["points"] = route["points"]
+    item["metrics"]["tortuosity_k"] = route["tortuosity_k"]
+
+
+def bind_filter_geometry(snapshot, directory):
+    frame = snapshot["context"].get("frame")
+    if not isinstance(frame, dict) or not frame.get("crs") or not frame.get("transform"):
+        raise ValueError("筛选快照缺少有效的线路坐标网格。")
+    dem = original_routing_raster(directory, snapshot["scene_name"], snapshot["scene_version"],
+                                  snapshot["source_experiment_id"], "dem_1m.npy", frame)
+    for item in snapshot["candidates"]:
+        route = item["data"]
+        route.update(route_geometry_fields(frame, route.get("points"), dem=dem))
+        _sync_candidate(item)
 
 
 def routing_table_artifact(path: Path) -> dict | None:
@@ -83,9 +112,16 @@ def routing_table_artifact(path: Path) -> dict | None:
     else:
         routes = [*payload.get("routes", []), *payload.get("screened_routes", [])]
         routes += [route["terrain_variant"] for route in routes if route.get("terrain_variant")]
-    if not any(METRIC not in route and not route.get("manual_edit_pending_evaluation") for route in routes):
+    context = payload.get("context", {})
+    frame = payload.get("frame") or context.get("frame")
+    point_fields = {"longitude_deg", "latitude_deg", "role", "z"}
+    incomplete = [route for route in routes if frame and (
+        "tortuosity_k" not in route or "tortuosity_status" not in route
+        or any(not point_fields <= point.keys() for point in route["points"]))]
+    needs_clearance = any(METRIC not in route and not route.get("manual_edit_pending_evaluation") for route in routes)
+    if not incomplete and not needs_clearance:
         return None
-    task = payload.get("context", {}).get("task")
+    task = context.get("task")
     config = directory / "resolved_config.json"
     if task is None:
         task = read_scene_json(config) if config.is_file() else {}
@@ -93,16 +129,25 @@ def routing_table_artifact(path: Path) -> dict | None:
     radius = task.get("tower_radius_m") if task.get("scene_name") == name else None
     version = payload.get("data_version") or payload.get("scene_version") or {}
 
-    def load_landuse():
-        source_id = payload.get("source_experiment_id")
-        summary = directory / "run_summary.json"
-        if source_id is None and summary.is_file():
-            source_id = read_scene_json(summary).get("evaluation_source_experiment_id")
-        return _original_landuse(directory, name, version, source_id)
+    source_id = payload.get("source_experiment_id")
+    summary = directory / "run_summary.json"
+    if source_id is None and summary.is_file():
+        source_id = read_scene_json(summary).get("evaluation_source_experiment_id")
 
-    if not fill_missing_clearances(routes, radius, load_landuse):
+    def raster(filename):
+        return original_routing_raster(directory, name, version, source_id, filename, frame)
+
+    need_dem = any(not r.get("manual_edit_pending_evaluation") and any(p.get("z") is None for p in r["points"]) for r in incomplete)
+    dem = raster("dem_1m.npy") if need_dem else None
+    for route in incomplete:
+        missing = any(p.get("z") is None for p in route["points"]) and not route.get("manual_edit_pending_evaluation")
+        route.update(route_geometry_fields(frame, route["points"], dem=dem if missing else None))
+    restored = fill_missing_clearances(routes, radius, lambda: raster("landuse_1m.npy")) if needs_clearance else False
+    if not incomplete and not restored:
         return None
     for item in candidates:
+        if "tortuosity_k" in item["data"]:
+            _sync_candidate(item)
         if METRIC in item["data"]:
             item["metrics"][METRIC] = item["data"][METRIC]
     return payload

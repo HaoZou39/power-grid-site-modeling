@@ -26,6 +26,7 @@ from experiments.building_cluster_zones import bind_building_clusters
 from experiments.power_line_catalog import bind_task, snapshot_for_task
 from experiments.routing_table_metrics import fill_missing_clearances
 from experiments.routing_output import json_safe
+from experiments.routing_geometry_report import route_geometry_fields
 from experiments.routing_reevaluation import EVALUATION_FIELDS as _EVALUATION_FIELDS, evaluate_submitted_routes
 from experiments.scene_lock import scene_write_lock
 from experiments.scene_store import ensure_scene_readable, scene_directory, scenes_root
@@ -383,10 +384,7 @@ def _complete_route(route: dict, names, distance) -> bool:
             or len(route["existing_line_crossings"]) != crossing_count
             or (EXISTING_LINE_CROSSINGS in names and objectives[EXISTING_LINE_CROSSINGS] != crossing_count)):
         return False
-    status = route.get("tortuosity_status")
-    if status == "ok":
-        return _finite(route.get("tortuosity_k"))
-    return status == "invalid" and route.get("tortuosity_k") is None
+    return True  # K and geographic coordinates are derived from saved x/y when publishing.
 
 
 def _finite(value) -> bool:
@@ -460,8 +458,10 @@ def _publish(output_root, name, task, frame, routes, metadata, summary, start, e
                 {"dem": {"shape": [frame.height, frame.width], "target_transform": frame.transform, "reference_crs": frame.crs}}))
             shared = metadata["shared_power_snapshot"]
         display = {"shared_power_layer": shared["layer"]} if shared else {}
-        write_routing_case(temporary, json_safe(routes), json_safe({**task.model_dump(), **display, "experiment_name": name,
-            "start_local": start, "end_local": end}), json_safe(asdict(frame)), json_safe(metadata), json_safe(summary))
+        grid = asdict(frame)
+        records = [{**route, **route_geometry_fields(grid, route["points"])} for route in routes]
+        write_routing_case(temporary, json_safe(records), json_safe({**task.model_dump(), **display, "experiment_name": name,
+            "start_local": start, "end_local": end}), json_safe(grid), json_safe(metadata), json_safe(summary))
         temporary.rename(output_root / experiment_id)
     finally:
         if temporary.exists():
