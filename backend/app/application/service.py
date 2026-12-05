@@ -126,9 +126,7 @@ class JobService:
             plugin = self.registry.get(record.plugin_id)
 
             def report(progress: float, stage: str, message: str) -> None:
-                current = self.repository.get_job(job_id)
-                if current is not None and current.status in {JobStatus.CANCELLING, JobStatus.CANCELLED}:
-                    raise JobCancelled("构建已终止")
+                # The conditional write checks RUNNING without decoding the full scene configuration.
                 if not self.repository.update_progress(job_id, progress, stage, message):
                     current = self.repository.get_job(job_id)
                     if current and current.status in {JobStatus.CANCELLING, JobStatus.CANCELLED}:

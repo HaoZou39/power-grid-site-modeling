@@ -1,10 +1,14 @@
 """The same conditional transitions must hold on SQLite and PostgreSQL."""
 
 import os
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
 
+from backend.app.application.registry import build_registry
+from backend.app.application.service import JobService
+from backend.app.infrastructure.queue import InMemoryTaskQueue
 from backend.app.infrastructure.repository import SQLiteJobRepository
 
 
@@ -17,6 +21,28 @@ def repository(request, tmp_path):
         pytest.skip("requires an isolated TEST_JOB_DATABASE_URL")
     from backend.app.infrastructure.postgres_repository import PostgresJobRepository
     return PostgresJobRepository(url)
+
+
+def test_checkpoints_publish_without_reloading_config_and_stop_on_cancel(repository, monkeypatch):
+    registry = build_registry()
+    service = JobService(repository, InMemoryTaskQueue(), registry)
+    job = service.create_job("demo.algorithm", {"values": [1]})
+    reads_per_report = []
+
+    def run(config, report):
+        for progress in (.25, .25, .5):
+            with patch.object(repository, "get_job", wraps=repository.get_job) as read:
+                report(progress, "evolution", "checking towers")
+            reads_per_report.append(read.call_count)
+            stored = repository.get_job(job.id)
+            assert (stored.progress, stored.stage, stored.message) == (progress, "evolution", "checking towers")
+        repository.cancel_job(job.id)
+        report(.75, "evolution", "checking towers")
+        pytest.fail("plugin continued after the first checkpoint following cancellation")
+
+    monkeypatch.setattr(registry.get("demo.algorithm"), "run", run)
+    assert service.execute_job(job.id).status.value == "cancelled"
+    assert reads_per_report == [0, 0, 0]
 
 
 def test_claim_and_cancellation_are_conditional_on_current_status(repository):
