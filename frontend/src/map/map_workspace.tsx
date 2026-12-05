@@ -84,8 +84,6 @@ import { MapToolbar } from "./map_toolbar";
 import { SceneDataImportDialog } from "./scene_data_import_dialog";
 import { saveFilterCase } from "../api";
 import { siteExperimentName, routingExperimentName } from "../experiment_name";
-import { captureFastSaveProvenance } from "./save_experiment";
-import type { FastSaveProvenance } from "./save_experiment";
 import { installSearchSolutions, preserveDisplayedSize, submittedBuildingSize } from "./site_size";
 import type { SubmittedBuildingSize } from "./site_size";
 import { SaveExperimentDialog } from "./save_experiment_dialog";
@@ -248,7 +246,6 @@ export function MapWorkspace({ health }: { health: string }) {
   editRef.current = edit;
   const [diversityLevel, setDiversityLevel] = useState<ParetoLayer>(1);
   const diversityPool = useRef<readonly ParetoChoice[]>([]);
-  const fastSaveProvenance = useRef<FastSaveProvenance | null>(null);
   const [notice, setNoticeText] = useState("");
   const [noticeToken, setNoticeToken] = useState(0);
   const [noticeFading, setNoticeFading] = useState(false);
@@ -308,8 +305,6 @@ export function MapWorkspace({ health }: { health: string }) {
   const [landuseAwaitingReview, setLanduseAwaitingReview] = useState(false);
   const [pendingSceneSwitch, setPendingSceneSwitch] = useState<{ next: SceneRecord; options?: { reload?: boolean; notice?: string } } | null>(null);
   const [landuseDraft, setLanduseDraft] = useState<LocalPoint[]>([]);
-  const landuseDraftRef = useRef(landuseDraft);
-  landuseDraftRef.current = landuseDraft;
   const [layersOpen, setLayersOpen] = useState(false);
   const [favoritesOpen, setFavoritesOpen] = useState(false);
   const favorites = useFavoritePoints(scene?.id ?? null, sceneFrame, setNotice);
@@ -413,7 +408,6 @@ export function MapWorkspace({ health }: { health: string }) {
   const feasibilityImages = useRef(new FeasibilityImageCache(2, (url) => URL.revokeObjectURL(url)));
   const feasibilityShownKey = useRef<string | null>(null);
   const feasibilityActiveKey = useRef<string | null>(null);
-  const feasibilityVisibleRef = useRef(false);
   const feasibilityPreloaded = useRef(new Set<string>());
   const feasibilityFlight = useRef<{
     key: string;
@@ -422,7 +416,6 @@ export function MapWorkspace({ health }: { health: string }) {
     opened: boolean;
     done: Promise<string | null>;
   } | null>(null);
-  feasibilityVisibleRef.current = feasibilityVisible;
   const solutionGeneration = useRef(new SolutionGeneration());
   const workspaceGeneration = useRef(0);
   const workspaceMounted = useRef(true);
@@ -1029,7 +1022,6 @@ export function MapWorkspace({ health }: { health: string }) {
     setParetoLayerNote("");
     const frame = next.frame ? activateSiteFrame(next.frame) : null;
     solutionGeneration.current.advance();
-    fastSaveProvenance.current = null;
     const current = editRef.current;
     const reset = new SiteEdit<ParetoChoice>(
       next.id,
@@ -1176,7 +1168,6 @@ export function MapWorkspace({ health }: { health: string }) {
   }
 
   function setLanduseDraftPoints(points: LocalPoint[]) {
-    landuseDraftRef.current = points;
     setLanduseDraft(points);
   }
 
@@ -1526,7 +1517,6 @@ export function MapWorkspace({ health }: { health: string }) {
     setEdit(cleared);
     setLoadedCaseId(null);
     setSiteResultsOpen(false);
-    fastSaveProvenance.current = null;
     setComparedIds([]);
     setRecommendedIds([]);
     setSchemeCardOpen(false);
@@ -1840,7 +1830,6 @@ export function MapWorkspace({ health }: { health: string }) {
       setSchemeCardOpen(schemeCardShouldOpen("automatic", choices.length > 0));
       setLoadedCaseId(experimentId);
       setSiteFilterCase(filterSnapshot ? { id: experimentId, snapshot: filterSnapshot, load: generation } : null);
-      fastSaveProvenance.current = null;
       setFocusToken((token) => token + 1);
       setHistoryOpen(false);
       const label = experiment?.name ?? experimentId;
@@ -2202,7 +2191,6 @@ export function MapWorkspace({ health }: { health: string }) {
             setNotice("");
             setEdit(map);
             refining.current = null;
-            fastSaveProvenance.current = null;
             solutionGeneration.current.advance();
             const record = await createTrackedJob(run.current.createRequest(submitted, new Date(), scene?.title));
             pendingDisplaySize.current = submittedBuildingSize(record.job_id, submitted);
@@ -2249,7 +2237,6 @@ export function MapWorkspace({ health }: { health: string }) {
           run: async () => {
             setLanduseAwaitingReview(false);
             const submitted = current.withScene(scene?.id ?? DEFAULT_SCENE);
-            fastSaveProvenance.current = null;
             solutionGeneration.current.advance();
             const record = await createTrackedJob(run.current.createRefineRequest(submitted, pose, halfWidthM, new Date(), scene?.title));
             refining.current = {
@@ -2404,23 +2391,11 @@ export function MapWorkspace({ health }: { health: string }) {
     applyOps(editRef.current, ops, agentLayersRef.current);
   }
 
-  function rememberFastSave(next: SiteEdit<ParetoChoice>, pool: readonly ParetoChoice[], experimentId: string, jobId: string) {
-    const version = evaluationSnapshot.current.dataVersion as { frame_id?: string | null; scene_revision?: string };
-    fastSaveProvenance.current = captureFastSaveProvenance(next, pool, {
-      experimentId,
-      jobId,
-      sceneId: next.sceneName,
-      frameId: typeof version.frame_id === "string" ? version.frame_id : null,
-      sceneRevision: version.scene_revision,
-    });
-  }
-
   function mergeRefined(
     refine: NonNullable<typeof refining.current>,
     experimentId: string,
     local: ParetoChoice[],
   ) {
-    fastSaveProvenance.current = null;
     const current = editRef.current;
     const original = current.poses.find((pose) => pose.id === refine.origin.id) ?? refine.origin;
     const fields = comparedFields(refine.hasOrigin, refine.includeDemand);
@@ -2535,7 +2510,6 @@ export function MapWorkspace({ health }: { health: string }) {
     setEdit((current) => {
       const next = installSearchSolutions(current.withSolutionContext(context), submittedSize, jobId, choices);
       editRef.current = next;
-      rememberFastSave(next, pool, experimentId, jobId);
       return next;
     });
     if (submittedSize) pendingDisplaySize.current = null;
@@ -2579,7 +2553,6 @@ export function MapWorkspace({ health }: { health: string }) {
   }
 
   function retainPriorPoses() {
-    fastSaveProvenance.current = null;
     const mark = <T extends { manual?: true }>(pose: T): T => (
       pose.manual ? pose : { ...pose, evaluatedFor: HISTORY_EVALUATION }
     );

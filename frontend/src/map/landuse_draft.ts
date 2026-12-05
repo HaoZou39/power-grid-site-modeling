@@ -1,14 +1,11 @@
 /** Published land-use patches versus the unsaved draft. This module does not call the network. */
 
-export const LANDUSE_PREVIEW_NOTE = "土地类型修改预览，实际栅格将在保存后更新。";
 export const LANDUSE_DRAFT_NOTICE = "土地类型存在未保存修改，当前方案仍基于已发布场景。";
 export const LANDUSE_SAVE_FIRST = "请先保存土地类型修改。";
 export const LANDUSE_CONFLICT = "场景版本已变化，未保存的土地类型修改仍保留。请重新加载已发布图斑，或放弃这些修改。";
 export const LANDUSE_REFRESH_WARNING = "刷新或关闭页面会丢失未保存的土地类型修改。";
 export const WATER_TO_OTHER = "water_to_other" as const;
 export const CLASS_TO_OTHER = "class_to_other" as const;
-export const WATER_CORRECTION_PREVIEW_NOTE = "这是条件性修正范围：保存后仅圈内当前水体改为其他，农田、道路和建筑保持不变。";
-export const CLASS_CORRECTION_PREVIEW_NOTE = "保存后仅将圈内当前属于指定类别的像元改为其他，其他类别保持不变。";
 
 const ID_PATTERN = /^[0-9A-Za-z_-]{1,64}$/;
 const CLASSES = new Set([1, 2, 3, 5]);

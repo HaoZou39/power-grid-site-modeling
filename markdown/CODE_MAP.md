@@ -7,6 +7,8 @@
 [`markdown/V0_ARCHITECTURE.md`](V0_ARCHITECTURE.md)。本文只维护目录、文件职责和代码阅读入口；
 不要在这里复制完整的任务时序或算法流程。
 
+2026-12-05 的[代码与模块架构审查](CODEBASE_ARCHITECTURE_AUDIT.md)记录可达性与验证证据，[清理计划](CODEBASE_CLEANUP_PLAN.md)列出分批验收条件。
+
 `frontend/src/map/solution_context.ts` 维护方案集合的坐标归属与历史元数据校验，`frontend/src/map/reevaluation_recovery.ts` 维护重评恢复记录与工作区重建；`frontend/src/map/decision_run.ts` 为自动载入和重试共用任务方案读取及坐标校验；重评恢复模块校验重评终态并一次生成更新后的保留和显示方案。完整口径见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md` 5.7。
 
 整轮方案重评入口为 `plugins/reevaluation_plugin.py`，复用现有场景上下文、目标评价和 Jobs。选线重评入口为 `plugins/routing_reevaluation_plugin.py`，评价实现在 `experiments/routing_reevaluation.py`。成功后的人工修改报告由 `experiments/routing_edited_store.py` 写入该实验的 `routes_edited.json`，原始 `routes.json` 和 `routes_all_pareto.json` 不覆盖。与另存共用评价，不运行选线搜索，也不重算 Pareto。计算占用及短数据锁在 `experiments/scene_lock.py`，输入快照与已发布场景目录描述在 `experiments/scene_store.py`。行为口径见 `markdown/V0_ARCHITECTURE.md`「任务流」。
@@ -131,7 +133,7 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 - `cma_es/`：CMA-ES 搜索核心和该算法的入口。研究脚本仍使用它。
 - `multistart_adam/`：多起点 Adam 搜索核心和入口。
 - `vae_like_multihead/`：VAE-like multi-head 模型、训练和入口。
-- `common/`：多个算法共享的多目标工具，包括 `SiteSearch` 父类、scalarization、Weiszfeld 和 Pareto。新的搜索继承 `SiteSearch`。
+- `common/`：多个算法共享的多目标工具。`site_evaluation.py` 提供选址批评价与固定归一化采样，`scalarization.py` 维护标量化公式；该目录也包含 `SiteSearch`、Weiszfeld 和 Pareto。
   其中 `cma_es/pareto.py` 与 `cma_es/weiszfeld.py` 只是兼容导出，不维护第二份实现。
 
 每个算法目录中，`*_main.py` 只负责加载配置、组装实验和写输出；算法数学和搜索循环留在同目录的核心文件中。
@@ -181,7 +183,7 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 - `application/agent_gateway.py`：把场景、实验目录、插件、单点报告和选择记录装进 agent 的 `ToolContext`。
 - `domain/plugins.py`、`domain/jobs.py`、`domain/experiments.py`：领域协议和不可变记录。
 - `application/registry.py`：显式插件注册；`application/service.py`：提交、执行和查询任务的用例。任务函数返回后，以及 `pose-objectives` 每次返回后，归还没有引用的 CUDA 缓存块；方案重算仍引用的场景张量保留。
-- `infrastructure/repository.py`：任务存储适配器。
+- `infrastructure/repository.py`：任务存储接口、两种数据库共用的任务状态转换，以及 SQLite 条件写入。
 - `infrastructure/queue.py`：内存队列和 Redis 队列适配器。
 - `infrastructure/postgres_repository.py`：PostgreSQL 任务存储适配器。
 - `infrastructure/experiment_catalog.py`：扫描 `outputs/` 下已完成的实验目录，按需筛选手动案例，安全地暴露产物，并删除其中一个已完成目录。自动保留复用这个删除边界；读出的摘要不带 `result_origin` 和 `completed_at`。
@@ -190,7 +192,7 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 
 选址与选线详情共用 `frontend/src/map/use_scheme_panel.ts` 组装拖动、首次定位、位置保持和卡片边界测量；`frontend/src/map/scheme_panel_geometry.ts` 只计算空位与矩形关系，`frontend/src/map/panel_obstacles.ts` 观察界面面板并提供共用的面板选择器，`frontend/src/map/site_viewport.ts` 负责可见视区、界面遮挡测量和地理范围计算。`frontend/src/map/use_draggable_panel.ts` 保持通用拖动与缩放，不读取方案或操纵页面布局。两者的虚线由 `frontend/src/map/scheme_connector.tsx` 绘制；地图对象的屏幕投影仍由 `frontend/src/map/world_map.tsx` 负责。`frontend/tests/scheme_panel_browser.html`、`frontend/tests/scheme_panel_browser.tsx` 和 `frontend/tests/scheme_panel_browser.mjs` 组成隔离浏览器回归，不调用真实场景或优化任务。
 
-手动另存由 `map/save_experiment_dialog.tsx` 收集名称，`map/save_experiment.ts` 合并保留集合和当前修改，`api.ts` 提交给 `experiments/save_workspace.py` 统一评价、写出并原子发布。未修改的自动选址结果可由 `experiments/fast_save.py` 在服务端核对后直接复制原始指标；核对失败则仍走上面的重评。`decision_run.ts` 读取另存案例的 `workspace_solutions.json`，保留隐藏、手动和不可行方案。界面口径以 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md` 为准。
+地图手动另存由 `map/save_experiment_dialog.tsx` 收集名称，`map/map_workspace.tsx` 固定当前候选与筛选快照，经 `api.ts` 的 `saveFilterCase` 提交，由 `backend/app/infrastructure/filter_cases.py` 保存案例。旧选址保存接口仍使用 `experiments/save_workspace.py` 与 `experiments/fast_save.py`。`map/decision_run.ts` 也可载入历史案例的 `workspace_solutions.json`。界面口径见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`「筛选案例快照」。
 
 地图工作区从场景 API 取得 `SiteFrame`。顶部苍南/永嘉切换会重挂地图，并清空上一场景的临时编辑、方案、比较和图层缓存；历史方案只有 `scene_name` 与当前场景 id 相同才列入导入案例并允许导入。
 

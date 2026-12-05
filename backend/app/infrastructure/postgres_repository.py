@@ -4,7 +4,7 @@ import json
 from typing import Any
 
 from backend.app.domain.jobs import JobRecord, JobStatus
-from backend.app.infrastructure.repository import JobRepository, scene_names_from_job_configs, utc_now, _failure_stage, successful_job_fields
+from backend.app.infrastructure.repository import ConditionalJobTransitions, JobRepository, scene_names_from_job_configs, utc_now
 
 
 _SCHEMA = """
@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS jobs (
 _SCHEMA_ADVISORY_LOCK = 918273645
 
 
-class PostgresJobRepository(JobRepository):
+class PostgresJobRepository(ConditionalJobTransitions, JobRepository):
     def __init__(self, url: str) -> None:
         try:
             import psycopg
@@ -80,15 +80,6 @@ class PostgresJobRepository(JobRepository):
             )
         return self.get_job(job_id)  # type: ignore[return-value]
 
-    def _update(self, job_id: str, **fields: Any) -> None:
-        fields["updated_at"] = utc_now()
-        assignments = ", ".join(f"{key} = %s" for key in fields)
-        with self._connect() as connection:
-            connection.execute(f"UPDATE jobs SET {assignments} WHERE id = %s", (*fields.values(), job_id))
-
-    def update_progress(self, job_id: str, progress: float, stage: str, message: str) -> bool:
-        return self._transition(job_id, (JobStatus.RUNNING,), progress=max(0.0, min(1.0, progress)), stage=stage, message=message)
-
     def _transition(self, job_id: str, expected: tuple[JobStatus, ...], **fields: Any) -> bool:
         fields["updated_at"] = utc_now()
         assignments = ", ".join(f"{key} = %s" for key in fields)
@@ -98,27 +89,3 @@ class PostgresJobRepository(JobRepository):
         with self._connect() as connection:
             cursor = connection.execute(sql, values)
             return cursor.rowcount == 1
-    def start_job(self, job_id: str) -> bool:
-        return self._transition(job_id, (JobStatus.QUEUED,), status=JobStatus.RUNNING.value,
-                                progress=0.0, stage="running", message="Job started")
-
-    def cancel_job(self, job_id: str) -> None:
-        if not self._transition(job_id, (JobStatus.QUEUED,), status=JobStatus.CANCELLED.value,
-                                stage="cancelled", message="构建已终止"):
-            self._transition(job_id, (JobStatus.RUNNING,), status=JobStatus.CANCELLING.value,
-                             stage="cancelling", message="正在取消，等待当前步骤退出")
-
-    def finish_cancel(self, job_id: str) -> bool:
-        return self._transition(job_id, (JobStatus.CANCELLING,), status=JobStatus.CANCELLED.value,
-                                stage="cancelled", message="构建已终止")
-
-    def succeed_job(self, job_id: str, result: dict[str, Any]) -> bool:
-        return self._transition(job_id, (JobStatus.RUNNING,), **successful_job_fields(result))
-
-    def complete_committed_job(self, job_id: str, result: dict[str, Any]) -> bool:
-        return self._transition(job_id, (JobStatus.RUNNING, JobStatus.CANCELLING), **successful_job_fields(result))
-
-    def fail_job(self, job_id: str, error: dict[str, Any]) -> None:
-        self._transition(job_id, (JobStatus.QUEUED, JobStatus.RUNNING), status=JobStatus.FAILED.value,
-                         stage=_failure_stage(error.get("stage")), message=error.get("message", "Job failed"),
-                         error_json=json.dumps(error, sort_keys=True))

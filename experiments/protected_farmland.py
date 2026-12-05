@@ -12,11 +12,9 @@ import math
 import os
 import shutil
 import tempfile
-from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 import numpy as np
 
@@ -32,7 +30,6 @@ PREVIEW_DIRNAME = ".protected_farmland_preview"
 OVERLAY_COLOR = (168, 50, 143, 160)
 TARGET_CRS = "EPSG:3857"
 POLYGON_TYPES = {5, 15, 25}
-_TOKEN_CHARS = set("0123456789abcdef")
 
 
 def mask_path(scene_dir: str | Path) -> Path:
@@ -194,82 +191,6 @@ def overlay_file(scene_dir: str | Path) -> Path:
     return path
 
 
-def preview_overlay_file(scene_dir: str | Path, token: str) -> Path:
-    path = _preview_dir(scene_dir, token) / OVERLAY_NAME
-    if not path.is_file():
-        raise FarmlandImportError("预览已失效，请重新选择压缩包", status=404)
-    return path
-
-
-def preview_zip(scene_dir: str | Path, filename: str, payload: bytes) -> dict[str, Any]:
-    """Parse a shapefile zip and write a preview that does not replace the layer."""
-
-    directory = Path(scene_dir)
-    _require_scene_grid(directory)
-    if len(payload) > MAX_ZIP_BYTES:
-        raise FarmlandImportError(f"压缩包不能超过 {MAX_ZIP_BYTES // (1024 * 1024)} MB", status=413)
-    token = uuid4().hex
-    preview_root = directory / PREVIEW_DIRNAME
-    preview_root.mkdir(exist_ok=True)
-    for child in preview_root.iterdir():
-        if child.name != token:
-            shutil.rmtree(child, ignore_errors=True)
-    destination = preview_root / token
-    destination.mkdir()
-    try:
-        summary = _rasterize_zip(directory, destination, filename, payload)
-    except Exception:
-        shutil.rmtree(destination, ignore_errors=True)
-        raise
-    summary["token"] = token
-    summary["scene_id"] = directory.name
-    summary["saved"] = False
-    from data_tools.io_utils import write_json
-
-    write_json(destination / "summary.json", summary)
-    return summary
-
-
-def commit_preview(scene_dir: str | Path, token: str) -> dict[str, Any]:
-    """Replace this scene's farmland layer with a preview the user already checked."""
-
-    directory = Path(scene_dir)
-    from experiments.scene_store import ensure_scene_writable
-    ensure_scene_writable(directory)
-    destination = _preview_dir(directory, token)
-    summary_path = destination / "summary.json"
-    preview_mask = destination / MASK_NAME
-    if not summary_path.is_file() or not preview_mask.is_file():
-        raise FarmlandImportError("预览已失效，请重新选择压缩包", status=404)
-    import json
-
-    try:
-        summary = json.loads(summary_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise FarmlandImportError("预览已失效，请重新选择压缩包", status=404) from exc
-    if not isinstance(summary, dict):
-        raise FarmlandImportError("预览已失效，请重新选择压缩包", status=404)
-    current_grid = _grid_signature(directory)
-    if summary.get("grid_signature") != current_grid:
-        raise FarmlandImportError("场景网格已经变化，请重新预览后再导入")
-    mask = np.load(preview_mask)
-    expected = _scene_shape(directory)
-    if mask.shape != expected or not np.asarray(mask).any():
-        raise FarmlandImportError("预览栅格与当前场景不一致，请重新预览")
-    record = {key: value for key, value in summary.items() if key not in {"token", "saved"}}
-    record["saved"] = True
-    record["imported_at"] = datetime.now(timezone.utc).isoformat()
-    record["content_sha256"] = _array_sha256(np.asarray(mask, dtype=bool))
-    record["access_road_width_m"] = access_road_width_m()
-    _publish_layer(directory, np.asarray(mask, dtype=bool), record, destination / OVERLAY_NAME)
-    shutil.copy2(destination / SOURCE_NAME, directory / SOURCE_NAME)
-    from experiments.scene_version import write_scene_revision
-    write_scene_revision(directory)
-    shutil.rmtree(destination, ignore_errors=True)
-    invalidate_runtime_caches()
-    return record
-
-
 def delete_layer(scene_dir: str | Path) -> None:
     directory = Path(scene_dir)
     from experiments.scene_lock import scene_write_lock
@@ -331,12 +252,6 @@ def _grid_signature(scene_dir: Path) -> str:
         f"{stat_dem.st_mtime_ns}:{stat_dem.st_size}|{stat_landuse.st_mtime_ns}:{stat_landuse.st_size}"
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
-
-def _preview_dir(scene_dir: Path, token: str) -> Path:
-    if len(token) != 32 or any(char not in _TOKEN_CHARS for char in token):
-        raise FarmlandImportError("预览已失效，请重新选择压缩包", status=404)
-    return scene_dir / PREVIEW_DIRNAME / token
 
 
 def _rasterize_zip(scene_dir: Path, destination: Path, filename: str, payload: bytes) -> dict[str, Any]:

@@ -4,8 +4,7 @@ from typing import Any
 from pydantic import BaseModel
 
 def plugin_schema(model: type[BaseModel]) -> dict[str, Any]:
-    raw = model.model_json_schema() if hasattr(model, "model_json_schema") else model.schema()
-    return inline_local_refs(raw)
+    return inline_local_refs(model.model_json_schema())
 
 
 def inline_local_refs(schema: dict[str, Any]) -> dict[str, Any]:

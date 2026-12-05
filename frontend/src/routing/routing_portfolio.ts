@@ -1,7 +1,7 @@
 import type { SceneFrameInfo } from "../map/site_frame.js";
 import { overlayEditedRoutes } from "./routing_experiment.js";
 import { parseRoutingResult } from "./routing_result.js";
-import type { RoutingBundle, RoutingSolution, RoutingSort } from "./routing_result.js";
+import type { RoutingSolution, RoutingSort } from "./routing_result.js";
 import { routingRouteNumbers, sortRoutingSolutions } from "./routing_result.js";
 
 export const ROUTING_PAGE_SIZE = 50;
@@ -60,10 +60,6 @@ export function routingFileRoutes(portfolio: RoutingPortfolio | null, published:
 export const LEGACY_PORTFOLIO_MESSAGE = "该历史任务未保存完整非支配解，无法使用全部结果展示功能。";
 export const FILTERED_EMPTY_MESSAGE = "当前条件下无符合要求的线路";
 export const HISTORICAL_FILTER_MESSAGE = "该结果保存时没有曲折系数筛选清单，不能把当时的相似线路组当作筛选方案。";
-
-export function groupNeedsReview(group: RoutingGroup | undefined): boolean {
-  return !!group && group.group_risk_flags.some((flag) => flag === "TOWER_OFFSET" || flag === "CROSSING_TYPE_REVIEW" || flag === "HIGH_TOWER_OFFSET");
-}
 
 export function parseRoutingPortfolio(
   manifestText: string,
@@ -236,13 +232,4 @@ export function routingModeContent(
 function uniqueRoutes(routes: RoutingSolution[]): RoutingSolution[] {
   const seen = new Set<string>();
   return routes.filter((route) => seen.has(route.id) ? false : (seen.add(route.id), true));
-}
-
-export function sameRouteGeometry(left: RoutingSolution, right: RoutingSolution): boolean {
-  return JSON.stringify(left.objectives) === JSON.stringify(right.objectives)
-    && JSON.stringify(left.points) === JSON.stringify(right.points);
-}
-
-export function publishedBundleUnchanged(bundle: RoutingBundle, publishedIds: readonly string[]): boolean {
-  return bundle.routes.every((route, index) => route.id === publishedIds[index]);
 }

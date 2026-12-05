@@ -15,7 +15,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from backend.app.domain.plugins import PluginResult, PluginSpec
-from plugins.schema import plugin_schema as _schema, inline_local_refs as _inline_local_refs
+from plugins.schema import plugin_schema
 from config.project_config import CUDA_DEVICE_PATTERN, GUIDED_SEARCH_DEVICE_PATTERN, load_default_config
 
 # 表单默认值全部取自 config/default_config.json；这里只写字段范围和界面文字。
@@ -66,12 +66,6 @@ def _search_result(output_dir: Path, expected_artifacts: tuple[str, ...]) -> dic
     if summary is not None:
         data["result_summary"] = summary
     return data
-
-
-def _parse(model: type[BaseModel], config: dict[str, Any]) -> BaseModel:
-    if hasattr(model, "model_validate"):
-        return model.model_validate(config)
-    return model.parse_obj(config)
 
 
 class LocalExclusionZone(BaseModel):
@@ -366,17 +360,17 @@ class _SitePlugin:
             kind="algorithm",
             name=self.plugin_name,
             description=self.plugin_description,
-            config_schema=_schema(self.model),
+            config_schema=plugin_schema(self.model),
         )
 
     def validate_config(self, config: dict[str, Any]) -> None:
-        _parse(self.model, config)
+        self.model.model_validate(config)
 
     def run(self, config: dict[str, Any], reporter) -> PluginResult:
-        parsed = _parse(self.model, config)
+        parsed = self.model.model_validate(config)
         from experiments.launch_site_run import launch_site_run
 
-        output_dir = launch_site_run(parsed.model_dump() if hasattr(parsed, "model_dump") else parsed.dict(), self.algorithm, reporter)
+        output_dir = launch_site_run(parsed.model_dump(), self.algorithm, reporter)
         return PluginResult(status="succeeded", metrics={}, data=_search_result(output_dir, self.expected_artifacts))
 
 
@@ -417,10 +411,10 @@ class PartitionedGuidedSitePlugin(_SitePlugin):
     )
 
     def run(self, config: dict[str, Any], reporter) -> PluginResult:
-        parsed = _parse(self.model, config)
+        parsed = self.model.model_validate(config)
         from experiments.partitioned_search import launch_partitioned_site_run
 
-        payload = parsed.model_dump() if hasattr(parsed, "model_dump") else parsed.dict()
+        payload = parsed.model_dump()
         output_dir = launch_partitioned_site_run(payload, reporter)
         return PluginResult(status="succeeded", metrics={}, data=_search_result(output_dir, self.expected_artifacts))
 
@@ -499,10 +493,10 @@ class BuildScenePlugin(_SitePlugin):
     expected_artifacts = ()
 
     def run(self, config: dict[str, Any], reporter) -> PluginResult:
-        parsed = _parse(self.model, config)
+        parsed = self.model.model_validate(config)
         from experiments.coordinate_scene import build_scene_from_coordinates
 
-        payload = parsed.model_dump() if hasattr(parsed, "model_dump") else parsed.dict()
+        payload = parsed.model_dump()
         built = build_scene_from_coordinates(payload, reporter)
         return PluginResult(
             status="succeeded",
@@ -531,7 +525,7 @@ class PrepareScenePlugin(_SitePlugin):
     expected_artifacts = ()
 
     def run(self, config: dict[str, Any], reporter) -> PluginResult:
-        parsed = _parse(self.model, config)
+        parsed = self.model.model_validate(config)
         from experiments.scene_store import prepare_scene, scene_rebuild_notice
 
         scene_name = parsed.scene_name if hasattr(parsed, "scene_name") else config["scene_name"]

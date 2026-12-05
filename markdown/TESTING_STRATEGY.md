@@ -305,7 +305,7 @@ Run `npm run test:scheme-panels` from `frontend/` for deterministic initial
 placement and DOM observer regressions. These cover all displayed scheme
 rectangles, the right results panel, placement outside the study area, a
 702-scheme adaptive sizing and no-space fallback that avoids information panels, observer idle
-stability and cleanup.
+stability and cleanup. The same command compiles the scheme connector and checks its endpoints, clipping, and workspace offsets.
 The generic drag/resize checks remain in `test:problem-snapshot`.
 With the Vite development server running, run this from `frontend/`:
 

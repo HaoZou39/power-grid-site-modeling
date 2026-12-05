@@ -11,11 +11,10 @@ from torch import nn
 import torch.nn.functional as F
 
 from algorithms.common.scalarization import (
-    compute_normalization_from_samples,
     generate_weight_grid,
     scalarize_tchebycheff_torch_batched,
 )
-from algorithms.common.weiszfeld import compute_demand_ideal_value
+from algorithms.common.site_evaluation import compute_normalization
 from config.project_config import AlgorithmCommonConfig, ModelingConfig, VAELikeMultiheadConfig
 from modeling.evaluator import compute_hard_constraints, evaluate_site_objectives
 from modeling.context import SiteProblemContext, building_hard_mask, soft_obstacle_tensor
@@ -170,33 +169,6 @@ def _scores(
         normalization,
         common.obstacle_penalty_scale,
         common.scalarization_eps,
-    )
-
-
-def _compute_normalization(
-    problem: VAELikeMultiheadProblem,
-    modeling: ModelingConfig,
-    common: AlgorithmCommonConfig,
-) -> dict[str, float | int]:
-    rng = np.random.default_rng(common.normalization_seed)
-    raw_np = rng.normal(size=(common.normalization_samples, 3)).astype(np.float32)
-    raw = torch.as_tensor(raw_np, device=problem.device)
-    with torch.no_grad():
-        _, objectives_t = _evaluate_objectives(problem, modeling, raw)
-    objectives = {name: value.cpu().numpy().astype(np.float64) for name, value in objectives_t.items()}
-    demand_ideal = compute_demand_ideal_value(
-        problem.demand_points,
-        problem.demand_weights,
-        common.weiszfeld_max_iters,
-        common.weiszfeld_tol,
-        common.weiszfeld_eps,
-    )
-    return compute_normalization_from_samples(
-        objectives,
-        demand_ideal,
-        common.normalization_scale_percentile,
-        common.normalization_samples,
-        common.normalization_seed,
     )
 
 
@@ -488,7 +460,7 @@ def run_vae_like_multihead(
         config.n_heads,
         config.sigma_eps,
     ).to(problem.device)
-    normalization = _compute_normalization(problem, modeling, common)
+    normalization = compute_normalization(problem, modeling, common)
     history = _train(
         model,
         problem,

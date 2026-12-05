@@ -3,7 +3,7 @@ import { captureRoutingWorkspace } from "./routing_filter_snapshot.js";
 import type { RankingStage } from "../results/ranking_pipeline.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useDraggablePanel } from "../map/use_draggable_panel";
-import { ROUTING_DISPLAY_FIELDS, buildingClearanceText, lineCrossingText, showLineCrossings, finiteEntries, routeRankingValue, protectDisplayedRoutes, routeMetricsPending, routingMetricValue, routingViewScope, maxTurnText, formatFinite, routeTortuosity, routingFlowMatchingNotice, visibleSpanColumns } from "./routing_result";
+import { ROUTING_DISPLAY_FIELDS, buildingClearanceText, lineCrossingText, showLineCrossings, finiteEntries, routeRankingValue, protectDisplayedRoutes, routeMetricsPending, routingMetricValue, routingViewScope, maxTurnText, formatFinite, routingFlowMatchingNotice, visibleSpanColumns } from "./routing_result";
 import type { RoutingSolution, RoutingSortKey } from "./routing_result";
 import { FILTERED_EMPTY_MESSAGE, HISTORICAL_FILTER_MESSAGE, LEGACY_PORTFOLIO_MESSAGE, ROUTING_MODES, ROUTING_PAGE_SIZE, routingModeContent } from "./routing_portfolio";
 import type { RoutingDisplayMode, RoutingPortfolio } from "./routing_portfolio";
@@ -324,9 +324,10 @@ export function RoutingResults({ active = true, open = true, onClose, state, sce
         })}</div>
       </section>}
       {(groups.length === 0 || activeFocusGroupId !== null) && <div className="routing-results-body">
-      {!activeFocusGroupId && (state.displayMode === "all" ? <p>帕累托解显示完整线路列表；切换到「筛选方案」可查看走廊分组。</p>
-        : state.filterSnapshot ? <p>筛选案例：已恢复候选快照与轮次，可继续调整后另存。</p> : portfolio ? <p>切换显示不重新优化。</p>
-        : <p role="status">{state.portfolio?.status === "failed" && state.portfolio.message ? state.portfolio.message : LEGACY_PORTFOLIO_MESSAGE}</p>)}
+      {!activeFocusGroupId && state.filterSnapshot && <p>已恢复筛选案例，可继续调整后另存。</p>}
+      {!activeFocusGroupId && !state.filterSnapshot && !portfolio && <p role="status">
+        {state.portfolio?.status === "failed" && state.portfolio.message ? state.portfolio.message : LEGACY_PORTFOLIO_MESSAGE}
+      </p>}
       {portfolio && state.displayMode === "filtered" && portfolio.filteredRouteIds == null && <p role="status">{HISTORICAL_FILTER_MESSAGE}</p>}
       {portfolio && selectedId && outsideMode(portfolio, state.displayMode, selectedId) && <p role="status">所选线路不在当前显示档里，仍保持选中，对比列表没有移除。</p>}
       {!activeFocusGroupId && <div className="routing-sort-help"><span>地图随筛选实时更新，不受列表分页影响。</span>
@@ -381,7 +382,7 @@ export function RoutingResults({ active = true, open = true, onClose, state, sce
         <span>第 {page + 1} / {pageCount} 页，共 {tableRows.length} 条</span>
         <button type="button" disabled={page + 1 >= pageCount} onClick={() => state.setParetoPage(page + 1)}>下一页</button>
       </div>}
-      {!rows.length && portfolio && state.displayMode === "filtered" && portfolio.counts.filtered === 0 && <p>{state.resultTask?.building_clearance_filter_m != null ? `没有通过 ${state.resultTask.building_clearance_filter_m} m 净距门槛和线路筛选的方案，可查看原始帕累托解。` : FILTERED_EMPTY_MESSAGE}</p>}
+      {!rows.length && portfolio && state.displayMode === "filtered" && portfolio.counts.filtered === 0 && <p>{state.resultTask?.building_clearance_filter_m != null ? `没有通过 ${state.resultTask.building_clearance_filter_m} m 建筑净距门槛和线路筛选的方案。` : FILTERED_EMPTY_MESSAGE}</p>}
       {!rows.length && !portfolio && <p>本次预算内未找到可行线路。可调整约束或计算预算后重试。</p>}
       {selected?.building_clearance && <p>建筑期望退距 {selected.building_clearance.target_m} m。
         {selected.building_clearance.status === "no_towers" ? "线路没有中间塔。" :

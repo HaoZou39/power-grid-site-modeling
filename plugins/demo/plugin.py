@@ -27,11 +27,7 @@ class DemoConfig(BaseModel):
 
 
 def _parse_config(config: dict[str, Any]) -> DemoConfig:
-    parsed = (
-        DemoConfig.model_validate(config)
-        if hasattr(DemoConfig, "model_validate")
-        else DemoConfig.parse_obj(config)
-    )
+    parsed = DemoConfig.model_validate(config)
     if not parsed.values:
         raise ValueError("values must contain at least one number")
     if not all(math.isfinite(value) for value in parsed.values):
@@ -39,12 +35,6 @@ def _parse_config(config: dict[str, Any]) -> DemoConfig:
     if not math.isfinite(parsed.multiplier):
         raise ValueError("multiplier must be finite")
     return parsed
-
-
-def _schema(model: type[BaseModel]) -> dict[str, Any]:
-    if hasattr(model, "model_json_schema"):
-        return model.model_json_schema()  # type: ignore[attr-defined]
-    return model.schema()
 
 
 class DemoAlgorithmPlugin:
@@ -58,7 +48,7 @@ class DemoAlgorithmPlugin:
             kind="algorithm",
             name="Demo algorithm",
             description="A deterministic plugin for checking the v0 task and result flow.",
-            config_schema=_schema(DemoConfig),
+            config_schema=DemoConfig.model_json_schema(),
         )
 
     def validate_config(self, config: dict[str, Any]) -> None:

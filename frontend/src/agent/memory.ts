@@ -24,7 +24,6 @@ export const SECTION_TITLES: Record<MemorySection, string> = {
   scene_note: "场景备注",
 };
 
-export const SOURCE_LABELS = { stated: "明说", inferred: "推断" } as const;
 
 export async function readMemory(): Promise<MemoryState> {
   return parseResponse(await fetch("/api/v1/agent/memory"));

@@ -1,7 +1,6 @@
 /** Order land-use publish ahead of scoring or a search. This module does not call the network. */
 
 import type { PoseFreshness } from "./pose_evaluation.js";
-import { isAwaitingReview } from "./pose_evaluation.js";
 
 export type LandusePublishOutcome =
   | { status: "unchanged"; sceneRevision: string }

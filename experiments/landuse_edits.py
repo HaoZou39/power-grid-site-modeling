@@ -168,16 +168,6 @@ def clear_landuse_edits(scene_name: str, root: str | Path | None = None) -> list
         return []
 
 
-def reset_landuse_edits(scene_dir: Path) -> None:
-    """Forget scene corrections after newly prepared land-use products replace the grid."""
-
-    for name in (BASE_FILE, EDIT_FILE):
-        try:
-            (scene_dir / name).unlink()
-        except FileNotFoundError:
-            pass
-
-
 def _directory(scene_name: str, root: str | Path | None) -> Path:
     return scene_directory(scenes_root(root), scene_name)
 

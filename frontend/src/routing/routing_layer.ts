@@ -141,7 +141,6 @@ export function routingFeatures(frame: SiteFrame, state: RoutingMapState | null)
   const selected = state.routes.find((route) => route.id === state.selectedId);
   const marks = selected ? violationHighlight(selected) : { towers: [], spans: [], endpoints: [] };
   const violatedTowers = new Set(marks.towers);
-  const violatedSpans = new Set(marks.spans);
   const violatedEndpoints = new Set(marks.endpoints);
   const xy = (point: LocalPoint) => projectPoint(frame, point);
   const add = (geometry: Geometry, properties: Record<string, unknown>) => features.push({ type: "Feature", geometry, properties });

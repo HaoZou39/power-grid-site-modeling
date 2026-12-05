@@ -359,7 +359,7 @@ def pose_records(
 
     import torch
 
-    from algorithms.cma_es.cma_es import evaluate_pose_batch
+    from algorithms.common.site_evaluation import evaluate_pose_batch
     from modeling.context import building_hard_mask
     from modeling.evaluator import compute_hard_constraints
 

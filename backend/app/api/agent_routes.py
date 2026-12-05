@@ -257,13 +257,6 @@ def router() -> APIRouter:
     return api
 
 
-def _read_memory() -> list[MemoryEntry]:
-    try:
-        return load_memory(memory_path())
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail={"code": "memory_file_invalid", "message": str(exc)}) from exc
-
-
 def _memory_snapshot() -> tuple[bool, list[MemoryEntry] | None]:
     try:
         return memory_snapshot(lambda: load_memory(memory_path()))

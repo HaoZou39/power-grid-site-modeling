@@ -317,6 +317,8 @@ API 层不读取算法代码，Worker 不处理 HTTP，插件不读取数据库�
 
 任务进度仅允许从 running 状态写入；取消或完成后迟到的回调不能覆盖阶段、文案或更新时间。插件自定义的成功阶段与结果在同一次条件更新中提交，不再成功后另写一次进度。
 
+`backend/app/infrastructure/repository.py` 集中定义任务开始、取消、进度和终态的允许转换。SQLite 与 PostgreSQL 适配器分别用带当前状态条件的原子 SQL 更新执行同一组规则。
+
 ## 选线任务接入
 
 `routing.nsga2` 通过现有 Jobs API 注册，配置为 `plugins/routing_plugin.py` 的 `RoutingRunConfig`，必须提供两端经纬度和实验名。最大水平档距、塔基半径、最大转角和道路退距可显式填写，缺省值来自项目配置。它复用 Worker、取消、场景占用、实验目录和 artifact 查询，不新增队列或任务状态。`plugins/schema.py` 与站址共用嵌套 schema 展开。

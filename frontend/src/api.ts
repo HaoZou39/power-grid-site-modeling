@@ -175,16 +175,6 @@ export const resolveRoutingParameters = (algorithm: Record<string, unknown>) =>
     method: "POST", body: JSON.stringify(algorithm),
   });
 
-export const saveRoutingExperiment = (body: { name: string; source_experiment_id: string; task: Record<string, unknown>; edited_towers?: Record<string, number[][]>; retained_route_ids?: string[]; routes?: unknown[]; evaluation_job_id?: string | null; evaluation_job_ids?: string[] }) =>
-  request<{ id: string; name: string; solution_count: number }>("/api/v1/routing-experiments", {
-    method: "POST", body: JSON.stringify(body),
-  });
-
-export const saveExperiment = (body: components["schemas"]["SaveExperimentRequest"]) =>
-  request<{ id: string; name: string; solution_count: number }>("/api/v1/experiments", {
-    method: "POST", body: JSON.stringify(body),
-  });
-
 export const saveFilterCase = (body: { name: string; snapshot: import("./results/filter_snapshot").FilterSnapshot }) =>
   request<{ id: string; name: string; solution_count: number }>("/api/v1/filter-cases", {
     method: "POST", body: JSON.stringify(body),
@@ -386,14 +376,6 @@ export const confirmCadFeasible = (sceneId: string, token: string) =>
   });
 export const inspectCadFile = (sceneId: string, cadId: string) =>
   request<CadInspection>(`/api/v1/scenes/${encodeURIComponent(sceneId)}/cad-files/${cadId}/inspect`, { method: "POST" });
-export const previewCadLanduse = (sceneId: string, cadId: string, sourceCrs: string, layerKinds: Record<string, CadKind>) =>
-  request<CadLandusePreview>(`/api/v1/scenes/${encodeURIComponent(sceneId)}/cad-files/${cadId}/preview`, {
-    method: "POST", body: JSON.stringify({ source_crs: sourceCrs.trim(), layer_kinds: layerKinds }),
-  });
-export const confirmCadLanduse = (sceneId: string, token: string) =>
-  request<{ scene_revision: string }>(`/api/v1/scenes/${encodeURIComponent(sceneId)}/cad-files/confirm`, { method: "POST", body: JSON.stringify({ token }) });
-export const clearCadLanduse = (sceneId: string) =>
-  request<{ changed: boolean; scene_revision?: string }>(`/api/v1/scenes/${encodeURIComponent(sceneId)}/cad-landuse`, { method: "DELETE" });
 
 export async function previewSceneData(sceneId: string, body: FormData): Promise<SceneDataPreview> {
   const response = await fetch(`/api/v1/scenes/${encodeURIComponent(sceneId)}/data-import/preview`, { method: "POST", body });
@@ -488,30 +470,6 @@ export const replaceLanduseEdits = (
 export const clearLanduseEdits = (sceneId: string) =>
   request<{ items: LanduseEdit[] }>(
     `/api/v1/scenes/${encodeURIComponent(sceneId)}/landuse-edits`,
-    { method: "DELETE" },
-  );
-
-export const createLanduseEdit = (
-  sceneId: string,
-  classId: LanduseEditClassId,
-  points: [number, number][],
-) => request<{ items: LanduseEdit[] }>(
-  `/api/v1/scenes/${encodeURIComponent(sceneId)}/landuse-edits`,
-  { method: "POST", body: JSON.stringify({ class_id: classId, points }) },
-);
-
-export const updateLanduseEdit = (
-  sceneId: string,
-  editId: string,
-  points: [number, number][],
-) => request<{ items: LanduseEdit[] }>(
-  `/api/v1/scenes/${encodeURIComponent(sceneId)}/landuse-edits/${encodeURIComponent(editId)}`,
-  { method: "PUT", body: JSON.stringify({ points }) },
-);
-
-export const deleteLanduseEdit = (sceneId: string, editId: string) =>
-  request<{ items: LanduseEdit[] }>(
-    `/api/v1/scenes/${encodeURIComponent(sceneId)}/landuse-edits/${encodeURIComponent(editId)}`,
     { method: "DELETE" },
   );
 

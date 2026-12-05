@@ -36,6 +36,7 @@ algorithms/
   common/
     __init__.py
     scalarization.py   # 权重、ideal/scale、normalization、切比雪夫
+    site_evaluation.py # 已解码或原始位姿的无梯度批评价，以及固定场景归一化采样
     weiszfeld.py       # demand ideal
     pareto.py          # hard feasible Pareto 提取
 ```
@@ -43,6 +44,7 @@ algorithms/
 职责：
 
 - `scalarization.py` 是目标顺序、权重、normalization 和切比雪夫公式的唯一来源。
+- `site_evaluation.py` 统一生成固定 seed 的原始位姿样本，通过建模 evaluator 评价，交给标量化模块计算 ideal 和 scale。CMA-ES、多起点 Adam、VAE-like 使用相同的采样入口，引导式搜索的结果报告复用已解码位姿的批评价。训练中的梯度由各求解器保留。
 - `weiszfeld.py` 只计算需求点加权几何中位点和 `demand_ideal`。
 - `pareto.py` 只处理已经完成评价的候选记录，不调用任何优化器，也不重新计算目标。
 

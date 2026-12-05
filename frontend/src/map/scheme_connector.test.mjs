@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { schemeConnectorGeometry } from "../../.tmp-problem-snapshot/map/scheme_connector.js";
+import { schemeConnectorGeometry } from "../../.tmp-scheme-panels/map/scheme_connector.js";
 
 const workspace = { left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600, scrollLeft: 0, scrollTop: 0 };
 const card = { left: 200, top: 150, right: 500, bottom: 450, width: 300, height: 300 };

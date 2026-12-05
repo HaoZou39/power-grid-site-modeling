@@ -133,13 +133,6 @@ def _copy(src: str, dst: str) -> None:
     shutil.copy2(src, dst)
 
 
-def _bundle_names(site_dir: str) -> set:
-    bundle = os.path.join(site_dir, "bundle")
-    if not os.path.isdir(bundle):
-        return set()
-    return {name for name in os.listdir(bundle) if not name.startswith(".")}
-
-
 def release_staged_bundle(staging_dir: str, bundle_dir: str, expected_names: Sequence[str]) -> None:
     """Replace ``bundle/`` only when staging has exactly the four official files."""
     present = sorted(name for name in os.listdir(staging_dir) if not name.startswith("."))

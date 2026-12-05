@@ -4,19 +4,6 @@ export const BUILD_SCENE_PLUGIN = "site.build_scene";
 export const DEFAULT_SIDE_LENGTH_M = 1800;
 export const MAX_SIDE_LENGTH_M = 20000;
 
-const STAGE_LABEL: Record<string, string> = {
-  queued: "排队中",
-  running: "运行中",
-  cancelling: "正在取消",
-  generating_data: "正在生成数据",
-  validating_data: "正在校验数据",
-  rebuilding_scene: "正在重建场景",
-  ready: "场景已就绪",
-  completed: "已完成",
-  failed: "失败",
-  cancelled: "已终止",
-};
-
 export type BuildSceneConfig = {
   lat: number;
   lon: number;
@@ -94,10 +81,6 @@ export function builtSceneId(result: Record<string, unknown> | null): string | n
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
   const sceneId = (data as Record<string, unknown>).scene_id;
   return typeof sceneId === "string" && sceneId.trim() ? sceneId : null;
-}
-
-export function buildStageLabel(stage: string): string {
-  return STAGE_LABEL[stage] ?? (stage.trim() || "未提供");
 }
 
 export function elapsedSeconds(createdAt: string, updatedAt: string): number | null {

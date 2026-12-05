@@ -48,7 +48,7 @@ const secondMetric = site ? "进站长度 m" : "新增塔位";
 const poses = routes.map((route, index) => ({ ...manualChoice(route.id, { x: index, y: index }, 0),
   rawMetrics: { demSoft: index + 1, offroadHaul: index + 1, haulRise: index + 1 }, demSoft: String(index + 1), offroadHaul: String(index + 1), haulRise: String(index + 1) }));
 const state: ComponentProps<typeof RoutingResults>["state"] = {
-  resultLoad: 1, filterSnapshot: null, resultTask: { scene_name: "fixture" }, bundle: { schema_version: 1, problem_type: "routing", scene_name: "fixture", frame: caseFrame, routes },
+  resultLoad: 1, filterSnapshot: null, resultTask: { scene_name: "fixture", building_clearance_filter_m: 20 }, bundle: { schema_version: 1, problem_type: "routing", scene_name: "fixture", frame: caseFrame, routes },
   front: routes, catalog: routes, routeNumbers: routingRouteNumbers(routes), loadedExperimentId: null, resultSummary: null, resultStale: false,
   selected: null, selectedId: null, compared: [], toggleCompared: noop, selectRoute: noop, deselectRoute: noop, closeInspection: noop,
   portfolio: null, displayMode: "filtered", setDisplayMode: noop, paretoPage: 0, setParetoPage: noop,
@@ -67,7 +67,7 @@ window.fetch = async (_url, init) => {
   return new Response(JSON.stringify({ id: "saved-fixture", name: "测试筛选", solution_count: saved!.candidates.length }), { status: 201 });
 };
 let restore = (_snapshot: FilterSnapshot) => {};
-let enableModes = () => {};
+let loadFilteredPortfolio: (count?: number) => void = () => {};
 let replaceResult = () => {};
 let setPanelActive = (_active: boolean) => {};
 function Fixture() {
@@ -78,9 +78,9 @@ function Fixture() {
   const [portfolio, setPortfolio] = useState<RoutingPortfolio | null>(null);
   const [displayMode, setDisplayMode] = useState<RoutingDisplayMode>("filtered");
   const [resultLoad, setResultLoad] = useState(1);
-  enableModes = () => { setSnapshot(null); setDisplayMode("filtered"); setResultLoad(value => value + 1); setPortfolio({ status: "complete", message: null, routes, groups: [],
+  loadFilteredPortfolio = (count = 30) => { setSnapshot(null); setDisplayMode("filtered"); setResultLoad(value => value + 1); setPortfolio({ status: "complete", message: null, routes, groups: [],
     refinedCatalog: routes.map((route, i) => ({ ...route, points: route.points.map(p => p.role === "tower" ? { ...p, y: 1 + 140 * Math.floor(i / 10) } : p) })),
-    filteredRouteIds: routes.slice(0, 30).map((route) => route.id), maxTortuosity: null, counts: { all: 60, filtered: 30 } }); };
+    filteredRouteIds: routes.slice(0, count).map((route) => route.id), maxTortuosity: null, counts: { all: routes.length, filtered: count } }); };
   replaceResult = () => setResultLoad(value => value + 1);
   restore = value => { setSnapshot(value); setPortfolio(null); setResultLoad(n => n + 1); };
   const [source, setSource] = useState<FilterCaseSource | null>(null);
@@ -209,7 +209,7 @@ async function verifyRouting() {
   button("清空筛选").click(); await settle();
   check(displayed.ids.length === 60, "Clearing restored filters lost the full archive");
 
-  enableModes(); await settle();
+  loadFilteredPortfolio(); await settle();
   check(groups().length >= 2 && !rowNumbers().length, "The overview must show corridor cards");
   const first = corridorView!.bands[0], inGroup = first.routes.length;
   groups()[0].click(); await settle();
@@ -239,6 +239,11 @@ async function verifyRouting() {
   check(![...document.querySelectorAll("th")].some(cell => cell.textContent?.includes("转角总和")), "Archived turn column is visible");
   button("清除旧转角条件").click(); await settle();
   check(displayed.ids.length === 60 && rowNumbers()[0] === 1, "Clearing the archived turn condition did not restore the original order");
+
+  loadFilteredPortfolio(0); await settle();
+  const message = document.querySelector(".routing-results")!.textContent!;
+  check(!rowNumbers().length && message.includes("20 m"), "Empty results must show the configured building clearance");
+  check(!message.includes("查看原始帕累托解") && !message.includes("切换显示"), "Empty results reference an unavailable view");
 }
 
 async function run() {

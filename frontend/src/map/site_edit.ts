@@ -572,13 +572,6 @@ function importedRegions(value: unknown, kind: RegionKind): SiteRegion[] {
 }
 
 /** Keep a moved center inside the 1 m site frame. */
-export function clampSitePoint(x: number, y: number): LocalPoint {
-  return {
-    x: Math.min(siteFrame.widthM, Math.max(0, x)),
-    y: Math.min(siteFrame.heightM, Math.max(0, y)),
-  };
-}
-
 /** Study-domain ring from either diagonal order. The first corner is toward smaller u and v. */
 export function rectangleCorners(first: LocalPoint, second: LocalPoint): LocalPoint[] {
   return uprightRectangle(siteFrame, first, second);

@@ -1,21 +1,7 @@
 import proj4, { type Converter } from "proj4";
 
-const EARTH_RADIUS_M = 6378137;
-
 export type LngLat = { lng: number; lat: number };
 export type LocalPoint = { x: number; y: number };
-
-export function mercatorToLngLat(x: number, y: number): LngLat {
-  const lng = (x / EARTH_RADIUS_M) * (180 / Math.PI);
-  const lat = (Math.atan(Math.sinh(y / EARTH_RADIUS_M)) * 180) / Math.PI;
-  return { lng, lat };
-}
-
-export function lngLatToMercator(lng: number, lat: number): { x: number; y: number } {
-  const x = lng * Math.PI / 180 * EARTH_RADIUS_M;
-  const y = Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI / 180) / 2)) * EARTH_RADIUS_M;
-  return { x, y };
-}
 
 /** UTM zone rule shared with the backend `metric_grid`; all proj4 use stays in this file. */
 export function utmCrsFor(lat: number, lon: number): string {
@@ -336,8 +322,4 @@ export function clampFootprintCenter(
   const s = Math.min(maxU, Math.max(minU, dx * u.x + dy * u.y));
   const t = Math.min(maxV, Math.max(minV, dx * v.x + dy * v.y));
   return { x: center.x + s * u.x + t * v.x, y: center.y + s * u.y + t * v.y };
-}
-
-export function siteRing(): [number, number][] {
-  return siteFrame.ring();
 }

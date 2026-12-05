@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from abc import ABC, abstractmethod
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
@@ -98,7 +99,44 @@ CREATE TABLE IF NOT EXISTS jobs (
 """
 
 
-class SQLiteJobRepository:
+class ConditionalJobTransitions(ABC):
+    """Job lifecycle rules shared by repositories with atomic conditional writes."""
+
+    @abstractmethod
+    def _transition(self, job_id: str, expected: tuple[JobStatus, ...], **fields: Any) -> bool:
+        """Apply fields only when the stored status is in expected."""
+
+    def update_progress(self, job_id: str, progress: float, stage: str, message: str) -> bool:
+        return self._transition(job_id, (JobStatus.RUNNING,), progress=max(0.0, min(1.0, progress)), stage=stage, message=message)
+
+    def start_job(self, job_id: str) -> bool:
+        return self._transition(job_id, (JobStatus.QUEUED,), status=JobStatus.RUNNING.value,
+                                progress=0.0, stage="running", message="Job started")
+
+    def cancel_job(self, job_id: str) -> None:
+        if not self._transition(job_id, (JobStatus.QUEUED,), status=JobStatus.CANCELLED.value,
+                                stage="cancelled", message="构建已终止"):
+            self._transition(job_id, (JobStatus.RUNNING,), status=JobStatus.CANCELLING.value,
+                             stage="cancelling", message="正在取消，等待当前步骤退出")
+
+    def finish_cancel(self, job_id: str) -> bool:
+        return self._transition(job_id, (JobStatus.CANCELLING,), status=JobStatus.CANCELLED.value,
+                                stage="cancelled", message="构建已终止")
+
+    def succeed_job(self, job_id: str, result: dict[str, Any]) -> bool:
+        return self._transition(job_id, (JobStatus.RUNNING,), **successful_job_fields(result))
+
+    def complete_committed_job(self, job_id: str, result: dict[str, Any]) -> bool:
+        """A file commit already happened, so a late cancel cannot discard that result."""
+        return self._transition(job_id, (JobStatus.RUNNING, JobStatus.CANCELLING), **successful_job_fields(result))
+
+    def fail_job(self, job_id: str, error: dict[str, Any]) -> None:
+        self._transition(job_id, (JobStatus.QUEUED, JobStatus.RUNNING), status=JobStatus.FAILED.value,
+                         stage=_failure_stage(error.get("stage")), message=error.get("message", "Job failed"),
+                         error_json=json.dumps(error, sort_keys=True))
+
+
+class SQLiteJobRepository(ConditionalJobTransitions):
     """Small local adapter used by tests and the no-dependency dev server."""
 
     def __init__(self, path: str | Path) -> None:
@@ -173,18 +211,6 @@ class SQLiteJobRepository:
         with self._lock:
             return self._record(self._row(job_id))
 
-    def _update(self, job_id: str, **fields: Any) -> None:
-        fields["updated_at"] = utc_now()
-        assignments = ", ".join(f"{key} = ?" for key in fields)
-        values = list(fields.values()) + [job_id]
-        with self._lock:
-            self._connection.execute(
-                f"UPDATE jobs SET {assignments} WHERE id = ?", values
-            )
-
-    def update_progress(self, job_id: str, progress: float, stage: str, message: str) -> bool:
-        return self._transition(job_id, (JobStatus.RUNNING,), progress=max(0.0, min(1.0, progress)), stage=stage, message=message)
-
     def _transition(self, job_id: str, expected: tuple[JobStatus, ...], **fields: Any) -> bool:
         fields["updated_at"] = utc_now()
         assignments = ", ".join(f"{key} = ?" for key in fields)
@@ -193,31 +219,6 @@ class SQLiteJobRepository:
         values = [*fields.values(), job_id, *(status.value for status in expected)]
         with self._lock:
             return self._connection.execute(sql, values).rowcount == 1
-    def start_job(self, job_id: str) -> bool:
-        return self._transition(job_id, (JobStatus.QUEUED,), status=JobStatus.RUNNING.value,
-                                progress=0.0, stage="running", message="Job started")
-
-    def cancel_job(self, job_id: str) -> None:
-        if not self._transition(job_id, (JobStatus.QUEUED,), status=JobStatus.CANCELLED.value,
-                                stage="cancelled", message="构建已终止"):
-            self._transition(job_id, (JobStatus.RUNNING,), status=JobStatus.CANCELLING.value,
-                             stage="cancelling", message="正在取消，等待当前步骤退出")
-
-    def finish_cancel(self, job_id: str) -> bool:
-        return self._transition(job_id, (JobStatus.CANCELLING,), status=JobStatus.CANCELLED.value,
-                                stage="cancelled", message="构建已终止")
-
-    def succeed_job(self, job_id: str, result: dict[str, Any]) -> bool:
-        return self._transition(job_id, (JobStatus.RUNNING,), **successful_job_fields(result))
-
-    def complete_committed_job(self, job_id: str, result: dict[str, Any]) -> bool:
-        """A file commit already happened, so a late cancel cannot discard that result."""
-        return self._transition(job_id, (JobStatus.RUNNING, JobStatus.CANCELLING), **successful_job_fields(result))
-
-    def fail_job(self, job_id: str, error: dict[str, Any]) -> None:
-        self._transition(job_id, (JobStatus.QUEUED, JobStatus.RUNNING), status=JobStatus.FAILED.value,
-                         stage=_failure_stage(error.get("stage")), message=error.get("message", "Job failed"),
-                         error_json=json.dumps(error, sort_keys=True))
 
 
 def create_job_repository(database_url: str) -> JobRepository:
