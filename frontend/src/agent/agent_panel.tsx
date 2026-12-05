@@ -18,6 +18,7 @@ import type { WorkspaceLayerState } from "./workspace_snapshot.js";
 import { IMPORTANCE_MAX, PREFERENCE_OBJECTIVES, importanceOf, readPreferences, writeDefaults } from "./preference.js";
 import type { PreferenceState } from "./preference.js";
 import { completionAlert } from "../map/completion_alert_browser.js";
+import type { RoutingJobFeedback, RoutingSearchState } from "./routing_search.js";
 import { routingMessages } from "./routing_context.js";
 import type { RoutingAssistantContext } from "./routing_context.js";
 import { defaultRoutingPreference, readRoutingPreference, routingPreferenceObjectives, writeRoutingPreference } from "./routing_preference.js";
@@ -53,14 +54,15 @@ export function AgentPanel({
   memoryDisabledToken,
   problemType = "site",
   routeContext = null,
+  routingSearch, routingRevision = "", routingJob = null,
 }: {
   edit: SiteEdit<ParetoChoice>;
   zIndex: number;
   onBringToFront: () => void;
   experimentId: string | null;
   layers: WorkspaceLayerState;
-  onValidate: (ops: readonly EditOp[]) => void;
-  onApply: (ops: readonly EditOp[]) => Promise<void>;
+  onValidate: (ops: readonly EditOp[]) => string[] | void;
+  onApply: (ops: readonly EditOp[]) => Promise<string | void>;
   onPreview: (ops: readonly EditOp[] | null) => void;
   onRecommend: (ids: readonly string[]) => void;
   ask: AskPose | null;
@@ -68,9 +70,14 @@ export function AgentPanel({
   memoryDisabledToken: number;
   problemType?: "site" | "routing";
   routeContext?: RoutingAssistantContext | null;
+  routingSearch?: RoutingSearchState;
+  routingRevision?: string;
+  routingJob?: RoutingJobFeedback | null;
 }) {
   const [messages, setMessages] = useState<AgentChatMessage[]>([]);
   const [draft, setDraft] = useState("");
+  const [trackedJob, setTrackedJob] = useState<string | null>(null);
+  const confirming = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [proposal, setProposal] = useState<PendingProposal | null>(null);
@@ -88,19 +95,23 @@ export function AgentPanel({
   layersRef.current = layers;
   const previewSink = useRef(onPreview);
   previewSink.current = onPreview;
-  const routingStamp = problemType === "routing" ? JSON.stringify(routeContext) : "";
-  const stamp = snapshotStamp(toSnapshot(edit, { experimentId, layers, problemType })) + routingStamp;
+  const routingStamp = problemType === "routing" ? JSON.stringify(routeContext) + routingRevision : "";
+  const chatScope = problemType === "routing" ? `routing:${edit.sceneName}` : "site";
+  const scopeRef = useRef(chatScope);
+  scopeRef.current = chatScope;
+  const stamp = snapshotStamp(toSnapshot(edit, { experimentId, layers, problemType, routingSearch })) + routingStamp;
   const stale = proposal !== null && proposal.stamp !== stamp;
 
   useEffect(() => {
     const active = proposal !== null && proposal.stamp === stamp;
-    previewSink.current(active && proposal ? proposal.ops : null);
-  }, [proposal, stamp]);
+    previewSink.current(problemType === "site" && active && proposal ? proposal.ops : null);
+  }, [proposal, stamp, problemType]);
 
   useEffect(() => {
     requestRef.current?.abort(); requestRef.current = null;
+    setTrackedJob(null); confirming.current = false;
     setBusy(false); setProposal(null); setAttached(null); setAttachedRouting(null); setMessages([]); setDraft(""); setError(""); setPage("chat"); previewSink.current(null);
-  }, [problemType]);
+  }, [chatScope]);
 
   useEffect(() => () => {
     requestRef.current?.abort();
@@ -128,7 +139,7 @@ export function AgentPanel({
     setProposal(null);
     const sentEdit = editRef.current;
     const sentLayers = layersRef.current;
-    const sent = toSnapshot(sentEdit, { experimentId, layers: sentLayers, problemType });
+    const sent = toSnapshot(sentEdit, { experimentId, layers: sentLayers, problemType, routingSearch });
     setMessages([...next, { role: "assistant", content: "" }]);
     setDraft("");
     setBusy(true);
@@ -137,30 +148,30 @@ export function AgentPanel({
     requestRef.current = controller;
     try {
       const routingInfo = attachedRouting?.context ?? routeContext;
-      const sentMessages = problemType === "routing" && routingInfo ? routingMessages(next, routingInfo, routingPreference) : next;
+      const sentMessages = problemType === "routing" && routingInfo ? routingMessages(next, routingInfo, routingPreference, routingJob) : next;
       const reply = await chat(sent, sentMessages, (text) => {
         if (requestRef.current === controller && !controller.signal.aborted) setMessages((current) => growLast(current, text));
       }, controller.signal);
       if (requestRef.current !== controller || controller.signal.aborted) return;
       setMessages([...next, { role: "assistant", content: reply.message }]);
       if (problemType === "site" && reply.recommended.length) onRecommend(reply.recommended);
+      let routingLines: string[] | void = undefined;
+      if (reply.proposal && problemType === "routing" && (reply.proposal.memory?.length || !reply.proposal.ops.length)) {
+        throw new Error("选线模式仅支持单独提交一次选线。");
+      }
       if (reply.proposal?.ops.length) {
-        if (problemType === "routing") {
-          setError("当前助手不能直接修改选线，请在选线面板操作。");
-          return;
-        }
         try {
-          onValidate(reply.proposal.ops);
+          routingLines = onValidate(reply.proposal.ops);
         } catch (reason) {
           setProposal(null);
-          setError(reason instanceof Error ? reason.message : "这个提案不能修改进货原点");
+          setError(reason instanceof Error ? reason.message : "无法应用这个提案");
           return;
         }
       }
       const entries = reply.proposal?.memory?.length ? (await readMemory()).entries : [];
       if (requestRef.current !== controller || controller.signal.aborted) return;
       setProposal(reply.proposal
-        ? pendingProposal(sentEdit, sentLayers, reply.proposal, entries, snapshotStamp(sent) + routingStamp)
+        ? pendingProposal(sentEdit, sentLayers, reply.proposal, entries, snapshotStamp(sent) + routingStamp, routingLines ?? undefined)
         : null);
     } catch (reason) {
       if (requestRef.current !== controller || controller.signal.aborted) return;
@@ -178,7 +189,9 @@ export function AgentPanel({
   }
 
   async function confirm() {
-    if (!proposal || stale) return;
+    if (!proposal || stale || busy || confirming.current) return;
+    confirming.current = true;
+    setBusy(true);
     setError("");
     try {
       if (proposal.ops.length) onValidate(proposal.ops);
@@ -192,10 +205,14 @@ export function AgentPanel({
         }
         await writeMemory(editRef.current.sceneName, proposal.memory);
       }
-      if (proposal.ops.length) await onApply(proposal.ops);
-      close(appliedNote(proposal));
+      const submitted = proposal.ops.length ? await onApply(proposal.ops) : null;
+      if (scopeRef.current !== chatScope) return;
+      if (submitted) setTrackedJob(submitted);
+      close(submitted ? "选线任务已提交。" : appliedNote(proposal));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "这个提案没法生效");
+      if (scopeRef.current === chatScope) setError(reason instanceof Error ? reason.message : "这个提案没法生效");
+    } finally {
+      if (scopeRef.current === chatScope) { confirming.current = false; setBusy(false); }
     }
   }
 
@@ -204,6 +221,14 @@ export function AgentPanel({
     setProposal(null);
     setMessages((current) => [...current, { role: "assistant", content: note }]);
   }
+
+  useEffect(() => {
+    if (!trackedJob || busy || problemType !== "routing") return;
+    const current = routingJob?.jobId === trackedJob ? routingJob : null;
+    if (current && !current.terminal) return;
+    setMessages(messages => [...messages, { role: "assistant", content: current?.text ?? "本次选线已离开当前工作区，无法继续跟踪。" }]);
+    setTrackedJob(null);
+  }, [trackedJob, routingJob?.jobId, routingJob?.text, routingJob?.terminal, busy, problemType]);
 
   const logRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -269,12 +294,12 @@ export function AgentPanel({
       {!frame.minimized && problemType === "routing" && page === "preference" && <RoutingPreferencePage crossings={(routeContext?.existing_line_count ?? 0) > 0} building={routeContext?.building_clearance_target_m != null} preference={routingPreference} onSave={setRoutingPreference} />}
       {!frame.minimized && page === "chat" && <div className="agent-log" ref={logRef}>
         {messages.length === 0 && <MessageRow message={{ role: "assistant", content: problemType === "routing"
-          ? "可以询问当前选线配置、禁落塔与禁跨越区域，以及已选线路的指标。接入点、区域和运行操作请在选线面板完成。"
+          ? "告诉我起终点经纬度，或说「按地图上的起终点开始选线」。确认后我会提交任务，完成时在这里显示结果。"
           : "可以让它查看当前方案，或提议修改建筑、范围和进货原点。确认后才会改地图。" }} />}
-        {problemType === "routing" && routeContext && <p className="hud-note">提问时会附带当前选线配置和已选线路指标；已修改配置的历史结果会标明。</p>}
         {messages.map((message, index) => (
           <MessageRow key={`${message.role}-${index}`} message={message} tag={poseTag(edit, message.pose_id)} live={busy && index === messages.length - 1} />
         ))}
+        {trackedJob && routingJob?.jobId === trackedJob && !routingJob.terminal && <p role="status" className="hud-note">{routingJob.text}</p>}
       </div>}
       {!frame.minimized && page === "chat" && proposal && (
         <div className={stale ? "agent-proposal stale" : "agent-proposal"}>
@@ -309,7 +334,7 @@ export function AgentPanel({
       )}
       {!frame.minimized && page === "chat" && (
         <form className="agent-form" onSubmit={(event) => { event.preventDefault(); void send(); }}>
-          <input value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={busy ? "正在想…" : problemType === "routing" ? "询问选线参数或线路结果" : "想调整什么"} disabled={busy} />
+          <input value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={busy ? "正在想…" : problemType === "routing" ? "输入选线要求或询问线路结果" : "想调整什么"} disabled={busy} />
           <button type="submit" disabled={busy || draft.trim() === ""}>发送</button>
         </form>
       )}
@@ -491,14 +516,15 @@ function pendingProposal(
   proposal: AgentProposal,
   entries: readonly MemoryEntry[],
   stamp: string,
+  routingLines?: string[],
 ): PendingProposal {
   const memory = proposal.memory ?? [];
   let lines: string[];
-  try {
+  if (routingLines) {
+    lines = routingLines;
+  } else {
     const applied = applyOps(edit, proposal.ops, layers);
     lines = describeOps(edit, applied.edit, proposal.ops, layers);
-  } catch (reason) {
-    lines = [reason instanceof Error ? reason.message : "这个提案无法套用"];
   }
   lines = [...lines, ...describeMemoryOps(memory, entries)];
   return { rationale: proposal.rationale, ops: proposal.ops, memory, lines, stamp };

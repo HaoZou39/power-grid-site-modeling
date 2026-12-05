@@ -208,7 +208,8 @@ assert.deepEqual(preferenceChoice(menu, "d").candidates.map((candidate) => candi
 assert.equal(preferenceChoice(menu, "d").experiment_id, "case-1");
 assert.throws(() => preferenceChoice(menu, "e"), /还没有目标值/);
 assert.throws(() => preferenceChoice(snapshot, snapshot.poses[0].id), /两个/);
-assert.equal(EDIT_OP_KINDS.length, 14);
+assert.equal(EDIT_OP_KINDS.length, 15);
+assert.throws(() => applyOps(before, [{ kind: "run_routing" }]), /切换到选线/);
 console.log("edit op assertions passed");
 
 {

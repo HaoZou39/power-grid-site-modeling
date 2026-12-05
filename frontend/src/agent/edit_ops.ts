@@ -1,3 +1,4 @@
+import type { RunRouting } from "./routing_search.js";
 import type { FieldPolicy, MountainPolicy, RegionKind, SiteEdit, SitePose } from "../map/site_edit.js";
 import { footprintInsideSite, siteFrame, uprightRectangleRing } from "../map/site_frame.js";
 import type { LocalPoint } from "../map/site_frame.js";
@@ -20,12 +21,14 @@ export const EDIT_OP_KINDS = [
   "set_layer_visibility",
   "set_dem_opacity",
   "set_layer_panel_open",
+  "run_routing",
 ] as const;
 
 /** Keep equal to `RefinePose.half_width_m` in `agent/workspace.py`. Local meters. */
 export const REFINE_HALF_WIDTH_M = { min: 30, max: 400, default: 150 } as const;
 
 export type EditOp =
+  | RunRouting
   | { kind: "set_building"; width_m: number; height_m: number }
   | {
     kind: "set_policies";
@@ -48,7 +51,7 @@ export type EditOp =
 
 export type LayerId = "dem" | "field" | "building" | "road" | "water" | "osm_roads" | "admin_boundaries" | "exclusion" | "feasible";
 
-type SearchOp = Extract<EditOp, { kind: "run_search" | "refine_pose" }>;
+type SearchOp = Extract<EditOp, { kind: "run_search" | "refine_pose" | "run_routing" }>;
 type LayerOp = Extract<EditOp, { kind: "set_layer_visibility" | "set_dem_opacity" | "set_layer_panel_open" }>;
 
 /** `refine` is the scheme to search around and the half width of its square, in meters. */
@@ -93,6 +96,7 @@ export function applyOps<Pose extends SitePose>(
     throw new Error("当前方案已绑定进货原点，请先清空当前方案后再修改。");
   }
   for (const op of ops) {
+    if (op.kind === "run_routing") throw new Error("请先切换到选线模式。");
     if (op.kind === "clear_poses") {
       next = next.clearPoses();
       clearPoses = true;

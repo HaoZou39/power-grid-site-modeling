@@ -222,11 +222,16 @@ export class RoutingEdit {
     return this.connection(which, { lng: lng.toFixed(9), lat: lat.toFixed(9) });
   }
 
-  task(sceneName: string, experimentName: string, frame: SiteFrame): Record<string, unknown> {
+  connectionPoints(frame: SiteFrame): { start: LngLat; end: LngLat } {
     if (!this.localPoint("start", frame) || !this.localPoint("end", frame)) throw new Error("请为起终点填写场景内有效的经纬度，或在地图点选。");
     const start: LngLat = { lng: Number(this.start.lng), lat: Number(this.start.lat) };
     const end: LngLat = { lng: Number(this.end.lng), lat: Number(this.end.lat) };
     if (start.lng === end.lng && start.lat === end.lat) throw new Error("起终点不能重合。");
+    return { start, end };
+  }
+
+  task(sceneName: string, experimentName: string, frame: SiteFrame): Record<string, unknown> {
+    const { start, end } = this.connectionPoints(frame);
     const values = Object.fromEntries(Object.entries(this.values).map(([name, value]) => [name, number(value, ROUTING_FIELD_LABELS[name as RoutingFields])]));
     if (values.max_span_m <= 0 || values.tower_radius_m <= 0) throw new Error("最大档距和塔基控制半径必须大于零。");
     if (values.max_turn_deg < 0 || values.max_turn_deg > 180) throw new Error("最大允许转角须在 0–180° 内。");

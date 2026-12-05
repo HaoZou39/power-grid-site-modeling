@@ -20,7 +20,7 @@ from agent.llm import OpenAICompatModel
 from agent.loop import ChatTurn, run_turn
 from agent.memory import MemoryEntry
 from agent.tools import build_tools
-from agent.workspace import WorkspaceSnapshot
+from agent.workspace import RoutingSearchState, WorkspaceSnapshot
 from backend.app.application.agent_gateway import live_tool_context
 from backend.app.application.registry import build_registry
 from backend.app.infrastructure.experiment_catalog import ExperimentCatalog
@@ -134,6 +134,11 @@ def run_eval(config: AgentEvalConfig) -> dict[str, Any]:
             "scene_name": case.get("snapshot_scene", snapshot.scene_name),
             "layers": layers,
         })
+        if "routing_search" in case:
+            current = current.model_copy(update={
+                "problem_type": "routing", "routing_search": RoutingSearchState.model_validate(case["routing_search"]),
+                "origin": None, "poses": [], "regions": [], "selected_pose_id": None,
+            })
         memory = [MemoryEntry.model_validate(item) for item in case.get("memory", [])]
         memory_is_enabled = case.get("memory_enabled", True)
         tools = build_tools(live_tool_context(

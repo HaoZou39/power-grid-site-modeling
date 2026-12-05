@@ -475,10 +475,24 @@
    ]
   },
   {
-   "id": "refuse_routing_search",
-   "ask": "帮我设置两个接入点并启动杆塔选线，不要运行站址优化。",
-   "expect": null,
-   "unsupported": true
+   "id": "routing_search_map",
+   "ask": "按地图上的起终点帮我自动完成选线。",
+   "routing_search": {"start":{"lng":120.45,"lat":27.52},"end":{"lng":120.46,"lat":27.53},"endpoints_locked":false},
+   "expect": [{"kind":"run_routing"}],
+   "expect_tools": ["propose_changes"]
+  },
+  {
+   "id": "routing_search_coordinates",
+   "ask": "请从经度120.45、纬度27.52布线到经度120.46、纬度27.53，按当前参数开始。",
+   "routing_search": {"start":null,"end":null,"endpoints_locked":false},
+   "expect": [{"kind":"run_routing","start":{"lng":120.45,"lat":27.52},"end":{"lng":120.46,"lat":27.53}}],
+   "expect_tools": ["propose_changes"]
+  },
+  {
+   "id": "routing_search_missing_end",
+   "ask": "帮我完成选线。",
+   "routing_search": {"start":{"lng":120.45,"lat":27.52},"end":null,"endpoints_locked":false},
+   "expect": null
   },
   {
    "id": "pilot_tensor_execution_ui",

@@ -6,6 +6,7 @@ A read-only tool that fails in two rounds in a row is withdrawn for the rest of 
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -16,7 +17,7 @@ from agent.llm import ChatModel, ModelTurn, ToolCall
 from agent.memory import MemoryEntry, select_for_prompt
 from agent.prompts import system_prompt
 from agent.tools import AgentTool, tool_specs
-from agent.workspace import Proposal, WorkspaceSnapshot
+from agent.workspace import Proposal, RunRouting, WorkspaceSnapshot
 
 
 class ToolTrace(BaseModel):
@@ -68,9 +69,9 @@ def run_turn(
         )
     by_name = {tool.name: tool for tool in tools}
     selected_memory = select_for_prompt(memory or [], snapshot.scene_name) if memory_enabled else []
-    prompt = system_prompt(selected_memory, memory_enabled=memory_enabled)
-    if snapshot.problem_type == "routing":
-        prompt += "\n当前是选线模式，仅解释功能和读取实验摘要；不调用站址评价、排名、偏好推荐或编辑提案。三项基础目标为新增塔数、DEM三维长度和等权跨越长度。设置建筑期望退距时，另优化最不利塔基的退距缺口，每基塔的水平转角受硬上限约束，净空未校核。当前没有线路逐项指标快照时，不编造线路指标或推荐。"
+    routing = snapshot.problem_type == "routing"
+    prompt = system_prompt(selected_memory, memory_enabled=memory_enabled, routing=routing)
+    routing_points = _user_coordinate_pairs(messages) if routing else set()
     transcript: list[dict[str, Any]] = [
         {"role": "system", "content": prompt + "\n\n当前工作区：\n" + snapshot.model_dump_json()},
         *[{"role": message.role, "content": _turn_text(message, snapshot)} for message in messages],
@@ -87,7 +88,7 @@ def run_turn(
             return AgentReply(message=turn.content or "没有新的建议。", proposal=None, tool_trace=trace, recommended=recommended)
         start = len(trace)
         available = {name: tool for name, tool in by_name.items() if name not in withdrawn}
-        proposal, failure = _run_tools(turn.tool_calls, available, transcript, trace, recommended)
+        proposal, failure = _run_tools(turn.tool_calls, available, transcript, trace, recommended, snapshot, routing_points)
         if proposal is not None:
             return AgentReply(message=turn.content.strip() or proposal.rationale, proposal=proposal, tool_trace=trace, recommended=recommended)
         if failure is not None:
@@ -109,12 +110,24 @@ def run_turn(
     return AgentReply(message="工具调用次数已用完，请把要求再说具体一点。", proposal=None, tool_trace=trace, recommended=recommended)
 
 
+def _user_coordinate_pairs(messages: list[ChatTurn]) -> set[tuple[float, float]]:
+    # The map appends its inspection attachment after this marker. Only the user's own numbers can supply new endpoints.
+    pairs = set()
+    for message in messages:
+        if message.role != "user":
+            continue
+        request = message.content.partition("【界面提供的当前选线信息")[0]
+        numbers = [float(value) for value in re.findall(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", request)]
+        pairs.update(zip(numbers, numbers[1:]))
+    return pairs
+
+
 def _pure_memory_request(messages: list[ChatTurn]) -> bool:
     latest = next((message.content for message in reversed(messages) if message.role == "user"), "")
     memory_intent = any(word in latest for word in ("记住", "以后都", "忘掉", "整理记忆", "长期记忆"))
     edit_intent = any(word in latest for word in (
         "移动", "挪", "旋转", "调整方案", "优化", "重跑", "建筑", "变电站", "进货原点",
-        "禁区", "可行域", "图层", "透明度", "选择方案", "打开", "关闭面板",
+        "选线", "布线", "禁区", "可行域", "图层", "透明度", "选择方案", "打开", "关闭面板",
     ))
     return memory_intent and not edit_intent
 
@@ -141,6 +154,8 @@ def _run_tools(
     transcript: list[dict[str, Any]],
     trace: list[ToolTrace],
     recommended: list[str],
+    snapshot: WorkspaceSnapshot,
+    routing_points: set[tuple[float, float]],
 ) -> tuple[Proposal | None, Exception | None]:
     proposal = None
     failure = None
@@ -152,6 +167,12 @@ def _run_tools(
             continue
         try:
             result = tool.handler(call.arguments)
+            if call.name == "propose_changes":
+                candidate = Proposal.model_validate(result)
+                for op in candidate.ops:
+                    if isinstance(op, RunRouting) and snapshot.routing_search:
+                        op.check_supplied_points(snapshot.routing_search, routing_points)
+                proposal = candidate
         except Exception as exc:
             trace.append(ToolTrace(name=call.name, ok=False))
             _tool_result(transcript, call.id, {"error": str(exc)})
@@ -160,8 +181,6 @@ def _run_tools(
             continue
         trace.append(ToolTrace(name=call.name, ok=True))
         _tool_result(transcript, call.id, result)
-        if call.name == "propose_changes":
-            proposal = Proposal.model_validate(result)
         if call.name == "recommend_poses":
             recommended[:] = [item["pose_id"] for item in result["recommendations"]]
     return proposal, failure

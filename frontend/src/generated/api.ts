@@ -922,6 +922,13 @@ export interface components {
             /** Candidates */
             candidates: components["schemas"]["Candidate"][];
         };
+        /** ConnectionPoint */
+        ConnectionPoint: {
+            /** 经度 */
+            lng: number;
+            /** 纬度 */
+            lat: number;
+        };
         /**
          * ConstructionFeasibilityRequest
          * @description Current workspace rules needed to compose the hard-constraint grid.
@@ -1408,6 +1415,15 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** RoutingSearchState */
+        RoutingSearchState: {
+            start: components["schemas"]["ConnectionPoint"] | null;
+            end: components["schemas"]["ConnectionPoint"] | null;
+            /** Endpoints Locked */
+            endpoints_locked: boolean;
+            /** Blocked Reason */
+            blocked_reason?: string | null;
+        };
         /** SaveExperimentRequest */
         SaveExperimentRequest: {
             /** Rect W M */
@@ -1685,6 +1701,7 @@ export interface components {
             /** Experiment Id */
             experiment_id?: string | null;
             layers?: components["schemas"]["WorkspaceLayers"];
+            routing_search?: components["schemas"]["RoutingSearchState"] | null;
         };
         /** ZoneRequest */
         ZoneRequest: {

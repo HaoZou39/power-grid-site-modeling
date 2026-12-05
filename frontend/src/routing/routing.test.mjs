@@ -17,6 +17,7 @@ import { routingEscapeAction, routingRectangle, routingRegionKind, routingSketch
 import { validateRoutingPolygon } from "../../.tmp-routing/routing/routing_polygon.js";
 import { routingCompareColor, routingComparison } from "../../.tmp-routing/routing/routing_compare.js";
 import { nearestRoutingSpan, routingHoverText, routingPointAt, towerEngineeringDetails, towerReadings } from "../../.tmp-routing/routing/routing_hover.js";
+import { proposedRoutingEdit, routingJobFeedback, routingSearchState } from "../../.tmp-routing/agent/routing_search.js";
 import { routingAttachment, routingContext, routingMessages } from "../../.tmp-routing/agent/routing_context.js";
 import { defaultRoutingPreference, readRoutingPreference, writeRoutingPreference } from "../../.tmp-routing/agent/routing_preference.js";
 import { toolbarCommands } from "../../.tmp-routing/map/toolbar_commands.js";
@@ -99,6 +100,30 @@ edit = edit.copy({ values: { ...edit.values, max_span_m: "30", tower_radius_m: "
   { kind: "no_tower", points: [{ x: 10, y: 10 }, { x: 15, y: 10 }, { x: 15, y: 15 }] },
   { kind: "no_cross", points: [{ x: 20, y: 20 }, { x: 25, y: 20 }, { x: 25, y: 25 }] },
 ] });
+const routeOp = { kind: "run_routing" };
+const searchState = routingSearchState(edit, frame, false, null);
+assert.equal(proposedRoutingEdit([routeOp], edit, searchState, frame), edit);
+const changedPoint = frame.localToLngLat({x: 8, y: 11});
+const nextEdit = proposedRoutingEdit([{...routeOp, start: changedPoint}], edit, searchState, frame);
+const originalTask = edit.searchTask("test", "same", frame);
+assert.deepEqual(nextEdit.searchTask("test", "same", frame), { ...originalTask, start: changedPoint });
+assert.deepEqual(routingSearchState(edit, frame, false, null), searchState);
+assert.throws(() => proposedRoutingEdit([{...routeOp, start: changedPoint}], edit, {...searchState, endpoints_locked: true}, frame), /绑定/);
+assert.throws(() => proposedRoutingEdit([{...routeOp, start: {lng: 2, lat: 2}}], edit, searchState, frame), /场景内/);
+assert.throws(() => proposedRoutingEdit([{...routeOp, start: searchState.end}], edit, searchState, frame), /重合/);
+assert.throws(() => proposedRoutingEdit([routeOp], edit, {...searchState, blocked_reason: "楼群待确认"}, frame), /楼群待确认/);
+assert.throws(() => proposedRoutingEdit([routeOp, routeOp], edit, searchState, frame), /单独/);
+const finishedJob = { job_id: "mine", status: "succeeded", result: {data: {experiment_id: "new"}} };
+const feedback = {jobId: "mine", job: finishedJob, resultRead: "ready", loadedExperimentId: "new", resultSummary: {n_feasible: 3}, candidateCount: 2, error: ""};
+assert.match(routingJobFeedback(feedback).text, /已加载 2 条/);
+assert.equal(routingJobFeedback({...feedback, loadedExperimentId: "old"}).terminal, false);
+assert.equal(routingJobFeedback({...feedback, job: {...finishedJob, job_id: "old"}}).terminal, false);
+assert.match(routingJobFeedback({...feedback,candidateCount: 0}).text, /没有可展示/);
+assert.match(routingJobFeedback({...feedback,resultSummary:{n_feasible:0},candidateCount: 0}).text, /没有找到可行线路/);
+assert.match(routingJobFeedback({...feedback,portfolioError:"文件异常"}).text, /文件异常/);
+assert.match(routingJobFeedback({...feedback,resultRead:"failed",error:"产物丢失"}).text, /产物丢失/);
+assert.match(routingJobFeedback({...feedback,job:{...finishedJob,status:"cancelled"}}).text, /已取消/);
+assert.match(routingJobFeedback({...feedback,job:{...finishedJob,status:"failed",error:{message:"设备异常"}}}).text, /设备异常/);
 const task = edit.task("test", "run", frame);
 assert.equal(task.no_tower_zones.length, 1);
 assert.equal(task.no_cross_zones.length, 1);

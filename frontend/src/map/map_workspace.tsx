@@ -60,6 +60,7 @@ import { siteReportFailureNotice } from "./site_report_feedback";
 import { ExclusionZone } from "./exclusion_sketch";
 import { RECOMMEND_COLORS, adminBoundaryLabels, emptyAgentPreview } from "./site_overlay";
 import type { RegionVisibility } from "./site_overlay";
+import { proposedRoutingEdit, routingJobFeedback, routingSearchState } from "../agent/routing_search";
 import { AgentPanel } from "../agent/agent_panel";
 import { routingAttachment, routingContext } from "../agent/routing_context";
 import type { AskPose, AskRouting } from "../agent/agent_panel";
@@ -2342,6 +2343,7 @@ export function MapWorkspace({ health }: { health: string }) {
   }
 
   async function confirmAgent(ops: readonly EditOp[]) {
+    if (problemType === "routing") return routingLive.current.submitRouting(agentRoutingEdit(ops));
     validateAgentOps(ops);
     const before = editRef.current;
     const applied = applyOps(before, ops, agentLayersRef.current);
@@ -2388,7 +2390,16 @@ export function MapWorkspace({ health }: { health: string }) {
     }
   }
 
-  function validateAgentOps(ops: readonly EditOp[]): void {
+  function agentRoutingEdit(ops: readonly EditOp[]) {
+    const current = routingLive.current;
+    return proposedRoutingEdit(ops, current.edit, agentRoutingState(), sceneFrame);
+  }
+
+  function validateAgentOps(ops: readonly EditOp[]): string[] | void {
+    if (problemType === "routing") {
+      const next = agentRoutingEdit(ops);
+      return [`起点（经度，纬度）　${next.start.lng}，${next.start.lat}`, `终点（经度，纬度）　${next.end.lng}，${next.end.lat}`];
+    }
     if (ops.some((op) => op.kind === "set_origin" || op.kind === "clear_origin")) requireOriginEditable();
     applyOps(editRef.current, ops, agentLayersRef.current);
   }
@@ -3221,6 +3232,18 @@ export function MapWorkspace({ health }: { health: string }) {
   }
   const routingLive = useRef(routing);
   routingLive.current = routing;
+  function agentRoutingState() {
+    const current = routingLive.current;
+    const blocked = current.startBlockedReason()
+      || (current.sketchPending || landuseDraft.length ? "请先完成或取消地图上正在绘制的区域或线路。" : null)
+      || (current.towerEditRouteId ? "请先结束塔位编辑。" : null);
+    return routingSearchState(current.edit, sceneFrame, current.endpointsLocked, blocked);
+  }
+  const routingProposalRevision = useMemo(() => agentOpen && problemType === "routing" ? JSON.stringify([
+    dataVersion, routing.edit.existingLines, routing.edit.existingLineBuffer, routing.clusters.data?.pin?.digest,
+    routing.sharedPower.layer?.pin, landuseState.dirty ? landuseState.draftItems : null,
+  ]) : "", [agentOpen, problemType, dataVersion, routing.edit.existingLines, routing.edit.existingLineBuffer,
+    routing.clusters.data?.pin?.digest, routing.sharedPower.layer?.pin, landuseState.dirty, landuseState.draftItems]);
   const filterSourceRef = useRef(activeFilterSource);
   filterSourceRef.current = activeFilterSource;
   const routingAction = useRef(false);
@@ -3809,6 +3832,10 @@ export function MapWorkspace({ health }: { health: string }) {
       {agentOpen && (
         <AgentPanel
           problemType={problemType}
+          routingSearch={problemType === "routing" ? agentRoutingState() : undefined}
+          routingRevision={routingProposalRevision}
+          routingJob={problemType === "routing" ? routingJobFeedback({ ...routing, candidateCount: routing.fileRoutes.length,
+            portfolioError: routing.portfolio?.status === "failed" ? routing.portfolio.message || "未生成筛选清单。" : undefined }) : null}
           routeContext={problemType === "routing" ? routingContext({ clusterReview,
             sceneName: scene?.id ?? edit.sceneName, edit: routing.edit, selected: routing.selected,
             resultStale: routing.resultStale, jobStatus: routing.job?.status ?? null, regionVisibility: routing.regionVisibility,

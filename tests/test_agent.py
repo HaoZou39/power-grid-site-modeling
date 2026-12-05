@@ -282,9 +282,10 @@ def test_every_edit_op_has_an_instruction_card() -> None:
     from agent.prompts import OP_GUIDES, system_prompt
 
     assert list(OP_GUIDES) == edit_op_kinds()
-    prompt = system_prompt()
+    site, routing = system_prompt(), system_prompt(routing=True)
     for kind in edit_op_kinds():
-        assert f"- {kind}：" in prompt
+        assert (f"- {kind}：" in site) == (kind != "run_routing")
+        assert (f"- {kind}：" in routing) == (kind == "run_routing")
 
 
 def test_clear_poses_eval_phrases_and_single_delete_boundary() -> None:

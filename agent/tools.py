@@ -5,12 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field
 
 from agent.analysis import rank_pose
 from agent.memory import MemoryEntry, apply_memory_ops
 from agent.preference.recommend import PreferenceConfig, recommend_poses
-from agent.workspace import EditOp, Proposal, WorkspaceSnapshot, validate_ops
+from agent.workspace import Proposal, RunRouting, SiteEditOp, WorkspaceSnapshot, validate_ops
 
 
 Reader = Callable[..., Any]
@@ -47,7 +47,18 @@ class _EditOnlyProposal(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     rationale: str = Field(min_length=1)
-    ops: list[EditOp] = Field(min_length=1)
+    ops: list[SiteEditOp] = Field(min_length=1)
+
+
+class _SiteProposal(Proposal):
+    ops: list[SiteEditOp] = Field(default_factory=list)
+
+
+class _RoutingProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rationale: str = Field(min_length=1)
+    ops: list[RunRouting] = Field(min_length=1, max_length=1)
 
 
 def build_tools(context: ToolContext) -> list[AgentTool]:
@@ -72,6 +83,14 @@ def build_tools(context: ToolContext) -> list[AgentTool]:
             lambda args: _experiment(context, args),
         ),
         AgentTool("list_plugins", "列出可提交的插件及其配置。", _EMPTY, lambda _args: {"plugins": context.list_plugins()}),
+    ]
+    if context.snapshot.problem_type == "routing":
+        tools.append(AgentTool(
+            "propose_changes", "提议用当前设置开始选线。只填用户给出的端点，省略的端点沿用地图。确认后提交。",
+            _RoutingProposal.model_json_schema(), lambda args: _propose(context, args),
+        ))
+        return tools
+    return tools + [
         AgentTool(
             "evaluate_pose",
             "用当前场景和建筑尺寸评估一个位姿的进站报告，不改地图。",
@@ -122,16 +141,13 @@ def build_tools(context: ToolContext) -> list[AgentTool]:
                 else "提出一组地图编辑（ops）。长期记忆已关闭，不能提出记忆改动。调用后本轮结束，用户确认后才生效。"
             ),
             (
-                TypeAdapter(Proposal).json_schema()
+                _SiteProposal.model_json_schema()
                 if context.memory_enabled
                 else _EditOnlyProposal.model_json_schema()
             ),
             lambda args: _propose(context, args),
         ),
     ]
-    if context.snapshot.problem_type == "routing":
-        return [tool for tool in tools if tool.name in {"get_workspace", "list_scenes", "list_experiments", "get_experiment", "list_plugins"}]
-    return tools
 
 
 def tool_specs(tools: list[AgentTool]) -> list[dict[str, Any]]:
@@ -187,13 +203,15 @@ def _analyze(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
 def _propose(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(args, dict):
         raise ValueError("propose_changes 的参数必须是对象")
-    if not context.memory_enabled:
+    if context.snapshot.problem_type == "routing":
+        proposal = Proposal.model_validate(_RoutingProposal.model_validate(args).model_dump())
+    elif not context.memory_enabled:
         if args.get("memory"):
             raise ValueError("长期记忆未开启，不能提出记忆改动")
         edit_only = _EditOnlyProposal.model_validate({key: value for key, value in args.items() if key != "memory"})
         proposal = Proposal.model_validate({**edit_only.model_dump(mode="json"), "memory": []})
     else:
-        proposal = Proposal.model_validate(args)
+        proposal = _SiteProposal.model_validate(args)
     if proposal.ops:
         validate_ops(context.snapshot, list(proposal.ops))
     if context.memory_enabled:

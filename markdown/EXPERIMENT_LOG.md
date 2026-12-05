@@ -2850,3 +2850,10 @@ IGD+ 五 seed 中位数如下，越小越好；每列使用自己的共同经验
 - **目的与复现** 对合并提交 `2a6d668` 做服务检查时，`GET /openapi.json` 返回 500。隔离实验中，前端使用的 JSON 删除请求返回 422。路由函数内定义的请求模型在解析延迟类型注解时不可见，FastAPI 把请求体识别成了查询参数。
 - **修复与验证** 将请求模型移到 API 模块，与其余请求模型同级。`tests/test_v0_api.py` 通过 HTTP 验证 OpenAPI 中的 JSON 请求结构、删除成功、旧修订冲突与原始线路文件保留。使用 `torch311`、独立 UTF-8 PostgreSQL 及两块 GPU 重跑 `pytest tests`，1,547 项通过，4 项历史数据回归跳过。接口文档列出 65 个路径，项目的 OpenAPI TypeScript 生成器成功读取全部定义。
 - **产物与状态** 接口文档、生成器输出、修复前后的复现日志和全仓测试报告位于 `outputs/validation/github-release-20261205-064abf9/openapi/`。相关提交为本条所在提交，状态为有效。
+
+## 2026-12-05 助手确认后自动选线
+
+- **目的与入口** 核验从对话指定接入点或沿用地图端点，到提交任务、地图载入方案及反馈空结果的完整过程。模型用例在 `experiments/agent_eval_cases.json`，通过 `experiments/agent_eval.py` 调用项目配置的模型。浏览器连接独立 API、内置 Worker 和生产构建的前端，通过正式 Jobs 接口运行 `routing.nsga2`。验收脚本与报告集中在 `outputs/validation/agent-routing-20261205/`。
+- **配置与结果** 使用两幅 320 × 320 m 的合成场景、相同的 WGS84 接入点及 81 m 最大档距。可达场景用 2 个 CPU 线程、64 个个体和 2 代。对话提供两端坐标和沿用地图端点各创建一个任务，各得到 1,036 个可行候选及一条前沿线路。两次均核对任务中的端点与算法参数、地图载入的实验编号及助手显示的线路数。全建筑场景返回 `endpoint_unreachable`，界面指出两端在最大档距内均无可落塔位置。
+- **确认与重试** 三条真实模型用例分别覆盖沿用地图、直接给坐标、缺终点追问，全部通过。Chromium 验证拒绝或修改参数使提案失效时任务数均为零，双击确认只发起一次提交。模拟服务返回 409 后端点表单仍为空，用户从原卡重试后提交成功。详见 `model/eval_summary.json` 与 `browser.json`。
+- **回归** 使用 `torch311`、独立 UTF-8 PostgreSQL 和两块 GPU 运行 `pytest tests`，1,555 项通过，4 项因缺少历史场景或本机 R3 规则而跳过。`pytest masking_pipeline/tests` 的 33 项通过。前端生产构建与七组前端测试通过。报告见 `suite.xml`、`masking.xml` 和 `final-*.log`。相关提交为本条所在提交，状态为有效。

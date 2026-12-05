@@ -1,3 +1,4 @@
+import type { RoutingSearchState } from "./routing_search.js";
 import type { FieldPolicy, MountainPolicy, SitePose } from "../map/site_edit.js";
 import type { LocalPoint } from "../map/site_frame.js";
 import { siteFrame } from "../map/site_frame.js";
@@ -36,6 +37,7 @@ export type WorkspaceLayerState = {
 /** Serializable view of one map edit. An unfinished stroke stays on `draft` and is omitted. */
 export type WorkspaceSnapshot = {
   problem_type?: "site" | "routing";
+  routing_search?: RoutingSearchState;
   scene_name: string;
   site: { width_m: number; height_m: number };
   building: { width_m: number; height_m: number };
@@ -92,10 +94,10 @@ const OBJECTIVE_FIELDS: readonly [string, keyof MeasuredPose][] = [
 
 export function toSnapshot(
   edit: SnapshotSource,
-  context: { experimentId?: string | null; layers?: WorkspaceLayerState; problemType?: "site" | "routing" } = {},
+  context: { experimentId?: string | null; layers?: WorkspaceLayerState; problemType?: "site" | "routing"; routingSearch?: RoutingSearchState } = {},
 ): WorkspaceSnapshot {
   return {
-    ...(context.problemType === "routing" ? { problem_type: "routing" as const } : {}),
+    ...(context.problemType === "routing" ? { problem_type: "routing" as const, routing_search: context.routingSearch } : {}),
     scene_name: edit.sceneName,
     site: { width_m: siteFrame.widthM, height_m: siteFrame.heightM },
     building: { width_m: edit.widthM, height_m: edit.heightM },

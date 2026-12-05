@@ -12,6 +12,7 @@ from typing import Annotated, Literal, Union, get_args
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from agent.memory import MemoryOp
+from config.routing_task import ConnectionPoint
 
 
 class _Model(BaseModel):
@@ -82,6 +83,13 @@ class WorkspaceLayers(_Model):
     regions: RegionLayerState = Field(default_factory=RegionLayerState)
 
 
+class RoutingSearchState(_Model):
+    start: ConnectionPoint | None
+    end: ConnectionPoint | None
+    endpoints_locked: bool
+    blocked_reason: str | None = None
+
+
 class WorkspaceSnapshot(_Model):
     problem_type: Literal["site", "routing"] = "site"
     scene_name: str = Field(min_length=1)
@@ -94,6 +102,7 @@ class WorkspaceSnapshot(_Model):
     selected_pose_id: str | None
     experiment_id: str | None = None
     layers: WorkspaceLayers = Field(default_factory=WorkspaceLayers)
+    routing_search: RoutingSearchState | None = None
 
 
 class SetBuilding(_Model):
@@ -152,6 +161,19 @@ class RunSearch(_Model):
     plugin_id: Literal["site.guided_search"]
 
 
+class RunRouting(_Model):
+    kind: Literal["run_routing"]
+    start: ConnectionPoint | None = None
+    end: ConnectionPoint | None = None
+
+    def check_supplied_points(self, current: RoutingSearchState, pairs: set[tuple[float, float]]) -> None:
+        for point, existing in ((self.start, current.start), (self.end, current.end)):
+            if point is None or point == existing:
+                continue
+            if (point.lng, point.lat) not in pairs and (point.lat, point.lng) not in pairs:
+                raise ValueError("新接入点必须使用用户在对话中明确给出的经纬度，请询问缺少的坐标")
+
+
 class RefinePose(_Model):
     """在方案周围边长 2×half_width_m 的方框里再跑一次 site.guided_search。界限与前端 REFINE_HALF_WIDTH_M 一致。"""
 
@@ -176,7 +198,7 @@ class SetLayerPanelOpen(_Model):
     open: bool
 
 
-_EDIT_OP_MODELS = (
+_SITE_OP_MODELS = (
     SetBuilding,
     SetPolicies,
     SetOrigin,
@@ -192,6 +214,8 @@ _EDIT_OP_MODELS = (
     SetDemOpacity,
     SetLayerPanelOpen,
 )
+SiteEditOp = Annotated[Union[_SITE_OP_MODELS], Field(discriminator="kind")]
+_EDIT_OP_MODELS = (*_SITE_OP_MODELS, RunRouting)
 EditOp = Annotated[Union[_EDIT_OP_MODELS], Field(discriminator="kind")]
 
 
@@ -217,7 +241,23 @@ def validate_ops(snapshot: WorkspaceSnapshot, ops: list[EditOp]) -> None:
     """Reject a proposal that the map cannot apply. Checks run in order."""
 
     if snapshot.problem_type == "routing":
-        raise ValueError("选线模式不支持站址编辑，请使用选线面板")
+        if len(ops) != 1 or not isinstance(ops[0], RunRouting):
+            raise ValueError("选线模式仅支持单独提交一次选线")
+        state = snapshot.routing_search
+        if state is None or not snapshot.layers.scene_ready:
+            raise ValueError("请先在已就绪的选线工作区打开助手")
+        if state.blocked_reason:
+            raise ValueError(state.blocked_reason)
+        start, end = ops[0].start or state.start, ops[0].end or state.end
+        if start is None or end is None:
+            raise ValueError("请提供缺少的起点或终点经纬度，或在地图上点选")
+        if state.endpoints_locked and (start != state.start or end != state.end):
+            raise ValueError("当前线路已绑定起终点，请先清空线路后再修改")
+        if start == end:
+            raise ValueError("起终点不能重合")
+        return
+    if any(isinstance(op, RunRouting) for op in ops):
+        raise ValueError("请先切换到选线模式")
     if not ops:
         raise ValueError("提案没有任何操作")
     clear_poses = sum(isinstance(op, ClearPoses) for op in ops)
