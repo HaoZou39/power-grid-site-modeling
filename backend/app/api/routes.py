@@ -339,6 +339,14 @@ class SaveRoutingExperimentRequest(BaseModel):
         return self
 
 
+class RoutingEditDeleteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    route_id: str = Field(min_length=1)
+    expected_edit_revision: int = Field(ge=0)
+    scene_name: str = Field(min_length=1)
+    frame_id: str = Field(min_length=1)
+
+
 class ExperimentResponse(BaseModel):
     id: str
     name: str
@@ -1184,13 +1192,6 @@ def router() -> APIRouter:
                 for artifact in record.artifacts
             ],
         }
-
-    class RoutingEditDeleteRequest(BaseModel):
-        model_config = ConfigDict(extra="forbid")
-        route_id: str = Field(min_length=1)
-        expected_edit_revision: int = Field(ge=0)
-        scene_name: str = Field(min_length=1)
-        frame_id: str = Field(min_length=1)
 
     @api.post("/experiments/{experiment_id}/routing-edits/delete")
     async def delete_routing_edit(experiment_id: str, payload: RoutingEditDeleteRequest, request: Request) -> dict[str, Any]:

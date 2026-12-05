@@ -325,6 +325,8 @@ API 层不读取算法代码，Worker 不处理 HTTP，插件不读取数据库�
 
 后端按线路 id 和有序点位归档几何。发布集、完整 Pareto 集、筛选变体、重评报告与另存案例中，每条线路记录自己的水平绕行系数 `tortuosity_k` 和 `tortuosity_status`。每个接入点和中间塔点一并保存局部米坐标 `x/y`、角色 `role`、WGS84 十进制度 `longitude_deg/latitude_deg` 和 DEM 地面海拔 `z`（米）。经纬度取自该方案自己的仿射网格。高程按建模文档的 DEM 像元中心双线性采样，无数据记为 null。K 用本条折线各档水平长度之和除以首末点水平直线距离，两端重合记为 null 和 invalid。按相同点序跳过两端接入点，线路报告保存当前塔基高差 `tower_ranges_m` 和最大坡度 `tower_slopes_deg`，每基一项，缺值记为 null。结束编辑后，后端按提交的点位和当前塔基半径重新计算。打开旧结果时可用原版本 DEM 和原任务半径补齐塔基地形，微调前后的记录独立保留。筛选快照中的点位和排序指标与归档线路同步；可读取原版本 DEM 时在后端取样，独立历史快照沿用已有高程。
 
+删除工作区线路使用 `POST /api/v1/experiments/{experiment_id}/routing-edits/delete`。JSON 请求体包含 `route_id`、`expected_edit_revision`、`scene_name` 和 `frame_id`。成功返回新的工作区修订号，修订冲突返回 409。
+
 读取人工编辑产物 `routes_edited.json` 的线路表视图时，API 根据文件中的工程约束生成 `evaluation_hash`。各条报告按自身的约束指纹和场景修订核对，既有归档文件可直接读取。
 
 ## 筛选案例接口
