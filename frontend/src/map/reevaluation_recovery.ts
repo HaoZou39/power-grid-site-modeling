@@ -16,6 +16,7 @@ export type PendingReevaluation = {
   generation: number; recovered?: boolean;
   requestedIds?: string[];
   clearBoxOnSuccess?: boolean;
+  closeDialogOnSuccess?: boolean;
   experimentId?: string | null;
 };
 

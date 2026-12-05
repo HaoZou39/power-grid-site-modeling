@@ -660,7 +660,9 @@ export function MapWorkspace({ health }: { health: string }) {
     void reevaluateStaleSolutions([pose.id]);
   }
 
-  async function scoreWaiting(sceneId: string, requestedIds?: readonly string[], clearBoxOnSuccess = false): Promise<"ok" | "failed" | "empty"> {
+  async function scoreWaiting(sceneId: string, requestedIds?: readonly string[],
+    onSuccess: Pick<PendingReevaluation, "clearBoxOnSuccess" | "closeDialogOnSuccess"> = {},
+  ): Promise<"ok" | "failed" | "empty"> {
     setLanduseAwaitingReview(false);
     const current = editRef.current;
     if (current.elevationProblem()) return "failed";
@@ -683,7 +685,7 @@ export function MapWorkspace({ health }: { health: string }) {
     const context = requireSolutionContext(current.solutionContext, sceneId, sceneRef.current?.frame ?? undefined);
     const pending: PendingReevaluation = {format: 2, jobId: record.job_id, sceneId, context, inputs, poses: mergeDisplayedChoices(diversityPool.current, current.poses),
       diversityLevel, selectedId: current.selectedPoseId, generation,
-      requestedIds: waiting.map(pose => pose.id), experimentId: loadedCaseId, clearBoxOnSuccess};
+      requestedIds: waiting.map(pose => pose.id), experimentId: loadedCaseId, ...onSuccess};
     pendingReevaluation.current = pending;
     setRecoveryJobId(record.job_id);
     window.localStorage.setItem("site-pending-reevaluation", JSON.stringify(pending));
@@ -782,6 +784,7 @@ export function MapWorkspace({ health }: { health: string }) {
         const reviewed = new Set(pending.requestedIds);
         setBoxedSiteIds(ids => ids.filter(id => !reviewed.has(id)));
       }
+      if (pending.closeDialogOnSuccess) closeSiteReview();
     } catch (reason) {
       pendingReevaluation.current = null;
       setRecoveryAvailable(true);
@@ -794,7 +797,9 @@ export function MapWorkspace({ health }: { health: string }) {
     setNotice(pending.experimentId ? "重评完成，已保存到实验记录。" : "方案重评完成。");
   }, [job, layerInfo, scene?.id]);
 
-  async function reevaluateStaleSolutions(requestedIds?: readonly string[], clearBoxOnSuccess = false) {
+  async function reevaluateStaleSolutions(requestedIds?: readonly string[],
+    onSuccess?: Pick<PendingReevaluation, "clearBoxOnSuccess" | "closeDialogOnSuccess">,
+  ) {
     if (publicationPending.current) { setNotice("场景版本尚未确认，请等待或重试刷新。"); return; }
     const elevationProblem = editRef.current.elevationProblem();
     if (elevationProblem) {
@@ -818,7 +823,7 @@ export function MapWorkspace({ health }: { health: string }) {
           sceneRevision: () => evaluationSnapshot.current.sceneId === sceneId
             ? evaluationSnapshot.current.dataVersion.scene_revision
             : undefined,
-          run: () => scoreWaiting(sceneId, requestedIds, clearBoxOnSuccess),
+          run: () => scoreWaiting(sceneId, requestedIds, onSuccess),
         });
         if (!step.ran) {
           const stopped = computeStoppedNotice("重新评价", step.outcome);
@@ -4069,14 +4074,15 @@ export function MapWorkspace({ health }: { health: string }) {
           {boxedIds.size > 0 && <p>已选 {boxedIds.size} 个方案</p>}
           <div className="site-review-actions">
             {sitePendingCount > 0 && <button type="button" disabled={siteReviewDisabled}
-              onClick={() => void reevaluateStaleSolutions(landuseState.dirty ? undefined : staleRetained.map(({ id }) => id))}>
+              onClick={() => void reevaluateStaleSolutions(landuseState.dirty ? undefined : staleRetained.map(({ id }) => id),
+                { closeDialogOnSuccess: true })}>
               重评全部待评方案（{sitePendingCount}）
             </button>}
             <button type="button" aria-pressed={siteBoxSelecting} disabled={siteReviewDisabled && !siteBoxSelecting}
               onClick={toggleSiteBox}>{siteBoxSelecting ? "取消框选" : "框选重评方案"}</button>
             {boxedIds.size > 0 && <>
               <button type="button" disabled={siteReviewDisabled}
-                onClick={() => void reevaluateStaleSolutions([...boxedIds], true)}>重评所选方案</button>
+                onClick={() => void reevaluateStaleSolutions([...boxedIds], { clearBoxOnSuccess: true })}>重评所选方案</button>
               <button type="button" onClick={() => setBoxedSiteIds([])}>清除框选</button>
             </>}
             {siteReviewJob && siteReviewJob.status !== "cancelling" && <button type="button" onClick={() => {
