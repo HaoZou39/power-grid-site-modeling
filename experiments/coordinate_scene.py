@@ -303,6 +303,16 @@ def build_scene_from_coordinates(
             "road_buffer_m": request.road_buffer_m, "resume": True, "diagnostics": not accelerate,
             "rolling_accumulator": accelerate, "enable_tile_cache": accelerate,
         }
+
+        def tiles(done: int, total: int) -> None:
+            message = f"影像瓦片 {done} / {total}"
+            if done == total:
+                message += "，正在校验并写入影像"
+            reporter(0.15 + 0.12 * done / total, "generating_data", message)
+
+        def windows(done: int, total: int) -> None:
+            reporter(0.55 + 0.12 * done / total, "generating_data", f"用地分割窗口 {done} / {total}")
+
         for step, progress, message in (
             ("download", 0.15, "正在下载卫星影像"),
             ("osm", 0.28, "正在提取 OSM 道路"),
@@ -314,8 +324,14 @@ def build_scene_from_coordinates(
             stage = "validating_data" if step == "export" else "generating_data"
             reporter(progress, stage, f"{message}（已用时 {elapsed():.0f} 秒）")
             phase_start = time.perf_counter()
-            result = run_pipeline(**pipeline_inputs, step=step, render_fullres=not accelerate and step != "export")
+            result = run_pipeline(
+                **pipeline_inputs, step=step, render_fullres=not accelerate and step != "export",
+                tile_progress=tiles if step == "download" else None,
+                window_progress=windows if step == "segment" else None,
+            )
             timings[step] = round(time.perf_counter() - phase_start, 3)
+            for name, duration in (result or {}).get("download_timings_s", {}).items():
+                timings[f"download_{name}"] = round(duration, 3)
             for name, duration in (result or {}).get("segmentation_timings_s", {}).items():
                 timings[f"segment_{name}"] = round(duration, 3)
 

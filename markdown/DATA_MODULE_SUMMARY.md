@@ -460,6 +460,10 @@ Worker 优先用 `osmium-tool` 从区域 PBF 提取与节点搜索窗口相交�
 
 坐标建场景在任务结果中记录 `stage_timings_s` 各阶段耗时。网页任务生成四份正式数据、QA 报告及地图图层后即可发布。大型影像的分割窗口按原批次和顺序评价，对后续窗口无法触及的像素行完成分类并释放其分数与权重累积空间。离线诊断图使用 `masking_pipeline.run --step previews` 从保留的影像、分割掩膜和对齐数据生成。命令行的完整构建仍输出诊断图。设置 `MASKING_BUILD_ACCELERATION=0` 可对照原分割累积与网页诊断图生成流程。
 
+下载阶段最多同时派发下载线程数对应的瓦片。网页任务约每秒报告已处理瓦片数和总数，并在分割批次之间报告已处理窗口数和总数。报告同时检查取消状态。取消下载后停止派发，等在途请求退出，再释放任务和场景锁。分割在批次检查点退出，未完成的瓦片拼图或分割结果不会发布给场景。
+
+完整瓦片拼图按原范围裁切。GeoTIFF 同时写入三个颜色波段，使用四线程做无损压缩。`stage_timings_s.download_tiles` 记录新取瓦片和组装耗时，`download_geotiff_write` 记录 GeoTIFF 写入耗时。复用同场景影像时没有这两个子阶段。
+
 瓦片缓存只用于配置了 `MASKING_IMAGERY_URL_TEMPLATE`、`MASKING_IMAGERY_VERSION` 和 `MASKING_TILE_CACHE_ROOT` 的可缓存影像源。按来源、版本和瓦片坐标存储通过解码和尺寸核对的原响应。默认在线影像源不写跨场景瓦片缓存。同场景现有 GeoTIFF 的复用仍遵守影像来源、范围和覆盖检查。
 
 分割权重不放进仓库。Docker Worker 默认安装 CPU 版 PyTorch。使用 GPU 时换成 CUDA wheel 并把 `MASKING_DEVICE` 设为 `cuda` 或 `auto`。区域数据用 `deploy/compose.masking.yaml` 只读挂载。

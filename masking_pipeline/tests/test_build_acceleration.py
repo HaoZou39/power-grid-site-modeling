@@ -7,12 +7,69 @@ from pathlib import Path
 import numpy as np
 import pytest
 import rasterio
+import torch
 from PIL import Image
 
 from masking_pipeline import semantic_fusion as fusion
+from masking_pipeline import download as imagery, segment
 from masking_pipeline.download import download_satellite_geotiff
 from masking_pipeline.segment import build_window_starts, make_weight_map
 from masking_pipeline.tile_cache import WORLD_IMAGERY_URL, imagery_source
+
+
+def test_cancel_stalled_download_releases_worker_without_starting_more_tiles(monkeypatch, tmp_path):
+    class Cancelled(Exception):
+        pass
+
+    pending = threading.Event()
+    release = threading.Event()
+    started = []
+
+    def tile(_session, _url, _z, x, y, ix, iy, *_):
+        started.append((x, y))
+        pending.set()
+        assert release.wait(5)
+        return imagery.TileDownloadResult(ix, iy, True), np.zeros((256, 256, 3), np.uint8)
+
+    def progress(done, total):
+        if pending.is_set():
+            assert done == 0
+            assert total > 2
+            release.set()
+            raise Cancelled
+
+    monkeypatch.setattr(imagery, "download_one_tile", tile)
+    with pytest.raises(Cancelled):
+        download_satellite_geotiff(27.5, 120.2, 0.3, output_dir=str(tmp_path), max_workers=1, progress=progress)
+    assert len(started) == 1
+    assert not list(tmp_path.iterdir())
+
+
+def test_cancel_inference_at_next_batch(monkeypatch):
+    class Cancelled(Exception):
+        pass
+
+    batches = []
+    reported = []
+    time = iter([0.0, 2.0])
+
+    def model():
+        batches.append(True)
+        return torch.zeros((2, 2, 4, 4))
+
+    def progress(done, total):
+        reported.append((done, total))
+        if done:
+            raise Cancelled
+
+    monkeypatch.setattr(segment, "perf_counter", lambda: next(time))
+    monkeypatch.setattr(segment, "build_mask2former_semantic_logits", lambda outputs, **_: outputs)
+    with pytest.raises(Cancelled):
+        segment.segment_image_mask2former(
+            lambda **_: {}, model, Image.new("RGB", (9, 8)), 4, 3, "cpu", 2, batch_size=2, progress=progress,
+        )
+    assert len(batches) == 1
+    assert reported == [(0, 9), (2, 9)]
 
 
 @pytest.mark.parametrize("height,width,patch,stride", [(23, 27, 8, 3), (16, 5, 8, 4), (5, 3, 8, 4), (10, 10, 1, 1)])

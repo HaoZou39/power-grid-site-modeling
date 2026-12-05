@@ -18,7 +18,7 @@ import os
 import shutil
 import time
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Callable, Optional
 
 try:
     from bundle import export_bundle, load_manifest, record_stage, stage_is_reusable, write_landuse_csv
@@ -248,6 +248,8 @@ def run_pipeline(
     diagnostics: bool = True,
     rolling_accumulator: bool = True,
     enable_tile_cache: bool = True,
+    tile_progress: Callable[[int, int], None] | None = None,
+    window_progress: Callable[[int, int], None] | None = None,
 ) -> dict:
     if step == "bundle":
         step = "export"
@@ -351,6 +353,7 @@ def run_pipeline(
                         overwrite=overwrite,
                         allow_incomplete=allow_incomplete_tiles,
                         tile_cache=imagery.cache,
+                        progress=tile_progress,
                     )
                     if os.path.abspath(meta.output_geotiff) != os.path.abspath(tif_path):
                         shutil.copy2(meta.output_geotiff, tif_path)
@@ -360,7 +363,8 @@ def run_pipeline(
                     shutil.copy2(meta.output_metadata_json, paths["cache_satellite_meta"])
                     record_stage(site_dir, "download", download_params, [tif_path])
                     return meta
-                _stage("download", _download)
+                meta = _stage("download", _download)
+                results["download_timings_s"] = meta.timings_s
                 computed.append("download")
                 results["geotiff"] = tif_path
 
@@ -448,6 +452,7 @@ def run_pipeline(
                     infer_batch_size=infer_batch_size,
                     diagnostics=diagnostics,
                     rolling=rolling_accumulator,
+                    progress=window_progress,
                 )
                 if os.path.abspath(seg["coarse_npy"]) != os.path.abspath(paths["cache_coarse"]):
                     shutil.copy2(seg["coarse_npy"], paths["cache_coarse"])

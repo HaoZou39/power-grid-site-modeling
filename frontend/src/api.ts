@@ -149,7 +149,7 @@ export const getPlugins = async () => {
 };
 export const createJob = (payload: JobCreateRequest) =>
   request<JobRecord>("/api/v1/jobs", { method: "POST", body: JSON.stringify(payload) });
-export const getJob = (jobId: string) => request<JobRecord>(`/api/v1/jobs/${jobId}`);
+export const getJob = (jobId: string, signal?: AbortSignal) => request<JobRecord>(`/api/v1/jobs/${jobId}`, { signal });
 export const cancelJob = (jobId: string) =>
   request<JobRecord>(`/api/v1/jobs/${jobId}/cancel`, { method: "POST" });
 

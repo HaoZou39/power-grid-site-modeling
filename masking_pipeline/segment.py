@@ -17,7 +17,7 @@ import os
 from time import perf_counter
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Dict, Optional, Tuple
+from typing import Callable, Dict, Optional, Tuple
 
 import matplotlib
 import numpy as np
@@ -400,6 +400,7 @@ def segment_image_mask2former(
     batch_size: int = 4,
     *,
     rolling: bool = True,
+    progress: Callable[[int, int], None] | None = None,
 ) -> np.ndarray:
     if batch_size < 1:
         raise ValueError(f"batch_size must be >= 1, got {batch_size}")
@@ -410,6 +411,9 @@ def segment_image_mask2former(
     windows = [(y, x) for y in ys for x in xs]
 
     def predict_windows():
+        if progress:
+            progress(0, len(windows))
+        next_report = perf_counter() + 1
         for start in range(0, len(windows), batch_size):
             group = windows[start:start + batch_size]
             patches = []
@@ -427,6 +431,10 @@ def segment_image_mask2former(
                 raise RuntimeError(f"Mask2Former class mismatch: expected {num_classes}, got {logits.shape[-1]}")
             for (y, x), score in zip(group, logits, strict=True):
                 yield y, x, score
+            done = start + len(group)
+            if progress and (done == len(windows) or perf_counter() >= next_report):
+                progress(done, len(windows))
+                next_report = perf_counter() + 1
 
     return fuse_semantic_windows(predict_windows(), height, width, num_classes, make_weight_map(patch_size),
                                  rolling=rolling, scratch_dir=OUTPUT_DIR)
@@ -466,6 +474,7 @@ def run_segmentation(
     *,
     diagnostics: bool = True,
     rolling: bool = True,
+    progress: Callable[[int, int], None] | None = None,
 ) -> dict:
     """
     Segment a satellite GeoTIFF/PNG into fine + coarse routing masks and PNGs.
@@ -563,6 +572,7 @@ def run_segmentation(
         num_classes=num_classes,
         batch_size=infer_batch_size,
         rolling=rolling,
+        progress=progress,
     )
     timings["inference_and_fusion"] = perf_counter() - phase_started
     phase_started = perf_counter()

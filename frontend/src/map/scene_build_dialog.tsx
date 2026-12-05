@@ -1,7 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { JobRecord } from "../api";
-import { JOB_STATUS_LABEL, failurePresentation, messageLabel, stageLabel } from "../run_status";
-import { elapsedSeconds, sceneBuildExtentLines } from "./scene_build";
+import { JOB_STATUS_LABEL, failurePresentation, jobElapsedSeconds, messageLabel, shouldPoll, stageLabel } from "../run_status";
+import { sceneBuildExtentLines } from "./scene_build";
 
 /** Coordinate scene form. Closing this dialog does not cancel a running build. */
 export function SceneBuildDialog({
@@ -45,9 +45,11 @@ export function SceneBuildDialog({
 }) {
   const dialogRef = useRef<HTMLElement>(null);
   const latRef = useRef<HTMLInputElement>(null);
+  const [now, setNow] = useState(Date.now);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  const active = job !== null && (job.status === "queued" || job.status === "running");
+  const active = shouldPoll(job?.status ?? null);
+  const canStop = job?.status === "queued" || job?.status === "running";
   const extent = sceneBuildExtentLines(Number(side));
 
   useEffect(() => {
@@ -62,9 +64,16 @@ export function SceneBuildDialog({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, active]);
 
+  useEffect(() => {
+    if (!open || !active) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [open, active]);
+
   if (!open) return null;
   const failure = job?.status === "failed" ? failurePresentation({ message: job.message, error: job.error }).summary : "";
-  const elapsed = job ? elapsedSeconds(job.created_at, job.updated_at) : null;
+  const elapsed = job ? jobElapsedSeconds(job, now) : null;
   return (
     <div className="scene-build-backdrop" onClick={onClose}>
       <section
@@ -121,7 +130,7 @@ export function SceneBuildDialog({
               {job.status === "failed" && (
                 <button type="button" onClick={onRetry} disabled={submitDisabled}>重试</button>
               )}
-              {active && <button type="button" onClick={onStop}>终止构建</button>}
+              {canStop && <button type="button" onClick={onStop}>终止构建</button>}
             </section>
           )}
           <div className="scene-build-actions">

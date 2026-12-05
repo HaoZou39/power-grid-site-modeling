@@ -28,10 +28,12 @@ import argparse
 import json
 import math
 import os
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import asdict, dataclass
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from dataclasses import asdict, dataclass, field
 from io import BytesIO
-from typing import Dict, List, Optional, Tuple
+from itertools import islice
+from time import perf_counter
+from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 import requests
@@ -93,6 +95,7 @@ class OutputMetadata:
     failed_tiles: Optional[List[Dict]] = None
     coverage_complete: bool = True
     tiles_from_cache: int = 0
+    timings_s: dict[str, float] = field(default_factory=dict)
 
 
 def enforce_tile_coverage(requested: int, succeeded: int, failed: List[Dict], allow_incomplete: bool) -> None:
@@ -269,9 +272,9 @@ def save_geotiff(path: str, rgb: np.ndarray, transform, crs: str) -> None:
         blockxsize=256,
         blockysize=256,
         BIGTIFF="IF_SAFER",
+        num_threads=4,
     ) as dst:
-        for b in range(3):
-            dst.write(rgb[:, :, b], b + 1)
+        dst.write(np.moveaxis(rgb, -1, 0))
 
 
 
@@ -322,6 +325,7 @@ def download_satellite_geotiff(
     overwrite: bool = True,
     allow_incomplete: bool = False,
     tile_cache: TileCache | None = None,
+    progress: Callable[[int, int], None] | None = None,
 ) -> OutputMetadata:
     """Download XYZ satellite tiles around (center_lat, center_lon) and save GeoTIFF."""
     if not HAS_RASTERIO:
@@ -359,39 +363,57 @@ def download_satellite_geotiff(
     print(f"Tile range z={zoom}: x=[{x_min},{x_max}], y=[{y_min},{y_max}], count={nx * ny}")
     print(f"Full mosaic size: {full_w} x {full_h} px, pixel size ≈ {px_size:.4f} m")
 
-    tasks: List[Tuple[int, int, int, int]] = []
-    for iy in range(ny):
-        for ix in range(nx):
-            tasks.append((x_min + ix, y_min + iy, ix, iy))
-
+    total = nx * ny
+    tasks = ((x_min + ix, y_min + iy, ix, iy) for iy in range(ny) for ix in range(nx))
+    done = 0
     ok = 0
     cached = 0
     failed: List[Dict] = []
-    with make_session() as session, ThreadPoolExecutor(max_workers=max_workers) as ex:
-        futures = {
-            ex.submit(download_one_tile, session, url_template, zoom, x, y, ix, iy, timeout, tile_cache): (x, y, ix, iy)
-            for (x, y, ix, iy) in tasks
-        }
-        for i, fut in enumerate(as_completed(futures), start=1):
-            x, y, _ix, _iy = futures[fut]
-            result, arr = fut.result()
-            if result.ok and arr is not None:
-                r0 = result.iy * TILE_SIZE
-                c0 = result.ix * TILE_SIZE
-                mosaic[r0:r0 + TILE_SIZE, c0:c0 + TILE_SIZE] = arr
-                ok += 1
-                cached += int(result.cached)
-            else:
-                failed.append({"z": zoom, "x": int(x), "y": int(y), "error": result.error})
-            if i % 50 == 0 or i == len(tasks):
-                print(f"  downloaded {i}/{len(tasks)} tiles, success={ok}, failed={len(failed)}")
+    started = perf_counter()
+    if progress:
+        progress(0, total)
+    next_report = started + 1
+    with make_session() as session, ThreadPoolExecutor(max_workers=max_workers) as executor:
+        def submit(count: int) -> dict:
+            return {
+                executor.submit(download_one_tile, session, url_template, zoom, x, y, ix, iy, timeout, tile_cache): (x, y)
+                for x, y, ix, iy in islice(tasks, count)
+            }
+
+        pending = submit(max_workers)
+        try:
+            while pending:
+                finished, _ = wait(pending, timeout=1 if progress else None, return_when=FIRST_COMPLETED)
+                for future in finished:
+                    x, y = pending.pop(future)
+                    result, arr = future.result()
+                    if result.ok and arr is not None:
+                        r0 = result.iy * TILE_SIZE
+                        c0 = result.ix * TILE_SIZE
+                        mosaic[r0:r0 + TILE_SIZE, c0:c0 + TILE_SIZE] = arr
+                        ok += 1
+                        cached += int(result.cached)
+                    else:
+                        failed.append({"z": zoom, "x": x, "y": y, "error": result.error})
+                    done += 1
+                    if done % 50 == 0 or done == total:
+                        print(f"  downloaded {done}/{total} tiles, success={ok}, failed={len(failed)}")
+                now = perf_counter()
+                if progress and (now >= next_report or done == total):
+                    progress(done, total)
+                    next_report = now + 1
+                pending.update(submit(len(finished)))
+        finally:
+            for future in pending:
+                future.cancel()
+    timings = {"tiles": round(perf_counter() - started, 3)}
 
     if failed and not allow_incomplete:
         failure_path = os.path.join(output_dir, "tile_failures.json")
         with open(failure_path, "w", encoding="utf-8") as handle:
-            json.dump({"requested": len(tasks), "succeeded": ok, "failed_tiles": failed}, handle, indent=2)
+            json.dump({"requested": total, "succeeded": ok, "failed_tiles": failed}, handle, indent=2)
         print(f"Wrote tile failure report: {failure_path}")
-    enforce_tile_coverage(len(tasks), ok, failed, allow_incomplete)
+    enforce_tile_coverage(total, ok, failed, allow_incomplete)
 
     if crop_to_request:
         col0 = max(0, int(math.floor((req_left - full_left) / px_size)))
@@ -401,7 +423,7 @@ def download_satellite_geotiff(
     else:
         row0, row1, col0, col1 = 0, full_h, 0, full_w
 
-    cropped = mosaic[row0:row1, col0:col1].copy()
+    cropped = mosaic[row0:row1, col0:col1]
     crop_left = full_left + col0 * px_size
     crop_top = full_top - row0 * px_size
     crop_right = full_left + col1 * px_size
@@ -424,7 +446,9 @@ def download_satellite_geotiff(
         if p and os.path.exists(p) and not overwrite:
             raise FileExistsError(f"Output already exists: {p}. Use overwrite=True to replace it.")
 
+    started = perf_counter()
     save_geotiff(tif_path, cropped, crop_transform, "EPSG:3857")
+    timings["geotiff_write"] = round(perf_counter() - started, 3)
     if save_preview:
         Image.fromarray(cropped).save(png_path)
     else:
@@ -453,11 +477,12 @@ def download_satellite_geotiff(
         output_preview_png=png_path,
         output_metadata_json=json_path,
         output_geotiff_wgs84=tif_wgs84_path,
-        tiles_requested=len(tasks),
+        tiles_requested=total,
         tiles_succeeded=ok,
         failed_tiles=failed,
         coverage_complete=not failed,
         tiles_from_cache=cached,
+        timings_s=timings,
     )
     with open(json_path, "w", encoding="utf-8") as f:
         json.dump(asdict(meta), f, ensure_ascii=False, indent=2)

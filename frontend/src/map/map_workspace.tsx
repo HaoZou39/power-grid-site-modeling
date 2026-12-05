@@ -266,6 +266,7 @@ export function MapWorkspace({ health }: { health: string }) {
   const [job, setJob] = useState<JobRecord | null>(null);
   const [siteOutcome, setSiteOutcome] = useState<SiteOutcome | null>(null);
   const jobRef = useRef(job);
+  const stoppingPrepare = useRef(false);
   jobRef.current = job;
   const [jobStarting, setJobStarting] = useState(false);
   const [submittingShownJob, setSubmittingShownJob] = useState(false);
@@ -1828,14 +1829,21 @@ export function MapWorkspace({ health }: { health: string }) {
   }
 
   async function stopPrepare() {
-    if (!job || (job.plugin_id !== PREPARE_PLUGIN && job.plugin_id !== BUILD_SCENE_PLUGIN)) return;
+    const current = jobRef.current;
+    if (!current || (current.plugin_id !== PREPARE_PLUGIN && current.plugin_id !== BUILD_SCENE_PLUGIN)
+      || (current.status !== "queued" && current.status !== "running") || stoppingPrepare.current) return;
+    stoppingPrepare.current = true;
     try {
-      const record = await cancelJob(job.job_id);
+      const record = await cancelJob(current.job_id);
+      if (jobRef.current?.job_id !== current.job_id || !JobFollowUp.isActive(jobRef.current.status)) return;
       jobRef.current = record;
       setJob(record);
-      setNotice("构建已终止。正在进行的这一步结束后不再继续。");
+      if (record.status === "cancelling") setNotice("正在终止构建，等待当前处理退出。");
+      if (record.status === "cancelled") setNotice("构建已终止。");
     } catch (reason) {
       setNotice(reason instanceof Error ? reason.message : "无法终止构建");
+    } finally {
+      stoppingPrepare.current = false;
     }
   }
 
@@ -2734,29 +2742,50 @@ export function MapWorkspace({ health }: { health: string }) {
 
   useEffect(() => {
     if (!job || !JobFollowUp.isActive(job.status)) return;
-    let stopped = false;
-    let polling = false;
+    const { job_id: jobId, plugin_id: pluginId } = job;
+    const isSceneBuild = pluginId === BUILD_SCENE_PLUGIN;
+    const interval = isSceneBuild ? 2000 : 1000;
+    const request = new AbortController();
+    let timer = 0;
+    const activeStatus = () => {
+      const tracked = jobRef.current;
+      return !request.signal.aborted && tracked?.job_id === jobId && JobFollowUp.isActive(tracked.status)
+        ? tracked.status : null;
+    };
     const poll = async () => {
-      if (polling) return;
-      polling = true;
+      if (!activeStatus()) return;
+      let delay = interval;
       try {
-        const record = await getJob(job.job_id);
-        if (stopped || jobRef.current?.job_id !== job.job_id) return;
-        jobRef.current = record;
-        setJob(record);
+        const record = await getJob(jobId, request.signal);
+        const status = activeStatus();
+        if (!status) return;
+        const stale = status === "cancelling" && (record.status === "queued" || record.status === "running");
+        if (!stale) {
+          jobRef.current = record;
+          setJob(record);
+          if (!JobFollowUp.isActive(record.status)) return;
+        }
       } catch (reason) {
-        if (!stopped) setNotice(reason instanceof Error ? reason.message : "无法读取任务状态");
-      } finally {
-        polling = false;
+        if (!activeStatus()) return;
+        if (isSceneBuild && reason instanceof ApiRequestError && reason.status === 404) {
+          const message = "服务已找不到这次构建任务。请先查看场景列表，必要时重新提交。";
+          jobRef.current = null;
+          setJob(null);
+          setBuildFormError(message);
+          setNotice(message);
+          return;
+        }
+        setNotice(reason instanceof Error ? reason.message : "无法读取任务状态");
+        if (isSceneBuild) delay = 5000;
       }
+      if (activeStatus()) timer = window.setTimeout(() => void poll(), delay);
     };
     void poll();
-    const timer = window.setInterval(() => void poll(), 1000);
     return () => {
-      stopped = true;
-      window.clearInterval(timer);
+      request.abort();
+      window.clearTimeout(timer);
     };
-  }, [job?.job_id, job?.status]);
+  }, [job?.job_id, job?.plugin_id]);
 
   useEffect(() => {
     if (!job || JobFollowUp.isActive(job.status) || job.plugin_id === "site.reevaluate_poses") return;

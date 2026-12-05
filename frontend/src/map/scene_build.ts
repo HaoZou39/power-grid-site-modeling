@@ -82,10 +82,3 @@ export function builtSceneId(result: Record<string, unknown> | null): string | n
   const sceneId = (data as Record<string, unknown>).scene_id;
   return typeof sceneId === "string" && sceneId.trim() ? sceneId : null;
 }
-
-export function elapsedSeconds(createdAt: string, updatedAt: string): number | null {
-  const started = Date.parse(createdAt);
-  const updated = Date.parse(updatedAt);
-  if (!Number.isFinite(started) || !Number.isFinite(updated) || updated < started) return null;
-  return Math.round((updated - started) / 1000);
-}

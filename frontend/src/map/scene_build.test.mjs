@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import {
   BUILD_SCENE_PLUGIN,
   builtSceneId,
-  elapsedSeconds,
   parseBuildSceneConfig,
   projectedExtentSummary,
   radiusKmFromSideLength,
@@ -75,7 +74,6 @@ assert.equal(selectBuiltScene(scenes, builtId)?.id, builtId);
 assert.equal(selectBuiltScene(scenes, builtId)?.id === "cangnan", false);
 assert.equal(selectBuiltScene(scenes, "missing"), null);
 assert.equal(builtSceneId({ data: { scene_id: builtId } }), builtId);
-assert.equal(elapsedSeconds("2026-10-22T00:00:00Z", "2026-10-22T00:00:12Z"), 12);
 
 const workspace = readFileSync(new URL("./map_workspace.tsx", import.meta.url), "utf8");
 const dialog = readFileSync(new URL("./scene_build_dialog.tsx", import.meta.url), "utf8");
