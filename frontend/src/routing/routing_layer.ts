@@ -40,7 +40,7 @@ export type RoutingMapState = {
   end: LocalPoint | null;
   regions: (RoutingRegion & { id: string; index: number })[];
   clusters?: ClusterOverlay[];
-  clusterFocus?: { zone: BuildingCluster } | null;
+  regionFocus?: { points: LocalPoint[] } | null;
   inspectedCluster?: string;
   onCluster?: (id: string) => void;
   existingLines?: readonly ExistingPowerLine[];
@@ -68,7 +68,7 @@ export type RoutingMapState = {
   onAddTower?: (routeId: string, point: LocalPoint) => void;
   onDeleteTower?: (routeId: string, pointIndex: number) => void;
   onEraseRoute?: (routeId: string) => void;
-  onEraseRegion: (id: string) => void;
+  onEraseRegion: (id: string, kind: RoutingRegion["kind"] | "building_cluster") => void;
   onEraseExistingLine?: (id: string) => void;
   onEraseFavoriteRoute?: (id: string) => void;
   onSelect: (id: string, inspection?: RoutingInspection) => void;
@@ -165,13 +165,14 @@ export function routingFeatures(frame: SiteFrame, state: RoutingMapState | null)
   }
   for (const { zone, stage, pendingRemoval, selectable } of state.clusters ?? []) {
     add(clusterShape(frame, zone), { kind: "building-cluster", cluster_id: zone.id, selectable,
+      ...(stage === "active" ? { region_id: zone.id, region_kind: "building_cluster" } : {}),
       color: clusterColors[stage], fill_opacity: pendingRemoval ? .06 : stage === "candidate" ? .16 : .34,
       boundary_width: state.inspectedCluster === zone.id ? 4 : stage === "candidate" ? 1.5 : 2.5 });
   }
   for (const region of state.regions) {
     if (region.points.length < 3) continue;
     add({ type: "Polygon", coordinates: [[...region.points, region.points[0]].map(xy)] },
-      { kind: "zone", region_id: region.id, region_index: region.index, color: FORBIDDEN_REGION_COLOR[region.kind] });
+      { kind: "zone", region_id: region.id, region_kind: region.kind, region_index: region.index, color: FORBIDDEN_REGION_COLOR[region.kind] });
   }
   for (const line of state.existingLines ?? []) {
     if (line.points.length < 2) continue;
@@ -227,7 +228,7 @@ function sameGeometry(a: RoutingMapState | null, b: RoutingMapState | null): boo
   if (a === b) return true;
   if (!a || !b || !samePoint(a.start, b.start) || !samePoint(a.end, b.end) || a.towerRadius !== b.towerRadius) return false;
   if (a.clusters !== b.clusters || a.inspectedCluster !== b.inspectedCluster) return false;
-  if (!sameItems(a.regions, b.regions, (left, right) => left.index === right.index && left.kind === right.kind && left.points === right.points)) return false;
+  if (!sameItems(a.regions, b.regions, (left, right) => left.id === right.id && left.index === right.index && left.kind === right.kind && left.points === right.points)) return false;
   if (!sameItems(a.existingLines ?? [], b.existingLines ?? [], (left, right) => left.id === right.id && left.points === right.points)) return false;
   const drawLine = a.mode === "existing_line";
   if (drawLine !== (b.mode === "existing_line") || (drawLine && a.draft.length > 0 && !samePoint(a.cursor, b.cursor))) return false;

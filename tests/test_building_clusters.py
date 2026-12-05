@@ -169,3 +169,105 @@ def test_review_revision_and_queued_geometry(tmp_path, monkeypatch):
     released = client.put(path + "/selection", json={"generation": updated["generation"],
                          "expected_revision": updated["revision"], "ids": []}).json()
     assert not released["needs_review"] and released["pin"] is None
+
+
+def test_scene_catalog_erases_and_restores_reviewed_rules_together(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from backend.app.main import create_app
+    from config.routing_task import RoutingRunConfig
+
+    task, scene = routing_task(tmp_path, monkeypatch)
+    grid = np.tile(roofs(), (1, 2))
+    np.save(scene / "landuse_1m.npy", grid)
+    np.save(scene / "dem_1m.npy", np.zeros_like(grid, dtype=float))
+    np.save(scene / "obstacle_mask_1m.npy", grid == 2)
+    np.save(scene / "road_voronoi_1m.npy", np.zeros_like(grid, dtype=np.int64))
+    np.save(scene / "demand_points.npy", np.empty((0, 2)))
+    meta = json.loads((scene / "data_metadata.json").read_text())
+    meta["dem"]["shape"] = list(grid.shape)
+    meta = write_scene_revision(scene, meta)
+    version = scene_data_version(scene, meta)
+    params = task.model_dump(exclude_unset=True)
+    frame = RoutingFrame.from_metadata(meta)
+    params.update(end=dict(zip(("lng", "lat"), frame.to_wgs84([141., 50.]))),
+                  start=dict(zip(("lng", "lat"), frame.to_wgs84([4., 50.]))), max_span_m=160.)
+    shutil.copytree(scene, scene.parent / "peer")
+
+    def new_client():
+        return TestClient(create_app("sqlite://:memory:", "", experiment_root=tmp_path / "out",
+                                     favorite_db_path=tmp_path / "user-state.sqlite3"))
+
+    client = new_client()
+    root = "/api/v1/scenes/" + scene.name
+    url = root + "/regions?catalog=true"
+    preview = client.post(root + "/building-clusters/preview", json={}).json()
+    assert len(preview["zones"]) == 2 and client.get(url).json()["regions"] == []
+    ids = [z["id"] for z in preview["zones"]]
+    selection = {"generation": preview["generation"], "ids": ids, "expected_revision": None}
+    pin = client.put(root + "/building-clusters/selection", json=selection).json()
+    zone = next(z for z in pin["pin"]["zones"] if Polygon(z["rings"][0]).covers(Point(38, 33)))
+    group_id = zone["id"]
+    # Selections written before the scene catalog have exactly these three keys.
+    from data_tools.io_utils import atomic_json
+    atomic_json(scene / clusters.SELECTION_FILE, {k: pin[k] for k in ("revision", "pin")} | {"source": version})
+    ring = [[23., 28.], [34., 28.], [34., 39.], [23., 39.]]
+    from experiments.scene_files import scene_frame_info
+    map_frame = scene_frame_info(scene)["frame_id"]
+    edit = {"operation_id": "draw", "frame_id": map_frame}
+    manual = {"id": group_id, "kind": "no_cross", "points": ring}
+    added = client.patch(url, json={**edit, "add": [manual]})
+    assert added.status_code == 200, added.text
+    assert added.json()["cluster_frame_id"] == map_frame
+    records = added.json()["regions"]
+    assert records[0]["points"] == ring and records[1:] == [{"kind": "building_cluster", **z} for z in pin["pin"]["zones"]]
+    assert len(zone["rings"]) == 2 and client.get("/api/v1/scenes/peer/regions?catalog=true").json()["regions"] == []
+
+    def submit(plugin, **extra):
+        result = new_client().post("/api/v1/jobs", json={"plugin_id": plugin, "config": {**params, **extra}})
+        assert result.status_code == 202, result.text
+        return result.json()["config"]
+
+    previous = submit("routing.nsga2")
+    erase = {**edit, "operation_id": "erase", "erase_cluster": {"id": group_id, "expected_revision": pin["revision"]}}
+    assert client.patch(url, json={**erase, "remove": [group_id]}).status_code == 422
+    deleted = client.patch(url, json=erase)
+    assert deleted.status_code == 200, deleted.text
+    remaining = deleted.json()
+    assert remaining["regions"] == [r for r in records if r["kind"] != "building_cluster" or r["id"] != group_id]
+    assert new_client().get(url).json() == remaining
+    assert client.patch(url, json=erase).json() == remaining
+    assert client.patch(url, json={**erase, "operation_id": "stale-delete"}).status_code == 409
+    assert client.put(root + "/building-clusters/selection", json={**selection, "expected_revision": pin["revision"]}).status_code == 409
+    next_job = submit("routing.nsga2")
+    review = submit("routing.reevaluate_routes", expected_revision=version["scene_revision"], expected_frame_id=version["frame_id"],
+                    routes=[{"id": "existing", "number": 1, "points": [{"x": 4, "y": 50, "role": "start"},
+                                                                      {"x": 141, "y": 50, "role": "end"}]}])
+    assert next_job["building_cluster_zones"] == review["building_cluster_zones"]
+    assert next_job["no_cross_zones"] == review["no_cross_zones"] == [ring]
+    assert previous["building_cluster_zones"] == pin["pin"]
+    for payload, active in [(previous, True), (next_job, False)]:
+        evaluator = RouteEvaluator(problem_from_snapshot(scene, RoutingRunConfig.model_validate(payload), {**meta, "data_version": version}))
+        assert evaluator.evaluate(Route(np.empty((0, 2)))).violations["forbidden_crossing_count"] == int(active)
+        assert evaluator.tower_allowed(np.array([38., 33.])) == (not active)
+        assert evaluator.tower_allowed(np.array([72., 64.])) and not evaluator.tower_allowed(np.array([27., 30.]))
+    undo = {**edit, "operation_id": "undo", "restore_cluster": {"id": group_id, "operation_id": "erase"}}
+    restored = new_client().patch(url, json=undo)
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["regions"] == records and submit("routing.nsga2")["building_cluster_zones"] == pin["pin"]
+    assert client.patch(url, json=undo).json() == restored.json()
+    assert client.patch(url, json={**erase, "erase_cluster": {**erase["erase_cluster"], "id": next(z for z in ids if z != group_id)}}).status_code == 409
+    revision = restored.json()["building_review"]["revision"]
+    for i, zid in enumerate(ids):
+        request = {**edit, "operation_id": "remove-" + str(i), "erase_cluster": {"id": zid, "expected_revision": revision}}
+        after = client.patch(url, json=request).json()
+        revision = after["building_review"]["revision"]
+    assert after["building_review"]["pin"] is None and after["regions"] == records[:1]
+    last_undo = {**edit, "operation_id": "restore-last", "restore_cluster": {"id": ids[-1], "operation_id": "remove-1"}}
+    assert len(client.patch(url, json=last_undo).json()["regions"]) == 2
+    # A fresh explicit selection invalidates earlier deletion receipts.
+    current = client.get(url).json()["building_review"]
+    assert client.put(root + "/building-clusters/selection", json={**selection, "expected_revision": current["revision"]}).status_code == 200
+    assert client.patch(url, json={**undo, "operation_id": "late-undo", "restore_cluster": {"id": ids[0], "operation_id": "remove-0"}}).status_code == 409
+    write_scene_revision(scene)
+    stale = client.get(url).json()
+    assert stale["building_review"]["needs_review"] and stale["regions"] == records[:1]

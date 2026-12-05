@@ -416,6 +416,16 @@ assert.equal(assistantContext.region_visibility.no_tower, false);
 assert.equal(assistantContext.regions_local_m[0].kind, "no_tower");
 assert.deepEqual(assistantContext.regions_local_m[0].points, edit.regions[0].points);
 assert.equal(assistantContext.selected_route.result_stale, true);
+const withGroup = routingContext({ sceneName: "test", edit, selected: null, resultStale: false, jobStatus: null,
+  regionVisibility: { no_tower: true, no_cross: true }, regions: [
+    { ...edit.regions[0], id: "drawn" },
+    { id: "group", kind: "building_cluster", points: edit.regions[1].points, holes: [lineRing], revision: "current" },
+  ], clusterReview: { active: 1, candidates: 10, selected_for_review: 4, needs_review: false } });
+assert.equal(withGroup.no_tower_count, 2);
+assert.equal(withGroup.no_cross_count, 1);
+assert.equal(withGroup.regions_local_m[0].source, "hand_drawn");
+assert.deepEqual(withGroup.regions_local_m[1], { id: "group", kind: "building_cluster", source: "building_cluster",
+  points: edit.regions[1].points, holes: [lineRing], rules: ["no_tower", "no_cross"] });
 const pendingContext = routingContext({ sceneName: "test", edit, selected: { ...solution, manual_edit_pending_evaluation: true }, resultStale: false,
   jobStatus: null, regionVisibility: { no_tower: true, no_cross: true } });
 assert.equal(pendingContext.selected_route.metrics_pending, true);
@@ -1047,6 +1057,8 @@ for (const stage of ["candidate", "selected", "active"]) {
   assert.equal(cluster.geometry.coordinates.length, 2);
   assert.equal(cluster.properties.cluster_id, reviewedZone.id);
   assert.equal(cluster.properties.region_index, undefined);
+  assert.equal(cluster.properties.region_id, stage === "active" ? reviewedZone.id : undefined);
+  assert.equal(cluster.properties.region_kind, stage === "active" ? "building_cluster" : undefined);
   assert.equal(cluster.properties.color, { candidate: "#f6b83e", selected: "#2dbaea", active: "#e76887" }[stage]);
 }
 assert.equal(regionFeatures.find((feature) => feature.properties.kind === "zone").properties.color, "#ff5a6a");

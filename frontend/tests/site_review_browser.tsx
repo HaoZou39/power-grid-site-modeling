@@ -3,6 +3,7 @@ import maplibre from "maplibre-gl";
 import { MapWorkspace } from "../src/map/map_workspace";
 import type { SceneRegionEdit, StoredSceneRegion } from "../src/api";
 import { siteFrameFromInfo } from "../src/map/site_frame";
+import defaults from "../../config/default_config.json";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "../src/styles.css";
 import "../src/routing/routing.css";
@@ -95,7 +96,6 @@ window.fetch = async (input, init) => {
   else if (path === "/api/v1/experiments/eraser-case") data = eraserExperiment;
   else if (path.startsWith("/eraser-fixtures/")) data = eraserArtifacts[path.split("/").at(-1) as keyof typeof eraserArtifacts];
   else if (path.endsWith("/routing/resolve-parameters")) data = JSON.parse(String(init?.body));
-  else if (path.endsWith("/building-clusters")) data = { pin: null, needs_review: false, revision: null, defaults: {} };
   else if (path.endsWith("/power-lines")) data = { status: "empty_catalog", pin: null, selected: null, sources: [], features: { type: "FeatureCollection", features: [] } };
   else if (path.endsWith("/landuse-edits")) data = { items: eraserCheck ? [{ id: "landuse-patch", class_id: 2, points: rectangle(990,960,75,55) }] : [], scene_revision: version.scene_revision };
   else if (path === "/api/v1/plugins") data = {items:[{id:"site.guided_search", config_schema:{properties:
@@ -131,7 +131,7 @@ window.fetch = async (input, init) => {
         ...(change.add ?? []).map(r => sceneRegion(r.id, r.kind, r.points)),
         ...(change.restore ? [change.restore.region] : [])];
     }
-    data = savedRegions;
+    data = { regions: savedRegions, cluster_frame_id: null, building_review: { pin: null, needs_review: false, revision: null, defaults: defaults.data.building_clusters } };
   }
   else if (path.endsWith("/favorites") || path.endsWith("/route-favorites")) data = [];
   else if (path.startsWith("/api/")) return Response.json({}, {status:404});
@@ -319,7 +319,7 @@ async function checkRoutingEraser() {
   const overlapIndex = savedRegions.filter(region => region.kind === "no_cross" || region.kind === "no_tower").findIndex(region => region.id === "overlap-zone");
   const overlapRow = [...document.querySelectorAll(".routing-region-row")].find(el => el.textContent?.startsWith("禁跨越区域 " + (overlapIndex + 1)));
   check(overlapRow, "overlapping region is listed");
-  overlapRow!.querySelector("button")!.click();
+  [...overlapRow!.querySelectorAll("button")].find(button => button.textContent === "删除")!.click();
   await until(() => dialogAction("删除禁止跨越区", "确认删除"), "sidebar opens the shared confirmation");
   dialogAction("删除禁止跨越区", "确认删除")!.click();
   await until(() => !hits(overlap, "routing-fill", "region_id", "overlap-zone"), "sidebar removes the overlapping region");

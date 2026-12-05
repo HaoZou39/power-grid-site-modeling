@@ -215,14 +215,15 @@ export const renameScene = (sceneId: string, title: string) =>
     { method: "PATCH", body: JSON.stringify({ title }) },
   );
 
+export type SceneRegionCatalog = components["schemas"]["RegionCatalog"];
 export type StoredSceneRegion = components["schemas"]["StoredRegion"];
 export type SceneRegionEdit = components["schemas"]["RegionEdit"];
 
 export const getSceneRegions = (sceneId: string) =>
-  request<StoredSceneRegion[]>(`/api/v1/scenes/${encodeURIComponent(sceneId)}/regions`);
+  request<SceneRegionCatalog>(`/api/v1/scenes/${encodeURIComponent(sceneId)}/regions?catalog=true`);
 
 export const changeSceneRegions = (sceneId: string, edit: SceneRegionEdit) =>
-  request<StoredSceneRegion[]>(`/api/v1/scenes/${encodeURIComponent(sceneId)}/regions`, {
+  request<SceneRegionCatalog>(`/api/v1/scenes/${encodeURIComponent(sceneId)}/regions?catalog=true`, {
     method: "PATCH", body: JSON.stringify(edit),
   });
 

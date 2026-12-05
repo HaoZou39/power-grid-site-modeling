@@ -1218,6 +1218,21 @@ export interface components {
              */
             file: string;
         };
+        /** BuildingClusterConfig */
+        BuildingClusterConfig: {
+            /** Cell M */
+            cell_m: number;
+            /** Gap M */
+            gap_m: number;
+            /** Min Patches */
+            min_patches: number;
+            /** Min Patch M2 */
+            min_patch_m2: number;
+            /** Min Coverage */
+            min_coverage: number;
+            /** Min Neighborhood Coverage */
+            min_neighborhood_coverage: number;
+        };
         /** CadFeasiblePreviewRequest */
         CadFeasiblePreviewRequest: {
             /** Source Crs */
@@ -1288,10 +1303,68 @@ export interface components {
             /** Candidates */
             candidates: components["schemas"]["Candidate"][];
         };
+        /** ClusterErase */
+        ClusterErase: {
+            /** Id */
+            id: string;
+            /** Expected Revision */
+            expected_revision: string;
+        };
+        /** ClusterPinInfo */
+        ClusterPinInfo: {
+            /** Digest */
+            digest: string;
+            source: components["schemas"]["ClusterSource"];
+            parameters: components["schemas"]["BuildingClusterConfig"];
+        };
+        /** ClusterReviewInfo */
+        ClusterReviewInfo: {
+            /** Revision */
+            revision: string | null;
+            /** Needs Review */
+            needs_review: boolean;
+            defaults: components["schemas"]["BuildingClusterConfig"];
+            pin: components["schemas"]["ClusterPinInfo"] | null;
+        };
+        /** ClusterSource */
+        ClusterSource: {
+            /** Frame Id */
+            frame_id: string | null;
+            /** Scene Revision */
+            scene_revision: string;
+        };
+        /** ClusterUndo */
+        ClusterUndo: {
+            /** Id */
+            id: string;
+            /** Operation Id */
+            operation_id: string;
+        };
         /** Confirmation */
         Confirmation: {
             /** Token */
             token: string;
+        };
+        /** ConfirmedCluster */
+        ConfirmedCluster: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "building_cluster";
+            /** Id */
+            id: string;
+            /** Rings */
+            rings: [
+                number,
+                number
+            ][][];
+            /** Area M2 */
+            area_m2: number;
+            /** Patches */
+            patches: number;
+            /** Coverage */
+            coverage: number;
         };
         /** ConnectionPoint */
         ConnectionPoint: {
@@ -2106,6 +2179,14 @@ export interface components {
             /** Ring */
             ring: components["schemas"]["Point"][];
         };
+        /** RegionCatalog */
+        RegionCatalog: {
+            /** Regions */
+            regions: (components["schemas"]["StoredRegion"] | components["schemas"]["ConfirmedCluster"])[];
+            building_review: components["schemas"]["ClusterReviewInfo"];
+            /** Cluster Frame Id */
+            cluster_frame_id: string | null;
+        };
         /** RegionEdit */
         RegionEdit: {
             /** Operation Id */
@@ -2117,6 +2198,8 @@ export interface components {
             /** Remove */
             remove?: string[];
             restore?: components["schemas"]["RegionUndo"] | null;
+            erase_cluster?: components["schemas"]["ClusterErase"] | null;
+            restore_cluster?: components["schemas"]["ClusterUndo"] | null;
         };
         /** RegionInput */
         RegionInput: {
@@ -2869,7 +2952,9 @@ export type $defs = Record<string, never>;
 export interface operations {
     list_regions_api_v1_scenes__scene_id__regions_get: {
         parameters: {
-            query?: never;
+            query?: {
+                catalog?: boolean;
+            };
             header?: never;
             path: {
                 scene_id: string;
@@ -2884,7 +2969,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StoredRegion"][];
+                    "application/json": components["schemas"]["RegionCatalog"] | components["schemas"]["StoredRegion"][];
                 };
             };
             /** @description Validation Error */
@@ -2900,7 +2985,9 @@ export interface operations {
     };
     edit_regions_api_v1_scenes__scene_id__regions_patch: {
         parameters: {
-            query?: never;
+            query?: {
+                catalog?: boolean;
+            };
             header?: never;
             path: {
                 scene_id: string;
@@ -2919,7 +3006,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StoredRegion"][];
+                    "application/json": components["schemas"]["RegionCatalog"] | components["schemas"]["StoredRegion"][];
                 };
             };
             /** @description Validation Error */

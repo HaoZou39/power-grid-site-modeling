@@ -10,7 +10,7 @@ import type { RoutingController } from "./use_routing_controller";
 import type { ReactNode } from "react";
 
 type Controls = Pick<RoutingController, "edit" | "clusters" | "beginClusterReview" | "sharedPower" | "computeInventory" | "pick" | "draft" | "busy" | "endpointsLocked" | "resultRead" | "jobId" | "job" | "error" | "notice" |
-  "update" | "beginPick" | "removeRegion" | "removeExistingLine" | "start" | "landuseStartBlocked" | "savedRegions" | "outsideRegions" | "regionProblem" | "cancel" | "clearRoutes" | "clearRoutesDisabled" |
+  "update" | "beginPick" | "removeRegion" | "removeExistingLine" | "start" | "landuseStartBlocked" | "locateRegion" | "savedRegions" | "outsideRegions" | "regionProblem" | "cancel" | "clearRoutes" | "clearRoutesDisabled" |
   "routeFavorites" | "constraintsPending" | "catalog" | "reviewRoutes" | "reviewJob" | "reviewJobId" | "towerEditRouteId" | "sketchPending">;
 
 export function RoutingControls({ open, onClose, state, scene, landuseBlocked, resizeHandle, buildingMaskControl, children }: {
@@ -27,7 +27,16 @@ export function RoutingControls({ open, onClose, state, scene, landuseBlocked, r
   const elapsed = shownJob ? jobElapsedSeconds(shownJob) : null;
   return <OptimizationPanel mode="routing" open={open} onClose={onClose} resizeHandle={resizeHandle} footer={children}>
       <fieldset disabled={busy || !scene?.ready || scene.read_only === true}>
-        <BuildingClusterPanel buildingMaskControl={buildingMaskControl} clusters={state.clusters} beginReview={state.beginClusterReview} locked={landuseBlocked || busy} />
+        <BuildingClusterPanel buildingMaskControl={buildingMaskControl} clusters={state.clusters} beginReview={state.beginClusterReview} locked={landuseBlocked || busy || !!state.regionProblem} />
+        {state.savedRegions.length > 0 && <section className="routing-zone-list" aria-label="选线禁区">
+          <strong>选线禁区（{state.savedRegions.length}）</strong>
+          <div>{state.savedRegions.map((region, index) => <div key={`${region.kind}:${region.id}`} className="routing-region-row">
+            <span>{region.kind === "building_cluster" ? `区域 ${index + 1} · 楼群识别 · 禁止建塔、禁止跨越`
+              : `${region.kind === "no_cross" ? "禁跨越" : "禁落塔"}区域 ${index + 1} · 手绘${state.outsideRegions.has(region.id) ? "（当前范围外）" : ""}`}</span>
+            <button type="button" onClick={() => state.locateRegion(region.points)}>定位</button>
+            <button type="button" disabled={!!state.clusters.work} onClick={() => removeRegion(region.id, region.kind)}>删除</button>
+          </div>)}</div>
+        </section>}
         {(["start", "end"] as const).map((which) => <section key={which} className="routing-connection">
           <div className="routing-connection-head">
             <strong>{which === "start" ? "起点" : "终点"} · 固定接入点</strong>
@@ -76,10 +85,6 @@ export function RoutingControls({ open, onClose, state, scene, landuseBlocked, r
             : pick.endsWith("-box") ? (draft.length ? "请单击对角点完成方框。" : "请单击方框第一个角点。")
             : "按住鼠标画圈，松开后自动闭合。"}</p>}
           {pick && <button type="button" onClick={() => { beginPick(null); }}>取消点选</button>}
-          {state.savedRegions.map((region, index) => <div key={region.id} className="routing-region-row">
-            <span>{region.kind === "no_cross" ? "禁跨越" : "禁落塔"}区域 {index + 1}{state.outsideRegions.has(region.id) ? "（当前范围外）" : ""}</span>
-            <button type="button" onClick={() => removeRegion(region.id)}>删除</button>
-          </div>)}
           {state.routeFavorites.loading && <p role="status">正在加载收藏线路…</p>}
           {state.routeFavorites.saving && <p role="status">正在保存收藏线路…</p>}
           {state.routeFavorites.error && <p role="alert">{state.routeFavorites.error} <button type="button" onClick={state.routeFavorites.retry}>重新加载</button></p>}

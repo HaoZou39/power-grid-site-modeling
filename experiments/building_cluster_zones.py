@@ -32,16 +32,22 @@ def _source(scene):
     return scene_data_version(scene)
 
 
-def _state(scene, source):
+def _selection(scene):
     path = scene / SELECTION_FILE
-    record = read_scene_json(path) if path.exists() else {}
+    return read_scene_json(path) if path.is_file() else {}
+
+
+def _state(record, source):
     current = record.get("source") == source
     return {"revision": record.get("revision"), "pin": record.get("pin") if current else None,
             "needs_review": bool(record.get("pin")) and not current}
 
 
-def state(scene: Path):
-    return {**_state(scene, _source(scene)), "defaults": asdict(load_default_config().data.building_clusters)}
+def state(scene: Path, *, allow_unprepared=False):
+    record = _selection(scene)
+    source = _source(scene) if record or not allow_unprepared else None
+    return {**_state(record, source),
+            "defaults": asdict(load_default_config().data.building_clusters)}
 
 
 def preview(scene, *, gap_m=None, min_coverage=None):
@@ -65,13 +71,21 @@ def preview(scene, *, gap_m=None, min_coverage=None):
         zones = detect_building_clusters(landuse, roads, kinds, config)
         result = {"generation": generation, "source": source, "parameters": parameters, "zones": zones}
         atomic_json(cache, result)
-    return {**result, **_state(scene, source)}
+    return {**result, **_state(_selection(scene), source)}
+
+
+def _pin(generation, source, parameters, zones):
+    if not zones:
+        return None
+    return {"digest": _digest([generation, sorted(zone["id"] for zone in zones)]),
+            "source": source, "parameters": parameters, "zones": zones}
 
 
 def publish(scene, generation, expected_revision, selected_ids):
     ensure_scene_writable(scene)
     source = _source(scene)
-    current = _state(scene, source)
+    record = _selection(scene)
+    current = _state(record, source)
     cache = scene / ".building-clusters" / (generation + ".json")
     if current["revision"] != expected_revision or not cache.is_file():
         raise SelectionChanged("楼群选择或候选已变化，请重新预览后确认。")
@@ -82,19 +96,57 @@ def publish(scene, generation, expected_revision, selected_ids):
     zones = [zone for zone in data["zones"] if zone["id"] in ids]
     if len(zones) != len(selected_ids) or len(ids) != len(selected_ids):
         raise ValueError("勾选清单中含重复或未知楼群。")
-    pin = {"digest": _digest([generation, sorted(ids)]), "source": source, "parameters": data["parameters"],
-           "zones": zones} if zones else None
-    if pin != current["pin"] or current["needs_review"]:
-        record = {"source": source, "pin": pin, "revision": uuid4().hex}
+    pin = _pin(generation, source, data["parameters"], zones)
+    if pin != current["pin"] or current["needs_review"] or record.get("removed"):
+        record.update(source=source, pin=pin, revision=uuid4().hex, removed={})
         atomic_json(scene / SELECTION_FILE, record)
     return state(scene)
+
+
+def edit_confirmed(scene, operation_id, zone_id, *, expected_revision=None, undo_operation=None):
+    """Erase or restore both rules for one reviewed polygon under the caller's scene lock."""
+    ensure_scene_writable(scene)
+    record = _selection(scene)
+    source = _source(scene)
+    fingerprint = _digest([zone_id, expected_revision, undo_operation])
+    receipts = record.setdefault("operations", {})
+    if operation_id in receipts:
+        if receipts[operation_id] != fingerprint:
+            raise SelectionChanged("此操作编号已用于其他楼群修改。")
+        return
+    if record.get("source") != source:
+        raise SelectionChanged("场景建筑数据已变化，请重新核对楼群。")
+    pin = record.get("pin")
+    zones = list(pin["zones"]) if pin else []
+    removed = record.setdefault("removed", {})
+    if undo_operation is None:
+        if record.get("revision") != expected_revision or not pin:
+            raise SelectionChanged("楼群禁区已变化，请重载后再删除。")
+        zone = next((z for z in zones if z["id"] == zone_id), None)
+        if zone is None:
+            raise SelectionChanged("该楼群禁区已删除。")
+        parameters = pin["parameters"]
+        removed[zone_id] = {"operation": operation_id, "zone": zone, "parameters": parameters}
+        zones.remove(zone)
+    else:
+        deletion = removed.get(zone_id)
+        if not deletion or deletion["operation"] != undo_operation:
+            raise SelectionChanged("此删除记录已失效，请重新核对当前楼群。")
+        parameters = deletion["parameters"]
+        zones.append(deletion["zone"])
+        zones.sort(key=lambda zone: (-zone["area_m2"], zone["id"]))
+        del removed[zone_id]
+    generation = _digest([1, scene.name, source, parameters])
+    receipts[operation_id] = fingerprint
+    record.update(pin=_pin(generation, source, parameters, zones), revision=uuid4().hex)
+    atomic_json(scene / SELECTION_FILE, record)
 
 
 def bind_building_clusters(scene, task, *, check_request=False):
     from config.routing_task import BuildingClusterPin
 
-    path = scene / SELECTION_FILE
-    review = _state(scene, _source(scene)) if path.is_file() else {}
+    record = _selection(scene)
+    review = _state(record, _source(scene)) if record else {}
     if review.get("needs_review"):
         raise SelectionChanged("场景建筑数据已更新，请重新预览并确认楼群，或确认撤销原禁区。")
     value = review.get("pin")

@@ -15,7 +15,7 @@ export interface ClusterParameters {
 }
 export interface BuildingClusterPin {
   digest: string;
-  source: { scene_revision: string; frame_id: string };
+  source: { scene_revision: string; frame_id: string | null };
   parameters: ClusterParameters;
   zones: BuildingCluster[];
 }

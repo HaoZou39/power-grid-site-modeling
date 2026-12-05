@@ -3825,7 +3825,7 @@ export function MapWorkspace({ health }: { health: string }) {
           const part = target.kind === "tower" ? ` · 塔位 ${routing.selected.points.slice(0, target.pointIndex).filter((point) => point.role === "tower").length + 1}`
             : target.kind === "endpoint" ? (target.endpoint === "start" ? " · 起点" : " · 终点")
             : target.spanIndex !== undefined ? ` · 第 ${target.spanIndex + 1} 档` : "";
-          const context = routingContext({ clusterReview, sceneName: scene?.id ?? edit.sceneName, edit: routing.edit, selected: routing.selected,
+          const context = routingContext({ clusterReview, regions: routing.savedRegions, sceneName: scene?.id ?? edit.sceneName, edit: routing.edit, selected: routing.selected,
             resultStale: routing.resultStale, jobStatus: routing.job?.status ?? null, regionVisibility: routing.regionVisibility });
           setAskRouting({ label: `线路 ${number}${part}`, nonce: Date.now(), context: routingAttachment(context, target) });
           bringToFront("agent"); setAgentOpen(true);
@@ -4062,7 +4062,7 @@ export function MapWorkspace({ health }: { health: string }) {
           routingRevision={routingProposalRevision}
           routingJob={problemType === "routing" ? routingJobFeedback({ ...routing, candidateCount: routing.fileRoutes.length,
             portfolioError: routing.portfolio?.status === "failed" ? routing.portfolio.message || "未生成筛选清单。" : undefined }) : null}
-          routeContext={problemType === "routing" ? routingContext({ clusterReview,
+          routeContext={problemType === "routing" ? routingContext({ clusterReview, regions: routing.savedRegions,
             sceneName: scene?.id ?? edit.sceneName, edit: routing.edit, selected: routing.selected,
             resultStale: routing.resultStale, jobStatus: routing.job?.status ?? null, regionVisibility: routing.regionVisibility,
           }) : null}

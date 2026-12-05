@@ -35,7 +35,7 @@ type EraseTarget =
   | { kind: "favorite"; id: string }
   | { kind: "pose"; id: string }
   | { kind: "landuse"; id: string }
-  | { kind: "routing-region"; id: string }
+  | { kind: "routing-region"; id: string; regionKind: "no_tower" | "no_cross" | "building_cluster" }
   | { kind: "routing-route"; id: string }
   | { kind: "routing-favorite-line"; id: string }
   | { kind: "routing-existing-line"; id: string }
@@ -410,9 +410,11 @@ export function WorldMap({
         if (patch) return { kind: "landuse", id: patch.id };
         if (!map.getLayer("routing-fill")) return null;
         const zone = map.queryRenderedFeatures(event.point, { layers: ["routing-fill"] })
-          .find((item) => item.properties?.kind === "zone");
-        const id = zone?.properties?.region_id;
-        if (typeof id === "string") return { kind: "routing-region", id };
+          .find((item) => typeof item.properties?.region_id === "string");
+        const id = zone?.properties?.region_id, regionKind = zone?.properties?.region_kind;
+        if (id && (regionKind === "no_cross" || regionKind === "no_tower" || regionKind === "building_cluster")) {
+          return { kind: "routing-region", id, regionKind };
+        }
         // 收藏线与候选线重叠时先取消收藏，避免擦掉原实验方案。
         const favoriteLineId = map.getLayer("routing-boundaries") ? map.queryRenderedFeatures(event.point, { layers: ["routing-boundaries"] })
           .find((item) => item.properties?.kind === "existing-line" && typeof item.properties.line_id === "string"
@@ -448,7 +450,9 @@ export function WorldMap({
     };
     const setEraseHover = (target: EraseTarget, event?: maplibregl.MapMouseEvent) => {
       if (map.getLayer("footprint-erase")) map.setFilter("footprint-erase", ["==", ["get", "id"], target?.kind === "pose" ? target.id : ""]);
-      if (map.getLayer("routing-zone-highlight")) map.setFilter("routing-zone-highlight", ["==", ["get", "region_id"], target?.kind === "routing-region" ? target.id : ""]);
+      if (map.getLayer("routing-zone-highlight")) map.setFilter("routing-zone-highlight", target?.kind === "routing-region"
+        ? ["all", ["==", ["get", "region_id"], target.id], ["==", ["get", "region_kind"], target.regionKind]]
+        : ["==", ["get", "region_id"], ""]);
       const highlightedLine = target?.kind === "routing-existing-line" || target?.kind === "routing-favorite-line" ? target.id : "";
       if (map.getLayer("routing-existing-highlight")) map.setFilter("routing-existing-highlight", ["==", ["get", "line_id"], highlightedLine]);
       const zoneId = target?.kind === "region" ? target.id : null;
@@ -472,7 +476,7 @@ export function WorldMap({
         className: "erase-tip",
       });
       erasePopup.current = popup;
-      const regionKind = target.kind === "routing-region" ? routingRef.current?.regions.find(({ id }) => id === target.id)?.kind : undefined;
+      const regionKind = target.kind === "routing-region" ? target.regionKind : undefined;
       popup.setLngLat(event.lngLat).setText(regionKind ? `点击删除${regionNames[regionKind]}`
         : target.kind === "origin" ? "点击删除进货原点" : target.kind === "favorite" ? "点击删除收藏点" : target.kind === "pose" ? "点击删除优化方案" : target.kind === "landuse" ? "点击删除土地类型图斑" : target.kind === "routing-route" ? "点击删除整条线路" : target.kind === "routing-favorite-line" ? "点击取消收藏" : target.kind === "routing-existing-line" ? "点击删除整条既有线路" : "点击删除").addTo(map);
     };
@@ -577,7 +581,7 @@ export function WorldMap({
         else if (target?.kind === "favorite") action.onEraseFavorite(target.id);
         else if (target?.kind === "pose") action.onErasePose(target.id);
         else if (target?.kind === "landuse") action.onDeleteLanduseEdit(target.id);
-        else if (target?.kind === "routing-region") currentRouting?.onEraseRegion(target.id);
+        else if (target?.kind === "routing-region") currentRouting?.onEraseRegion(target.id, target.regionKind);
         else if (target?.kind === "routing-favorite-line") currentRouting?.onEraseFavoriteRoute?.(target.id);
         else if (target?.kind === "routing-route") currentRouting?.onEraseRoute?.(target.id);
         else if (target?.kind === "routing-existing-line") currentRouting?.onEraseExistingLine?.(target.id);
@@ -1037,14 +1041,14 @@ export function WorldMap({
     if (editingTower && ready) mapRef.current?.stop();
   }, [editingTower, ready]);
 
-  const clusterFocus = routing?.active ? routing.clusterFocus : null;
+  const regionFocus = routing?.active ? routing.regionFocus : null;
   useEffect(() => {
     const map = mapRef.current, container = containerRef.current;
-    if (!map || !container || !ready || !clusterFocus) return;
+    if (!map || !container || !ready || !regionFocus) return;
     const bounds = new maplibregl.LngLatBounds();
-    for (const [x, y] of clusterFocus.zone.rings[0]) bounds.extend(frame.localToLngLat({ x, y }));
+    for (const point of regionFocus.points) bounds.extend(frame.localToLngLat(point));
     map.fitBounds(bounds, { padding: measureMapPadding(container, true), maxZoom: 18, duration: 450 });
-  }, [clusterFocus, frame, ready]);
+  }, [regionFocus, frame, ready]);
 
   const corridorCommand = routing?.corridorView?.cameraCommand;
   useEffect(() => {

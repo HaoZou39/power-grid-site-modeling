@@ -7,6 +7,8 @@ export const EXISTING_LINE_COLOR = "#e6a817";
 
 export type RegionKind = "no_tower" | "no_cross";
 export type RoutingRegion = { kind: RegionKind; points: LocalPoint[] };
+export type ClusterMapRegion = { id: string; kind: "building_cluster"; points: LocalPoint[]; holes: LocalPoint[][]; revision: string };
+export type SavedRoutingRegion = (RoutingRegion & { id: string }) | ClusterMapRegion;
 export type ConnectionInput = { lng: string; lat: string };
 export type RoutingFields = "max_span_m" | "tower_radius_m" | "max_turn_deg" | "road_setback_m" | "highway_setback_m";
 export const ROUTING_FIELD_LABELS: Record<RoutingFields, string> = { max_span_m: "最大档距（m）", tower_radius_m: "塔基控制半径（m）",

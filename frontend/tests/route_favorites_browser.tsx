@@ -23,10 +23,18 @@ let prepareStart: (() => Promise<void>) | undefined;
 const submitted: Record<string, unknown>[] = [];
 let submittedJob: Record<string, unknown> | null = null;
 let currentReviewRegions: StoredSceneRegion[] = [], reviewConfig: Record<string, unknown> = {};
+const cluster = { id: "0123456789abcdef", kind: "building_cluster", area_m2: 96, coverage: 0.6, patches: 3,
+  rings: [[[5,5],[15,5],[15,15],[5,15],[5,5]], [[7,7],[7,9],[9,9],[9,7],[7,7]]] };
+const pinInfo = { digest: "1".repeat(64), source: reviewVersion, parameters: defaults.data.building_clusters };
+let groupActive = false;
 window.fetch = async (input, init) => {
   const url = String(input), method = init?.method ?? "GET";
-  if (url.endsWith("/regions")) return Response.json(url.includes("/review/regions") ? currentReviewRegions : []);
-  if (url.endsWith("/building-clusters")) return Response.json({ pin: null, needs_review: false, revision: null, defaults: {} });
+  if (url.endsWith("/regions?catalog=true")) {
+    const reviewing = url.includes("/review/regions"), group = reviewing && groupActive;
+    return Response.json({ regions: reviewing ? [...currentReviewRegions, ...(group ? [cluster] : [])] : [],
+      cluster_frame_id: group ? reviewVersion.frame_id : null,
+      building_review: { pin: group ? pinInfo : null, needs_review: false, revision: group ? "reviewed" : null, defaults: defaults.data.building_clusters } });
+  }
   if (url.includes("/power-lines?")) return Response.json({ status: "empty_catalog", pin: null, selected: null, sources: [], features: { type: "FeatureCollection", features: [] } });
   if (url.endsWith("/routing/resolve-parameters")) return Response.json(JSON.parse(String(init?.body)));
   if (url.includes("/review-fixture/")) return Response.json(reviewArtifacts[String(new URL(url).pathname.split("/").at(-1))]);
@@ -218,6 +226,17 @@ async function run() {
   check(controller.selected?.is_feasible === true && !controller.selected.manual_edit_pending_evaluation && controller.selected.points[1].x === routes[1].points[1].x,
     "恢复初始塔位后应显示本次重评的可行结果");
   check(controller.catalog.find(r => r.id === older.id)?.constraint_review_pending, "恢复一条线路应保留其他线路的待评状态");
+  groupActive = true;
+  window.dispatchEvent(new Event("focus"));
+  await until(() => controller.clusters.data?.pin?.digest === pinInfo.digest && controller.catalog.every(r => r.constraint_review_pending));
+  check(controller.resultTask?.building_cluster_zones == null && controller.layer?.clusters?.length === 1,
+    "旧案例保留原快照，地图按当前场景显示已确认楼群");
+  await controller.reviewRoutes([controller.catalog[0]]);
+  const pinned = reviewConfig.building_cluster_zones as { zones: { rings: unknown[] }[]; digest: string };
+  check(pinned?.digest === pinInfo.digest && pinned.zones[0].rings.length === 2, "重评使用当前楼群和内部空地");
+  groupActive = false;
+  window.dispatchEvent(new Event("focus"));
+  await until(() => !controller.layer?.clusters?.length && !controller.savedRegions.length && !controller.reviewing);
   const archive = [[2,2],[9,2],[9,9]];
   const live: [number,number][] = [[15,2],[23,2],[23,9]];
   currentReviewRegions = [{ id:"current-cross", kind:"no_cross", frame_id:reviewVersion.frame_id, points:live,
@@ -232,6 +251,7 @@ async function run() {
   check(JSON.stringify(controller.resultTask?.no_cross_zones) === JSON.stringify([archive]), "保留原案例的禁止跨越区域");
   await controller.reviewRoutes([controller.catalog[0]]);
   check(JSON.stringify(reviewConfig.no_cross_zones) === JSON.stringify([live]), "重新评价使用当前场景禁止跨越区");
+  check(reviewConfig.building_cluster_zones == null, "已删除楼群不能回到新提交的重评任务");
   output.textContent = "PASS: historic geometry compared with current scene regions, favorites, lookup by review context, interrupted review, retry, and restore of an infeasible route";
   output.setAttribute("data-result", "PASS");
 }

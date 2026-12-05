@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiRequestError, cancelJob, createJob, deleteRoutingEdit, fetchRoutingArtifactText, getBuildingClusters, getComputeInventory, getExperiment, getExperiments, getPlugins, resolveRoutingParameters } from "../api";
+import { ApiRequestError, cancelJob, createJob, deleteRoutingEdit, fetchRoutingArtifactText, getComputeInventory, getExperiment, getExperiments, getPlugins, resolveRoutingParameters } from "../api";
 import type { ExperimentRecord, SceneRecord } from "../api";
 import { shouldPoll } from "../run_status";
 import { useBuildingClusters } from "./use_building_clusters";
@@ -9,7 +9,7 @@ import { useJobPolling } from "../use_job_polling";
 import { SolutionGeneration } from "../map/solution_generation";
 import type { LocalPoint, SiteFrame } from "../map/site_frame";
 import { RoutingEdit, commitExistingLine, workerAlgorithmDefaults, nextExistingLineId, routingRunCheck } from "./routing_edit";
-import type { ComputeInventory, ExistingPowerLine } from "./routing_edit";
+import type { ComputeInventory, ExistingPowerLine, SavedRoutingRegion } from "./routing_edit";
 import { rectangleCorners } from "../map/site_edit";
 import { routingBox, routingLoop, routingRectangle, routingRegionKind, routingSketchPending, routingStroke } from "./routing_interaction";
 import type { RoutingTool } from "./routing_interaction";
@@ -59,11 +59,11 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   const [storedEdit, setEdit] = useState(new RoutingEdit());
   const experimentIdRef = useRef<string | null>(null);
   const routeFavorites = useRouteFavorites(scene?.id, frame, experimentIdRef);
-  const { routing: savedRegions, outside: outsideRegions } = sceneRegions.snapshot();
+  const { routing: savedRegions, manualRouting, outside: outsideRegions } = sceneRegions.snapshot();
   const regionProblem = sceneRegions.blocked("routing");
-  const edit = useMemo(() => storedEdit.copy({ regions: savedRegions, existingLines: [
+  const edit = useMemo(() => storedEdit.copy({ regions: manualRouting, existingLines: [
     ...storedEdit.existingLines.filter(line => !line.id.startsWith(FAVORITE_ROUTE_PREFIX)), ...routeFavorites.lines,
-  ] }), [storedEdit, savedRegions, routeFavorites.lines]);
+  ] }), [storedEdit, manualRouting, routeFavorites.lines]);
   const reach = Math.max(Number(edit.values.tower_radius_m) || 0, Number(edit.existingLineBuffer || defaultConfig.routing.existing_line_crossing_buffer_m) || 0, 0);
   const sharedPower = usePowerLines(scene?.ready ? scene.id : null, scene?.frame?.frame_id, Number.isFinite(reach) ? reach : 0);
   const refreshPower = sharedPower.refresh;
@@ -88,7 +88,9 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   const reviewedGeometry = useRef(new Map<string, string>());
   const historicalClusters = resultTask && resultTask.scene_name === scene?.id
     ? resultTask.building_cluster_zones as BuildingClusterPin | null ?? null : undefined;
-  const clusters = useBuildingClusters(active && scene?.ready ? scene.id : null, sceneRevision ?? scene?.frame?.scene_revision, historicalClusters);
+  const [focus, setFocus] = useState<{ scene: SceneRegions; points: LocalPoint[] } | null>(null);
+  const locateRegion = useCallback((points: LocalPoint[]) => setFocus({ scene: sceneRegions, points }), [sceneRegions]);
+  const clusters = useBuildingClusters(sceneRegions, locateRegion, active && scene?.ready ? scene.id : null, sceneRevision ?? scene?.frame?.scene_revision);
   const resultStale = Boolean(bundle?.routes.some(route => route.constraint_review_pending)) || Boolean(resultTask && clusters.data && historicalClusters?.digest !== clusters.data.pin?.digest)
     || Boolean(resultTask && sharedPower.layer &&
       !sameEvaluationValue(resultTask.shared_power_lines, sharedPower.layer.pin));
@@ -289,16 +291,16 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     const ring = rectangleCorners(boxAnchor.current, point);
     setDraft([...ring, ring[0]]);
   }, [frame, pick]);
-  const removeRegion = useCallback((id: string) => {
-    const region = sceneRegions.snapshot().routing.find(item => item.id === id);
-    if (busy || !region) return;
+  const removeRegion = useCallback((id: string, kind: SavedRoutingRegion["kind"]) => {
+    const region = sceneRegions.snapshot().routing.find(item => item.id === id && item.kind === kind);
+    if (busy || scene?.read_only || clusters.work || sceneRegions.snapshot().saving || !region) return;
     requestRegionRemoval(region, undo => {
       erasedLine.current = null;
       erasedRegion.current = undo;
       onRegionErased();
       setNotice("已删除场景区域。按 Ctrl+Z 可以恢复。");
     });
-  }, [busy, sceneRegions, requestRegionRemoval, onRegionErased]);
+  }, [busy, scene?.read_only, clusters.work, sceneRegions, requestRegionRemoval, onRegionErased]);
 
   const eraseExistingLine = useCallback((id: string) => {
     if (busy || id.startsWith(FAVORITE_ROUTE_PREFIX)) return;
@@ -460,7 +462,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   const routeFavoritesLive = useRef(routeFavorites);
   routeFavoritesLive.current = routeFavorites;
   const layer = useMemo<RoutingMapState | null>(() => frame ? ({ active, picking: pick !== null, mode: pick,
-    start: edit.localPoint("start", frame), end: edit.localPoint("end", frame), regions: savedRegions.map((region, index) => ({ ...region, index })).filter((region) => regionVisibility[region.kind]),
+    start: edit.localPoint("start", frame), end: edit.localPoint("end", frame), regions: manualRouting.map((region, index) => ({ ...region, index })).filter((region) => regionVisibility[region.kind]),
     existingLines: edit.existingLines, cursor, draft,
     onSelectFavorite: (id: string) => {
       const favoriteId = id.slice(FAVORITE_ROUTE_PREFIX.length);
@@ -468,7 +470,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
       if (route) { routeFavorites.select(null); selectRoute(route.id); }
       else routeFavorites.select(favoriteId);
     },
-    clusters: clusters.overlay, clusterFocus: clusters.focus, inspectedCluster: clusters.preview ? clusters.inspected : undefined,
+    clusters: regionVisibility.no_tower || regionVisibility.no_cross ? clusters.overlay : clusters.overlay.filter(item => item.selectable), regionFocus: focus?.scene === sceneRegions ? focus : null, inspectedCluster: clusters.preview ? clusters.inspected : undefined,
     onCluster: clusters.preview && !busy && !clusters.work && !landuseBlocked ? clusters.toggle : undefined,
     routes: front, selectedId, compared,
     routeNumbers,
@@ -485,7 +487,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
       void favorites.remove(id);
     },
     onSelect: selectRoute, onDeselect: deselectRoute }) : null,
-  [frame, active, pick, edit, savedRegions, catalog, regionVisibility, clusters.overlay, clusters.focus, clusters.inspected, clusters.preview, clusters.work, clusters.toggle, busy, landuseBlocked, cursor, draft, front, routeNumbers, selectedId, compared, activePortfolio, resultTask, resultStale, towerEditRouteId, addingTowerRouteId, deletingTowerRouteId, onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onMoveTower, onAddTower, onDeleteTower, eraseRoute, removeRegion, eraseExistingLine, selectRoute, deselectRoute]);
+  [frame, active, pick, edit, manualRouting, catalog, regionVisibility, clusters.overlay, focus, sceneRegions, clusters.inspected, clusters.preview, clusters.work, clusters.toggle, busy, landuseBlocked, cursor, draft, front, routeNumbers, selectedId, compared, activePortfolio, resultTask, resultStale, towerEditRouteId, addingTowerRouteId, deletingTowerRouteId, onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onMoveTower, onAddTower, onDeleteTower, eraseRoute, removeRegion, eraseExistingLine, selectRoute, deselectRoute]);
 
   const loadExperiment = useCallback(async (record: ExperimentRecord) => {
     if (!scene) throw new Error("当前场景没有有效网格。");
@@ -544,7 +546,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     const current = sceneRegions.snapshot();
     const regionChanged = current.ready && ["no_tower", "no_cross"].some(kind => {
       const rings = (items: RoutingEdit["regions"]) => items.filter(r => r.kind === kind).map(r => r.points);
-      return !sameEvaluationValue(rings(loaded.regions), rings(current.routing));
+      return !sameEvaluationValue(rings(loaded.regions), rings(current.manualRouting));
     });
     setNotice(regionChanged ? [restoredNotice, "场景区域已变化，重新评价将使用当前场景区域。"].filter(Boolean).join(" ") : restoredNotice);
     return true;
@@ -648,7 +650,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   async function submitRouting(next = edit): Promise<string> {
     const blocked = startBlockedReason();
     if (blocked || !scene || !frame) throw new Error(blocked ?? "选线场景尚未准备完成。");
-    const task = next.copy({ regions: sceneRegions.snapshot().routing }).searchTask(scene.id, `${routingExperimentName(scene.title, {
+    const task = next.copy({ regions: sceneRegions.snapshot().manualRouting }).searchTask(scene.id, `${routingExperimentName(scene.title, {
       lng: Number(next.start.lng), lat: Number(next.start.lat),
     }, { lng: Number(next.end.lng), lat: Number(next.end.lat) })}_${Date.now()}`, frame);
     const token = generation.current.advance();
@@ -660,15 +662,10 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     try {
       if (beforeStart) { setNotice("正在保存土地类型修改…"); await beforeStart(); }
       if (!generation.current.isCurrent(token)) throw new Error("选线工作区已切换。");
-      let buildingPin = clusters.data?.pin ?? null;
-      if (beforeStart && landuseBlocked) {
-        const current = await getBuildingClusters(scene.id);
-        if (!generation.current.isCurrent(token)) throw new Error("选线工作区已切换。");
-        clusters.refresh();
-        if (current.needs_review) throw new Error("土地类型已保存，请先重新核对楼群禁跨区，再开始选线。");
-        buildingPin = current.pin;
-      }
       await sceneRegions.verify("routing");
+      const currentReview = sceneRegions.snapshot().clusterState;
+      if (!currentReview || currentReview.needs_review) throw new Error("场景建筑数据已变化，请先重新核对楼群禁区。");
+      const buildingPin = currentReview.pin;
       if (!generation.current.isCurrent(token)) throw new Error("选线工作区已切换。");
       onBeginPick();
       const created = await createJob({ plugin_id: "routing.nsga2", config: { ...task, shared_power_lines: sharedPower.layer?.pin ?? null, building_cluster_zones: buildingPin } });
@@ -936,7 +933,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     });
   }
 
-  return { routeFavorites, edit, savedRegions, outsideRegions, regionProblem, landuseStartBlocked, sharedPower, clusters, beginClusterReview: () => { beginPick(null); onBeginPick(); setAddingTowerRouteId(null); setTowerEditRouteId(null); }, computeInventory, pick, draft, busy, endpointsLocked, jobId, job, error: [jobId && !missing ? error || pollError : error, reviewJobId && !reviewMissing ? reviewPollError : ""].filter(Boolean).join(" "), notice, history,
+  return { routeFavorites, edit, savedRegions, locateRegion, outsideRegions, regionProblem, landuseStartBlocked, sharedPower, clusters, beginClusterReview: () => { beginPick(null); onBeginPick(); setAddingTowerRouteId(null); setTowerEditRouteId(null); }, computeInventory, pick, draft, busy, endpointsLocked, jobId, job, error: [jobId && !missing ? error || pollError : error, reviewJobId && !reviewMissing ? reviewPollError : ""].filter(Boolean).join(" "), notice, history,
     bundle, resultTask, resultSummary, resultStale, loadedExperimentId, resultRead, filterSnapshot, saveCount, fileRoutes, regionVisibility, setRegionVisibility, front, catalog, routeNumbers, selected, selectedId, compared, portfolio, displayMode, setDisplayMode: changeDisplayMode, paretoPage, setParetoPage, routeQuery, setRouteQuery: (value: string) => { setRouteQuery(value); setParetoPage(0); }, update, beginPick, removeRegion, removeExistingLine, undoRegionErase,
     toggleCompared, clearCompared: () => setCompared([]), selectRoute, deselectRoute, inspection, inspectionToken,
     closeInspection: () => { if (towerEditRouteId) return; setInspection(null); }, resultLoad, layer, start, submitRouting, startBlockedReason, cancel, refreshHistory, loadHistory, clearRoutes, clearRoutesDisabled,

@@ -6,6 +6,7 @@ export class ExclusionZone {
     readonly id: string,
     readonly points: LocalPoint[],
     readonly kind: "exclusion" | "feasible" = "exclusion",
+    readonly holes: LocalPoint[][] = [],
   ) {}
 }
 

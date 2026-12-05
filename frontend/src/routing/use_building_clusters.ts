@@ -1,89 +1,89 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiRequestError, getBuildingClusters, previewBuildingClusters, publishBuildingClusters } from "../api";
-import type { BuildingCluster, BuildingClusterPin, ClusterOverlay, ClusterPreview, ClusterState } from "./building_cluster_types";
+import { ApiRequestError, previewBuildingClusters, publishBuildingClusters } from "../api";
+import type { LocalPoint } from "../map/site_frame";
+import type { SceneRegions } from "../map/scene_regions";
+import type { BuildingCluster, ClusterOverlay, ClusterPreview } from "./building_cluster_types";
 
 const NONE: BuildingCluster[] = [];
 
-export function useBuildingClusters(scene: string | null, revision: string | undefined, historical?: BuildingClusterPin | null) {
-  const [reload, setReload] = useState(0);
-  const key = JSON.stringify([scene, revision, reload]);
+export function useBuildingClusters(store: SceneRegions, locateRegion: (points: LocalPoint[]) => void,
+                                    scene: string | null, sceneRevision: string | undefined) {
+  const key = JSON.stringify([scene, sceneRevision]);
   const current = useRef(key);
   current.current = key;
-  const [response, setResponse] = useState<{ key: string; data: ClusterState } | null>(null);
-  const [preview, setPreview] = useState<ClusterPreview | null>(null);
+  const data = scene && store.snapshot().ready ? store.snapshot().clusterState : null;
+  const [preview, setPreview] = useState<(ClusterPreview & { key: string }) | null>(null);
   const [ids, setIds] = useState<string[]>([]);
-  const [reviewing, setReviewing] = useState(false);
   const [work, setWork] = useState<"preview" | "save" | null>(null);
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
-  const [focus, setFocus] = useState<{ zone: BuildingCluster } | null>(null);
+  const [savedRevision, setSavedRevision] = useState<string | null>(null);
+  const message = savedRevision && data?.revision === savedRevision
+    ? (data.pin ? `已将 ${data.pin.zones.length} 片楼群加入选线禁区。` : "已撤销场景楼群禁区。") : "";
   const [inspected, setInspected] = useState("");
-  const data = response?.key === key ? response.data : null;
-  const refresh = useCallback(() => setReload(value => value + 1), []);
+  const visiblePreview = data && preview?.key === key && preview.revision === data.revision ? preview : null;
+  const refresh = useCallback(() => {
+    setPreview(null); setError("");
+    void store.reload();
+  }, [store]);
 
   useEffect(() => {
-    setPreview(null); setReviewing(false); setIds([]); setWork(null); setInspected(""); setFocus(null); setMessage(""); setError("");
-    if (!scene) return;
-    const abort = new AbortController();
-    getBuildingClusters(scene, abort.signal).then(value => {
-      if (!abort.signal.aborted) setResponse({ key, data: value });
-    }).catch(reason => { if (!abort.signal.aborted) setError(reason.message); });
-    return () => abort.abort();
-  }, [scene, key]);
+    setPreview(null); setIds([]); setWork(null); setInspected(""); setSavedRevision(null); setError("");
+    if (scene && store.snapshot().ready) void store.reload();
+  }, [key, scene, store]);
 
   async function generate(gap?: number, density?: number) {
     if (!scene || !data || work) return;
-    setError(""); setMessage(""); setWork("preview");
+    setError(""); setSavedRevision(null); setWork("preview");
     try {
       const value = await previewBuildingClusters(scene, gap, density);
       if (current.current !== key) return;
+      if (store.snapshot().clusterState?.revision !== value.revision) await store.reload();
+      if (current.current !== key) return;
+      if (store.snapshot().clusterState?.revision !== value.revision) throw new Error("场景禁区已变化，请重新预览。");
       const applied = new Set(value.pin?.zones.map(zone => zone.id));
-      setResponse({ key, data: { ...data, revision: value.revision, pin: value.pin, needs_review: value.needs_review } });
-      setPreview(value); setIds(value.zones.filter(zone => applied.has(zone.id)).map(zone => zone.id));
-      setReviewing(true); setInspected(""); setFocus(null);
+      setPreview({ ...value, key }); setIds(value.zones.filter(zone => applied.has(zone.id)).map(zone => zone.id));
+      setInspected("");
     } catch (reason) { if (current.current === key) setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { if (current.current === key) setWork(null); }
   }
+
   async function apply() {
-    if (!scene || !data || !preview || work) return;
-    setWork("save"); setError(""); setMessage("");
+    if (!scene || !visiblePreview || work) return;
+    setWork("save"); setError(""); setSavedRevision(null);
     try {
-      const value = await publishBuildingClusters(scene, preview.generation, data.revision, ids);
+      const value = await publishBuildingClusters(scene, visiblePreview.generation, visiblePreview.revision, ids);
       if (current.current !== key) return;
-      setResponse({ key, data: value });
-      setMessage(value.pin ? `已生效 ${value.pin.zones.length} 片。新选线将避开这些区域。` : "已撤销场景楼群禁跨区。");
+      setPreview(null);
+      if (!await store.reload() || current.current !== key) return;
+      setSavedRevision(value.revision);
     } catch (reason) {
       if (current.current !== key) return;
       if (reason instanceof ApiRequestError && reason.status === 409) {
-        setPreview(null); setReviewing(false);
-        try { const value = await getBuildingClusters(scene); if (current.current === key) setResponse({ key, data: value }); }
-        catch { if (current.current === key) setResponse(null); }
+        setPreview(null); await store.reload();
       }
       if (current.current === key) setError(reason instanceof Error ? reason.message : String(reason));
     } finally { if (current.current === key) setWork(null); }
   }
+
   const toggle = useCallback((id: string) => {
-    setInspected(id); setMessage("");
+    setInspected(id); setSavedRevision(null);
     setIds(items => items.includes(id) ? items.filter(item => item !== id) : [...items, id]);
   }, []);
-  const locate = (zone: BuildingCluster) => { setInspected(zone.id); setFocus({ zone }); };
-  const visiblePreview = data && reviewing ? preview : null;
+  const locate = (zone: BuildingCluster) => { setInspected(zone.id); locateRegion(zone.rings[0].map(([x, y]) => ({ x, y }))); };
   const applied = data?.pin?.zones ?? NONE;
-  const effective = historical === undefined ? applied : historical?.zones ?? NONE;
   const selected = useMemo(() => new Set(ids), [ids]);
   const appliedIds = useMemo(() => new Set(applied.map(zone => zone.id)), [applied]);
   const overlay = useMemo<ClusterOverlay[]>(() => {
-    if (!visiblePreview) return effective.map(zone => ({ zone, stage: "active", pendingRemoval: false, selectable: false }));
+    if (!visiblePreview) return applied.map(zone => ({ zone, stage: "active", pendingRemoval: false, selectable: false }));
     const candidates = new Set(visiblePreview.zones.map(zone => zone.id));
     return [...applied.filter(zone => !candidates.has(zone.id)), ...visiblePreview.zones].map(zone => ({
       zone, stage: appliedIds.has(zone.id) ? "active" : selected.has(zone.id) ? "selected" : "candidate",
       pendingRemoval: appliedIds.has(zone.id) && !selected.has(zone.id), selectable: candidates.has(zone.id),
     }));
-  }, [visiblePreview, effective, applied, selected, appliedIds]);
+  }, [visiblePreview, applied, selected, appliedIds]);
   const dirty = !!data?.needs_review || selected.size !== applied.length || applied.some(zone => !selected.has(zone.id));
-  return { data, preview: visiblePreview, ids, selected, appliedIds, inspectingHistory: !visiblePreview && historical !== undefined,
-    effective, overlay, reviewing, work, focus, inspected, error, message, dirty, refresh, toggle, locate, apply, generate,
-    blocked: !data || data.needs_review || work === "save",
-    chooseAll: (checked: boolean) => { setIds(checked ? preview?.zones.map(zone => zone.id) ?? [] : []); setMessage(""); },
-    close: () => { setReviewing(false); setFocus(null); setMessage(""); } };
+  return { data, preview: visiblePreview, ids, selected, appliedIds, overlay, work, inspected, error, message, dirty,
+    refresh, toggle, locate, apply, generate, blocked: !data || data.needs_review || work === "save",
+    chooseAll: (checked: boolean) => { setIds(checked ? visiblePreview?.zones.map(zone => zone.id) ?? [] : []); setSavedRevision(null); },
+    close: () => { setPreview(null); setSavedRevision(null); } };
 }

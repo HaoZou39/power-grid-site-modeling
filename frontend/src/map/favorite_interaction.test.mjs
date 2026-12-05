@@ -178,11 +178,18 @@ assert.equal(popupCount, 1, "cursor tooltip updates in place while the mouse mov
 
 const erasedRegions = [];
 context.routingTool = null;
-context.routingRef.current = { active: true, onEraseRegion: (id) => erasedRegions.push(id) };
+context.routingRef.current = { active: true, onEraseRegion: (id, kind) => erasedRegions.push([id, kind]) };
 context.pointInLanduseRing = () => false;
-context.map.queryRenderedFeatures = () => [{ properties: { kind: "zone", region_index: 2, region_id: "persisted-zone" } }];
-run("onClick", mouse(10, 10));
-assert.deepEqual(erasedRegions, ["persisted-zone"], "eraser targets the selected routing region");
+for (const properties of [
+  { kind: "zone", region_index: 2, region_id: "same-id", region_kind: "no_cross" },
+  { kind: "building-cluster", cluster_id: "same-id", region_id: "same-id", region_kind: "building_cluster" },
+  { kind: "building-cluster", cluster_id: "unconfirmed", selectable: true },
+]) {
+  context.map.queryRenderedFeatures = () => [{ properties }];
+  run("onClick", mouse(10, 10));
+}
+assert.deepEqual(erasedRegions, [["same-id", "no_cross"], ["same-id", "building_cluster"]],
+  "eraser targets the exact source and skips unconfirmed candidates");
 
 const hoverQueries = [], hoverRemoved = [];
 let hits = { "routing-points": [{ properties: { kind: "tower", route_id: "r", point_index: 1 } }],

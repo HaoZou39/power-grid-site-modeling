@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { changeSceneRegions, getSceneRegions, type SceneRegionEdit, type StoredSceneRegion } from "../api";
+import { ApiRequestError, changeSceneRegions, getSceneRegions, type SceneRegionCatalog, type SceneRegionEdit, type StoredSceneRegion } from "../api";
 import type { LocalPoint, SiteFrame } from "./site_frame";
 import { changedSiteRegions, type SiteRegion } from "./site_edit";
+import type { ClusterMapRegion, SavedRoutingRegion } from "../routing/routing_edit";
+import type { BuildingCluster, ClusterState } from "../routing/building_cluster_types";
 
 type Kind = StoredSceneRegion["kind"];
 export type MapRegion = { id: string; kind: Kind; points: LocalPoint[] };
-export type RegionUndo = NonNullable<SceneRegionEdit["restore"]>;
-type SavedRoutingRegion = MapRegion & { kind: "no_cross" | "no_tower" };
-export const regionNames: Record<Kind, string> = {
-  feasible: "选址可行域", exclusion: "选址禁区", no_cross: "禁止跨越区", no_tower: "禁止建塔区",
+export type RemovableRegion = MapRegion | ClusterMapRegion;
+export type RegionUndo = NonNullable<SceneRegionEdit["restore"]> | NonNullable<SceneRegionEdit["restore_cluster"]>;
+type ManualRoutingRegion = MapRegion & { kind: "no_cross" | "no_tower" };
+export const regionNames: Record<RemovableRegion["kind"], string> = {
+  feasible: "选址可行域", exclusion: "选址禁区", no_cross: "禁止跨越区", no_tower: "禁止建塔区", building_cluster: "楼群禁区",
 };
 
 export function regionId(): string {
@@ -16,19 +19,32 @@ export function regionId(): string {
 }
 
 type State = {
-  records: StoredSceneRegion[]; site: SiteRegion[]; routing: SavedRoutingRegion[];
+  records: StoredSceneRegion[]; site: SiteRegion[]; manualRouting: ManualRoutingRegion[]; routing: SavedRoutingRegion[];
+  clusterState: ClusterState | null;
   ready: boolean; saving: boolean; error: string; outside: Set<string>;
 };
-const initial: State = { records: [], site: [], routing: [], ready: false, saving: false, error: "", outside: new Set() };
+const initial: State = { records: [], site: [], manualRouting: [], routing: [], clusterState: null, ready: false, saving: false, error: "", outside: new Set() };
 
 // Match the backend grid-edge tolerance on a geographic round trip.
 function atGridEdge(value: number, limit: number) {
   return value >= -1e-6 && value <= limit + 1e-6 ? Math.min(limit, Math.max(0, value)) : value;
 }
 
-function geometry(records: StoredSceneRegion[], frameId: string | undefined, frame: SiteFrame | null) {
-  const site: SiteRegion[] = [], routing: SavedRoutingRegion[] = [], outside = new Set<string>();
-  for (const { id, kind, frame_id, points: local, geographic_points } of records) {
+function geometry(catalog: SceneRegionCatalog, frameId: string | undefined, frame: SiteFrame | null) {
+  const { pin, revision } = catalog.building_review;
+  const records: StoredSceneRegion[] = [], site: SiteRegion[] = [], manualRouting: ManualRoutingRegion[] = [];
+  const groups: ClusterMapRegion[] = [], zones: BuildingCluster[] = [], outside = new Set<string>();
+  for (const record of catalog.regions) {
+    if (record.kind === "building_cluster") {
+      if (!pin || !revision || catalog.cluster_frame_id !== frameId) throw new Error("楼群与当前网格不一致，请重新载入场景。");
+      const { kind, ...zone } = record;
+      const [points, ...holes] = zone.rings.map(ring => ring.map(([x, y]) => ({ x, y })));
+      groups.push({ id: zone.id, kind, points, holes, revision });
+      zones.push(zone);
+      continue;
+    }
+    records.push(record);
+    const { id, kind, frame_id, points: local, geographic_points } = record;
     if (!frame) throw new Error("当前场景缺少区域的坐标框架。");
     const points = frameId === frame_id ? local.map(([x, y]) => ({ x, y }))
       : geographic_points.map(([lng, lat]) => {
@@ -37,13 +53,15 @@ function geometry(records: StoredSceneRegion[], frameId: string | undefined, fra
       });
     if (points.some(p => !frame.inside(p))) outside.add(id);
     if (kind === "feasible" || kind === "exclusion") site.push({ id, kind, ring: points });
-    else routing.push({ id, kind, points });
+    else manualRouting.push({ id, kind, points });
   }
-  return { records, site, routing, outside };
+  const clusterState = { ...catalog.building_review, pin: pin ? { ...pin, zones } : null };
+  return { records, site, manualRouting, routing: [...manualRouting, ...groups], clusterState, outside };
 }
 
 export class SceneRegions {
   private state = initial;
+  private catalog: SceneRegionCatalog | null = null;
   private readonly listeners = new Set<() => void>();
   private sequence = 0;
   private pending: SceneRegionEdit | null = null;
@@ -62,10 +80,12 @@ export class SceneRegions {
     this.listeners.forEach(notify => notify());
   }
 
-  private accept(records: StoredSceneRegion[]) {
-    if (!Array.isArray(records)) throw new Error("场景区域列表格式无效。");
-    if (JSON.stringify(records) !== JSON.stringify(this.state.records)) {
-      this.publish({ ...geometry(records, this.frameId, this.frame), ready: true, error: "", saving: false });
+  private accept(catalog: SceneRegionCatalog) {
+    if (!Array.isArray(catalog.regions) || !catalog.building_review) throw new Error("场景区域列表格式无效。");
+    if (JSON.stringify(catalog) !== JSON.stringify(this.catalog)) {
+      const next = geometry(catalog, this.frameId, this.frame);
+      this.catalog = catalog;
+      this.publish({ ...next, ready: true, error: "", saving: false });
     } else if (!this.state.ready || this.state.saving || this.state.error) {
       this.publish({ ready: true, error: "", saving: false });
     }
@@ -112,11 +132,21 @@ export class SceneRegions {
     return this.write({ remove, add: add.map(({ id, kind, points }) => ({ id, kind, points: points.map(p => [p.x, p.y]) })) }, onSaved);
   }
 
-  restore(restore: RegionUndo, onSaved?: () => void) {
-    return this.write({ restore }, onSaved);
+  async erase(region: RemovableRegion, onDeleted: (undo: RegionUndo) => void) {
+    if (region.kind === "building_cluster") {
+      return this.write({ erase_cluster: { id: region.id, expected_revision: region.revision } },
+        operation_id => onDeleted({ operation_id, id: region.id }));
+    }
+    const saved = this.state.records.find(record => record.id === region.id && record.kind === region.kind);
+    if (!saved) throw new Error("区域已变化，请重载后再删除。");
+    return this.change([], [region.id], operation_id => onDeleted({ operation_id, region: saved }));
   }
 
-  private async write(edit: Pick<SceneRegionEdit, "add" | "remove" | "restore">, onSaved?: (operation: string) => void) {
+  restore(undo: RegionUndo, onSaved?: () => void) {
+    return this.write("region" in undo ? { restore: undo } : { restore_cluster: undo }, onSaved);
+  }
+
+  private async write(edit: Omit<SceneRegionEdit, "operation_id" | "frame_id">, onSaved?: (operation: string) => void) {
     if (!this.active || !this.sceneId || !this.frameId || !this.state.ready || this.pending) {
       throw new Error(this.state.error || "请等待场景区域加载或保存完成。");
     }
@@ -137,7 +167,14 @@ export class SceneRegions {
       window.dispatchEvent(new CustomEvent("scene-regions-saved", { detail: this }));
     } catch (reason) {
       const error = "保存场景区域失败：" + message(reason);
-      this.publish({ saving: false, error });
+      if (reason instanceof ApiRequestError && reason.code === "building_clusters_changed") {
+        this.pending = null;
+        this.onSaved = undefined;
+        this.publish({ saving: false });
+        await this.reload();
+      } else {
+        this.publish({ saving: false, error });
+      }
       throw new Error(error);
     }
     const done = this.onSaved;

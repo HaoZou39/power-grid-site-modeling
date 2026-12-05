@@ -672,7 +672,7 @@ function zoneCollection(zones: readonly ExclusionZone[], frame: SiteFrame, hover
     features: zones.filter((zone) => zone.points.length >= 3).map((zone) => ({
       type: "Feature",
       properties: { id: zone.id, kind: zone.kind, hovered: zone.id === hoveredZoneId },
-      geometry: { type: "Polygon", coordinates: [closeRing(zone.points, frame)] },
+      geometry: { type: "Polygon", coordinates: [zone.points, ...zone.holes].map(ring => closeRing(ring, frame)) },
     })),
   };
 }

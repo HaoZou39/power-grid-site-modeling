@@ -11,7 +11,7 @@
 
 `frontend/src/map/solution_context.ts` 维护方案集合的坐标归属与历史元数据校验，`frontend/src/map/reevaluation_recovery.ts` 维护重评恢复记录与工作区重建；`frontend/src/map/decision_run.ts` 为自动载入和重试共用任务方案读取及坐标校验；重评恢复模块校验重评终态并一次生成更新后的保留和显示方案。`experiments/experiment_identity.py` 供案例目录和评价写入共用，负责实验目录校验与选址案例的场景归属。`backend/app/domain/site_pose.py` 定义即时评价与后台重评共用的位姿字段。完整口径见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md` 5.7。
 
-四类场景区域的 HTTP 接口在 `backend/app/api/scene_regions.py`，持久化和任务输入绑定在 `backend/app/infrastructure/scene_regions.py`。区域与收藏共用 `user_state_database.py` 的 SQLite 连接管理。前端 `frontend/src/map/scene_regions.ts` 按场景读取和提交区域，`scene_region_controls.tsx` 负责删除确认和失败重试。选址与选线工作区都从这份列表生成计算请求。
+场景区域清单与擦除、撤销接口在 `backend/app/api/scene_regions.py`。四类手绘区域的持久化与任务绑定在 `backend/app/infrastructure/scene_regions.py`，楼群选择与任务绑定由 `experiments/building_cluster_zones.py` 维护。手绘区域与收藏共用 `user_state_database.py` 的 SQLite 连接管理。前端 `frontend/src/map/scene_regions.ts` 按场景读取和提交区域，`scene_region_controls.tsx` 负责删除确认和失败重试。选址与选线工作区都从这份列表生成计算请求。
 
 整轮方案重评入口为 `plugins/reevaluation_plugin.py`，复用现有场景上下文、目标评价和 Jobs。选线重评入口为 `plugins/routing_reevaluation_plugin.py`，评价实现在 `experiments/routing_reevaluation.py`。成功后的人工修改报告由 `experiments/routing_edited_store.py` 写入该实验的 `routes_edited.json`，原始 `routes.json` 和 `routes_all_pareto.json` 不覆盖。与另存共用评价，不运行选线搜索，也不重算 Pareto。计算占用及短数据锁在 `experiments/scene_lock.py`，输入快照与已发布场景目录描述在 `experiments/scene_store.py`。行为口径见 `markdown/V0_ARCHITECTURE.md`「任务流」。
 

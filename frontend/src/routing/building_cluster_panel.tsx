@@ -23,7 +23,7 @@ export function BuildingClusterPanel({ clusters, locked, beginReview, buildingMa
   const changes = preview && (preview.parameters.gap_m !== Number(gap) || Math.abs(preview.parameters.min_coverage * 100 - Number(coverage)) > 1e-9);
   function generate() { beginReview(); void clusters.generate(Number(gap), Number(coverage) / 100); }
   return <section className="cluster-review" aria-label="楼群避让">
-    <div className="cluster-heading"><strong>楼群避让</strong><span>{clusters.inspectingHistory ? `方案快照 · ${clusters.effective.length} 片` : `已生效 ${data?.pin?.zones.length ?? 0} 片`}</span></div>
+    <div className="cluster-heading"><strong>楼群避让</strong><span>{data ? `已生效 ${data.pin?.zones.length ?? 0} 片` : "读取中…"}</span></div>
     {(!preview || data?.needs_review) && <p className="hud-note">{data?.needs_review ? "场景数据已更新，原选区需要重新核对。" : "按建筑分布圈选楼群，确认后同时禁跨和禁落塔。"}</p>}
     {!preview && <button type="button" disabled={locked || !!work || !data} onClick={generate}>{work === "preview" ? "正在识别…" : "预览楼群"}</button>}
     {preview && <>
