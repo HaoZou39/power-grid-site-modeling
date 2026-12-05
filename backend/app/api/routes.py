@@ -62,6 +62,7 @@ class CadPreviewRequest(BaseModel):
 
 
 class JobCreateRequest(BaseModel):
+    refine_within_scene: bool = False
     plugin_id: str = Field(min_length=1)
     config: dict[str, Any] = Field(default_factory=dict)
 
@@ -422,7 +423,7 @@ def router() -> APIRouter:
 
     @api.delete("/scenes/{scene_id}")
     async def delete_scene(scene_id: str, request: Request) -> dict[str, Any]:
-        """物理删除场景目录及其收藏点。保留历史实验产物；有任务在跑时拒绝。"""
+        """物理删除场景目录、收藏和持久区域。保留历史实验产物；有任务在跑时拒绝。"""
         import shutil
 
         from experiments.scene_lock import scene_write_lock
@@ -443,7 +444,8 @@ def router() -> APIRouter:
                         favorites = request.app.state.favorite_point_repository
                         removed = favorites.delete_for_scene(scene_id)
                         request.app.state.route_favorite_repository.delete_for_scene(scene_id)
-                        return {"id": scene_id, "deleted": True, "favorites_removed": removed}
+                        regions_removed = request.app.state.scene_regions.delete_for_scene(scene_id)
+                        return {"id": scene_id, "deleted": True, "favorites_removed": removed, "regions_removed": regions_removed}
                 except SceneBusyError as exc:
                     raise HTTPException(status_code=409, detail={"code": "scene_busy", "message": "场景正在计算，暂不能删除。"}) from exc
 
@@ -646,7 +648,8 @@ def router() -> APIRouter:
     async def confirm_scene_cad_feasible(scene_id: str, payload: FarmlandConfirmRequest, request: Request) -> dict[str, Any]:
         from experiments.cad_feasible import confirm_cad_feasible
         try:
-            return await asyncio.to_thread(_change_scene, request, scene_id, confirm_cad_feasible, _scene_directory(scene_id), payload.token)
+            return await asyncio.to_thread(_change_scene, request, scene_id, confirm_cad_feasible,
+                                           _scene_directory(scene_id), payload.token, request.app.state.scene_regions.apply)
         except (ValueError, OSError, RuntimeError) as exc:
             raise _import_error(exc) from exc
 
@@ -1009,18 +1012,13 @@ def router() -> APIRouter:
                 }
             )
             constraint_form["diagonal_access"] = True
+        def report_current_site():
+            form = request.app.state.scene_regions.bind(scene_id, "site", constraint_form or {})
+            return build_site_report(directory, payload.x, payload.y, payload.theta, payload.rect_w_m,
+                                     payload.rect_h_m, origin, constraint_form=form or None)
+
         try:
-            report = await asyncio.to_thread(
-                _compute_scene, request, scene_id, build_site_report,
-                directory,
-                payload.x,
-                payload.y,
-                payload.theta,
-                payload.rect_w_m,
-                payload.rect_h_m,
-                origin,
-                constraint_form=constraint_form,
-            )
+            report = await asyncio.to_thread(_compute_scene, request, scene_id, report_current_site)
         except (FileNotFoundError, ValueError) as exc:
             raise HTTPException(
                 status_code=422,
@@ -1034,10 +1032,11 @@ def router() -> APIRouter:
         from experiments.scene_version import scene_data_version
         from experiments.site_edited_store import commit_site_evaluation
 
-        form = {**payload.model_dump(exclude={"poses", "source_experiment_id", "expected_revision"}), "scene_name": scene_id}
+        submitted = {**payload.model_dump(exclude={"poses", "source_experiment_id", "expected_revision"}), "scene_name": scene_id}
         poses = [(pose.x, pose.y, pose.theta) for pose in payload.poses]
 
         def evaluate():
+            form = request.app.state.scene_regions.bind(scene_id, "site", submitted)
             if not payload.source_experiment_id:
                 return evaluate_form_poses(form, poses)
             version = scene_data_version(_scene_directory(scene_id))
@@ -1075,7 +1074,8 @@ def router() -> APIRouter:
         from experiments.scene_store import scene_frame_info
 
         def render():
-            content = construction_feasibility_png(scene_id, payload.model_dump())
+            form = request.app.state.scene_regions.bind(scene_id, "site", payload.model_dump())
+            content = construction_feasibility_png(scene_id, form)
             return content, scene_frame_info(_scene_directory(scene_id))
 
         try:
@@ -1137,6 +1137,7 @@ def router() -> APIRouter:
         form = payload.model_dump(exclude={"name", "source_experiment_id", "fast_save_source_experiment_id", "poses"})
         poses = [pose.model_dump() for pose in payload.poses]
         try:
+            form = await asyncio.to_thread(request.app.state.scene_regions.bind, form["scene_name"], "site", form)
             experiment_id = await asyncio.to_thread(
                 save_site_case, experiments(request), service(request).repository, payload.name, form, poses,
                 payload.source_experiment_id, payload.fast_save_source_experiment_id,
@@ -1163,6 +1164,8 @@ def router() -> APIRouter:
             from backend.app.infrastructure.route_favorites import with_route_favorites
             task = await asyncio.to_thread(with_route_favorites, {**payload.task, "experiment_name": "routing-workspace"},
                                           request.app.state.route_favorite_repository)
+            scene_id = task.get("scene_name") or load_default_config().default_scene
+            task = await asyncio.to_thread(request.app.state.scene_regions.bind, scene_id, "routing", task)
             catalog = experiments(request)
             experiment_id, count = await asyncio.to_thread(
                 save_routing_case, catalog, service(request).repository, payload.name, task,
@@ -1289,7 +1292,8 @@ def router() -> APIRouter:
                 from plugins.routing_reevaluation_plugin import ReevaluateRoutesConfig
                 model = ReevaluateRoutesConfig if payload.plugin_id == "routing.reevaluate_routes" else None
                 config = await asyncio.to_thread(with_route_favorites, config, request.app.state.route_favorite_repository, model)
-            record = await asyncio.to_thread(service(request).create_job, payload.plugin_id, config)
+            record = await asyncio.to_thread(service(request).create_job, payload.plugin_id, config,
+                                             refine_within_scene=payload.refine_within_scene)
         except SelectionChanged as exc:
             raise HTTPException(409, detail={"code": "building_clusters_changed", "message": str(exc)}) from exc
         except SourceChanged as exc:

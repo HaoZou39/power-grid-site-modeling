@@ -229,6 +229,7 @@ export const STALE = "待重评";
 
 export type DecisionJobRequest = {
   plugin_id: string;
+  refine_within_scene?: boolean;
   config: {
     experiment_name: string;
     rect_w_m: number;
@@ -294,10 +295,11 @@ export class GuidedDecisionRun {
     };
   }
 
-  /** The same search limited to one square around `center`. Drawn feasible zones are replaced, exclusions stay. */
+  /** The same search limited to one square around `center`. Admission intersects the window with the saved feasible areas. */
   createRefineRequest(edit: SiteEdit, center: LocalPoint, halfWidthM: number, now = new Date(), sceneTitle = edit.sceneName): DecisionJobRequest {
     return {
       plugin_id: GuidedDecisionRun.pluginId,
+      refine_within_scene: true,
       config: {
         ...edit.searchConfig(),
         experiment_name: `${siteExperimentName(sceneTitle, edit.widthM, edit.heightM)}_局部优化_${stamp(now)}`,

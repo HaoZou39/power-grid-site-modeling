@@ -1,9 +1,9 @@
-"""Preview CAD boundaries for the existing editable feasible-zone form."""
+"""Preview CAD boundaries and commit the confirmed polygons to their scene."""
 from datetime import datetime, timezone
 import json
 from pathlib import Path
 import shutil
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import numpy as np
 from affine import Affine
@@ -52,20 +52,28 @@ def preview_cad_feasible(scene: Path, cad_id: str, source_crs: str) -> dict:
             raise
 
 
-def confirm_cad_feasible(scene: Path, token: str) -> dict:
+def confirm_cad_feasible(scene: Path, token: str, persist_regions) -> dict:
     with preview_lock(scene, token):
         directory = preview_directory(scene, token)
         path = directory / "summary.json"
         summary = json.loads(path.read_text(encoding="utf-8"))
         with scene_write_lock(scene.name, scene.parent):
             _require_scene(scene)
-            if summary.get("kind") != "cad_feasible" or summary.get("scene_id") != scene.name or summary.get("saved"):
+            if summary.get("kind") != "cad_feasible" or summary.get("scene_id") != scene.name:
                 raise ValueError("CAD 可行域预览无效或已应用，请重新生成预览")
+            if summary.get("saved"):
+                return {"feasible_zones": summary["feasible_zones"]}
             _attachment(scene, summary["cad_id"])
             assert_preview_current(scene, summary)
             if summary["data_version"] != scene_data_version(scene):
                 raise ValueError("场景已变化，请重新生成 CAD 预览")
+            regions = [{"id": str(uuid5(NAMESPACE_URL, f"cad-region:{scene.name}:{token}:{index}")),
+                        "kind": "feasible", "points": zone["points"]}
+                       for index, zone in enumerate(summary["feasible_zones"])]
+            persist_regions(scene.name, summary["frame"], f"cad:{token}", regions, [])
             summary["saved"] = True
-            path.write_text(json.dumps(summary, ensure_ascii=False), encoding="utf-8")
+            pending = path.with_suffix(".tmp")
+            pending.write_text(json.dumps(summary, ensure_ascii=False), encoding="utf-8")
+            pending.replace(path)
         release_preview_payload(directory)
         return {"feasible_zones": summary["feasible_zones"]}

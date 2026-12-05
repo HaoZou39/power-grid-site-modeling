@@ -10,7 +10,7 @@ import type { RoutingController } from "./use_routing_controller";
 import type { ReactNode } from "react";
 
 type Controls = Pick<RoutingController, "edit" | "clusters" | "beginClusterReview" | "sharedPower" | "computeInventory" | "pick" | "draft" | "busy" | "endpointsLocked" | "resultRead" | "jobId" | "job" | "error" | "notice" |
-  "update" | "beginPick" | "removeRegion" | "removeExistingLine" | "start" | "landuseStartBlocked" | "cancel" | "clearRoutes" | "clearRoutesDisabled" |
+  "update" | "beginPick" | "removeRegion" | "removeExistingLine" | "start" | "landuseStartBlocked" | "savedRegions" | "outsideRegions" | "regionProblem" | "cancel" | "clearRoutes" | "clearRoutesDisabled" |
   "routeFavorites" | "constraintsPending" | "catalog" | "reviewRoutes" | "reviewJob" | "reviewJobId" | "towerEditRouteId" | "sketchPending">;
 
 export function RoutingControls({ open, onClose, state, scene, landuseBlocked, resizeHandle, buildingMaskControl, children }: {
@@ -76,9 +76,9 @@ export function RoutingControls({ open, onClose, state, scene, landuseBlocked, r
             : pick.endsWith("-box") ? (draft.length ? "请单击对角点完成方框。" : "请单击方框第一个角点。")
             : "按住鼠标画圈，松开后自动闭合。"}</p>}
           {pick && <button type="button" onClick={() => { beginPick(null); }}>取消点选</button>}
-          {edit.regions.map((region, index) => <div key={index} className="routing-region-row">
-            <span>{region.kind === "no_cross" ? "禁跨越" : "禁落塔"}区域 {index + 1}</span>
-            <button type="button" onClick={() => removeRegion(index)}>删除</button>
+          {state.savedRegions.map((region, index) => <div key={region.id} className="routing-region-row">
+            <span>{region.kind === "no_cross" ? "禁跨越" : "禁落塔"}区域 {index + 1}{state.outsideRegions.has(region.id) ? "（当前范围外）" : ""}</span>
+            <button type="button" onClick={() => removeRegion(region.id)}>删除</button>
           </div>)}
           {state.routeFavorites.loading && <p role="status">正在加载收藏线路…</p>}
           {state.routeFavorites.saving && <p role="status">正在保存收藏线路…</p>}
@@ -105,7 +105,7 @@ export function RoutingControls({ open, onClose, state, scene, landuseBlocked, r
         <RoutingAlgorithmControls edit={edit} update={update} budget={routingBudget(edit)} inventory={computeInventory} />
       </fieldset>
       <div className="routing-actions">
-        <button type="button" className="primary" onClick={() => void start()} disabled={busy || !scene?.ready || scene?.read_only === true || state.landuseStartBlocked || state.sharedPower.blocked || state.clusters.blocked || !state.routeFavorites.ready || state.routeFavorites.saving}>开始选线</button>
+        <button type="button" className="primary" onClick={() => void start()} disabled={busy || !scene?.ready || scene?.read_only === true || !!state.regionProblem || state.landuseStartBlocked || state.sharedPower.blocked || state.clusters.blocked || !state.routeFavorites.ready || state.routeFavorites.saving}>开始选线</button>
         {constraintsPending && <button type="button" onClick={() => void reviewRoutes(catalog)} disabled={busy || sketchPending || Boolean(towerEditRouteId) || !scene?.ready || scene?.read_only === true || landuseBlocked || state.sharedPower.blocked || state.clusters.blocked || !state.routeFavorites.ready || state.routeFavorites.saving}>重新评价旧方案</button>}
         {constraintsPending && sketchPending && <p className="hud-note" role="status">请先完成或取消当前绘制</p>}
         <button type="button" onClick={clearRoutes} disabled={clearRoutesDisabled}>清空方案</button>

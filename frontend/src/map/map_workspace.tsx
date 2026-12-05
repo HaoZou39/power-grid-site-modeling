@@ -1,3 +1,5 @@
+import { useSceneRegions, siteRegionChange, type RegionUndo, type MapRegion } from "./scene_regions";
+import { RegionStatus, useRegionRemoval } from "./scene_region_controls";
 import { RoutingWorkspace } from "../routing/routing_workspace";
 import { OptimizationPanel } from "./optimization_panel";
 import { clampWorkPanelWidth, WorkPanelResize } from "./work_panel_resize";
@@ -57,7 +59,7 @@ import {
 import type { ParetoChoice, SiteResultSummary, SiteRunKind, StatusRow } from "./decision_run";
 import { HISTORY_EVALUATION, acceptImportedPoses, autoPendingPoses, batches, evaluationKey, evaluationRequestKey, isAwaitingReview, poseFreshness, siteReviewStatuses } from "./pose_evaluation";
 import { SiteEdit, defaultMaxElevationDraft, elevationLimitNote, elevationSliderEnds, rectangleCorners } from "./site_edit";
-import type { ImportedSiteForm, RegionKind, SiteRegion } from "./site_edit";
+import type { ImportedSiteForm, RegionKind } from "./site_edit";
 import { siteReportFailureNotice } from "./site_report_feedback";
 import { ExclusionZone } from "./exclusion_sketch";
 import { RECOMMEND_COLORS, adminBoundaryLabels, emptyAgentPreview } from "./site_overlay";
@@ -221,7 +223,7 @@ type SiteOutcome = {
   retainedPrior: boolean;
 };
 type ErasedItem =
-  | { kind: "region"; region: SiteRegion }
+  | { kind: "region"; undo: RegionUndo }
   | { kind: "origin"; point: LocalPoint };
 
 /** Decision map. Scene data is prepared once. Optimization only reads that scene. */
@@ -244,10 +246,6 @@ export function MapWorkspace({ health }: { health: string }) {
   const landuseTargetRef = useRef(landuseTargetClass);
   const boxAnchor = useRef<LocalPoint | null>(null);
   const [adjusting, setAdjusting] = useState(false);
-  const [edit, setEdit] = useState(() => new SiteEdit<ParetoChoice>());
-  const initialEdit = useRef(edit);
-  const editRef = useRef(edit);
-  editRef.current = edit;
   const [diversityLevel, setDiversityLevel] = useState<ParetoLayer>(1);
   const diversityPool = useRef<readonly ParetoChoice[]>([]);
   const [notice, setNoticeText] = useState("");
@@ -299,6 +297,18 @@ export function MapWorkspace({ health }: { health: string }) {
   const [sceneExportError, setSceneExportError] = useState("");
   const [scene, setScene] = useState<SceneRecord | null>(null);
   const [sceneFrame, setSceneFrame] = useState<SiteFrame | null>(siteFrame);
+  const sceneRegions = useSceneRegions(scene?.ready ? scene.id : null, scene?.frame?.frame_id, sceneFrame);
+  const regionRemoval = useRegionRemoval(sceneRegions, problemType, setNotice);
+  const savedSiteRegions = sceneRegions.snapshot().site;
+  const siteRegionProblem = sceneRegions.blocked("site");
+  const [storedEdit, setStoredEdit] = useState(() => new SiteEdit<ParetoChoice>());
+  const edit = useMemo(() => storedEdit.withRegions(savedSiteRegions), [storedEdit, savedSiteRegions]);
+  const initialEdit = useRef(edit);
+  const editRef = useRef(edit);
+  editRef.current = edit;
+  const setEdit = useCallback((update: SiteEdit<ParetoChoice> | ((current: SiteEdit<ParetoChoice>) => SiteEdit<ParetoChoice>)) => {
+    setStoredEdit(current => typeof update === "function" ? update(current.withRegions(sceneRegions.snapshot().site)) : update);
+  }, [sceneRegions]);
   const [sceneVersion, setSceneVersion] = useState(0);
   const siteResultToRestore = useRef<{ sceneId: string; experimentId: string } | null>(
     JSON.parse(sessionStorage.getItem("site-open-result") ?? "null"),
@@ -503,10 +513,10 @@ export function MapWorkspace({ health }: { health: string }) {
   const feasibilityBody = useMemo(() => {
     // 预览用防抖后的阈值。开始优化仍读当前 edit，不等这 350 ms。
     const source = edit.withElevation(overlayElevation.enabled, overlayElevation.draft);
-    if (source.elevationProblem()) return null;
+    if (siteRegionProblem || source.elevationProblem()) return null;
     return feasibilityRequest(source.searchConfig());
   }, [
-    edit.sceneName, edit.mountainPolicy, edit.fieldPolicy, edit.fieldCost, edit.regions,
+    edit.sceneName, edit.mountainPolicy, edit.fieldPolicy, edit.fieldCost, edit.regions, siteRegionProblem,
     edit.roadSetbackM, edit.waterSetbackM, edit.highwaySetbackM, edit.marks, edit.includeDemand,
     overlayElevation.enabled, overlayElevation.draft,
   ]);
@@ -572,7 +582,7 @@ export function MapWorkspace({ health }: { health: string }) {
 
   useLayoutEffect(() => {
     if (!defaultSize || !scene?.ready || scene.read_only || !layerInfo || layerInfo.scene_id !== scene.id) return;
-    if (edit.elevationProblem() || zonesChanging) return;
+    if (siteRegionProblem || edit.elevationProblem() || zonesChanging) return;
     if (coordinateProblem || publicationPending.current || recoveryBlocking.current || optimizationActive() || reevaluatingRef.current || landuseComputeBlocked(landuseStateRef.current)) return;
     if (evaluationInFlight.current.size) return;
     if (loadedCaseId && !dataVersion.scene_revision) return;
@@ -639,7 +649,7 @@ export function MapWorkspace({ health }: { health: string }) {
         }
       }
     })();
-  }, [edit, scene?.id, scene?.ready, sceneVersion, layerInfo, adjusting, evaluationRevision, defaultSize, loadedCaseId, zoneReview, landuseState.dirty, landuseState.saving, landuseState.conflict]);
+  }, [edit, scene?.id, scene?.ready, sceneVersion, layerInfo, adjusting, evaluationRevision, defaultSize, loadedCaseId, zoneReview, siteRegionProblem, landuseState.dirty, landuseState.saving, landuseState.conflict]);
 
   function retrySelectedEvaluation(pose: ParetoChoice) {
     void reevaluateStaleSolutions([pose.id]);
@@ -711,7 +721,7 @@ export function MapWorkspace({ health }: { health: string }) {
     if (!owner?.frame) throw new Error("重评所属场景不存在或缺少坐标信息，任务记录已保留。");
     requireSolutionContext(pending.context, owner.id, owner.frame);
     if (switchScene(owner, {reload: true, recovering: true}) !== true) throw new Error("请先保存或放弃当前草稿，再恢复重评。");
-    const restored = restoreReevaluation(pending);
+    const restored = restoreReevaluation(pending).withRegions(sceneRegions.sceneId === owner.id ? sceneRegions.snapshot().site : []);
     editRef.current = restored;
     setEdit(restored);
     setSiteResultsOpen(restored.poses.length > 0);
@@ -754,7 +764,7 @@ export function MapWorkspace({ health }: { health: string }) {
   useEffect(() => {
     const pending = pendingReevaluation.current;
     if (!pending || !job || job.job_id !== pending.jobId || JobFollowUp.isActive(job.status)) return;
-    if (job.status === "succeeded" && (!layerInfo || layerInfo.scene_id !== scene?.id)) return;
+    if (job.status === "succeeded" && (siteRegionProblem || !layerInfo || layerInfo.scene_id !== scene?.id)) return;
     if (job.status !== "succeeded") {
       if (job.status === "failed" && pending.generation === solutionGeneration.current.capture()) {
         const targets = new Set(pending.requestedIds ?? []);
@@ -789,7 +799,7 @@ export function MapWorkspace({ health }: { health: string }) {
     window.localStorage.removeItem("site-pending-reevaluation");
     setRecoveryAvailable(false);
     setNotice(pending.experimentId ? "重评完成，已保存到实验记录。" : "方案重评完成。");
-  }, [job, layerInfo, scene?.id]);
+  }, [job, layerInfo, scene?.id, siteRegionProblem]);
 
   async function reevaluateStaleSolutions(requestedIds: readonly string[]) {
     if (publicationPending.current) { setNotice("场景版本尚未确认，请等待或重试刷新。"); return; }
@@ -823,10 +833,10 @@ export function MapWorkspace({ health }: { health: string }) {
           return;
         }
         if (step.value === "failed" && published) setNotice(computeFailedAfterSave("重新评价"));
-      } catch {
+      } catch (reason) {
         setNotice(published
           ? computeFailedAfterSave("重新评价")
-          : "无法提交方案重评，请稍后重试。");
+          : (reason instanceof Error ? reason.message : "无法提交方案重评，请稍后重试。"));
       } finally {
         reevaluatingRef.current = false;
         setReevaluating(false);
@@ -964,7 +974,7 @@ export function MapWorkspace({ health }: { health: string }) {
       : null;
   const landuseBlocked = landuseComputeBlocked(landuseState);
   const landuseBusy = landuseState.saving || landuseState.conflict;
-  const siteReviewDisabled = running || reevaluating || adjusting || !!coordinateProblem || publicationBlocked
+  const siteReviewDisabled = !!siteRegionProblem || running || reevaluating || adjusting || !!coordinateProblem || publicationBlocked
     || evaluationInFlight.current.size > 0 || !sceneReady || scene?.read_only === true || landuseBusy;
   const landuseMarks = landuseState.dirty || landuseState.conflict
     ? landusePreviewMarks(landuseState.publishedItems, landuseState.draftItems)
@@ -1030,6 +1040,8 @@ export function MapWorkspace({ health }: { health: string }) {
     setJobStarting(true);
     if (shown) setSubmittingShownJob(true);
     try {
+      if (shown) await sceneRegions.verify("site");
+      if (requestedGeneration !== workspaceGeneration.current) throw new Error("场景已切换。");
       const record = await createJob(request);
       jobWorkspace.current = {id: record.job_id, generation: requestedGeneration};
       jobRef.current = record;
@@ -1470,6 +1482,16 @@ export function MapWorkspace({ health }: { health: string }) {
     }
   }
 
+  function applySiteDrawing(next: SiteEdit<ParetoChoice>, success = "场景区域已保存。") {
+    const before = editRef.current;
+    if (next.regions === before.regions) { setEdit(next); return; }
+    const { add } = siteRegionChange(before.regions, next.regions);
+    setEdit(current => current.cancelDraft());
+    void sceneRegions.change(add, [], () => setNotice(success)).catch(reason => {
+      if (sceneRegions.current) setNotice(reason.message);
+    });
+  }
+
   function clickBox(point: LocalPoint) {
     const kind = activeKind();
     const kindLabel = kind === "feasible" ? "可行域" : "禁区";
@@ -1481,9 +1503,8 @@ export function MapWorkspace({ health }: { health: string }) {
       return;
     }
     try {
-      setEdit(editRef.current.addRectangle(kind, anchor, point));
+      applySiteDrawing(editRef.current.addRectangle(kind, anchor, point), `${kindLabel}已保存。`);
       boxAnchor.current = null;
-      setNotice(`${kindLabel}已创建。`);
     } catch (reason) {
       setNotice(reason instanceof Error ? reason.message : "无法画方框");
     }
@@ -1497,8 +1518,7 @@ export function MapWorkspace({ health }: { health: string }) {
   }
 
   function addDraftPoint(point: LocalPoint) {
-    setEdit((current) => current.addDraftPoint(point, activeKind()));
-    setNotice("");
+    applySiteDrawing(editRef.current.addDraftPoint(point, activeKind()));
   }
 
   function previewStroke(points: LocalPoint[]) {
@@ -1523,10 +1543,12 @@ export function MapWorkspace({ health }: { health: string }) {
       setNotice("这里没有可擦掉的范围。");
       return;
     }
-    erasedItem.current = { kind: "region", region: { ...region, ring: [...region.ring] } };
-    landuseUndoPreferred.current = false;
-    setEdit((current) => current.removeRegion(id));
-    setNotice("已擦掉这块范围。按 Ctrl+Z 可以恢复。");
+    const target: MapRegion = { id, kind: region.kind, points: region.ring };
+    regionRemoval.request(target, undo => {
+      erasedItem.current = { kind: "region", undo };
+      landuseUndoPreferred.current = false;
+      setNotice("已删除场景区域。按 Ctrl+Z 可以恢复。");
+    });
   }
 
   function replaceOriginAndRemeasure(next: SiteEdit<ParetoChoice>) {
@@ -1587,9 +1609,10 @@ export function MapWorkspace({ health }: { health: string }) {
       return;
     }
     if (erased.kind === "region") {
-      setEdit((current) => current.restoreRegion(erased.region));
-      erasedItem.current = null;
-      setNotice("已恢复刚刚擦除的范围。");
+      void sceneRegions.restore(erased.undo, () => {
+        erasedItem.current = null;
+        setNotice("已恢复场景区域。");
+      }).catch(reason => { if (sceneRegions.current) setNotice(reason.message); });
       return;
     }
     const message = originEditingBlockedMessage();
@@ -1671,8 +1694,7 @@ export function MapWorkspace({ health }: { health: string }) {
 
   function finishStroke(points: LocalPoint[]) {
     try {
-      setEdit(editRef.current.finishStroke(points, activeKind()));
-      setNotice("");
+      applySiteDrawing(editRef.current.finishStroke(points, activeKind()));
     } catch (reason) {
       setEdit(editRef.current.cancelDraft());
       setNotice(reason instanceof Error ? reason.message : "无法闭合禁行区");
@@ -1686,9 +1708,9 @@ export function MapWorkspace({ health }: { health: string }) {
     }
     try {
       const patch = await pickLandusePatch(scene.id, point.x, point.y);
+      if (!sceneRegions.current || sceneRef.current?.id !== scene.id) return;
       const points = patch.points.map(([x, y]) => ({ x, y }));
-      setEdit(editRef.current.addExclusion(points));
-      setNotice(`已标出 ${patch.cell_count} 个同类格子。`);
+      applySiteDrawing(editRef.current.addExclusion(points), `已标出 ${patch.cell_count} 个同类格子。`);
     } catch (reason) {
       setNotice(reason instanceof Error ? reason.message : "无法标出这块用地");
     }
@@ -1696,7 +1718,7 @@ export function MapWorkspace({ health }: { health: string }) {
 
   function closeDraft() {
     try {
-      setEdit(editRef.current.closeDraft(activeKind()));
+      applySiteDrawing(editRef.current.closeDraft(activeKind()));
       setTool("pan");
       setNotice("");
     } catch (reason) {
@@ -1925,7 +1947,7 @@ export function MapWorkspace({ health }: { health: string }) {
       const choices = filterSnapshot ? pool : pool.filter((choice) => visibleAtLevel(choice, 1));
       diversityPool.current = pool;
       const live = edited ? restored.withBuilding(edited.form.rect_w_m, edited.form.rect_h_m).withImportedSiteForm(edited.form) : restored;
-      const imported = live.withPoses(choices);
+      const imported = live.withRegions(sceneRegions.snapshot().site).withPoses(choices);
       editRef.current = imported;
       setEdit(imported);
       setSiteResultsOpen(choices.length > 0);
@@ -1962,7 +1984,10 @@ export function MapWorkspace({ health }: { health: string }) {
         notice += "旧实验使用了已停用的农田成本策略，当前编辑已切换为允许选址；历史实验结果保持不变。";
       }
       setHistoryError("");
-      setNotice(filterSnapshot ? `已恢复筛选案例：${filterSnapshot.candidates.length} 个候选，保留 ${filterSnapshot.retained_ids.length} 个。${filterSnapshot.scene_version.scene_revision !== dataVersion.scene_revision ? "场景版本已变化，当前显示保存时的快照指标。" : ""}` : notice);
+      const archived = live.searchConfig(), active = imported.searchConfig();
+      const regionsDiffer = JSON.stringify([archived.exclusion_zones, archived.feasible_zones]) !== JSON.stringify([active.exclusion_zones, active.feasible_zones]);
+      const regionNote = regionsDiffer ? " 场景区域已变化，重评和新优化使用当前区域。" : "";
+      setNotice((filterSnapshot ? `已恢复筛选案例：${filterSnapshot.candidates.length} 个候选，保留 ${filterSnapshot.retained_ids.length} 个。${filterSnapshot.scene_version.scene_revision !== dataVersion.scene_revision ? "场景版本已变化，当前显示保存时的快照指标。" : ""}` : notice) + regionNote);
     } catch (reason) {
       if (!solutionGeneration.current.isCurrent(generation)) return;
       if (restoring) throw reason;
@@ -2011,6 +2036,7 @@ export function MapWorkspace({ health }: { health: string }) {
   }
 
   async function saveCurrentExperiment(name: string) {
+    if (sceneRegions.blocked(problemType)) { setSaveExperimentError(sceneRegions.blocked(problemType)); return; }
     if (publicationPending.current) { setSaveExperimentError("场景版本尚未确认，请等待或重试刷新。"); return; }
     if (savingExperimentRef.current) return;
     try {
@@ -2305,7 +2331,7 @@ export function MapWorkspace({ health }: { health: string }) {
           run: async () => {
             setLanduseAwaitingReview(false);
             setParetoLayerNote("");
-            const submitted = current.withScene(scene?.id ?? DEFAULT_SCENE);
+            const submitted = current.withScene(scene?.id ?? DEFAULT_SCENE).withRegions(sceneRegions.snapshot().site);
             const map = preserveDisplayedSize(submitted, editRef.current);
             setNotice("");
             setEdit(map);
@@ -2359,7 +2385,7 @@ export function MapWorkspace({ health }: { health: string }) {
           sceneRevision: () => evaluationSnapshot.current.dataVersion.scene_revision,
           run: async () => {
             setLanduseAwaitingReview(false);
-            const submitted = current.withScene(scene?.id ?? DEFAULT_SCENE);
+            const submitted = current.withScene(scene?.id ?? DEFAULT_SCENE).withRegions(sceneRegions.snapshot().site);
             solutionGeneration.current.advance();
             const record = await createTrackedJob(run.current.createRefineRequest(submitted, pose, halfWidthM, new Date(), scene?.title));
             refining.current = {
@@ -2460,6 +2486,12 @@ export function MapWorkspace({ health }: { health: string }) {
     validateAgentOps(ops);
     const before = editRef.current;
     const applied = applyOps(before, ops, agentLayersRef.current);
+    const { add, remove } = siteRegionChange(before.regions, applied.edit.regions);
+    if (add.length || remove.length) {
+      await sceneRegions.change(add, remove);
+      if (!sceneRegions.current) throw new Error("场景已切换。");
+      applied.edit = applied.edit.withRegions(sceneRegions.snapshot().site);
+    }
     if (applied.clearPoses) {
       clearDisplayedSolutions();
       return;
@@ -2636,7 +2668,7 @@ export function MapWorkspace({ health }: { health: string }) {
     diversityPool.current = pool;
     setEdit((current) => {
       const installed = installSearchSolutions(current.withSolutionContext(context), submittedSize, jobId, choices);
-      const next = edited ? installed.withBuilding(edited.form.rect_w_m, edited.form.rect_h_m).withImportedSiteForm(edited.form) : installed;
+      const next = edited ? installed.withBuilding(edited.form.rect_w_m, edited.form.rect_h_m).withImportedSiteForm(edited.form).withRegions(sceneRegions.snapshot().site) : installed;
       editRef.current = next;
       return next;
     });
@@ -3199,7 +3231,7 @@ export function MapWorkspace({ health }: { health: string }) {
 
   const reportRequestKey = JSON.stringify([scene?.id, selected?.id, edit.reportRequest(), sceneVersion, farmlandVersion, selectedFreshness]);
   useEffect(() => {
-    if (elevationProblem) { setReport(null); return; }
+    if (siteRegionProblem || elevationProblem) { setReport(null); return; }
     if (coordinateProblem || publicationPending.current || recoveryBlocking.current || optimizationActive()) return;
     if (!siteReportAllowed(landuseComputeBlocked(landuseStateRef.current) !== null, selectedFreshness)) {
       if (!selected || isAwaitingReview(selectedFreshness)) setReport(null);
@@ -3228,7 +3260,7 @@ export function MapWorkspace({ health }: { health: string }) {
         }
       });
     return () => controller.abort();
-  }, [reportRequestKey, adjusting, selectedFreshness, publicationBlocked, job?.status, elevationProblem]);
+  }, [reportRequestKey, adjusting, selectedFreshness, publicationBlocked, job?.status, elevationProblem, siteRegionProblem]);
 
   useEffect(() => {
     const onLeave = (event: BeforeUnloadEvent) => {
@@ -3327,7 +3359,7 @@ export function MapWorkspace({ health }: { health: string }) {
     setRoutingCorridorView(view);
   }, []);
   const routingProps = {
-    active: problemType === "routing", scene, scenes, frame: sceneFrame, sceneRevision: dataVersion.scene_revision,
+    active: problemType === "routing", sceneRegions, requestRegionRemoval: regionRemoval.request, scene, scenes, frame: sceneFrame, sceneRevision: dataVersion.scene_revision,
     onSceneChange: (id: string) => { const next = scenes.find((item) => item.id === id); if (next) switchScene(next); },
     onFocus: focusCurrentSite, onLayer: setRoutingLayer, onBusy: setRoutingBusy,
     onDisplayedRoutesChange: reportDisplayedRoutes,
@@ -3486,6 +3518,8 @@ export function MapWorkspace({ health }: { health: string }) {
     <div ref={workspaceRef} className={controlsOpen ? "map-app" : "map-app panel-minimized"} data-theme={theme}
       style={{ "--work-panel-width": `${workPanelWidth}px`, "--work-panel-top": workPanelTop ? `${workPanelTop}px` : undefined,
         "--results-top-inset": `${resultsTopInset}px` } as CSSProperties}>
+      {regionRemoval.dialog}
+      <RegionStatus store={sceneRegions} mode={problemType} />
       {sceneFrame ? <WorldMap
         key={scene?.id ?? "loading"}
         frame={sceneFrame}
@@ -3527,7 +3561,7 @@ export function MapWorkspace({ health }: { health: string }) {
         haulPath={problemType === "site" && !landuseBlocked ? (report?.haul_path ?? []).map(([x, y]) => ({ x, y })) : []}
         origin={problemType === "site" ? origin : null}
         favoritePoints={problemType === "site" ? favoriteOverlayPoints : []}
-        preview={problemType === "site" ? agentMapPreview(edit, previewOps, agentLayers) : undefined}
+        preview={regionRemoval.preview ?? (problemType === "site" ? agentMapPreview(edit, previewOps, agentLayers) : undefined)}
         focusToken={focusToken}
         focusSite={problemType === "site" ? focusSite : null}
         onAddDraftPoint={addDraftPoint}
@@ -3680,7 +3714,7 @@ export function MapWorkspace({ health }: { health: string }) {
           try {
             const result = await deleteScene(sceneId);
             setScenes(await getScenes());
-            setNotice(`已删除场景「${target?.title ?? sceneId}」及其 ${result.favorites_removed} 个收藏点；历史实验保留。`);
+            setNotice(`已删除场景「${target?.title ?? sceneId}」及其 ${result.favorites_removed} 个收藏点、${result.regions_removed} 个场景区域，历史实验保留。`);
           } catch (reason) {
             setNotice(reason instanceof Error ? `删除场景失败：${reason.message}` : "删除场景失败");
           }
@@ -3693,7 +3727,7 @@ export function MapWorkspace({ health }: { health: string }) {
         onImportData={() => setFarmlandImportOpen(true)}
         importDataDisabled={!sceneReady || scene?.read_only === true || routingBusy}
         optimizeLabel={problemType === "routing" ? (routingBusy ? "正在选线…" : "开始选线") : running && !preparing ? "正在优化…" : "开始优化"}
-        optimizeDisabled={running || routingBusy || !sceneReady || scene?.read_only === true || landuseBusy || (problemType === "routing" && (routing.sharedPower.blocked || routing.clusters.blocked))}
+        optimizeDisabled={!!sceneRegions.blocked(problemType) || running || routingBusy || !sceneReady || scene?.read_only === true || landuseBusy || (problemType === "routing" && (routing.sharedPower.blocked || routing.clusters.blocked))}
         onOptimize={problemType === "routing" ? startRoutingFromMap : startOptimization}
         clearSolutionsDisabled={problemType === "routing" ? routing.clearRoutesDisabled : running || retainedCount === 0}
         onClearSolutions={problemType === "routing" ? routing.clearRoutes : clearDisplayedSolutionsFromUi}
@@ -3799,8 +3833,11 @@ export function MapWorkspace({ health }: { health: string }) {
         onPowerPreview={setPowerPreview}
         onPowerPublished={() => { routing.sharedPower.published(); setPowerVisible(true); setNotice("共享电力线数据集已发布。"); }}
         roadProvider={layerInfo?.roads.provider ?? ""}
-        onCadFeasible={(zones) => {
-          setEdit((current) => zones.reduce((next, zone) => next.addFeasible(zone.points.map(([x, y]) => ({ x, y }))), current).cancelDraft());
+        onCadFeasible={async () => {
+          const loaded = await sceneRegions.reload();
+          if (!sceneRegions.current) return;
+          if (!loaded) throw new Error(sceneRegions.snapshot().error || "CAD 可行域已保存，请稍后重试加载。");
+          setEdit(current => current.cancelDraft());
           setRegionVisibility((current) => ({ ...current, feasible: true }));
           setNotice("已追加 CAD 可行域，原有可行域和禁区保留，可继续编辑、删除。旧方案需重新评价。");
         }}
@@ -4070,9 +4107,9 @@ export function MapWorkspace({ health }: { health: string }) {
           {edit.zones.length > 0 && (
             <details className="site-region-manage">
               <summary>管理已绘范围</summary>
-              {edit.zones.map((zone) => (
-                <button key={zone.id} type="button" className="legend-toggle" onClick={() => setEdit((current) => current.removeRegion(zone.id))}>
-                  删除 {zone.kind === "feasible" ? "可行域" : "禁区"} {zone.id}
+              {edit.zones.map((zone, index) => (
+                <button key={zone.id} type="button" className="legend-toggle" disabled={running || scene?.read_only || sceneRegions.snapshot().saving} onClick={() => eraseRegion(zone.id)}>
+                  删除 {zone.kind === "feasible" ? "可行域" : "禁区"} {index + 1}{sceneRegions.snapshot().outside.has(zone.id) ? "（当前范围外）" : ""}
                 </button>
               ))}
             </details>
@@ -4102,7 +4139,7 @@ export function MapWorkspace({ health }: { health: string }) {
           </section>
         )}
         <div className="hud-actions hud-optimize-actions">
-          <button type="button" className="primary" onClick={() => void startOptimization()} disabled={publicationBlocked || running || !sceneReady || scene?.read_only === true || landuseBusy}>
+          <button type="button" className="primary" onClick={() => void startOptimization()} disabled={!!siteRegionProblem || publicationBlocked || running || !sceneReady || scene?.read_only === true || landuseBusy}>
             {running && job?.plugin_id === "site.reevaluate_poses" ? "正在重新评价…" : running && !preparing ? "正在优化…" : "开始优化"}
           </button>
           {running && job?.plugin_id.startsWith("site.") && job.plugin_id !== "site.reevaluate_poses" && !preparing && <button type="button"

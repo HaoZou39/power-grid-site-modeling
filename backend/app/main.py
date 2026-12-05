@@ -20,6 +20,9 @@ from fastapi.responses import RedirectResponse
 
 from backend.app.api.agent_routes import router as agent_router
 from backend.app.api.favorites_routes import router as favorites_router
+from backend.app.api.scene_regions import router as scene_regions_router
+from backend.app.infrastructure.scene_regions import SceneRegionRepository
+from backend.app.infrastructure.user_state_database import favorites_db_path
 from backend.app.api.route_favorites_routes import router as route_favorites_router
 from backend.app.infrastructure.route_favorites import RouteFavoriteRepository
 from backend.app.api.routes import router
@@ -48,7 +51,11 @@ def create_app(
     """Assemble the application from explicit domain and infrastructure parts."""
     database_url = database_url or os.getenv("DATABASE_URL", "sqlite://:memory:")
     redis_url = redis_url if redis_url is not None else os.getenv("REDIS_URL", "")
+    if favorite_db_path is None:
+        favorite_db_path = favorites_db_path()
+    scene_regions = SceneRegionRepository(favorite_db_path)
     service = JobService(
+        scene_regions=scene_regions,
         repository=create_job_repository(database_url),
         queue=create_task_queue(redis_url),
         registry=registry if registry is not None else build_registry(),
@@ -119,12 +126,10 @@ def create_app(
     app.state.experiment_catalog = ExperimentCatalog(
         experiment_root or os.getenv("EXPERIMENT_OUTPUT_ROOT", "outputs")
     )
-    if favorite_db_path is None:
-        favorite_db_path = Path(os.getenv("FAVORITES_DB_PATH", "outputs/user-state/favorites.sqlite3")).expanduser()
-        if not favorite_db_path.is_absolute():
-            favorite_db_path = Path(__file__).resolve().parents[2] / favorite_db_path
     app.state.favorite_point_repository = FavoritePointRepository(favorite_db_path)
     app.state.route_favorite_repository = RouteFavoriteRepository(favorite_db_path)
+    app.state.scene_regions = scene_regions
+    app.include_router(scene_regions_router)
     app.include_router(router())
     app.include_router(agent_router())
     app.include_router(favorites_router)

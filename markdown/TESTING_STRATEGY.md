@@ -348,6 +348,8 @@ acceptance checks both entry points, movement, rotation, page reload, and an API
 restart. A saved site outside an optimization feasible region remains a favorite
 and is evaluated as infeasible under those constraints.
 
+`tests/test_scene_regions.py` exercises all four scene-owned region types through FastAPI and file-backed SQLite. It covers independent clients, scene deletion and recreation, batch rollback, retry after deletion, exact undo across grid changes, job snapshots, local search windows and evaluation requests. The CAD tests cover manual and imported polygons in the same scene. The site-review and route-favorites browser fixtures reopen archived geometry against different current regions and inspect the submitted review.
+
 ## Assistant checks
 
 `tests/test_agent.py` uses a scripted model. It checks the edit-op contract,

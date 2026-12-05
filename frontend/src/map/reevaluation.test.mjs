@@ -79,9 +79,9 @@ const [legacyManual] = mergeSiteEdits([], {...saved, records:{"manual-1":{...row
   original_metrics:undefined, pose:{...moved, original:undefined}}}}, "scene", "grid", layerVersion);
 assert.equal(legacyManual.original.x,205);
 
-for(const mode of ["success","success-without-close","version","generation","pose","incomplete","cancel","failure"]){
+for(const mode of ["success","success-without-close","version","generation","regions-loading","pose","incomplete","cancel","failure"]){
   const state = {edit:edit.withPoses([a]),notices:[],removed:0};
-  const current = {...context,pendingReevaluation:{current:{...pending.current}},
+  const current = {...context,siteRegionProblem:mode==="regions-loading"?"读取中":"",pendingReevaluation:{current:{...pending.current}},
     editRef:{current:state.edit},diversityPool:{current:[a,b]},
     evaluationSnapshot:{current:{sceneId:"scene",dataVersion:{scene_revision:mode==="version"?"v3":"v2"}}},
     solutionGeneration:{current:{capture:()=>mode==="generation"?4:3}},

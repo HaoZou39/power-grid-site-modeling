@@ -96,7 +96,7 @@ assert.equal(state.switches,1,"a fresh scene change must use the unified reset p
 // Publishing a landuse-only draft confirms its version before the explicit job.
 const publication={current:null}, snapshot={current:{}}, revision={current:null};
 let created=0;
-const publishScope={publicationPending:publication,
+const publishScope={publicationPending:publication,sceneRegions:{verify:async()=>{}},
   solutionGeneration:{current:{advance(){}}},reportController:{current:null},
   layerInfoRef:{current:{scene_id:"a",roads:{road_product_id:"roads"},protected_farmland:{content_sha256:"farm"},data_version:{frame_id:"frame-a",scene_revision:"v1"}}},
   evaluationSnapshot:snapshot,sceneRevisionOverride:revision,workspaceGeneration:{current:0},

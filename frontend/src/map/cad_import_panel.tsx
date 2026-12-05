@@ -1,11 +1,11 @@
 ﻿import { useEffect, useRef, useState } from "react";
 import { CadNameConflict, addCadFile, confirmCadFeasible, deleteCadFile, getCadFiles, inspectCadFile, previewCadFeasible, replaceCadFile } from "../api";
-import type { CadFileRecord, CadInspection, CadFeasiblePreview, CadFeasibleZones } from "../api";
+import type { CadFileRecord, CadInspection, CadFeasiblePreview } from "../api";
 import { cadFileBody } from "./scene_data_import";
 
 export function CadImportPanel({ sceneId, disabled, onBusy, onApplied }: {
   sceneId: string; disabled: boolean;
-  onBusy: (busy: boolean) => void; onApplied: (zones: CadFeasibleZones) => void;
+  onBusy: (busy: boolean) => void; onApplied: () => Promise<void>;
 }) {
   const [files, setFiles] = useState<CadFileRecord[]>([]);
   const [selected, setSelected] = useState<CadFileRecord | null>(null);
@@ -140,10 +140,10 @@ export function CadImportPanel({ sceneId, disabled, onBusy, onApplied }: {
         <p>可行域面积 {preview.covered_area_m2.toFixed(1)} m²</p>
         <p className="hud-note">应用后追加 CAD 范围，保留已有可行域和禁区，允许搜索范围取所有可行域的并集，可继续编辑、删除。范围内仍须满足永农、土地及退距等约束；已有方案需重新评价。</p>
         <button type="button" className="primary" disabled={locked} onClick={() => void run(async () => {
-          const result = await confirmCadFeasible(sceneId, preview.token);
+          await confirmCadFeasible(sceneId, preview.token);
           if (!alive.current) return;
-          setPreview(null);
-          onApplied(result.feasible_zones);
+          await onApplied();
+          if (alive.current) setPreview(null);
         })}>应用 CAD 可行域</button>
       </section>}
     </section>}

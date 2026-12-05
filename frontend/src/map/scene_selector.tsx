@@ -104,7 +104,7 @@ export function SceneSelector({
         {visible.length === 0 && <p>{scenes.length === 0 ? "还没有场景。" : "没有匹配的场景。"}</p>}
         {visible.map((scene) => <div key={scene.id} className={["scene-selector-row", scene.id === sceneId ? "active" : "", menuId === scene.id ? "menu-open" : ""].filter(Boolean).join(" ")}>
           {deletingId === scene.id ? <div className="scene-delete-confirm" role="group" aria-label={`确认删除 ${scene.title}`}>
-            <em>删除「{scene.title}」？</em>
+            <em>永久删除「{scene.title}」及其收藏点、收藏线路和四类场景区域？</em>
             <button type="button" onClick={() => { setDeletingId(null); onDelete(scene.id); }}>删除</button>
             <button type="button" onClick={() => setDeletingId(null)}>取消</button>
           </div> : editingId === scene.id ? <form onSubmit={(event) => { event.preventDefault(); void saveRename(scene); }}>

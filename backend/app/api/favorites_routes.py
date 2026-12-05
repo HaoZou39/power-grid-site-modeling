@@ -68,6 +68,7 @@ def _writable_scene(scene_id: str):
     _validate_scene(scene_id)
     path = scene_directory(scenes_root(None), scene_id)
     with scene_write_lock(scene_id, path.parent):
+        _validate_scene(scene_id)
         try:
             ensure_scene_writable(path)
         except ValueError as exc:

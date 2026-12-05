@@ -1,20 +1,12 @@
 """Persistent geographic route geometry; submitted tasks retain their own snapshot."""
 
 import json
-import os
 import uuid
-from pathlib import Path
 
 from backend.app.infrastructure.favorite_repository import FavoritePointRepository
+from backend.app.infrastructure.user_state_database import favorites_db_path as favorites_db_path
 
 PREFIX = "favorite-route:"
-
-
-def favorites_db_path() -> Path:
-    configured = Path(os.environ.get("FAVORITES_DB_PATH", "outputs/user-state/favorites.sqlite3")).expanduser()
-    if configured.is_absolute():
-        return configured
-    return Path(__file__).resolve().parents[3] / configured
 
 
 class RouteFavoriteRepository(FavoritePointRepository):

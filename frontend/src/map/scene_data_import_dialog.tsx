@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { confirmSceneData, getRoadPreview, previewSceneData, restoreOsmRoads } from "../api";
-import type { CadFeasibleZones, RoadSegment, SceneDataPreview } from "../api";
+import type { RoadSegment, SceneDataPreview } from "../api";
 import { dataImportBody } from "./scene_data_import";
 import { PowerLineImport } from "./power_line_import";
 import { CadImportPanel } from "./cad_import_panel";
@@ -15,7 +15,7 @@ export function SceneDataImportDialog({ open, sceneId, sceneTitle, roadProvider,
   powerReach: number;
   onPowerPreview: (value: GeoJSON.FeatureCollection | null) => void;
   onPowerPublished: () => void;
-  onCadFeasible: (zones: CadFeasibleZones) => void;
+  onCadFeasible: () => Promise<void>;
   onClose: () => void;
   onPreview: (value: ImportMapPreview | null) => void;
   onCommitted: (message: string, revision?: string) => void;
@@ -85,7 +85,7 @@ export function SceneDataImportDialog({ open, sceneId, sceneTitle, roadProvider,
         <button type="button" disabled={processing} onClick={onClose}>关闭</button></div>
       <div className="scene-build-body">
         <CadImportPanel key={sceneId} sceneId={sceneId} disabled={processing}
-          onBusy={setCadBusy} onApplied={(zones) => { onCadFeasible(zones); onClose(); }} />
+          onBusy={setCadBusy} onApplied={async () => { await onCadFeasible(); onClose(); }} />
         <PowerLineImport key={sceneId + "-power"} scene={sceneId} reach={powerReach} disabled={processing} onBusy={setPowerBusy}
           onPreview={onPowerPreview} onPublished={() => { onPowerPublished(); onClose(); }} />
         <section className="import-section" aria-label="地理数据导入">

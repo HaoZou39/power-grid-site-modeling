@@ -1,11 +1,12 @@
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { useRoutingController } from "../src/routing/use_routing_controller";
+import { useSceneRegions } from "../src/map/scene_regions";
 import type { RoutingController, RoutingWorkspaceProps } from "../src/routing/use_routing_controller";
 import { SiteFrame } from "../src/map/site_frame";
 import type { RouteFavorite } from "../src/routing/route_favorites";
 import type { RoutingSolution } from "../src/routing/routing_result";
-import type { ExperimentRecord, SceneRecord } from "../src/api";
+import type { ExperimentRecord, SceneRecord, StoredSceneRegion } from "../src/api";
 import defaults from "../../config/default_config.json";
 import { RoutingFavoriteAction } from "../src/routing/routing_favorite_action";
 import { RoutingAlgorithmControls } from "../src/routing/routing_algorithm_controls";
@@ -21,8 +22,10 @@ let delayedScene = "", posts = 0;
 let prepareStart: (() => Promise<void>) | undefined;
 const submitted: Record<string, unknown>[] = [];
 let submittedJob: Record<string, unknown> | null = null;
+let currentReviewRegions: StoredSceneRegion[] = [], reviewConfig: Record<string, unknown> = {};
 window.fetch = async (input, init) => {
   const url = String(input), method = init?.method ?? "GET";
+  if (url.endsWith("/regions")) return Response.json(url.includes("/review/regions") ? currentReviewRegions : []);
   if (url.endsWith("/building-clusters")) return Response.json({ pin: null, needs_review: false, revision: null, defaults: {} });
   if (url.includes("/power-lines?")) return Response.json({ status: "empty_catalog", pin: null, selected: null, sources: [], features: { type: "FeatureCollection", features: [] } });
   if (url.endsWith("/routing/resolve-parameters")) return Response.json(JSON.parse(String(init?.body)));
@@ -31,6 +34,7 @@ window.fetch = async (input, init) => {
     const payload = JSON.parse(String(init?.body));
     if (payload.plugin_id === "routing.reevaluate_routes") {
       reviewPosts++;
+      reviewConfig = payload.config;
       if (restoredReport) return Response.json({ job_id: "restored-route", config: payload.config, status: "queued" }, { status: 202 });
       return Response.json({ job_id: "lost-review", config: payload.config, status: "queued" }, { status: 202 });
     }
@@ -63,9 +67,10 @@ window.fetch = async (input, init) => {
 let controller: RoutingController;
 const noop = () => {};
 function Harness({ sceneId, blockStart }: { sceneId: string; blockStart?: boolean }) {
+  const sceneRegions = useSceneRegions(sceneId, reviewVersion.frame_id, frame);
   controller = useRoutingController({ active: true, scene: { id: sceneId, title: sceneId, ready: true, frame: sceneId === "review" ? reviewFrame : null } as unknown as SceneRecord,
     sceneVersion: sceneId === "review" ? reviewVersion : undefined,
-    scenes: [], frame, onLayer: noop, onBusy: noop, onBeginPick: noop, onRegionErased: noop,
+    sceneRegions, requestRegionRemoval: noop, scenes: [], frame, onLayer: noop, onBusy: noop, onBeginPick: noop, onRegionErased: noop,
     onSceneChange: noop, onFocus: noop, onDisplayedRoutesChange: noop, onCorridorViewChange: noop,
     externalBusy: false, landuseBlocked: Boolean(prepareStart), landuseStartBlocked: blockStart, beforeStart: prepareStart } satisfies RoutingWorkspaceProps);
   const favorites = controller.routeFavorites;
@@ -213,7 +218,21 @@ async function run() {
   check(controller.selected?.is_feasible === true && !controller.selected.manual_edit_pending_evaluation && controller.selected.points[1].x === routes[1].points[1].x,
     "恢复初始塔位后应显示本次重评的可行结果");
   check(controller.catalog.find(r => r.id === older.id)?.constraint_review_pending, "恢复一条线路应保留其他线路的待评状态");
-  output.textContent = "PASS: favorites, lookup by review context, interrupted review, retry, and restore of an infeasible route";
+  const archive = [[2,2],[9,2],[9,9]];
+  const live: [number,number][] = [[15,2],[23,2],[23,9]];
+  currentReviewRegions = [{ id:"current-cross", kind:"no_cross", frame_id:reviewVersion.frame_id, points:live,
+    geographic_points:live.map(([x,y]) => {const {lng,lat}=frame.localToLngLat({x,y});return [lng,lat];}) }];
+  window.dispatchEvent(new Event("focus"));
+  await until(() => controller.savedRegions.length === 1);
+  reviewArtifacts["resolved_config.json"] = { ...task, no_cross_zones:[archive] };
+  await controller.loadHistory({ id:"review-case", summary:{is_case:true},
+    artifacts:Object.keys(reviewArtifacts).map(name => ({name,url:"/review-fixture/"+name})) } as ExperimentRecord);
+  await until(() => JSON.stringify(controller.resultTask?.no_cross_zones) === JSON.stringify([archive])
+    && controller.catalog.length === 2 && controller.catalog.every(r => r.constraint_review_pending));
+  check(JSON.stringify(controller.resultTask?.no_cross_zones) === JSON.stringify([archive]), "保留原案例的禁止跨越区域");
+  await controller.reviewRoutes([controller.catalog[0]]);
+  check(JSON.stringify(reviewConfig.no_cross_zones) === JSON.stringify([live]), "重新评价使用当前场景禁止跨越区");
+  output.textContent = "PASS: historic geometry compared with current scene regions, favorites, lookup by review context, interrupted review, retry, and restore of an infeasible route";
   output.setAttribute("data-result", "PASS");
 }
 void run().catch((error) => { output.textContent = output.textContent + String(error.stack ?? error) + JSON.stringify({ ready: controller?.routeFavorites.ready, error: controller?.routeFavorites.error, records: controller?.routeFavorites.favorites, posts }); output.setAttribute("data-result", "FAIL"); });

@@ -38,7 +38,7 @@ export type RoutingMapState = {
   mode: RoutingTool | null;
   start: LocalPoint | null;
   end: LocalPoint | null;
-  regions: (RoutingRegion & { index: number })[];
+  regions: (RoutingRegion & { id: string; index: number })[];
   clusters?: ClusterOverlay[];
   clusterFocus?: { zone: BuildingCluster } | null;
   inspectedCluster?: string;
@@ -68,7 +68,7 @@ export type RoutingMapState = {
   onAddTower?: (routeId: string, point: LocalPoint) => void;
   onDeleteTower?: (routeId: string, pointIndex: number) => void;
   onEraseRoute?: (routeId: string) => void;
-  onEraseRegion: (index: number) => void;
+  onEraseRegion: (id: string) => void;
   onEraseExistingLine?: (id: string) => void;
   onEraseFavoriteRoute?: (id: string) => void;
   onSelect: (id: string, inspection?: RoutingInspection) => void;
@@ -171,7 +171,7 @@ export function routingFeatures(frame: SiteFrame, state: RoutingMapState | null)
   for (const region of state.regions) {
     if (region.points.length < 3) continue;
     add({ type: "Polygon", coordinates: [[...region.points, region.points[0]].map(xy)] },
-      { kind: "zone", region_index: region.index, color: FORBIDDEN_REGION_COLOR[region.kind] });
+      { kind: "zone", region_id: region.id, region_index: region.index, color: FORBIDDEN_REGION_COLOR[region.kind] });
   }
   for (const line of state.existingLines ?? []) {
     if (line.points.length < 2) continue;
@@ -295,7 +295,7 @@ export function syncRoutingLayer(map: Map, frame: SiteFrame, state: RoutingMapSt
     map.addLayer({ id: "routing-boundaries", source: "routing", type: "line", filter: BOUNDARY_FILTER,
       paint: { "line-color": ["get", "color"], "line-width": ["coalesce", ["get", "boundary_width"], ["case", ["==", ["get", "kind"], "existing-line"], 3, 1.5]],
         "line-opacity": ["coalesce", ["get", "boundary_opacity"], 1] } });
-    map.addLayer({ id: "routing-zone-highlight", source: "routing", type: "line", filter: ["==", ["get", "region_index"], -1],
+    map.addLayer({ id: "routing-zone-highlight", source: "routing", type: "line", filter: ["==", ["get", "region_id"], ""],
       paint: { "line-color": "#ffe08a", "line-width": 4 } });
     map.addLayer({ id: "routing-existing-highlight", source: "routing", type: "line", filter: ["==", ["get", "line_id"], ""],
       paint: { "line-color": "#ffe08a", "line-width": 6 } });

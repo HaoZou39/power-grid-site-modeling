@@ -156,6 +156,7 @@ def test_cad_feasible_preview_confirm_preserves_scene(cad_client, tmp_path):
     client, scene = cad_client
     doc = ezdxf.new()
     doc.modelspace().add_lwpolyline([(100, 200), (104, 200), (104, 199), (101, 199), (101, 197), (100, 197)], close=True)
+    doc.modelspace().add_lwpolyline([(102, 197), (103, 197), (103, 198), (102, 198)], close=True)
     path = tmp_path / "boundary.dxf"
     doc.saveas(path)
     cad_id = client.post("/api/v1/scenes/demo/cad-files", files={"file": (path.name, path.read_bytes())}).json()["id"]
@@ -163,7 +164,12 @@ def test_cad_feasible_preview_confirm_preserves_scene(cad_client, tmp_path):
     response = client.post(f"/api/v1/scenes/demo/cad-files/{cad_id}/feasible-preview", json={"source_crs": "EPSG:3857"})
     assert response.status_code == 200, response.text
     preview = response.json()
-    assert preview["covered_area_m2"] == pytest.approx(6)
+    assert preview["covered_area_m2"] == pytest.approx(7)
+    regions_url = "/api/v1/scenes/demo/regions"
+    grid_id = preview["frame"]["frame_id"]
+    manual = [{"id": kind, "kind": kind, "points": [[0, 0], [1, 0], [1, 1]]} for kind in ("feasible", "exclusion")]
+    seeded = client.patch(regions_url, json={"frame_id": grid_id, "operation_id": "manual", "add": manual})
+    assert seeded.status_code == 200, seeded.text
     image = client.get(f"/api/v1/scenes/demo/cad-files/preview/{preview['token']}.png")
     assert image.status_code == 200
     from PIL import Image
@@ -172,11 +178,25 @@ def test_cad_feasible_preview_confirm_preserves_scene(cad_client, tmp_path):
     result = client.post("/api/v1/scenes/demo/cad-files/feasible-confirm", json={"token": preview["token"]})
     assert result.status_code == 200, result.text
     assert result.json()["feasible_zones"] == preview["feasible_zones"]
-    assert Polygon(result.json()["feasible_zones"][0]["points"]).area == pytest.approx(6)
+    assert sorted(Polygon(z["points"]).area for z in preview["feasible_zones"]) == pytest.approx([1, 6])
     assert (scene / "landuse_1m.npy").read_bytes() == before
     assert scene_data_version(scene) == version
-    assert client.post("/api/v1/scenes/demo/cad-files/feasible-confirm", json={"token": preview["token"]}).status_code == 400
+    saved = client.get(regions_url).json()
+    assert saved[:2] == seeded.json() and len(saved) == 4
+    assert [r["points"] for r in saved[2:]] == [z["points"] for z in preview["feasible_zones"]]
+    assert client.post("/api/v1/scenes/demo/cad-files/feasible-confirm", json={"token": preview["token"]}).status_code == 200
+    assert client.get(regions_url).json() == saved
+    assert client.patch(regions_url, json={"frame_id": grid_id, "operation_id": "delete-cad-region",
+                                           "remove": [saved[-1]["id"]]}).status_code == 200
+    assert client.post("/api/v1/scenes/demo/cad-files/feasible-confirm", json={"token": preview["token"]}).status_code == 200
+    assert client.get(regions_url).json() == saved[:-1]
     preview = client.post(f"/api/v1/scenes/demo/cad-files/{cad_id}/feasible-preview", json={"source_crs": "EPSG:3857"}).json()
     write_scene_revision(scene)
     result = client.post("/api/v1/scenes/demo/cad-files/feasible-confirm", json={"token": preview["token"]})
     assert result.status_code == 400 and "场景已变化" in result.text
+    fresh = client.post(f"/api/v1/scenes/demo/cad-files/{cad_id}/feasible-preview", json={"source_crs": "EPSG:3857"}).json()
+    assert client.post("/api/v1/scenes/demo/cad-files/feasible-confirm", json={"token": fresh["token"]}).status_code == 200
+    published = client.get(regions_url).json()
+    assert len(published) == 5
+    assert client.delete(f"/api/v1/scenes/demo/cad-files/{cad_id}").status_code == 204
+    assert client.get(regions_url).json() == published

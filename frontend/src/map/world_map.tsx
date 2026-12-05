@@ -34,7 +34,7 @@ type EraseTarget =
   | { kind: "favorite"; id: string }
   | { kind: "pose"; id: string }
   | { kind: "landuse"; id: string }
-  | { kind: "routing-region"; index: number }
+  | { kind: "routing-region"; id: string }
   | { kind: "routing-route"; id: string }
   | { kind: "routing-favorite-line"; id: string }
   | { kind: "routing-existing-line"; id: string }
@@ -311,7 +311,7 @@ export function WorldMap({
     syncWorkspaceInteraction(map, tool, routingRef.current);
     if (tool !== "erase") {
       if (map.getLayer("footprint-erase")) map.setFilter("footprint-erase", ["==", ["get", "id"], ""]);
-      if (map.getLayer("routing-zone-highlight")) map.setFilter("routing-zone-highlight", ["==", ["get", "region_index"], -1]);
+      if (map.getLayer("routing-zone-highlight")) map.setFilter("routing-zone-highlight", ["==", ["get", "region_id"], ""]);
       if (map.getLayer("routing-existing-highlight")) map.setFilter("routing-existing-highlight", ["==", ["get", "line_id"], ""]);
       hoveredZone.current = null;
       setHoveredZoneId(null);
@@ -406,8 +406,8 @@ export function WorldMap({
         if (!map.getLayer("routing-fill")) return null;
         const zone = map.queryRenderedFeatures(event.point, { layers: ["routing-fill"] })
           .find((item) => item.properties?.kind === "zone");
-        const index = zone?.properties?.region_index;
-        if (typeof index === "number" && Number.isInteger(index)) return { kind: "routing-region", index };
+        const id = zone?.properties?.region_id;
+        if (typeof id === "string") return { kind: "routing-region", id };
         // 收藏线与候选线重叠时先取消收藏，避免擦掉原实验方案。
         const favoriteLineId = map.getLayer("routing-boundaries") ? map.queryRenderedFeatures(event.point, { layers: ["routing-boundaries"] })
           .find((item) => item.properties?.kind === "existing-line" && typeof item.properties.line_id === "string"
@@ -443,7 +443,7 @@ export function WorldMap({
     };
     const setEraseHover = (target: EraseTarget, event?: maplibregl.MapMouseEvent) => {
       if (map.getLayer("footprint-erase")) map.setFilter("footprint-erase", ["==", ["get", "id"], target?.kind === "pose" ? target.id : ""]);
-      if (map.getLayer("routing-zone-highlight")) map.setFilter("routing-zone-highlight", ["==", ["get", "region_index"], target?.kind === "routing-region" ? target.index : -1]);
+      if (map.getLayer("routing-zone-highlight")) map.setFilter("routing-zone-highlight", ["==", ["get", "region_id"], target?.kind === "routing-region" ? target.id : ""]);
       const highlightedLine = target?.kind === "routing-existing-line" || target?.kind === "routing-favorite-line" ? target.id : "";
       if (map.getLayer("routing-existing-highlight")) map.setFilter("routing-existing-highlight", ["==", ["get", "line_id"], highlightedLine]);
       const zoneId = target?.kind === "region" ? target.id : null;
@@ -570,7 +570,7 @@ export function WorldMap({
         else if (target?.kind === "favorite") action.onEraseFavorite(target.id);
         else if (target?.kind === "pose") action.onErasePose(target.id);
         else if (target?.kind === "landuse") action.onDeleteLanduseEdit(target.id);
-        else if (target?.kind === "routing-region") currentRouting?.onEraseRegion(target.index);
+        else if (target?.kind === "routing-region") currentRouting?.onEraseRegion(target.id);
         else if (target?.kind === "routing-favorite-line") currentRouting?.onEraseFavoriteRoute?.(target.id);
         else if (target?.kind === "routing-route") currentRouting?.onEraseRoute?.(target.id);
         else if (target?.kind === "routing-existing-line") currentRouting?.onEraseExistingLine?.(target.id);

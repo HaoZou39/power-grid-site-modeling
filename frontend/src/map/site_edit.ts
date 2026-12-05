@@ -14,6 +14,12 @@ export type SiteMark = { id: string; kind: string; x: number; y: number };
 export type RegionKind = "exclusion" | "feasible";
 export type SiteRegion = { id: string; kind: string; ring: LocalPoint[] };
 
+export function changedSiteRegions(before: readonly SiteRegion[], after: readonly SiteRegion[]) {
+  const key = (r: SiteRegion) => JSON.stringify([r.id, r.kind, r.ring]);
+  const old = new Set(before.map(key)), next = new Set(after.map(key));
+  return { added: after.filter(r => !old.has(key(r))), removed: before.filter(r => !next.has(key(r))) };
+}
+
 export type SitePose = { id: string; x: number; y: number; theta: number };
 
 /** Fields copied back from a finished search. Missing keys leave the current edit alone. */
@@ -166,6 +172,11 @@ export class SiteEdit<Pose extends SitePose = SitePose> {
       if (region.kind !== "exclusion" && region.kind !== "feasible") return [];
       return [new ExclusionZone(region.id, region.ring, region.kind)];
     });
+  }
+
+  withRegions(regions: readonly SiteRegion[]): SiteEdit<Pose> {
+    if (regions === this.regions || (!regions.length && !this.regions.length)) return this;
+    return this.next({ regions });
   }
 
   withScene(sceneName: string): SiteEdit<Pose> {
@@ -327,15 +338,6 @@ export class SiteEdit<Pose extends SitePose = SitePose> {
 
   removeRegion(id: string): SiteEdit<Pose> {
     return this.next({ regions: this.regions.filter((region) => region.id !== id) });
-  }
-
-  /** Restore one erased user region without replacing edits made after the deletion. */
-  restoreRegion(region: SiteRegion): SiteEdit<Pose> {
-    if (region.kind !== "exclusion" && region.kind !== "feasible") throw new Error(`不认识的范围：${region.kind}`);
-    if (region.ring.length < 3) throw new Error(shortRingMessage(region.kind));
-    region.ring.forEach(requireInside);
-    const id = this.regions.some((item) => item.id === region.id) ? nextZoneId(this.regions) : region.id;
-    return this.next({ regions: [...this.regions, { ...region, id, ring: [...region.ring] }] });
   }
 
   addDraftPoint(point: LocalPoint, kind: RegionKind = "exclusion"): SiteEdit<Pose> {

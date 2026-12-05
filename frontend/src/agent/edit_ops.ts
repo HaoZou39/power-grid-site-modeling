@@ -1,5 +1,5 @@
 import type { RunRouting } from "./routing_search.js";
-import type { FieldPolicy, MountainPolicy, RegionKind, SiteEdit, SitePose } from "../map/site_edit.js";
+import { changedSiteRegions, type FieldPolicy, type MountainPolicy, type RegionKind, type SiteEdit, type SitePose } from "../map/site_edit.js";
 import { footprintInsideSite, siteFrame, uprightRectangleRing } from "../map/site_frame.js";
 import type { LocalPoint } from "../map/site_frame.js";
 import { defaultWorkspaceLayers } from "./workspace_snapshot.js";
@@ -158,16 +158,12 @@ export function describeOps<Pose extends SitePose>(
     lines.push(`农田代价 ${num(before.fieldCost)} → ${num(after.fieldCost)}`);
   }
   lines.push(...originLines(before.origin, after.origin));
-  // A removed id can be reused by the next added ring, so identity is id, kind and ring.
-  const key = (region: { id: string; kind: string; ring: readonly LocalPoint[] }) =>
-    JSON.stringify([region.id, region.kind, region.ring]);
-  const kept = (region: SiteEdit<Pose>["regions"][number], others: SiteEdit<Pose>["regions"]) =>
-    others.some((item) => key(item) === key(region));
-  for (const region of before.regions) {
-    if (!kept(region, after.regions)) lines.push(`删除范围 ${region.id}`);
+  const { added, removed } = changedSiteRegions(before.regions, after.regions);
+  for (const region of removed) {
+    const label = region.kind === "feasible" ? "可行域" : "禁区";
+    lines.push(`删除${label} ${before.regions.indexOf(region) + 1}`);
   }
-  for (const region of after.regions) {
-    if (kept(region, before.regions)) continue;
+  for (const region of added) {
     const label = region.kind === "feasible" ? "可行域" : "禁区";
     lines.push(`新增${label} ${region.ring.length} 点`);
   }
@@ -206,13 +202,12 @@ export function describeOps<Pose extends SitePose>(
   return lines;
 }
 
-/** Geometry that would appear only after confirm. Removals stay in the text diff. */
+/** Highlight both added and removed regions while the proposal awaits confirmation. */
 export function proposalPreview<Pose extends SitePose>(before: SiteEdit<Pose>, after: SiteEdit<Pose>): ProposalPreview {
-  const previous = new Map(before.regions.map((region) => [region.id, JSON.stringify(region.ring)]));
+  const { added, removed } = changedSiteRegions(before.regions, after.regions);
   return {
-    regions: after.regions.flatMap((region) => {
+    regions: [...removed, ...added].flatMap((region) => {
       if (region.kind !== "exclusion" && region.kind !== "feasible") return [];
-      if (previous.get(region.id) === JSON.stringify(region.ring)) return [];
       return [{ id: region.id, kind: region.kind, ring: region.ring.map((point) => ({ ...point })) }];
     }),
     poses: after.poses.filter((pose) => {

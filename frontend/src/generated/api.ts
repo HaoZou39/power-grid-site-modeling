@@ -4,6 +4,24 @@
  */
 
 export interface paths {
+    "/api/v1/scenes/{scene_id}/regions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Regions */
+        get: operations["list_regions_api_v1_scenes__scene_id__regions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Edit Regions */
+        patch: operations["edit_regions_api_v1_scenes__scene_id__regions_patch"];
+        trace?: never;
+    };
     "/api/v1/power-line-datasets": {
         parameters: {
             query?: never;
@@ -152,7 +170,7 @@ export interface paths {
         post?: never;
         /**
          * Delete Scene
-         * @description 物理删除场景目录及其收藏点。保留历史实验产物；有任务在跑时拒绝。
+         * @description 物理删除场景目录、收藏和持久区域。保留历史实验产物；有任务在跑时拒绝。
          */
         delete: operations["delete_scene_api_v1_scenes__scene_id__delete"];
         options?: never;
@@ -1553,6 +1571,11 @@ export interface components {
         };
         /** JobCreateRequest */
         JobCreateRequest: {
+            /**
+             * Refine Within Scene
+             * @default false
+             */
+            refine_within_scene?: boolean;
             /** Plugin Id */
             plugin_id: string;
             /** Config */
@@ -2083,6 +2106,33 @@ export interface components {
             /** Ring */
             ring: components["schemas"]["Point"][];
         };
+        /** RegionEdit */
+        RegionEdit: {
+            /** Operation Id */
+            operation_id: string;
+            /** Frame Id */
+            frame_id: string;
+            /** Add */
+            add?: components["schemas"]["RegionInput"][];
+            /** Remove */
+            remove?: string[];
+            restore?: components["schemas"]["RegionUndo"] | null;
+        };
+        /** RegionInput */
+        RegionInput: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "feasible" | "exclusion" | "no_cross" | "no_tower";
+            /** Points */
+            points: [
+                number,
+                number
+            ][];
+        };
         /** RegionLayerState */
         RegionLayerState: {
             /**
@@ -2095,6 +2145,12 @@ export interface components {
              * @default true
              */
             feasible?: boolean;
+        };
+        /** RegionUndo */
+        RegionUndo: {
+            /** Operation Id */
+            operation_id: string;
+            region: components["schemas"]["StoredRegion"];
         };
         /** Remember */
         Remember: {
@@ -2696,6 +2752,28 @@ export interface components {
             /** Commit */
             commit: string;
         };
+        /** StoredRegion */
+        StoredRegion: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "feasible" | "exclusion" | "no_cross" | "no_tower";
+            /** Points */
+            points: [
+                number,
+                number
+            ][];
+            /** Frame Id */
+            frame_id: string;
+            /** Geographic Points */
+            geographic_points: [
+                number,
+                number
+            ][];
+        };
         /** UpdateModelRequest */
         UpdateModelRequest: {
             /**
@@ -2789,6 +2867,72 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_regions_api_v1_scenes__scene_id__regions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scene_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoredRegion"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_regions_api_v1_scenes__scene_id__regions_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scene_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegionEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoredRegion"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_datasets_api_v1_power_line_datasets_get: {
         parameters: {
             query?: never;

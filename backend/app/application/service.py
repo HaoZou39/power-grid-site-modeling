@@ -15,6 +15,7 @@ from backend.app.domain.jobs import TERMINAL_JOB_STATUSES, JobCancelled, JobReco
 from backend.app.domain.plugins import PluginError, PluginRegistry, PluginResult
 from backend.app.infrastructure.queue import TaskQueue
 from backend.app.infrastructure.repository import JobRepository
+from backend.app.infrastructure.scene_regions import SceneRegionRepository
 
 
 logger = logging.getLogger("site-modeling-job-service")
@@ -42,16 +43,20 @@ def release_cuda_cache() -> None:
 
 
 class JobService:
-    def __init__(self, repository: JobRepository, queue: TaskQueue, registry: PluginRegistry) -> None:
+    def __init__(self, repository: JobRepository, queue: TaskQueue, registry: PluginRegistry,
+                 scene_regions: SceneRegionRepository | None = None) -> None:
         self.repository = repository
         self.queue = queue
         self.registry = registry
+        self.scene_regions = scene_regions
 
     def list_plugins(self) -> list[dict[str, Any]]:
         return [spec.to_dict() for spec in self.registry.list_specs()]
 
-    def create_job(self, plugin_id: str, config: dict[str, Any]) -> JobRecord:
+    def create_job(self, plugin_id: str, config: dict[str, Any], *, refine_within_scene: bool = False) -> JobRecord:
         plugin = self.registry.get(plugin_id)
+        if refine_within_scene and plugin_id != "site.guided_search":
+            raise ValueError("局部搜索窗口仅适用于引导式选址。")
         plugin.validate_config(config)
         job_id = str(uuid.uuid4())
         defaults = plugin.describe().config_schema.get("properties", {})
@@ -70,6 +75,11 @@ class JobService:
                     raise SceneBusyError("该场景已有排队、运行或取消中的任务。")
                 from experiments.scene_store import ensure_scene_writable, scene_directory, scenes_root
                 ensure_scene_writable(scene_directory(scenes_root(), str(scene_name)))
+                if self.scene_regions is not None:
+                    if plugin_id in {"routing.nsga2", "routing.reevaluate_routes"}:
+                        config = self.scene_regions.bind(str(scene_name), "routing", config)
+                    elif "feasible_zones" in defaults:
+                        config = self.scene_regions.bind(str(scene_name), "site", config, refine=refine_within_scene)
                 if plugin_id in {"routing.nsga2", "routing.reevaluate_routes"}:
                     from config.routing_task import RoutingRunConfig
                     from experiments.power_line_catalog import bind_task

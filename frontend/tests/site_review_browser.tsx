@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import maplibre from "maplibre-gl";
 import { MapWorkspace } from "../src/map/map_workspace";
+import type { SceneRegionEdit, StoredSceneRegion } from "../src/api";
 import { siteFrameFromInfo } from "../src/map/site_frame";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "../src/styles.css";
@@ -11,8 +12,11 @@ const frame = siteFrameFromInfo(grid);
 const scene = { id: "sample", title: "选址重评测试", ready: true, frame: grid };
 const version = { scene_revision: "v2", frame_id: "grid" };
 const oldVersion = { ...version, scene_revision: "v1" };
+const historyCheck = location.search === "?history-regions";
+const archivePoints: [number, number][] = [[420,450],[500,450],[500,530]];
+const livePoints: [number, number][] = [[600,500],[680,500],[680,580]];
 const form = { scene_name: "sample", rect_w_m: 30, rect_h_m: 30, field_policy: "allowed", field_cost: 0.5,
-  mountain_policy: "allowed", exclusion_zones: [], feasible_zones: [], include_demand: false, diagonal_access: true,
+  mountain_policy: "allowed", exclusion_zones: historyCheck ? [{points:archivePoints}] : [], feasible_zones: [], include_demand: false, diagonal_access: true,
   road_setback_m: 5, water_setback_m: 5, highway_setback_m: 15, max_elevation_m: null };
 const metrics = { dem_soft: 0.1, offroad_haul_m: 15, haul_rise_m: 1, road_haul_m: "", road_distance: 15,
   demand_distance: 0, obstacle_hard_count: 0, is_feasible: true };
@@ -24,7 +28,10 @@ const experiment = {id:"source", name:"source", algorithm:"workspace_snapshot", 
 let job: Record<string, unknown> | null = null;
 let jobNumber = 0;
 const autoRequests: {poses: {id: string}[]; exclusion_zones: unknown[]; source_experiment_id: string}[] = [];
-let request: {config: {poses: {id: string}[]; source_experiment_id: string}} | null = null;
+let request: {config: {exclusion_zones: unknown[]; poses: {id: string}[]; source_experiment_id: string}} | null = null;
+let regionWrites = 0;
+let savedRegions: StoredSceneRegion[] = historyCheck ? [{ id:"live", kind:"exclusion", frame_id:grid.frame_id,
+  points:livePoints, geographic_points:livePoints.map(([x,y]) => {const {lng,lat}=frame.localToLngLat({x,y});return [lng,lat];}) }] : [];
 let map: maplibre.Map;
 const listen = maplibre.Map.prototype.on;
 maplibre.Map.prototype.on = function(...args: Parameters<typeof listen>) {
@@ -70,6 +77,19 @@ window.fetch = async (input, init) => {
       progress:0, stage:"queued", message:"已排队", error:null, result:null};
     data = job;
   } else if (path.startsWith("/api/v1/jobs/job-")) data = job;
+  else if (path.endsWith("/regions")) {
+    if (init?.method === "PATCH") {
+      regionWrites++;
+      const change: SceneRegionEdit = JSON.parse(String(init.body));
+      savedRegions = [...savedRegions.filter(r => !change.remove?.includes(r.id)), ...(change.add ?? []).map(r => ({
+        ...r, frame_id: grid.frame_id, geographic_points: r.points.map(([x,y]): [number, number] => {
+          const {lng,lat} = frame.localToLngLat({x,y});
+          return [lng,lat];
+        }),
+      }))];
+    }
+    data = savedRegions;
+  }
   else if (path.endsWith("/favorites") || path.endsWith("/route-favorites")) data = [];
   else if (path.startsWith("/api/")) return Response.json({}, {status:404});
   else return fetchReal(input, init);
@@ -138,6 +158,18 @@ async function checkRoutingControls() {
 }
 
 async function run() {
+  if (historyCheck) {
+    for (let i=0; i<90 && !button("2 个方案待重评"); i++) await wait();
+    const stale = button("2 个方案待重评");
+    check(stale, "both historic candidates must be re-evaluated against the saved scene region");
+    stale!.click(); await wait();
+    button("重评全部待评方案（2）")!.click();
+    for (let i=0; i<40 && !request; i++) await wait();
+    check(JSON.stringify(request?.config.exclusion_zones) === JSON.stringify([{points:livePoints}]),
+      "re-opening a site case evaluates with the current scene polygon");
+    check(regionWrites === 0 && form.exclusion_zones[0].points === archivePoints, "opening a case cannot rewrite scene or archive");
+    return;
+  }
   for (let i = 0; i < 70 && (!button("1 个方案待重评") || !map?.getSource("footprints")); i++) await wait();
   check(button("1 个方案待重评"), "restored results show the pending count");
   check(!document.querySelector(".site-results .site-review-actions"), "map actions are outside the results table");

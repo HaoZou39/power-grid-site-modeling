@@ -203,7 +203,7 @@ export const getScenes = () => request<SceneRecord[]>("/api/v1/scenes");
 
 /** Physically remove a scene directory and its favorites; experiment outputs are kept. */
 export const deleteScene = (sceneId: string) =>
-  request<{ id: string; deleted: boolean; favorites_removed: number }>(
+  request<{ id: string; deleted: boolean; favorites_removed: number; regions_removed: number }>(
     `/api/v1/scenes/${encodeURIComponent(sceneId)}`,
     { method: "DELETE" },
   );
@@ -214,6 +214,17 @@ export const renameScene = (sceneId: string, title: string) =>
     `/api/v1/scenes/${encodeURIComponent(sceneId)}`,
     { method: "PATCH", body: JSON.stringify({ title }) },
   );
+
+export type StoredSceneRegion = components["schemas"]["StoredRegion"];
+export type SceneRegionEdit = components["schemas"]["RegionEdit"];
+
+export const getSceneRegions = (sceneId: string) =>
+  request<StoredSceneRegion[]>(`/api/v1/scenes/${encodeURIComponent(sceneId)}/regions`);
+
+export const changeSceneRegions = (sceneId: string, edit: SceneRegionEdit) =>
+  request<StoredSceneRegion[]>(`/api/v1/scenes/${encodeURIComponent(sceneId)}/regions`, {
+    method: "PATCH", body: JSON.stringify(edit),
+  });
 
 export type FavoritePointCreate = Omit<
   FavoritePointRecord,

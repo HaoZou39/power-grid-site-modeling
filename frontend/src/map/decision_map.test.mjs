@@ -65,11 +65,15 @@ const mapWorkspaceSource = readFileSync(new URL("./map_workspace.tsx", import.me
   let state = new SiteEdit().addFeasible(oldRing).addExclusion(excluded).withPoses([{ id: "old", x: 25, y: 25, theta: 0 }]);
   let visibility = { feasible: false, exclusion: true };
   const apply = vm.runInNewContext(`(${callback})`, {
+    sceneRegions: { current: true, snapshot: () => ({error: ""}), reload: async () => {
+      state = cad.reduce((next, zone) => next.addFeasible(zone.points.map(([x,y]) => ({x,y}))), state);
+      return true;
+    }},
     setEdit: (update) => { state = update(state); },
     setRegionVisibility: (update) => { visibility = update(visibility); }, setNotice: () => {},
   });
   const cad = [{ points: [[80, 80], [120, 80], [80, 120]] }, { points: [[160, 160], [180, 160], [160, 180]] }];
-  apply(cad);
+  await apply();
   assert.equal(state.regions.filter((region) => region.kind === "feasible").length, 3);
   assert.deepEqual(state.regions[0].ring, oldRing);
   assert.deepEqual(state.regions[1].ring, excluded);
@@ -847,7 +851,7 @@ assert.equal(picked.replaceDraft([{ x: 1, y: 1 }, { x: 2, y: 2 }]).searchConfig(
 const erased = picked.removeRegion(picked.zones[0].id);
 assert.equal(erased.zones.length, 1);
 assert.equal(erased.searchConfig().exclusion_zones.length, 1);
-const restored = erased.restoreRegion(picked.regions[0]);
+const restored = erased.withRegions([...erased.regions, picked.regions[0]]);
 assert.equal(restored.zones.length, 2);
 assert.deepEqual(restored.regions.at(-1).ring, picked.regions[0].ring);
 const boxed = blank.addRectangle("exclusion", { x: 30, y: 40 }, { x: 10, y: 20 });
@@ -1008,6 +1012,7 @@ function keyEvent(key, tagName = "DIV") {
     new Date("2026-10-10T12:03:04"),
   );
   assert.equal(refine.config.experiment_name, "cangnan_变电站_80×50m_局部优化_20261010-120304");
+  assert.equal(refine.refine_within_scene, true);
   assert.equal(refine.config.include_demand, false);
   assert.deepEqual(refine.config.feasible_zones, [{ points: [[800, 800], [1000, 800], [1000, 1000], [800, 1000]] }]);
   const forcedRefine = new GuidedDecisionRun(unusedCatalog()).createRefineRequest(

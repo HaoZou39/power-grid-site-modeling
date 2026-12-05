@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator
+
+from backend.app.infrastructure.user_state_database import UserStateDatabase
 
 
 @dataclass(frozen=True)
@@ -22,14 +22,10 @@ class FavoritePoint:
     updated_at: str
 
 
-class FavoritePointRepository:
+class FavoritePointRepository(UserStateDatabase):
     def __init__(self, path: str | Path) -> None:
-        self.path = ":memory:" if str(path) == ":memory:" else str(Path(path).expanduser().resolve())
-        if self.path != ":memory:":
-            Path(self.path).expanduser().parent.mkdir(parents=True, exist_ok=True)
+        super().__init__(path)
         with self._connection() as connection:
-            if self.path != ":memory:":
-                connection.execute("PRAGMA journal_mode = WAL")
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS favorite_points (
@@ -49,20 +45,6 @@ class FavoritePointRepository:
                 "CREATE INDEX IF NOT EXISTS favorite_points_scene_id "
                 "ON favorite_points(scene_id, created_at, id)"
             )
-
-    @contextmanager
-    def _connection(self) -> Iterator[sqlite3.Connection]:
-        connection = sqlite3.connect(self.path, timeout=10)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA busy_timeout = 10000")
-        try:
-            yield connection
-            connection.commit()
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            connection.close()
 
     @staticmethod
     def _point(row: sqlite3.Row) -> FavoritePoint:

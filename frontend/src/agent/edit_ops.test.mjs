@@ -132,7 +132,7 @@ const cleared = applyOps(withoutPoses, [{ kind: "clear_origin" }, { kind: "remov
 assert.equal(cleared.edit.origin, null);
 assert.equal(cleared.edit.regions.length, 0);
 assert.equal(cleared.runSearch, false);
-assert.deepEqual(describeOps(withoutPoses, cleared.edit), ["清除进货原点", `删除范围 ${applied.edit.regions[0].id}`]);
+assert.deepEqual(describeOps(withoutPoses, cleared.edit), ["清除进货原点", "删除禁区 1"]);
 
 const clearedPoses = applyOps(applied.edit, [{ kind: "clear_poses" }]);
 assert.equal(clearedPoses.clearPoses, true);
@@ -157,7 +157,8 @@ const swapped = applyOps(applied.edit, [
   { kind: "add_region", region_kind: "feasible", ring },
 ]);
 assert.equal(swapped.edit.regions[0].id, "zone-1");
-assert.deepEqual(describeOps(applied.edit, swapped.edit), ["删除范围 zone-1", "新增可行域 4 点"]);
+assert.deepEqual(proposalPreview(applied.edit, swapped.edit).regions.map(r => r.kind), ["exclusion", "feasible"]);
+assert.deepEqual(describeOps(applied.edit, swapped.edit), ["删除禁区 1", "新增可行域 4 点"]);
 
 const preview = proposalPreview(before, applied.edit);
 assert.equal(preview.regions.length, 1);

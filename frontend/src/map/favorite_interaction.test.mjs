@@ -169,11 +169,11 @@ assert.match(cursorText, /经度 120\.2000000°，纬度 27\.5000000°/);
 assert.equal(popupCount, 1, "cursor tooltip updates in place while the mouse moves");
 
 const erasedRegions = [];
-context.routingRef.current = { active: true, picking: false, onEraseRegion: (index) => erasedRegions.push(index) };
+context.routingRef.current = { active: true, picking: false, onEraseRegion: (id) => erasedRegions.push(id) };
 context.pointInLanduseRing = () => false;
-context.map.queryRenderedFeatures = () => [{ properties: { kind: "zone", region_index: 2 } }];
+context.map.queryRenderedFeatures = () => [{ properties: { kind: "zone", region_index: 2, region_id: "persisted-zone" } }];
 run("onClick", mouse(10, 10));
-assert.deepEqual(erasedRegions, [2], "eraser targets the selected routing region");
+assert.deepEqual(erasedRegions, ["persisted-zone"], "eraser targets the selected routing region");
 
 const hoverQueries = [], hoverRemoved = [];
 let hits = { "routing-points": [{ properties: { kind: "tower", route_id: "r", point_index: 1 } }],
