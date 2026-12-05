@@ -36,6 +36,10 @@ URL.createObjectURL = (value) => {
   if (value instanceof Blob && value.type.startsWith("text/csv")) csv = value;
   return createObjectURL(value);
 };
+const clickAnchor = HTMLAnchorElement.prototype.click;
+HTMLAnchorElement.prototype.click = function() {
+  if (!this.download || !this.href.startsWith("blob:")) clickAnchor.call(this);
+};
 window.fetch = async (input, init) => {
   const url = new URL(typeof input === "string" ? input : input instanceof Request ? input.url : input.toString(), location.href);
   const path = url.pathname;
@@ -106,12 +110,13 @@ async function run() {
   check(reviewToggle.getAttribute("aria-pressed") === "true", "automatic opening also highlights the entry");
   button("文件")!.click();
   await wait();
-  button("导出 CSV")!.click();
-  await wait();
-  check((await csv?.text())?.split("待评价").length === 3, "CSV includes both pending coordinates instead of stale scores");
-  button("另存当前实验")!.click();
-  await wait();
-  check(document.body.textContent?.includes("请完成待重评或失败方案的评价"), "case save requires completed evaluation");
+  for (const action of ["导出 CSV", "导出 PNG", "另存当前实验"]) {
+    button(action)!.click();
+    await wait();
+    check(document.body.textContent?.includes("全部候选需有完整精度的有效指标"),
+      `${action} requires completed evaluation`);
+  }
+  check(!csv, "CSV is not created while evaluation is pending");
   document.querySelector<HTMLButtonElement>(".site-review-dialog button[aria-pressed]")!.click();
   await wait();
   check(document.querySelector(".map-rect-hint")?.textContent?.includes("框选站址"), "map gives the box hint");
@@ -177,6 +182,9 @@ async function run() {
   const finished = await source.getData();
   check(finished.type === "FeatureCollection" && finished.features.length === 2
     && finished.features.every(feature => !feature.properties?.review_status), "successful review clears the status colors");
+  button("导出 CSV")!.click();
+  await wait();
+  check((await csv?.text())?.includes("可行"), "CSV can be created after all candidates are evaluated");
   check(button("重评所选方案")?.disabled, "reviewing the box is disabled once there are no pending candidates");
   check(boxAction() === "清除框选", "the previous selection can still be cleared");
   button("清除框选")!.click();

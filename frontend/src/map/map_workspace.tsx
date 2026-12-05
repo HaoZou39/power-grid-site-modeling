@@ -2090,7 +2090,7 @@ export function MapWorkspace({ health }: { health: string }) {
   async function downloadFiltered(format: "csv" | "png") {
     if (!activeFilterSource?.total || routingAction.current) return;
     try {
-      let snapshot = activeFilterSource.capture(format === "csv" ? "csv" : undefined);
+      let snapshot = activeFilterSource.capture();
       if (snapshot.problem_type === "routing") {
         routingAction.current = true;
         setNotice("正在重新评价并导出");

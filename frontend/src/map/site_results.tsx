@@ -90,9 +90,9 @@ export function SiteResults({
   useEffect(() => {
     if (!columns.some(({ key }) => key === activeMetric) && columns[0]) setActiveMetric(columns[0].key);
   }, [rankingSourceKey]);
-  const captureFilter = caseContext ? (purpose?: "csv") => {
-    if (purpose !== "csv" && poses.some(pose => !pose.rawMetrics || freshness(pose) !== "current")) {
-      throw new Error("请完成待重评或失败方案的评价，再另存当前结果。");
+  const captureFilter = caseContext ? () => {
+    if (poses.some(pose => !pose.rawMetrics || freshness(pose) !== "current")) {
+      throw new Error("全部候选需有完整精度的有效指标。请等待重算完成；旧页面数据请重新导入来源案例后再保存。");
     }
     return captureFilterSnapshot({ ...caseContext, scope: { ...caseContext.scope, save_all_candidates: true, map_mode: mapMode } },
       shown.map((choice, index) => ({ id: choice.id, original_number: index + 1,
