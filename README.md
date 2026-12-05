@@ -70,6 +70,8 @@ For the production-shaped local stack, use Docker Compose:
 docker compose -f deploy/compose.yaml up --build
 ```
 
+If the deployment accepts DWG drawings, install the converter for a native API or verify it inside the running containers. See the [CAD deployment and import checks](markdown/LOCAL_RUN_GUIDE.md#install-the-converter-on-a-linux-host).
+
 In development mode, the API listens on port `8010` and the decision map on
 port `5176`. With Docker Compose, the API is exposed at `http://localhost:8000`.
 The decision map calls the `site.guided_search` plugin. Its objective list is in
@@ -473,5 +475,6 @@ The default scene and original-file experiment grid are explicit in `config/defa
 
 CAD uploads support layer-based building, field, road-area and water classification,
 preview, application and removal through the existing land-use constraints.
-DXF uses ezdxf; DWG additionally uses LibreDWG. Setup and the explicit source-CRS
-requirement are documented in `markdown/LOCAL_RUN_GUIDE.md` under CAD classification.
+Single-layer drawings with closed outlines can also supply feasible zones. Converter
+installation and the source CRS needed for the preview are covered in the
+[CAD feasible-zone guide](markdown/LOCAL_RUN_GUIDE.md#cad-feasible-zones).
