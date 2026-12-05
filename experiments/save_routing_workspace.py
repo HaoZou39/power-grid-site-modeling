@@ -17,7 +17,6 @@ from uuid import uuid4
 
 import numpy as np
 
-from data_tools.metric_grid import frame_id
 from experiments.case_artifacts import number_routing_routes, write_routing_case
 from experiments.launch_routing_run import evaluation_metadata, problem_from_snapshot
 from experiments.protected_farmland import MASK_NAME as FARMLAND_MASK, META_NAME as FARMLAND_METADATA
@@ -29,7 +28,7 @@ from experiments.routing_geometry_report import route_geometry_fields
 from experiments.routing_reevaluation import EVALUATION_FIELDS as _EVALUATION_FIELDS, evaluate_submitted_routes
 from experiments.scene_lock import scene_write_lock
 from experiments.scene_store import ensure_scene_readable, scene_directory, scenes_root
-from experiments.scene_version import scene_data_version
+from experiments.scene_version import metadata_frame_id, same_scene_version, scene_data_version
 from modeling.routing.compiled_evaluator import VIOLATION_NAMES
 from modeling.routing.types import BUILDING_DEFICIT, EXISTING_LINE_CROSSINGS, RoutingFrame, routing_objective_names
 
@@ -87,12 +86,12 @@ def _same_xy(left: dict, right: dict) -> bool:
     return [[point["x"], point["y"]] for point in left["points"]] == [[point["x"], point["y"]] for point in right["points"]]
 
 
-def _reports_by_id(trusted, live, task) -> dict[str, list[dict]]:
+def _reports_by_id(trusted, live, task, metadata) -> dict[str, list[dict]]:
     payloads = trusted if isinstance(trusted, list) else [trusted] if isinstance(trusted, dict) else []
     found: dict[str, list[dict]] = {}
     for payload in payloads:
         routes = payload.get("routes") if isinstance(payload, dict) else None
-        if not isinstance(payload, dict) or live is None or payload.get("data_version") != live or not _same_evaluation(payload.get("evaluation") or {}, task):
+        if not isinstance(payload, dict) or live is None or not same_scene_version(payload.get("data_version"), live, metadata) or not _same_evaluation(payload.get("evaluation") or {}, task):
             continue
         if not isinstance(routes, list):
             continue
@@ -131,7 +130,7 @@ def save_submitted_routes(output_root: Path, name: str, task, source: Path, subm
                                                evaluation=task.model_dump(include=set(EVALUATION_FIELDS)))
         except EditedRoutesError as exc:
             raise ValueError(str(exc)) from exc
-        trusted_by_id = _reports_by_id(trusted, live, task)
+        trusted_by_id = _reports_by_id(trusted, live, task, metadata)
         chosen, missing = {}, []
         for item in submitted:
             stored = source_by_id.get(item["id"])
@@ -270,7 +269,7 @@ def _reuse_block_reason(metadata: dict, task, original: dict, source: Path) -> s
     stored = original.get("data_version")
     if live is None or not isinstance(stored, dict):
         return "untrusted_scene_version"
-    if stored.get("frame_id") != live["frame_id"] or stored.get("scene_revision") != live["scene_revision"]:
+    if not same_scene_version(stored, live, metadata):
         return "scene_changed"
     if any(route.get("manual_edit_pending_evaluation") for route in original["routes"]):
         return "route_geometry_pending"
@@ -292,13 +291,8 @@ def _reuse_block_reason(metadata: dict, task, original: dict, source: Path) -> s
 def _trusted_scene_version(metadata: dict) -> dict | None:
     """Use the stored revision and grid identity. Do not hash raster bytes or fall back to mtimes."""
     revision = metadata.get("scene_revision")
-    dem = metadata.get("dem") or {}
-    shape = dem.get("shape")
-    if not isinstance(revision, str) or not revision or not shape or not dem.get("target_transform") or not dem.get("reference_crs"):
-        return None
-    return {"frame_id": frame_id({"crs": dem["reference_crs"], "transform": dem["target_transform"],
-                                  "height": shape[0], "width": shape[1]}),
-            "scene_revision": revision}
+    identity = metadata_frame_id(metadata)
+    return {"frame_id": identity, "scene_revision": revision} if identity and isinstance(revision, str) and revision else None
 
 
 def _objective_names(task):

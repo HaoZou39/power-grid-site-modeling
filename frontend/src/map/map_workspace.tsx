@@ -75,7 +75,7 @@ import type { WorkspaceLayerState } from "../agent/workspace_snapshot";
 import { applyOps, proposalPreview } from "../agent/edit_ops";
 import type { EditOp } from "../agent/edit_ops";
 import type { LocalPoint } from "./site_frame";
-import { activateSiteFrame, clampFootprintCenter, sameSceneGrid, siteFrame } from "./site_frame";
+import { activateSiteFrame, canonicalFrameId, clampFootprintCenter, sameSceneGrid, siteFrame } from "./site_frame";
 import type { SceneFrameInfo, SiteFrame } from "./site_frame";
 import {solutionContext, requireSolutionContext, contextFromMetadata} from "./solution_context";
 import type {SolutionContext} from "./solution_context";
@@ -1921,7 +1921,7 @@ export function MapWorkspace({ health }: { health: string }) {
       const sourceFrame = (filterSnapshot?.scene_version as { frame_id?: string } | undefined)?.frame_id
         ?? (filterSnapshot?.context.frame as SceneFrameInfo | undefined)?.frame_id
         ?? metadata?.data_version?.frame_id ?? metadata?.frame_id;
-      if (sourceFrame && dataVersion.frame_id && sourceFrame !== dataVersion.frame_id) {
+      if (sourceFrame && dataVersion.frame_id && canonicalFrameId(sourceFrame, scene?.frame) !== dataVersion.frame_id) {
         throw new Error("历史结果使用了不同坐标网格，请在对应历史场景查看。");
       }
       // Filter cases store the authoritative grid on the snapshot; prefer it over
@@ -1958,7 +1958,7 @@ export function MapWorkspace({ health }: { health: string }) {
         scene?.id ?? restored.sceneName,
         { ...restored.searchConfig(), ...evaluationSnapshot.current.dataVersion, ...baseVersion },
       );
-      const pool = edited ? mergeSiteEdits(base, edited, historyScene, scene?.frame?.frame_id, evaluationSnapshot.current.dataVersion) : base;
+      const pool = edited ? mergeSiteEdits(base, edited, historyScene, scene?.frame?.frame_id, evaluationSnapshot.current.dataVersion, scene?.frame) : base;
       const choices = filterSnapshot ? pool : pool.filter((choice) => visibleAtLevel(choice, 1));
       diversityPool.current = pool;
       const live = edited ? restored.withBuilding(edited.form.rect_w_m, edited.form.rect_h_m).withImportedSiteForm(edited.form) : restored;
@@ -2677,7 +2677,7 @@ export function MapWorkspace({ health }: { health: string }) {
   };
 
   function applySearchResult(jobId: string, experimentId: string, context: SolutionContext, original: ParetoChoice[], edited: SiteEditedResult | null) {
-    const pool = edited ? mergeSiteEdits(original, edited, context.scene_id, context.frame.frame_id, evaluationSnapshot.current.dataVersion) : original;
+    const pool = edited ? mergeSiteEdits(original, edited, context.scene_id, context.frame.frame_id, evaluationSnapshot.current.dataVersion, sceneRef.current?.frame) : original;
     const choices = pool.filter(choice => visibleAtLevel(choice, 1));
     const submittedSize = pendingDisplaySize.current?.jobId === jobId ? pendingDisplaySize.current : null;
     diversityPool.current = pool;

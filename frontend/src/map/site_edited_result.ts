@@ -1,4 +1,5 @@
 import { manualChoice, measuredChoice, type ParetoChoice, type PoseObjectives } from "./decision_run.js";
+import { canonicalFrameId, type SceneFrameInfo } from "./site_frame.js";
 import { evaluationKey, type EvaluationInputs } from "./pose_evaluation.js";
 import type { SearchConfig } from "./site_edit.js";
 
@@ -22,9 +23,9 @@ export function recordedSitePose(pose: ParetoChoice): RecordedSitePose {
 
 export function mergeSiteEdits(
   choices: readonly ParetoChoice[], saved: SiteEditedResult, sceneId: string, frameId?: string | null,
-  currentVersion: EvaluationInputs = {},
+  currentVersion: EvaluationInputs = {}, frame?: SceneFrameInfo | null,
 ): ParetoChoice[] {
-  if (saved.format !== 1 || saved.scene_name !== sceneId || (frameId && saved.frame_id !== frameId)) {
+  if (saved.format !== 1 || saved.scene_name !== sceneId || (frameId && canonicalFrameId(saved.frame_id, frame) !== canonicalFrameId(frameId, frame))) {
     throw new Error("已保存的选址评价与当前坐标网格不一致。");
   }
   const byId = new Map(choices.map(choice => [choice.id, choice]));

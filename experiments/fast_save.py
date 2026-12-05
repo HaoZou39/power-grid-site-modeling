@@ -199,7 +199,7 @@ def _config_mismatch(form: dict[str, Any], snapshot: dict[str, Any], resolved: d
 
 def _scene_version(form: dict[str, Any], source_metadata: dict[str, Any]) -> dict[str, Any] | str:
     from experiments.scene_store import ensure_scene_readable, scene_directory, scenes_root
-    from experiments.scene_version import require_scene_revision, scene_data_version
+    from experiments.scene_version import require_scene_revision, same_scene_version, scene_data_version
 
     stored = source_metadata.get("data_version")
     if not isinstance(stored, dict):
@@ -213,7 +213,7 @@ def _scene_version(form: dict[str, Any], source_metadata: dict[str, Any]) -> dic
         return "scene_version"
     if not stored.get("frame_id") or not stored.get("scene_revision"):
         return "scene_version"
-    if stored.get("frame_id") != current.get("frame_id") or stored.get("scene_revision") != current.get("scene_revision"):
+    if not same_scene_version(stored, current, source_metadata):
         return "scene_version"
     return current
 

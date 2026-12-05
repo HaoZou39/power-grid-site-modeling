@@ -56,3 +56,41 @@ def test_readonly_scene_cannot_publish_or_edit_landuse(tmp_path):
     staged.mkdir()
     with pytest.raises(ValueError, match="封存"):
         publish_road_bundle(scene, staged, tmp_path/"backups", "product", files=())
+
+
+def test_numeric_frame_identity_and_historical_selection(tmp_path, monkeypatch):
+    import hashlib
+    from experiments import building_cluster_zones as clusters
+    from experiments.scene_files import scene_frame_info
+    from experiments.scene_version import same_scene_version, write_scene_revision
+    from test_building_clusters import roofs
+    from test_routing_output import routing_task
+
+    task, scene = routing_task(tmp_path, monkeypatch)
+    grid = roofs()
+    np.save(scene / "landuse_1m.npy", grid)
+    path = scene / "data_metadata.json"
+    metadata = json.loads(path.read_text())
+    metadata["dem"]["shape"] = list(grid.shape)
+    metadata = write_scene_revision(scene, metadata)
+    version = scene_data_version(scene)
+    frame = scene_frame_info(scene)
+    assert version["frame_id"] == frame["frame_id"]
+    raw = dict(crs=frame["crs"], transform=metadata["dem"]["target_transform"], width=frame["width"], height=frame["height"])
+    old_id = hashlib.sha256(json.dumps(raw, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    assert old_id != frame["frame_id"] and old_id in frame["legacy_frame_ids"]
+    old = {**version, "frame_id": old_id}
+    with monkeypatch.context() as patch:
+        patch.setattr(clusters, "scene_data_version", lambda *_: old)
+        preview = clusters.preview(scene)
+        choice = clusters.publish(scene, preview["generation"], None, [preview["zones"][0]["id"]])
+    metadata["dem"]["target_transform"] = list(map(float, raw["transform"]))
+    path.write_text(json.dumps(metadata))
+    assert scene_data_version(scene) == version
+    assert same_scene_version(old, version, metadata)
+    assert clusters.bind_building_clusters(scene, task).building_cluster_zones.model_dump(mode="json") == choice["pin"]
+    assert not same_scene_version({**old, "scene_revision": "other"}, version, metadata)
+    metadata["dem"]["target_transform"][2] += 1
+    path.write_text(json.dumps(metadata))
+    assert not same_scene_version(old, scene_data_version(scene), metadata)
+    assert clusters.state(scene)["needs_review"]

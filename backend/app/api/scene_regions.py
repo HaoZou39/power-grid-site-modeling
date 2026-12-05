@@ -124,7 +124,7 @@ def edit_regions(scene_id: str, edit: RegionEdit, request: Request, catalog: boo
         with _writable_scene(scene_id):
             scene = scene_directory(scenes_root(), scene_id)
             frame = scene_frame_info(scene)
-            if not frame or frame["frame_id"] != edit.frame_id:
+            if not frame or (frame["frame_id"] != edit.frame_id and edit.frame_id not in frame.get("legacy_frame_ids", [])):
                 raise RegionConflict("场景网格已变化，请重新载入场景。")
             if edit.erase_cluster:
                 clusters.edit_confirmed(scene, edit.operation_id, edit.erase_cluster.id,

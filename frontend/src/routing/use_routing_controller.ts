@@ -7,7 +7,7 @@ import type { BuildingClusterPin } from "./building_cluster_types";
 import { usePowerLines } from "../map/use_power_lines";
 import { useJobPolling } from "../use_job_polling";
 import { SolutionGeneration } from "../map/solution_generation";
-import type { LocalPoint, SiteFrame } from "../map/site_frame";
+import { canonicalFrameId, type LocalPoint, type SiteFrame } from "../map/site_frame";
 import { RoutingEdit, commitExistingLine, workerAlgorithmDefaults, nextExistingLineId, routingRunCheck } from "./routing_edit";
 import type { ComputeInventory, ExistingPowerLine, SavedRoutingRegion } from "./routing_edit";
 import { rectangleCorners } from "../map/site_edit";
@@ -515,14 +515,15 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     const mode = DEFAULT_ROUTING_MODE;
     setBundle(parsed); setPortfolio(loadedPortfolio ? mergePortfolioEdits(loadedPortfolio, edited) : null); setDisplayMode(mode); setParetoPage(0);
     setRouteQuery(typeof scope?.query === "string" ? scope.query : "");
-    archivedEvaluation.current = routingEvaluationKey(task, parsed.data_version);
+    archivedEvaluation.current = routingEvaluationKey(task, parsed.data_version && { ...parsed.data_version,
+      frame_id: canonicalFrameId(parsed.data_version.frame_id as string | undefined, scene.frame) });
     reviewedGeometry.current.clear();
     freshGeometry.current = new Set();
     if (edited) {
       for (const row of Object.values(edited.routes)) {
         if (!row.report) continue;
         const key = edited.evaluation && edited.evaluation_hash && edited.evaluation_hash === row.evaluation_hash
-          ? routingEvaluationKey({ ...task, ...edited.evaluation }, { frame_id: edited.frame_id, scene_revision: row.scene_revision })
+          ? routingEvaluationKey({ ...task, ...edited.evaluation }, { frame_id: canonicalFrameId(edited.frame_id, scene.frame), scene_revision: row.scene_revision })
           : null;
         reviewedGeometry.current.set(reportGeometryId(row.report), key || "stale");
       }

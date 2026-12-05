@@ -15,7 +15,7 @@ from experiments.scene_cad_files import CAD_DIRECTORY, _require_scene, assert_pr
 from experiments.scene_data_import import preview_directory
 from experiments.scene_lock import scene_write_lock
 from experiments.scene_store import scene_frame_info
-from experiments.scene_version import scene_data_version
+from experiments.scene_version import read_scene_version, same_scene_version, scene_data_version
 
 
 def _attachment(scene: Path, cad_id: str) -> Path:
@@ -115,7 +115,7 @@ def confirm_cad(scene: Path, token: str) -> dict:
                 raise ValueError("CAD 预览无效或已应用，请重新生成预览")
             _attachment(scene, summary["cad_id"])
             assert_preview_current(scene, summary)
-            if summary["data_version"] != scene_data_version(scene):
+            if not same_scene_version(summary["data_version"], *read_scene_version(scene)):
                 raise ValueError("场景已变化，请重新生成 CAD 预览")
             metadata = {key: summary[key] for key in ("cad_id", "source_crs", "layer_kinds", "cell_counts", "feature_counts")}
             metadata["imported_at"] = datetime.now(timezone.utc).isoformat()

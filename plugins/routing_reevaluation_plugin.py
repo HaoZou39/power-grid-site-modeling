@@ -81,6 +81,7 @@ class ReevaluateRoutesPlugin:
         from dataclasses import asdict
         from experiments.launch_routing_run import evaluation_metadata, problem_from_snapshot
         from experiments.scene_lock import scene_write_lock
+        from experiments.scene_version import same_frame_ids
         from experiments.scene_store import ensure_scene_readable, scene_directory, scenes_root
         from experiments.routing_reevaluation import EVALUATION_FIELDS, evaluate_submitted_routes, validate_submitted_routes
 
@@ -97,7 +98,7 @@ class ReevaluateRoutesPlugin:
             ensure_scene_readable(scene)
             metadata = evaluation_metadata(scene, json.loads((scene / "data_metadata.json").read_text(encoding="utf-8")), task)
             version = metadata["data_version"]
-            if version.get("scene_revision") != parsed.expected_revision or version.get("frame_id") != parsed.expected_frame_id:
+            if version.get("scene_revision") != parsed.expected_revision or not same_frame_ids(version.get("frame_id"), parsed.expected_frame_id, metadata):
                 raise ValueError("场景版本或坐标网格已变化，请刷新后重新评价。")
             routing_frame = RoutingFrame.from_metadata(metadata)
             validate_submitted_routes(routing_frame, task, routes)

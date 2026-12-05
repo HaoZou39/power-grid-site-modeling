@@ -92,7 +92,7 @@ def scene_frame_info(scene_dir: Path) -> dict[str, Any] | None:
     if abs(transform[1]) > 1e-8 or abs(transform[3]) > 1e-8 or width <= 0 or height <= 0:
         return None
     from data_tools.display_grid import display_grid, supported_crs
-    from data_tools.metric_grid import frame_id
+    from data_tools.metric_grid import recorded_frame_aliases
     from data_tools.study_domain import crop_grid, study_domain
     from experiments.scene_version import scene_data_version
 
@@ -100,9 +100,11 @@ def scene_frame_info(scene_dir: Path) -> dict[str, Any] | None:
         return None
     frame = {"crs": crs, "transform": transform, "width": width, "height": height}
     domain = study_domain(frame)
-    return {**frame, "display_frame": crop_grid(display_grid(frame), domain["window"]), "study_domain": domain,
-            "frame_id": frame_id(frame),
-            "scene_revision": scene_data_version(scene_dir, metadata)["scene_revision"], "units": metadata.get("coordinate_units", "web_mercator_projected_m")}
+    version = scene_data_version(scene_dir, metadata)
+    aliases = recorded_frame_aliases(metadata, version["frame_id"])
+    return {**frame, **version, **({"legacy_frame_ids": aliases} if aliases else {}),
+            "display_frame": crop_grid(display_grid(frame), domain["window"]), "study_domain": domain,
+            "units": metadata.get("coordinate_units", "web_mercator_projected_m")}
 
 
 def read_scene_json(path: Path) -> dict[str, Any]:

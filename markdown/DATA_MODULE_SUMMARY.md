@@ -526,7 +526,7 @@ DEM 重投影的目标初始化为 NaN，并以 NaN 标记源覆盖以外区域�
 
 场景网格与经纬度的转换只有 `data_tools/scene_coordinates.py`。局部米坐标按场景仿射解释，原点在左上角，x 向右，y 向下。CGCS2000 地理坐标（EPSG:4490）与 WGS84（EPSG:4326）使用同一组经纬度数值，不做基准面改正。永农、道路、水系、选线端点和场景迁移都调用它；前端对应实现只有 `SiteFrame`。`masking_pipeline/geo_utils.py` 也转到这个模块，不再单独创建投影。
 
-`data_metadata.json` 保存 `frame_id`、`scene_revision` 和坐标单位。网格身份由 CRS、仿射和 shape 的规范 JSON 哈希决定；每次数据发布写入新的修订号。尚无修订号的封存数据只用文件签名派生稳定身份，读取时不修改数据。`scene_frame_info` 额外给出 EPSG:3857 的 `display_frame` 和 `study_domain`，建模数组保持 UTM。DEM、用地、永农和可行域图片仍完整重投影到 `display_grid()` 的整张显示网格并原样缓存。
+`data_metadata.json` 保存 `frame_id`、`scene_revision` 和坐标单位。网格身份由 CRS、六项仿射系数和栅格尺寸共同决定。仿射系数统一为浮点数，尺寸统一为整数，同一数值的整数和小数写法产生同一标识。旧案例、任务和已确认禁区可以沿用旧标识，读取时须能由同一个实际网格重现该标识。数据发布仍单独生成新的修订号。尚无修订号的封存数据只用文件签名派生稳定身份，读取时不修改数据。`scene_frame_info` 额外给出 EPSG:3857 的 `display_frame` 和 `study_domain`，建模数组保持 UTM。DEM、用地、永农和可行域图片仍完整重投影到 `display_grid()` 的整张显示网格并原样缓存。
 
 地图 PNG 响应的最长边由 `data.display_max_size_px` 限制，避免大图超过浏览器纹理上限。API 在取得完整快照并释放场景锁后，按相同地理外框等比缩小显示图片，分类色与透明度使用最近邻保留；较小图片字节保持原样。该限制不修改完整 PNG、1 m 建模矩阵、网格身份或目标计算，也不改变道路矢量。场景图层 PNG 由本项目生成，18000 m 场景约 3.4 亿像素，超过 Pillow 默认的解压炸弹防护上限；仅这些内部 PNG 的研究域裁剪和缩图直接使用 PNG 解码器，绕开通用 `Image.open` 的像素数限制。不能修改 `Image.MAX_IMAGE_PIXELS` 全局状态，其他图片读取仍保留原有防护。
 

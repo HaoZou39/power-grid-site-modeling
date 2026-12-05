@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from functools import lru_cache
+from itertools import product
 
 from rasterio.transform import array_bounds, Affine
 from rasterio.warp import transform_bounds
@@ -27,9 +29,47 @@ def metric_grid(lat: float, lon: float, side_length_m: int) -> dict:
             "width": side, "height": side, "units": "utm_grid_m"}
 
 
-def frame_id(frame: dict) -> str:
-    identity = {name: frame[name] for name in ("crs", "transform", "width", "height")}
+def grid_from_metadata(metadata: dict) -> dict:
+    dem = metadata["dem"]
+    height, width = dem["shape"]
+    return {"crs": dem["reference_crs"], "transform": list(map(float, dem["target_transform"])),
+            "width": int(width), "height": int(height)}
+
+
+def _digest(crs, transform, width, height):
+    identity = dict(crs=crs, transform=transform, width=width, height=height)
     return hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def frame_id(frame: dict) -> str:
+    return _digest(frame["crs"], [float(v) or 0.0 for v in frame["transform"]], int(frame["width"]), int(frame["height"]))
+
+
+@lru_cache(maxsize=32)
+def _legacy_ids(crs, transform, width, height):
+    # Historical JSON retained integer and signed-zero spellings of the same affine coefficients.
+    def spellings(v):
+        if v == 0:
+            return (0, 0.0, -0.0)
+        return (v, int(v)) if v.is_integer() else (v,)
+
+    return {_digest(crs, coeffs, w, h) for coeffs in product(*(spellings(v) for v in transform))
+            for w in (width, float(width)) for h in (height, float(height))}
+
+
+def matches_frame_id(frame: dict, identity: str | None) -> bool:
+    if not identity:
+        return False
+    return identity == frame_id(frame) or identity in _legacy_ids(
+        frame["crs"], tuple(map(float, frame["transform"])), int(frame["width"]), int(frame["height"]))
+
+
+def recorded_frame_aliases(metadata, current):
+    dem = metadata["dem"]
+    height, width = dem["shape"]
+    raw = _digest(dem["reference_crs"], dem["target_transform"], width, height)
+    candidates = {raw, metadata.get("frame_id")} - {current, None}
+    return sorted(key for key in candidates if matches_frame_id(grid_from_metadata(metadata), key))
 
 
 def download_radius_km(lat: float, lon: float, frame: dict) -> float:

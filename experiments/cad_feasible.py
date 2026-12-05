@@ -16,7 +16,7 @@ from experiments.scene_cad_files import _require_scene, assert_preview_current
 from experiments.scene_data_import import preview_directory
 from experiments.scene_lock import scene_write_lock
 from experiments.scene_store import scene_frame_info
-from experiments.scene_version import scene_data_version
+from experiments.scene_version import read_scene_version, same_scene_version, scene_data_version
 
 
 def preview_cad_feasible(scene: Path, cad_id: str, source_crs: str) -> dict:
@@ -65,7 +65,7 @@ def confirm_cad_feasible(scene: Path, token: str, persist_regions) -> dict:
                 return {"feasible_zones": summary["feasible_zones"]}
             _attachment(scene, summary["cad_id"])
             assert_preview_current(scene, summary)
-            if summary["data_version"] != scene_data_version(scene):
+            if not same_scene_version(summary["data_version"], *read_scene_version(scene)):
                 raise ValueError("场景已变化，请重新生成 CAD 预览")
             regions = [{"id": str(uuid5(NAMESPACE_URL, f"cad-region:{scene.name}:{token}:{index}")),
                         "kind": "feasible", "points": zone["points"]}

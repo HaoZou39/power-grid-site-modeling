@@ -60,6 +60,6 @@ assert.equal(historyPanel.includes("确认删除"), true);
 assert.equal(workspace.includes("visibleSavedCases"), true);
 assert.equal(workspace.includes("acceptCaseListResponse"), true);
 assert.equal(workspace.includes("siteImportSceneError"), true);
-assert.equal(workspace.includes("sourceFrame !== dataVersion.frame_id"), true);
+assert.equal(workspace.includes("canonicalFrameId(sourceFrame, scene?.frame) !== dataVersion.frame_id"), true);
 
 console.log("saved cases: scene filter, import guard, and stale list response passed");

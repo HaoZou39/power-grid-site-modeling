@@ -12,7 +12,7 @@ import tempfile
 from uuid import uuid4
 
 from data_tools.io_utils import atomic_json, write_json
-from data_tools.metric_grid import frame_id
+from data_tools.metric_grid import frame_id, grid_from_metadata, matches_frame_id
 from data_tools.power_lines import build_index, extract_records, map_features
 from data_tools.shapefile_archive import MAX_ZIP_BYTES, ShapefileImportError, extract_shapefile_zip
 from experiments.import_retention import preview_directory, preview_lock, prune_previews, release_preview_payload
@@ -111,13 +111,6 @@ def publish_dataset(root: Path, token: str) -> dict:
         return active[key]
 
 
-def grid_from_metadata(metadata):
-    dem = metadata["dem"]
-    h, w = dem["shape"]
-    return {"crs": dem["reference_crs"], "transform": list(map(float, dem["target_transform"])),
-            "width": int(w), "height": int(h)}
-
-
 def scene_grid(scene):
     ensure_scene_readable(scene)
     path = scene / "data_metadata.json"
@@ -174,7 +167,7 @@ def current_pin(scene, reach, *, frame=None):
 
 def extract_snapshot(root, frame, pin, reach):
     """Read exactly the frozen versions, independently of the live catalog and scene selection."""
-    if frame_id(frame) != pin.frame_id:
+    if not matches_frame_id(frame, pin.frame_id):
         raise ValueError("选线任务的电力线网格已变化，请重新提交")
     sources = []
     for key, version in pin.versions.items():
@@ -199,7 +192,7 @@ def bind_task(scene, task):
     from config.routing_task import PowerLinePin
     value = current_pin(scene, max(task.tower_radius_m, task.existing_line_crossing_buffer_m))
     pin = PowerLinePin.model_validate(value) if value is not None else None
-    if task.shared_power_lines and pin and task.shared_power_lines.frame_id != pin.frame_id:
+    if task.shared_power_lines and pin and task.shared_power_lines.frame_id != pin.frame_id and not matches_frame_id(scene_grid(scene), task.shared_power_lines.frame_id):
         raise SourceChanged("场景坐标网格已变化，请刷新后重试")
     return task.model_copy(update={"shared_power_lines": pin})
 
@@ -224,7 +217,7 @@ def snapshot_records(metadata, task):
         return ()
     if (snapshot is None or task.shared_power_lines is None or snapshot["pin"] != task.shared_power_lines.model_dump()
             or snapshot["reach_m"] != max(task.tower_radius_m, task.existing_line_crossing_buffer_m)
-            or snapshot["pin"]["frame_id"] != frame_id(grid_from_metadata(metadata))
+            or not matches_frame_id(grid_from_metadata(metadata), snapshot["pin"]["frame_id"])
             or _digest(snapshot) != metadata.get("shared_power_sha256")):
         raise ValueError("共享电力线快照与任务或网格不一致")
     return snapshot["records"]

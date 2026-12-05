@@ -147,11 +147,16 @@ export type SceneFrameInfo = {
   display_frame?: SceneFrameInfo;
   study_domain?: { window: [number, number, number, number]; ring: [number, number][]; side_m: number };
   frame_id?: string;
+  legacy_frame_ids?: string[];
   scene_revision?: string;
   units?: string;
 };
 
 /** Grid identity excludes display metadata and revisions of data on the same grid. */
+export function canonicalFrameId(id: string | undefined, frame?: SceneFrameInfo | null): string | undefined {
+  return id && frame?.legacy_frame_ids?.includes(id) ? frame.frame_id : id;
+}
+
 export function sameSceneGrid(left: SceneFrameInfo | null | undefined, right: SceneFrameInfo | null | undefined): boolean {
   return !!left && !!right && left.crs === right.crs && left.width === right.width && left.height === right.height
     && Array.isArray(left.transform) && Array.isArray(right.transform) && left.transform.length === 6

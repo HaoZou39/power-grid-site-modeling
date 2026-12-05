@@ -104,7 +104,11 @@ def _locked(directory: Path, frame_id: str, expected_revision: int, routes: dict
         if expected_revision != revision:
             raise EditedRoutesError(f"工作区修订已变化，当前修订为 {revision}。本次结果未保存。")
         if current is not None and current.get("frame_id") != frame_id:
-            raise EditedRoutesError("坐标框架与已保存的修改不一致。")
+            from experiments.scene_version import same_frame_ids
+            path = directory / "data_metadata.json"
+            metadata = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+            if not same_frame_ids(current["frame_id"], frame_id, metadata):
+                raise EditedRoutesError("坐标框架与已保存的修改不一致。")
         deleted = set(current["deleted_route_ids"]) if current else set()
         if any(route_id in deleted for route_id in routes):
             raise EditedRoutesError("已删除的线路不能再写入评价结果。")

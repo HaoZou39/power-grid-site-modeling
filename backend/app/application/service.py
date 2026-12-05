@@ -91,11 +91,11 @@ class JobService:
                 elif self.scene_regions is not None and "feasible_zones" in defaults:
                     config = self.scene_regions.bind(scene.name, "site", config, refine=refine_within_scene)
                 if plugin_id in {"site.reevaluate_poses", "routing.reevaluate_routes"}:
-                    from experiments.scene_version import scene_data_version
-                    version = scene_data_version(scene_directory(scenes_root(), str(scene_name)))
+                    from experiments.scene_version import read_scene_version, same_frame_ids
+                    version, metadata = read_scene_version(scene)
                     if version["scene_revision"] != config["expected_revision"]:
                         raise SceneBusyError("场景版本已变化，请刷新后重新评价。")
-                    if plugin_id == "routing.reevaluate_routes" and version.get("frame_id") != config.get("expected_frame_id"):
+                    if plugin_id == "routing.reevaluate_routes" and not same_frame_ids(version.get("frame_id"), config.get("expected_frame_id"), metadata):
                         raise SceneBusyError("坐标网格已变化，请刷新后重新评价。")
             record = self.repository.create_job(job_id, plugin.id, plugin.version, config)
         self.queue.enqueue(job_id)
