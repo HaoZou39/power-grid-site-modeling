@@ -402,6 +402,32 @@ def test_openai_adapter_sends_the_key_only_as_a_header() -> None:
     assert seen["url"].endswith("/v1/chat/completions")
 
 
+def test_streaming_adapter_reads_a_json_response_once() -> None:
+    from agent.config import AgentConfig
+
+    class JsonBody(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b'{"choices":[{"message":{"content":"ok","tool_calls":'
+            yield b'[{"id":"call-1","function":{"name":"list_scenes","arguments":"{}"}}]}}]}'
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert json.loads(request.content)["stream"] is True
+        return httpx.Response(200, headers={"Content-Type": "application/json"}, stream=JsonBody())
+
+    model = OpenAICompatModel(AgentConfig("http://localhost/v1", "demo", "test"), httpx.MockTransport(handler))
+    assert list(model.iter_turn([], [])) == ["ok", ModelTurn("ok", [ToolCall("call-1", "list_scenes", {})])]
+
+
+def test_assistant_cannot_propose_retired_farmland_cost() -> None:
+    import pytest
+    from agent.workspace import Proposal
+
+    for op in ({"field_policy": "costly"}, {"field_cost": 0.3}, {"field_policy": "allowed", "field_cost": 0.3}):
+        proposal = Proposal.model_validate({"rationale": "设置农田", "ops": [{"kind": "set_policies", **op}]})
+        with pytest.raises(ValueError, match="农田成本"):
+            validate_ops(snapshot(), list(proposal.ops))
+
+
 def test_agent_chat_requires_configuration(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("AGENT_SETTINGS_DIR", str(tmp_path))
     monkeypatch.setenv("AGENT_ENV_FILE", str(tmp_path / ".env"))

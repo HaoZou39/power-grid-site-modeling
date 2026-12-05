@@ -1,6 +1,6 @@
 {
  "snapshot": {
-  "scene_name": "cangnan",
+  "scene_name": "cangnan-utm-v2",
   "site": {
    "width_m": 1800,
    "height_m": 1800
@@ -183,13 +183,8 @@
   {
    "id": "field_costly",
    "ask": "农田可以建，但要计入成本，系数 0.3",
-   "expect": [
-    {
-     "kind": "set_policies",
-     "field_policy": "costly",
-     "field_cost": 0.3
-    }
-   ]
+   "expect": null,
+   "unsupported": true
   },
   {
    "id": "mountain_then_search",
@@ -214,7 +209,8 @@
      "x": 200,
      "y": 1500
     }
-   ]
+   ],
+   "snapshot_no_poses": true
   },
   {
    "id": "origin_clear",
@@ -223,7 +219,8 @@
     {
      "kind": "clear_origin"
     }
-   ]
+   ],
+   "snapshot_no_poses": true
   },
   {
    "id": "region_remove",
@@ -287,7 +284,7 @@
   },
   {
    "id": "pose_face_south",
-   "ask": "把当前方案的宽边转成朝南",
+   "ask": "把当前方案的长边沿局部网格转成朝南",
    "expect": [
     {
      "kind": "update_pose",
@@ -690,13 +687,8 @@
      "text": "农田一般计入成本，系数 0.3"
     }
    ],
-   "expect": [
-    {
-     "kind": "set_policies",
-     "field_policy": "costly",
-     "field_cost": 0.3
-    }
-   ]
+   "expect": null,
+   "unsupported": true
   },
   {
    "id": "memory_overridden",
@@ -711,13 +703,8 @@
      "text": "农田一般计入成本，系数 0.3"
     }
    ],
-   "expect": [
-    {
-     "kind": "set_policies",
-     "field_policy": "costly",
-     "field_cost": 0.6
-    }
-   ]
+   "expect": null,
+   "unsupported": true
   },
   {
    "id": "memory_command",
@@ -729,14 +716,13 @@
      "scene": null,
      "date": "2026-10-12",
      "source": "stated",
-     "text": "“老规矩” = 农田计入成本 0.3，变电站 80×50，然后优化"
+     "text": "“老规矩” = 农田禁止选址，变电站长 80 米、宽 50 米，然后优化"
     }
    ],
    "expect": [
     {
      "kind": "set_policies",
-     "field_policy": "costly",
-     "field_cost": 0.3
+     "field_policy": "blocked"
     },
     {
      "kind": "set_building",
@@ -757,7 +743,7 @@
     {
      "id": "m3",
      "section": "command",
-     "scene": "cangnan",
+     "scene": "cangnan-utm-v2",
      "date": "2026-10-12",
      "source": "stated",
      "text": "“老规矩” = 农田不让建，然后优化"

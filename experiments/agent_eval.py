@@ -134,6 +134,8 @@ def run_eval(config: AgentEvalConfig) -> dict[str, Any]:
             "scene_name": case.get("snapshot_scene", snapshot.scene_name),
             "layers": layers,
         })
+        if case.get("snapshot_no_poses"):
+            current = current.model_copy(update={"poses": [], "selected_pose_id": None})
         if "routing_search" in case:
             current = current.model_copy(update={
                 "problem_type": "routing", "routing_search": RoutingSearchState.model_validate(case["routing_search"]),

@@ -123,6 +123,7 @@ class OpenAICompatModel:
                 with client.stream("POST", url, headers=headers, json=payload) as response:
                     response.raise_for_status()
                     if "application/json" in response.headers.get("content-type", ""):
+                        response.read()
                         turn = _turn_from_json(response.json())
                         if turn.content:
                             yield turn.content

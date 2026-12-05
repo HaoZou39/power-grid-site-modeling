@@ -31,14 +31,17 @@ type ExportedSolution = {
 export function exportSolutionsCsv(
   context: SolutionContext,
   choices: readonly ParetoChoice[],
-  options?: { includeRoadHaul?: boolean },
+  options?: { includeRoadHaul?: boolean; numbers?: ReadonlyMap<string, number> },
 ): string {
   requireSolutionContext(context, context.scene_id);
   const includeRoadHaul = options?.includeRoadHaul === true;
   const labels = ["方案编号", "经度（CGCS2000，度）", "纬度（CGCS2000，度）", "方位角（宽边，度）", "地形平整度", "道路距离（米）", "进站长度（米）", "进站累计高差（米）", ...(includeRoadHaul ? ["沿路运输长度（米）"] : []), "可行性"];
   const rows = [
     labels.map((label) => csvCell(label)).join(","),
-    ...choices.map((choice) => csvSiteRow(context, choice, includeRoadHaul).map((cell) => csvCell(cell)).join(",")),
+    ...choices.map((choice) => {
+      const number = options?.numbers?.get(choice.id) ?? choice.id;
+      return csvSiteRow(context, choice, String(number), includeRoadHaul).map(csvCell).join(",");
+    }),
   ];
   return `\uFEFF${rows.join("\r\n")}\r\n`;
 }
@@ -65,11 +68,11 @@ export function exportSolutionsJson(
   }, null, 2);
 }
 
-function csvSiteRow(context: SolutionContext, choice: ParetoChoice, includeRoadHaul: boolean): string[] {
+function csvSiteRow(context: SolutionContext, choice: ParetoChoice, number: string, includeRoadHaul: boolean): string[] {
   const frame = siteFrameFromInfo(context.frame);
   const { lng, lat } = frame.localToLngLat({ x: choice.x, y: choice.y });
   const row = [
-    choice.id,
+    number,
     lng.toFixed(6),
     lat.toFixed(6),
     frame.widthBearing(choice.theta, choice).toFixed(2),

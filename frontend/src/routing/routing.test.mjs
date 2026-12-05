@@ -611,11 +611,14 @@ const siteSnapshot = { schema_version: 1, problem_type: "site", scene_name: "tes
   captured_at: "2026-12-05T00:00:00.000Z", scope: { save_all_candidates: true },
   context: { frame: info, widthM: 10, heightM: 8, form: { origin_x: 1, origin_y: 2 } },
   candidates: [
-    { id: "s1", original_number: 1, data: siteChoice, geometry: {}, metrics: {} },
+    { id: "s1", original_number: 8, data: siteChoice, geometry: {}, metrics: {} },
     { id: "s2", original_number: 2, data: { ...siteChoice, id: "s2", feasible: "不可行" }, geometry: {}, metrics: {} },
   ], retained_ids: ["s1"], stages: [], display_sort: null };
 const siteRows = csvRows(exportFilterResult(siteSnapshot, "csv"));
 assert.deepEqual(siteRows[0], ["方案编号", "经度（CGCS2000，度）", "纬度（CGCS2000，度）", "方位角（宽边，度）", "地形平整度", "道路距离（米）", "进站长度（米）", "进站累计高差（米）", "沿路运输长度（米）", "可行性", "筛选状态"]);
+assert.deepEqual(siteRows.slice(1).map(row => row[0]), ["8", "2"]);
+const retainedSites = { ...siteSnapshot, scope: {}, retained_ids: ["s2", "s1"] };
+assert.deepEqual(csvRows(exportFilterResult(retainedSites, "csv")).slice(1).map(row => row[0]), ["2", "8"]);
 assert.equal(siteRows[1].at(-1), "保留");
 assert.equal(siteRows[2].at(-1), "筛除");
 assert.equal(siteRows[1][7], "1.23");

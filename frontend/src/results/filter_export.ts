@@ -16,16 +16,16 @@ export function retainedFilterData(snapshot: FilterSnapshot) {
 export function exportFilterResult(snapshot: FilterSnapshot, format: "csv" | "json"): string {
   const allCandidates = format === "csv" && snapshot.scope.save_all_candidates === true;
   const retained = allCandidates ? snapshot.candidates.map(item => item.data) : retainedFilterData(snapshot);
+  const numbers = new Map(snapshot.candidates.map((item) => [item.id, item.original_number]));
   let content: string;
   if (snapshot.problem_type === "site") {
     const choices = retained as ParetoChoice[];
     const frame = snapshot.context.frame as SceneFrameInfo | undefined;
     if (!frame) throw new Error("筛选结果缺少原始坐标网格，不能导出选址坐标。");
     const context = solutionContext(snapshot.scene_name, frame);
-    content = format === "csv" ? exportSolutionsCsv(context, choices, { includeRoadHaul: siteRoadHaulEnabled(snapshot) })
+    content = format === "csv" ? exportSolutionsCsv(context, choices, { includeRoadHaul: siteRoadHaulEnabled(snapshot), numbers })
       : exportSolutionsJson(context, Number(snapshot.context.widthM), Number(snapshot.context.heightM), choices, snapshot.captured_at);
   } else {
-    const numbers = new Map(snapshot.candidates.map((item) => [item.id, item.original_number]));
     const bundle: RoutingBundle = { schema_version: 1, problem_type: "routing", scene_name: snapshot.scene_name,
       frame: snapshot.context.frame as RoutingBundle["frame"], data_version: snapshot.scene_version,
       objective_names: snapshot.context.objective_names as string[] | undefined,

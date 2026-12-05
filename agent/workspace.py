@@ -295,10 +295,10 @@ def _check_op(
     if isinstance(op, SetBuilding):
         _positive_size(op.width_m, op.height_m)
     elif isinstance(op, SetPolicies):
-        if op.mountain_policy is None and op.field_policy is None and op.field_cost is None:
+        if op.field_policy == "costly" or op.field_cost is not None:
+            raise ValueError("农田成本策略已停用，可选择允许或禁止选址")
+        if op.mountain_policy is None and op.field_policy is None:
             raise ValueError("策略修改至少要改一项")
-        if op.field_cost is not None:
-            _field_cost(op.field_cost)
     elif isinstance(op, SetOrigin):
         _inside(op.x, op.y, width, height)
     elif isinstance(op, AddRegion):
@@ -348,11 +348,6 @@ def _available_layer(layer: str, layers: WorkspaceLayers) -> None:
 def _positive_size(width_m: float, height_m: float) -> None:
     if not math.isfinite(width_m) or not math.isfinite(height_m) or width_m <= 0 or height_m <= 0:
         raise ValueError("建筑宽和高必须大于 0")
-
-
-def _field_cost(value: float) -> None:
-    if not math.isfinite(value) or value <= 0 or value > 1:
-        raise ValueError("农田代价系数必须在 0 到 1 之间")
 
 
 def _inside(x: float, y: float, width: float, height: float) -> None:
