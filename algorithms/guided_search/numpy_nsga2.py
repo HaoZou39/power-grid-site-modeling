@@ -6,8 +6,9 @@ from typing import Any, Callable
 
 import numpy as np
 
+from .cpu_selection import rank_and_select as _select
 from .evolution import generation_sigma
-from algorithms.common.nsga2 import Individual, dominates, nondominated_sort, tournament as _tournament, select_population as _select
+from algorithms.common.nsga2 import Individual, dominates, nondominated_sort, tournament as _tournament
 
 EvaluateBatch = Callable[[np.ndarray], tuple[np.ndarray, np.ndarray]]
 
@@ -60,14 +61,13 @@ def run_evolution(
         if genes.shape != (popsize, n_var):
             raise ValueError(f"initial population must have shape [{popsize}, {n_var}]")
     population = _evaluate(evaluate, genes)
-    nondominated_sort(population)
+    _select(population)
     for generation in range(generations):
         step_sigma = step_control.sigma if step_control is not None else generation_sigma(
             generation, generations, sigma, anneal_last, anneal_sigma_end
         )
         children = _evaluate(evaluate, _offspring(rng, population, step_sigma))
         population = _select(population + children, popsize)
-        nondominated_sort(population)
         if step_control is not None:
             step_control.observe(np.stack([person.objectives for person in population]))
         if on_generation is not None:

@@ -6,11 +6,52 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import torch
 import torch.nn.functional as F
+from numba import njit
 
-from .masks import TensorHardFootprint, raster_is_finite
+from .masks import TensorHardFootprint, _rectangle_leaves_grid, raster_is_finite
+
+
+@njit(cache=True, nogil=True)
+def compute_cpu_obstacle_violation(mask, poses, rect_w_m, rect_h_m):
+    """Count the scalar footprint's forbidden and outside pixels without storing indices."""
+    if mask.ndim != 2 or mask.size == 0:
+        raise ValueError("building mask must be a non-empty 2D array")
+    if poses.ndim != 2 or poses.shape[1] != 3 or not np.isfinite(poses).all():
+        raise ValueError("poses must be finite with shape [B, 3]")
+    if not (0 < rect_w_m < np.inf and 0 < rect_h_m < np.inf):
+        raise ValueError("rectangle dimensions must be positive and finite")
+    height, width = mask.shape
+    half_diag = 0.5 * math.sqrt(rect_w_m**2 + rect_h_m**2)
+    result = np.empty(len(poses), dtype=np.float32)
+    for i in range(len(poses)):
+        x = np.float64(poses[i, 0])
+        y = np.float64(poses[i, 1])
+        theta = np.float64(poses[i, 2])
+        cos_t, sin_t = math.cos(theta), math.sin(theta)
+        col_min, col_max = math.floor(x - half_diag - 1), math.ceil(x + half_diag + 1)
+        row_min, row_max = math.floor(y - half_diag - 1), math.ceil(y + half_diag + 1)
+        inside, forbidden, outside = 0, 0, 0
+        for row in range(row_min, row_max + 1):
+            dy = row + 0.5 - y
+            for col in range(col_min, col_max + 1):
+                dx = col + 0.5 - x
+                if abs(cos_t * dx + sin_t * dy) <= rect_w_m / 2 and abs(-sin_t * dx + cos_t * dy) <= rect_h_m / 2:
+                    if 0 <= row < height and 0 <= col < width:
+                        inside += 1
+                        forbidden += mask[row, col] > 0
+                    else:
+                        outside += 1
+        if not inside:
+            raise ValueError("hard footprint contains no pixels")
+        if not outside and _rectangle_leaves_grid(x, y, theta, rect_w_m, rect_h_m, height, width):
+            outside = 1
+        result[i] = np.float32(forbidden) + np.float32(outside)
+    return result
 
 
 def compute_obstacle_tensor_violation(obstacle_mask: torch.Tensor, footprint: TensorHardFootprint) -> torch.Tensor:

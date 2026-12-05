@@ -93,8 +93,9 @@ The initialization methods and comparison protocol are defined in
 `markdown/GUIDED_SEARCH.md`. Use a new output directory for each comparison.
 
 The guided search defaults to `guided_search.evolution_backend: "tensor"`.
-Set this field to `"numpy"` to select the original NSGA-II. Without CUDA, both
-requests use NumPy evolution and CPU evaluation/Adam automatically. Explicit
+Set this field to `"numpy"` to select CPU evolution with the original random
+stream and exact candidate selection. Without CUDA, both settings use NumPy
+evolution and CPU evaluation/Adam automatically. Explicit
 `device: "cpu"` forces this mode; `device: "auto"` prefers CUDA. Runtime metadata
 records the actual backend and device. Set `guided_search.popsize`
 for the population and `guided_search.evaluation_batch_size` for footprint

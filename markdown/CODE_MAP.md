@@ -123,7 +123,7 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 
 - `guided_search/search.py`：决策界面的引导式多目标搜索。默认比较平整度、进站长度与累计高差；需求目标和进货原点按配置增加比较项。支配比较用精确查表，不收成权重。
 - `guided_search/evolution.py`：配置后端分派、CPU 时选择 NumPy，以及两后端共用的退火日程与输出。
-- `guided_search/numpy_nsga2.py`：原版逐对支配排序与 NumPy 随机流，供显式对照或 CPU 回退。
+- `guided_search/numpy_nsga2.py` 保留 NumPy 演化的随机流。`guided_search/cpu_selection.py` 实现保持原前沿顺序的精确选择。
 - `guided_search/tensor_nsga2.py`：设备常驻种群、批量锦标赛/算术交叉/高斯变异、约束分层、拥挤距离与环境选择。
 - `guided_search/initialization.py`：原始高斯、均匀和田口采样，以及允许域内按面积均匀采样与实际方法选择。
 - `guided_search/guide.py`：进化前的短程梯度引导；初始化和每步引导检查中心点硬格与原始多边形。损失不参加支配。

@@ -47,6 +47,10 @@ both CPU and CUDA.
 They also verify actual CPU/GPU execution messages, distinguish NumPy evolution
 with CUDA evaluation, check monotonic progress and the final-report phase, and
 require the saved execution description to agree with the running messages.
+`tests/test_guided_cpu_selection.py` compares the CPU selector with the scalar
+implementation, including ordered survivors, crowding ties and equal violations.
+`tests/test_hard_metrics.py` compares the search-time CPU violation count with
+the reporting geometry for rotated sites, grid edges and overhangs.
 `python -m experiments.compare_road_voronoi --output-dir outputs/road-voronoi-check --threads 64`
 separately measures the original scene and complete 9000×9000 scaled/tiled
 stress grids against the original CPU source. It reports first and warm calls,

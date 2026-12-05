@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import torch
+from numba.extending import register_jitable
 
 
 def raster_is_finite(raster: torch.Tensor) -> torch.Tensor:
@@ -158,6 +159,7 @@ def compute_hard_footprints(
     return out
 
 
+@register_jitable
 def _rectangle_leaves_grid(
     x: float,
     y: float,

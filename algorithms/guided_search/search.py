@@ -215,7 +215,8 @@ class GuidedSearch(SiteSearch):
                 batch_size=batch_plan.evaluation_batch_size, pose_bounds=self.pose_bounds)
         else:
             evaluate = NumpySiteEvaluator(problem, modeling, field,
-                include_demand=bool(config.include_demand), pose_bounds=self.pose_bounds)
+                include_demand=bool(config.include_demand), pose_bounds=self.pose_bounds,
+                batch_size=batch_plan.evaluation_batch_size if problem.dem_tensor.device.type == "cpu" else None)
 
         def on_generation(generation: int, total: int) -> None:
             report(0.58 + 0.27 * (generation + 1) / total, "search", f"已完成进化第 {generation + 1}/{total} 代")
