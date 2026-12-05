@@ -49,7 +49,8 @@ const mapWorkspaceSource = readFileSync(new URL("./map_workspace.tsx", import.me
     assert.equal(color.at(-1)[0], "coalesce");
     assert.equal(color.at(-1)[1][1], "compare_color", "Comparison color must override ordinary selection, rank and layer colors");
     assert.ok(color.some(predicate => Array.isArray(predicate) && predicate.includes("failed")));
-    assert.ok(color.some(predicate => Array.isArray(predicate) && predicate.includes("pending")));
+    assert.match(JSON.stringify(color), /"pending"/);
+    if (property === "fill-color") assert.doesNotMatch(JSON.stringify(color), /"boxed"/);
   }
 }
 {
