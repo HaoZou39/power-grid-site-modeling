@@ -23,7 +23,7 @@ from experiments.launch_routing_run import evaluation_metadata, problem_from_sna
 from experiments.protected_farmland import MASK_NAME as FARMLAND_MASK, META_NAME as FARMLAND_METADATA
 from experiments.building_cluster_zones import bind_building_clusters
 from experiments.power_line_catalog import bind_task, snapshot_for_task
-from experiments.routing_table_metrics import fill_missing_clearances, fill_tower_terrain
+from experiments.routing_table_metrics import fill_missing_clearances, fill_tower_terrain, restore_tower_displacements
 from experiments.routing_output import json_safe
 from experiments.routing_geometry_report import route_geometry_fields
 from experiments.routing_reevaluation import EVALUATION_FIELDS as _EVALUATION_FIELDS, evaluate_submitted_routes
@@ -76,6 +76,7 @@ def read_workspace_routes(source: Path) -> dict:
             variant = source_route.get("terrain_variant")
             if not isinstance(variant, dict) or variant.get("id") != key or not variant.get("terrain_refinement"):
                 raise ValueError("筛选线路的塔基微调产物不完整。")
+            restore_tower_displacements(source_route)
             chosen.append({**variant, "number": source_route["number"]})
         else:
             chosen.append(source_route)

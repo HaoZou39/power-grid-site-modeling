@@ -39,7 +39,7 @@ export type RoutingSolution = {
     max_slope_before_deg: number | null; max_slope_after_deg: number | null;
     mean_range_before_m: number | null; mean_range_after_m: number | null;
     length_3d_m_delta: number; crossing_3d_m_delta: number;
-    tower_ranges_before_m: number[]; tower_ranges_after_m: number[];
+    tower_ranges_before_m: number[]; tower_ranges_after_m: number[]; tower_displacements_m?: number[];
   };
   existing_line_crossing_length_m?: number;
   existing_line_crossing_count?: number;
@@ -202,8 +202,10 @@ export function parseRoutingResult(text: string | RoutingBundle, sceneName: stri
     const terrain = route.terrain_refinement;
     if (terrain !== undefined && (!terrain || !Number.isSafeInteger(terrain.moved_towers)
       || terrain.moved_towers < 0 || terrain.moved_towers > route.points.length - 2
-      || ![terrain.tower_ranges_before_m, terrain.tower_ranges_after_m].every(values => Array.isArray(values)
+      || ![terrain.tower_ranges_before_m, terrain.tower_ranges_after_m,
+        ...(terrain.tower_displacements_m === undefined ? [] : [terrain.tower_displacements_m])].every(values => Array.isArray(values)
         && values.length === route.points.length - 2 && values.every(v => Number.isFinite(v) && v >= 0))
+      || (terrain.tower_displacements_m !== undefined && terrain.tower_displacements_m.filter(v => v > 0).length !== terrain.moved_towers)
       || ![terrain.length_3d_m_delta, terrain.crossing_3d_m_delta].every(Number.isFinite)
       || ![terrain.max_slope_before_deg, terrain.max_slope_after_deg, terrain.mean_range_before_m, terrain.mean_range_after_m]
         .every(value => value === null || (Number.isFinite(value) && value >= 0)))) throw new Error("塔基微调报告无效。");

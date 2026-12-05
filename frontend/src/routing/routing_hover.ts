@@ -21,6 +21,17 @@ function pointText(point: ReturnType<typeof pointReadings>, pending: boolean) {
   return `经度 ${point.longitude} · 纬度 ${point.latitude}\n地面海拔 ${elevation}`;
 }
 
+export function worstTowerRelief(route: RoutingSolution) {
+  if (routeMetricsPending(route) || !route.tower_ranges_m) return null;
+  let worst: { number: number; rangeM: number } | null = null;
+  let partial = false;
+  for (const [i, value] of route.tower_ranges_m.entries()) {
+    if (value === null) partial = true;
+    else if (!worst || value > worst.rangeM) worst = { number: i + 1, rangeM: value };
+  }
+  return worst ? { ...worst, partial } : null;
+}
+
 export function towerReadings(route: RoutingSolution, pointIndex: number, frame: SiteFrame) {
   const point = route.points[pointIndex];
   if (point?.role !== "tower") return null;
@@ -28,7 +39,10 @@ export function towerReadings(route: RoutingSolution, pointIndex: number, frame:
   const pending = routeMetricsPending(route);
   const relief = pending ? "" : formatFinite(route.tower_ranges_m?.[index], 2);
   const slope = pending ? "" : formatFinite(route.tower_slopes_deg[index], 1);
-  return { ...pointReadings(point, frame), number: pointIndex, relief: relief ? `${relief} m` : null, slope: slope ? `${slope}°` : null };
+  const terrain = pending ? undefined : route.terrain_refinement;
+  const generation = terrain ? { before: terrain.tower_ranges_before_m[index], after: terrain.tower_ranges_after_m[index],
+    displacement: terrain.tower_displacements_m?.[index] ?? (terrain.moved_towers === 0 ? 0 : null) } : null;
+  return { ...pointReadings(point, frame), number: pointIndex, generation, relief: relief ? `${relief} m` : null, slope: slope ? `${slope}°` : null };
 }
 
 export function towerEngineeringDetails(route: RoutingSolution, index: number): string[] {
@@ -38,9 +52,7 @@ export function towerEngineeringDetails(route: RoutingSolution, index: number): 
   const gap = report?.capped_tower_gaps_m[index];
   const setback = gap === undefined || !report ? "" : report.status === "no_buildings" ? "无已识别建筑" :
     gap >= report.target_m ? `距建筑 ≥ ${report.target_m} m` : metric("距建筑", gap, " m");
-  const terrain = route.terrain_refinement;
-  const history = terrain ? `生成时塔基高差 ${terrain.tower_ranges_before_m[index].toFixed(2)} → ${terrain.tower_ranges_after_m[index].toFixed(2)} m` : "";
-  return [turn, setback, history].filter(Boolean);
+  return [turn, setback].filter(Boolean);
 }
 
 /** When markers overlap, inspect the nearest screen pixel, preferring the selected route on a tie. */

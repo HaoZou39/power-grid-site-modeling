@@ -228,7 +228,7 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
   }, [effectiveMapMode, groups, activeIdsKey, sourceRoutes, pendingRouteIds.join("\u001f"), activeFocusGroupId, showAllCorridorRoutes, cameraCommand]);
   const spanColumns = selected ? visibleSpanColumns(selected.spans) : [];
   const turns = selected ? finiteEntries(selected.turns_deg) : [];
-  const slopes = selected ? finiteEntries(selected.tower_slopes_deg) : [];
+  const slopes = selected && !routeMetricsPending(selected) ? finiteEntries(selected.tower_slopes_deg) : [];
   const panelRef = useRef<HTMLElement>(null);
   // A restored case may start in detail view; never record that first frame as overview.
   const panelSizes = useRef<{ focused: boolean; overview: { width: number; height: number } | null; detail: { width: number; height: number } | null }>({ focused: activeFocusGroupId !== null, overview: null, detail: null });
@@ -392,7 +392,7 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
           selected.building_clearance.status === "met" ? "全部塔基均已达标。" :
           `最近的是第 ${selected.building_clearance.nearest_tower} 基塔，塔基外缘距建筑 ${formatFinite(selected.building_clearance.capped_tower_gaps_m[selected.building_clearance.nearest_tower! - 1], 2)} m。`}
       </p>}
-      {selected?.terrain_refinement && <div className="hud-note">
+      {selected?.terrain_refinement && !routeMetricsPending(selected) && <div className="hud-note">
         <p>生成时微调 {selected.terrain_refinement.moved_towers} / {selected.points.length - 2} 基塔。
           三维线长变化 {formatFinite(selected.terrain_refinement.length_3d_m_delta, 2)} m，
           跨越长度变化 {formatFinite(selected.terrain_refinement.crossing_3d_m_delta, 2)} m。</p>

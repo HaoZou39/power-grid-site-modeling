@@ -16,7 +16,7 @@ import { routingToolbarCommands } from "../../.tmp-routing/routing/routing_toolb
 import { routingEscapeAction, routingRectangle, routingRegionKind, routingSketchPending, routingStroke } from "../../.tmp-routing/routing/routing_interaction.js";
 import { validateRoutingPolygon } from "../../.tmp-routing/routing/routing_polygon.js";
 import { routingCompareColor, routingComparison } from "../../.tmp-routing/routing/routing_compare.js";
-import { nearestRoutingSpan, routingHoverText, routingPointAt, towerEngineeringDetails, towerReadings } from "../../.tmp-routing/routing/routing_hover.js";
+import { nearestRoutingSpan, routingHoverText, routingPointAt, towerEngineeringDetails, towerReadings, worstTowerRelief } from "../../.tmp-routing/routing/routing_hover.js";
 import { proposedRoutingEdit, routingJobFeedback, routingSearchState } from "../../.tmp-routing/agent/routing_search.js";
 import { routingAttachment, routingContext, routingMessages } from "../../.tmp-routing/agent/routing_context.js";
 import { defaultRoutingPreference, readRoutingPreference, writeRoutingPreference } from "../../.tmp-routing/agent/routing_preference.js";
@@ -995,6 +995,16 @@ assert.deepEqual(towerEngineeringDetails(hoverRoute, 0), ["水平转角 8.0°"])
 const flat = towerReadings({ ...hoverRoute, tower_ranges_m: [0], tower_slopes_deg: [0] }, 1, frame);
 assert.deepEqual([flat.relief, flat.slope], ["0.00 m", "0.0°"]);
 assert.equal(towerReadings(hoverRoute, 0, frame), null);
+const rangeLine = { ...hoverRoute, tower_ranges_m: [0, 1.75, 1.75] };
+assert.deepEqual(worstTowerRelief(rangeLine), { number: 2, rangeM: 1.75, partial: false });
+assert.deepEqual(worstTowerRelief({ ...rangeLine, tower_ranges_m: [null, 0] }), { number: 2, rangeM: 0, partial: true });
+for (const ranges of [[], [null], undefined]) assert.equal(worstTowerRelief({ ...rangeLine, tower_ranges_m: ranges }), null);
+assert.equal(worstTowerRelief({ ...rangeLine, constraint_review_pending: true }), null);
+const generated = { ...hoverRoute, terrain_refinement: { tower_ranges_before_m: [2.4], tower_ranges_after_m: [.25],
+  tower_displacements_m: [30], moved_towers: 1 } };
+assert.deepEqual(towerReadings(generated, 1, frame).generation, { before: 2.4, after: .25, displacement: 30 });
+assert.equal(towerReadings({ ...generated, constraint_review_pending: true }, 1, frame).generation, null);
+assert.equal(towerReadings({ ...generated, terrain_refinement: { ...generated.terrain_refinement, tower_displacements_m: undefined } }, 1, frame).generation.displacement, null);
 const locatedRoute = { ...hoverRoute, points: hoverRoute.points.map((p, i) => ({ ...p, longitude_deg: 120 + i / 100,
   latitude_deg: 27 + i / 10, z: i === 0 ? 0 : -3.25 })) };
 const towerText = route => routingHoverText(towerFeature.properties, { ...hoverState, routes: [route] }, frame);
@@ -1272,6 +1282,10 @@ const terrainRow = routingModeContent(terrainPortfolio, "filtered", terrainOptio
 const originalRow = routingModeContent(terrainPortfolio, "all", terrainOptions).allRoutes.find(row => row.id === terrainRow.id);
 assert.equal(terrainRow.objectives.length_3d_m - originalRow.objectives.length_3d_m, 2);
 assert.equal(originalRow.terrain_variant, undefined);
+for (const invalid of [[], [-1], [null], [true], [1, 2], [12]]) {
+  const malformed = { ...terrainRow, terrain_refinement: { ...terrainRow.terrain_refinement, tower_displacements_m: invalid } };
+  assert.throws(() => parseRoutingResult({ ...terrainInput, routes: [malformed] }, "scene", info), /微调报告/);
+}
 const unnumberedInput = JSON.parse(previewText);
 const unnumbered = unnumberedInput.routes.map(({ number, ...row }) => row);
 const legacyRows = parseRoutingResult({ ...unnumberedInput, routes: unnumbered }, "scene", info).routes;

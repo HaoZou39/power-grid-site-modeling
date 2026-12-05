@@ -6,7 +6,7 @@ import type { RefObject } from "react";
 import type { SchemePanelPlacement } from "../map/use_scheme_panel";
 import type { SiteFrame } from "../map/site_frame";
 import { useSchemePanel } from "../map/use_scheme_panel";
-import { routingHoverText, towerEngineeringDetails, towerReadings } from "./routing_hover";
+import { routingHoverText, towerEngineeringDetails, towerReadings, worstTowerRelief } from "./routing_hover";
 import type { RoutingInspection, RoutingMapState } from "./routing_layer";
 import { formatFinite, maxTurnText, routeMetricsPending, routingViolationLines, visibleSpanColumns } from "./routing_result";
 import type { RoutingSolution } from "./routing_result";
@@ -41,6 +41,9 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
   const maxTurn = maxTurnText(route);
   const number = state.routeNumbers?.[route.id];
   const pending = routeMetricsPending(route);
+  const radius = task?.tower_radius_m;
+  const footprint = typeof radius === "number" && Number.isFinite(radius) && radius > 0 ? `本塔半径 ${radius} m 内` : "本塔占地范围内";
+  const worst = target.kind === "route" ? worstTowerRelief(route) : null;
   const infeasible = !pending && route.is_feasible === false;
   const violationLines = routingViolationLines(route, task);
   useEffect(() => {
@@ -74,11 +77,15 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
           <div><dt title="塔基范围内最高与最低地面的高差，越小越平坦">塔基高差</dt><dd>{tower.relief ?? "—"}</dd></div>
           <div><dt title="塔基范围内最陡处的地形坡度">最大坡度</dt><dd>{tower.slope ?? "—"}</dd></div>
         </dl>
+        <p className="hud-note">塔基高差取{footprint}最高点与最低点的高度差。</p>
+        {tower.generation && <p className="hud-note" aria-label="生成时塔位微调">
+          生成时塔基高差 {formatFinite(tower.generation.before, 2)} → {formatFinite(tower.generation.after, 2)} m
+          <br />{tower.generation.displacement === null ? "水平位移未记录" : `距原位 ${formatFinite(tower.generation.displacement, 2)} m（水平）`}
+        </p>}
         <p className="tower-coordinates"><span>经度 {tower.longitude}</span><span>纬度 {tower.latitude}</span></p>
         {!pending && (!tower.elevation || !tower.relief || !tower.slope) && <p className="hud-note">— 表示暂无地形数据。</p>}
         {state.resultStale && !pending && <p className="hud-evaluation">当前显示上次配置的结果。</p>}
         <details key={`${route.id}-${tower.number}`}><summary>更多指标</summary>
-          <p className="hud-note">塔基高差是塔基范围内最高与最低地面的高程差，越小越平坦。</p>
           {towerEngineeringDetails(route, tower.number - 1).map(line => <p key={line}>{line}</p>)}
           {routeMetrics}
           {spanTable && <><p className="hud-kicker">逐档指标</p>{spanTable}</>}
@@ -86,6 +93,10 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
       </> : <>
         <p className="hud-kicker">{target.kind === "endpoint" ? "接入点信息" : "线路信息"}</p>
         {detail && <p className="routing-inspection-text">{detail}</p>}
+        {target.kind === "route" && !pending && route.points.length > 2 && (worst
+          ? <div className="hud-actions" aria-label="线路塔基高差"><span>{worst.partial ? "已评价塔位中最大高差" : "最大塔基高差"} {formatFinite(worst.rangeM, 2)} m</span>
+            <button type="button" disabled={towerEdit} onClick={() => state.onSelect(route.id, { kind: "tower", pointIndex: worst.number })}>查看 {worst.number} 号塔</button>
+          </div> : <p className="hud-note">塔基高差暂无数据。</p>)}
         {routeSummary && <p className="hud-kicker">线路指标</p>}{routeMetrics}
       </>}
       {route.evaluation_error && <p className="hud-evaluation error">重新评价失败：{route.evaluation_error} {!towerEdit && <button type="button" onClick={onRetry}>重试</button>}</p>}

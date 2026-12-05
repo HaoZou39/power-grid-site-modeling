@@ -261,6 +261,7 @@
     "routing_building_clearance_filter_m": null,
     "routing_result": {
         "building_clearance_merge_tolerance_m": 5,
+        "terrain_range_tolerance_m": 0.2,
         "terrain_step_m": [2, 5, 10],
         "terrain_directions": 8,
         "terrain_expansion_stages_m": [[20, 35, 50], [65, 80, 95, 100]],

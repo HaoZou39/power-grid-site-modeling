@@ -37,6 +37,77 @@ def test_neighbor_move_reaches_flat_ground_when_single_moves_break_span_limit():
     assert report["mean_range_before_m"] > report["mean_range_after_m"] == 0
 
 
+def controlled_terrain(monkeypatch, readings, *, landuse=None, no_cross_zones=()):
+    # Isolate candidate choice from the raster kernel. Geometry and engineering checks are real.
+    def scorer(evaluator, capacity):
+        return lambda sites: np.array([readings.get(tuple(site), (5., 4.)) for site in sites])
+    monkeypatch.setattr("algorithms.routing.terrain_refinement.terrain_scorer", scorer)
+    problem = make_problem(start=(3, 16), end=(29, 16), landuse=landuse, no_cross_zones=no_cross_zones)
+    config = replace(load_default_config().routing_result, terrain_step_m=[4, 8], terrain_directions=4,
+                     terrain_passes=1, terrain_expansion_stages_m=[], terrain_range_tolerance_m=.2)
+    return TowerTerrainRefiner(RouteEvaluator(problem), config).refine(Route(np.array([[16., 16.]])))
+
+
+@pytest.mark.parametrize("after, expected", [(1.01, 0.), (1., 0.), (.99, 4.), (.9, 4.)])
+def test_only_move_for_meaningful_footprint_range_reduction(monkeypatch, after, expected):
+    _, report = controlled_terrain(monkeypatch, {(16, 16): (4, 1.2), (20, 16): (2, after)})
+    assert report["tower_displacements_m"] == [expected]
+
+
+def test_relief_precedes_slope_and_similar_footprints_prefer_less_movement(monkeypatch):
+    readings = {(16, 16): (5, 1.4), (16, 20): (1, .9), (20, 16): (8, .31), (24, 16): (7, .15)}
+    route, metrics = controlled_terrain(monkeypatch, readings)
+    np.testing.assert_array_equal(route.towers, [[20, 16]])
+    assert metrics["tower_ranges_after_m"] == [.31] and metrics["max_slope_after_deg"] == 8
+    # The absolute best candidate lies behind a forbidden crossing. Use the best feasible band.
+    readings[(16, 20)] = (5, .7)
+    readings[(20, 16)] = (5, .8)
+    readings[(16, 24)] = (8, 0.)
+    zone = [[[15, 21], [17, 21], [17, 26], [15, 26]]]
+    route, _ = controlled_terrain(monkeypatch, {**readings, (24, 16): (7, 4)}, no_cross_zones=zone)
+    np.testing.assert_array_equal(route.towers, [[20, 16]])
+
+
+def test_similar_candidates_rank_by_line_length_then_crossing_length(monkeypatch):
+    readings = {(16, 16): (10, 2.), (16, 20): (3, .1), (16, 12): (3, .05), (20, 16): (3, .15)}
+    route, _ = controlled_terrain(monkeypatch, readings)
+    np.testing.assert_array_equal(route.towers, [[20, 16]])
+    # Symmetric detours have equal line length. Only the upper detour passes through buildings.
+    landuse = np.zeros((32, 32), dtype=int)
+    landuse[11:16, 7:10] = 2
+    route, _ = controlled_terrain(monkeypatch, {**readings, (20, 16): (3, 4.)}, landuse=landuse)
+    np.testing.assert_array_equal(route.towers, [[16, 20]])
+
+
+def test_visits_towers_by_their_own_footprint_range(monkeypatch):
+    _, refiner = terrain_problem((4, 12), (28, 12))
+
+    def neighborhood(x, y):
+        slope, relief = {8: (18, .3), 16: (4, 2.4), 24: (9, 1.2)}[x]
+        return np.array([[x, y]]), np.array([[slope, relief]]), np.array([0])
+
+    visits = []
+
+    def visit(i, neighborhoods, current, points, end, crossings, count):
+        visits.append(i)
+        return False, count
+    monkeypatch.setattr(refiner, "neighborhood", neighborhood)
+    monkeypatch.setattr(refiner, "_visit", visit)
+    refiner.refine(Route(np.array([[8, 12], [16, 12], [24, 12]])))
+    assert visits == [1, 2, 0]
+
+
+def test_flat_footprints_at_different_elevations_stay_put():
+    dem = np.zeros((32, 32))
+    dem[:, 16:] = 60.
+    evaluator = RouteEvaluator(make_problem(dem=dem))
+    route = Route(np.array([[8., 8.], [24., 8.]]))
+    refined, report = TowerTerrainRefiner(evaluator, load_default_config().routing_result).refine(route)
+    np.testing.assert_array_equal(refined.towers, route.towers)
+    assert report["tower_ranges_before_m"] == report["tower_ranges_after_m"] == [0., 0.]
+    assert report["tower_displacements_m"] == [0., 0.]
+
+
 def test_no_slack_or_no_towers_preserves_original_geometry():
     evaluator, refiner = terrain_problem((1, 12), (25, 12))
     route = Route(np.array([[9, 12], [17, 12]]))
@@ -88,6 +159,7 @@ def test_tiled_terrain_matches_individual_disk_checks(dtype):
 
 
 @pytest.mark.parametrize("changes", [
+    {"terrain_range_tolerance_m": -1}, {"terrain_range_tolerance_m": float("nan")}, {"terrain_range_tolerance_m": True},
     {"terrain_expansion_stages_m": [[0]]}, {"terrain_expansion_stages_m": [[]]},
     {"terrain_expansion_stages_m": [[20], [20]]}, {"terrain_expansion_directions": 2},
 ])

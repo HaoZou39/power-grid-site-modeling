@@ -482,6 +482,7 @@ class RoutingResultConfig:
 
     max_tortuosity: float
     building_clearance_merge_tolerance_m: float
+    terrain_range_tolerance_m: float
     terrain_step_m: list[float]
     terrain_directions: int
     terrain_expansion_stages_m: list[list[float]]
@@ -498,6 +499,9 @@ class RoutingResultConfig:
         tolerance = self.building_clearance_merge_tolerance_m
         if type(tolerance) not in (int, float) or not math.isfinite(tolerance) or tolerance < 0:
             raise ValueError("building clearance merge tolerance must be finite and nonnegative")
+        relief = self.terrain_range_tolerance_m
+        if type(relief) not in (int, float) or not math.isfinite(relief) or relief < 0:
+            raise ValueError("routing_result.terrain_range_tolerance_m must be finite and nonnegative")
         if not isinstance(self.terrain_expansion_stages_m, list):
             raise ValueError("routing_result.terrain_expansion_stages_m requires a list of stages")
         previous = 0.

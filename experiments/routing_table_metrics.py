@@ -18,6 +18,33 @@ from modeling.routing.geometry import footprint_terrain
 METRIC = "min_building_clearance_m"
 
 
+def restore_tower_displacements(source):
+    """Pair the original and refined geometry from the same historical portfolio entry."""
+    variant = source.get("terrain_variant")
+    if not isinstance(variant, dict) or variant.get("id") != source.get("id"):
+        return False
+    report = variant.get("terrain_refinement")
+    if not isinstance(report, dict) or "tower_displacements_m" in report:
+        return False
+    before, after = source["points"], variant["points"]
+    if len(before) != len(after) or len(before) < 2:
+        return False
+    distances = []
+    for i, (a, b) in enumerate(zip(before, after)):
+        role = "start" if i == 0 else "end" if i == len(before) - 1 else "tower"
+        if a.get("role", role) != role or b.get("role", role) != role:
+            return False
+        distance = math.hypot(b["x"] - a["x"], b["y"] - a["y"])
+        if not math.isfinite(distance) or (role != "tower" and distance != 0):
+            return False
+        if role == "tower":
+            distances.append(distance)
+    if sum(distance > 0 for distance in distances) != report.get("moved_towers"):
+        return False
+    report["tower_displacements_m"] = distances
+    return True
+
+
 def _needs_tower_terrain(route, *, refresh=False):
     if route.get("manual_edit_pending_evaluation") or route.get("constraint_review_pending"):
         return False
@@ -150,10 +177,13 @@ def routing_table_artifact(path: Path) -> dict | None:
         return None
     directory = path.parent
     candidates = payload.get("candidates", [])
+    displacements = False
     if path.name == "filter_snapshot.json":
         routes = [item["data"] for item in candidates]
     else:
         routes = [*payload.get("routes", []), *payload.get("screened_routes", [])]
+        for route in routes:
+            displacements |= restore_tower_displacements(route)
         routes += [route["terrain_variant"] for route in routes if route.get("terrain_variant")]
     context = payload.get("context", {})
     frame = payload.get("frame") or context.get("frame")
@@ -164,7 +194,7 @@ def routing_table_artifact(path: Path) -> dict | None:
     needs_clearance = any(METRIC not in route and not route.get("manual_edit_pending_evaluation") for route in routes)
     needs_terrain = any(_needs_tower_terrain(route) for route in routes)
     if not incomplete and not needs_clearance and not needs_terrain:
-        return None
+        return payload if displacements else None
     task = context.get("task")
     config = directory / "resolved_config.json"
     if task is None:
@@ -189,7 +219,7 @@ def routing_table_artifact(path: Path) -> dict | None:
         route.update(route_geometry_fields(frame, route["points"], dem=dem if missing else None))
     restored = fill_missing_clearances(routes, radius, lambda: raster("landuse_1m.npy")) if needs_clearance else False
     terrain = fill_tower_terrain(routes, radius, lambda: raster("dem_1m.npy")) if needs_terrain else False
-    if not incomplete and not restored and not terrain:
+    if not incomplete and not restored and not terrain and not displacements:
         return None
     for item in candidates:
         if "tortuosity_k" in item["data"]:

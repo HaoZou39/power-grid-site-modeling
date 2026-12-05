@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from backend.app.main import create_app
 from config.routing_task import RoutingRunConfig
 from data_tools.metric_grid import frame_id
+from experiments.routing_table_metrics import routing_table_artifact
 from modeling.routing.compiled_evaluator import VIOLATION_NAMES
 from modeling.routing.types import RoutingFrame
 
@@ -540,6 +541,12 @@ def test_refined_case_uses_moved_towers_and_preserves_generation_report(routing_
     actual = json.loads((root / res.json()["id"] / "routes.json").read_text())["routes"]
     assert [r["id"] for r in actual] == manifest["filtered_route_ids"]
     assert all(r["points"][1]["y"] == 9 and r["is_feasible"] and r["terrain_refinement"]["moved_towers"] == 1 for r in actual)
+    assert all(r["terrain_refinement"]["tower_displacements_m"] == [1.] for r in actual)
+    viewed = routing_table_artifact(path)
+    for raw in viewed["routes"]:
+        if raw["id"] in manifest["filtered_route_ids"]:
+            assert raw["terrain_variant"]["terrain_refinement"]["tower_displacements_m"] == [1.]
+    assert "tower_displacements_m" not in path.read_text()
 
 
 def test_save_uses_submitted_edits_and_rechecks_objective_identity(routing_workspace):

@@ -272,6 +272,7 @@ def build_from_result(problem: RoutingProblem, result: RoutingResult, form: dict
         portfolio["clearance_screen"] = {"threshold_m": threshold, **counts}
         portfolio["counts"].update(all_pareto=len(geometries), **counts)
     portfolio["terrain_refinement"] = {"seconds": elapsed, "reevaluated_routes": reevaluated,
+        "criterion": "tower_footprint_range_m", "range_tolerance_m": config.terrain_range_tolerance_m,
         "step_m": config.terrain_step_m, "directions": config.terrain_directions, "passes": config.terrain_passes,
         "expansion_stages_m": config.terrain_expansion_stages_m, "expansion_directions": config.terrain_expansion_directions}
     return geometries, portfolio, screened
