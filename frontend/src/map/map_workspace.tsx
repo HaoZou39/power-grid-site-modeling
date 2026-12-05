@@ -944,6 +944,11 @@ export function MapWorkspace({ health }: { health: string }) {
     setSiteReviewOpen(true);
     setSiteBoxSelecting(true);
   }
+
+  function closeSiteReview() {
+    setSiteReviewOpen(false);
+    setSiteBoxSelecting(false);
+  }
   const preparing = running && (job?.plugin_id === PREPARE_PLUGIN || job?.plugin_id === BUILD_SCENE_PLUGIN);
   const shownJobLine = mapJobStatusLine(job && job.plugin_id !== BUILD_SCENE_PLUGIN ? job : null, submittingShownJob);
   const shownSiteOutcome = siteOutcome && siteOutcome.sceneId === scene?.id
@@ -3673,7 +3678,8 @@ export function MapWorkspace({ health }: { health: string }) {
       />}
       <MapToolbar
         siteBoxSelection={problemType === "site" ? {
-          active: siteBoxSelecting, disabled: !mapFootprints.length || siteReviewDisabled, onToggle: toggleSiteBox,
+          active: siteReviewOpen, disabled: !edit.poses.length,
+          onToggle: () => siteReviewOpen ? closeSiteReview() : setSiteReviewOpen(true),
         } : undefined}
         routing={problemType === "routing" ? { busy: routing.busy, endpointsLocked: routing.endpointsLocked, allowStopPrepare: preparing && !routingBusy, editDisabled: !sceneReady || scene?.read_only === true, picking: routing.pick, beginPick: routing.beginPick } : undefined}
         poseAddDisabled={!sceneReady || running || scene?.read_only === true}
@@ -4057,7 +4063,7 @@ export function MapWorkspace({ health }: { health: string }) {
           <header>
             <strong>方案重评</strong>
             <button type="button" className="agent-min" aria-label="关闭方案重评"
-              onClick={() => { setSiteReviewOpen(false); setSiteBoxSelecting(false); }}>×</button>
+              onClick={closeSiteReview}>×</button>
           </header>
           {sitePendingCount > 0 && <p>{sitePendingCount} 个方案待重评</p>}
           {boxedIds.size > 0 && <p>已选 {boxedIds.size} 个方案</p>}
@@ -4067,7 +4073,7 @@ export function MapWorkspace({ health }: { health: string }) {
               重评全部待评方案（{sitePendingCount}）
             </button>}
             <button type="button" aria-pressed={siteBoxSelecting} disabled={siteReviewDisabled && !siteBoxSelecting}
-              onClick={toggleSiteBox}>{siteBoxSelecting ? "取消框选" : "框选方案"}</button>
+              onClick={toggleSiteBox}>{siteBoxSelecting ? "取消框选" : "框选重评方案"}</button>
             {boxedIds.size > 0 && <>
               <button type="button" disabled={siteReviewDisabled}
                 onClick={() => void reevaluateStaleSolutions([...boxedIds], true)}>重评所选方案</button>

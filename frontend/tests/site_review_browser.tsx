@@ -83,6 +83,15 @@ async function run() {
   document.querySelector<HTMLButtonElement>('[aria-label="关闭方案重评"]')!.click();
   button("编辑")!.click();
   await wait();
+  const reviewToggle = [...document.querySelectorAll<HTMLButtonElement>('.ribbon-commands button')]
+    .find(item => item.textContent?.trim() === "框选重评方案")!;
+  check(reviewToggle?.getAttribute("aria-pressed") === "false", "the toolbar names the inactive review entry");
+  reviewToggle.click();
+  await wait();
+  check(reviewToggle.classList.contains("active") && document.querySelector(".site-review-dialog"), "opening the dialog highlights the entry");
+  reviewToggle.click();
+  await wait();
+  check(!reviewToggle.classList.contains("active") && !document.querySelector(".site-review-dialog"), "clicking again closes the dialog and removes highlight");
   const zone = [...document.querySelectorAll(".tool-nest")].find(group => group.firstElementChild?.textContent === "禁区");
   [...zone!.querySelectorAll("button")].find(item => item.textContent === "方框")!.click();
   await wait();
@@ -94,6 +103,7 @@ async function run() {
     await wait();
   }
   check(button("重评全部待评方案（2）"), "committing a zone opens the dialog and marks all candidates pending");
+  check(reviewToggle.getAttribute("aria-pressed") === "true", "automatic opening also highlights the entry");
   button("文件")!.click();
   await wait();
   button("导出 CSV")!.click();
@@ -102,7 +112,7 @@ async function run() {
   button("另存当前实验")!.click();
   await wait();
   check(document.body.textContent?.includes("请完成待重评或失败方案的评价"), "case save requires completed evaluation");
-  button("框选方案")!.click();
+  document.querySelector<HTMLButtonElement>(".site-review-dialog button[aria-pressed]")!.click();
   await wait();
   check(document.querySelector(".map-rect-hint")?.textContent?.includes("框选站址"), "map gives the box hint");
   const canvas = map.getCanvas(), rect = canvas.getBoundingClientRect();

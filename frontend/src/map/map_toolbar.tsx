@@ -143,7 +143,7 @@ export function MapToolbar({
     poseAddDisabledReason,
   });
   if (siteBoxSelection && !routing) baseCommands.push({
-    id: "site-box-selection", group: "编辑", label: siteBoxSelection.active ? "取消框选" : "框选方案",
+    id: "site-box-selection", group: "编辑", label: "框选重评方案",
     active: siteBoxSelection.active, disabled: siteBoxSelection.disabled && !siteBoxSelection.active,
     quick: false, run: siteBoxSelection.onToggle,
   });
@@ -464,6 +464,7 @@ function ToolbarButton({ command }: { command: ToolbarCommand }) {
       type="button"
       className={[command.active ? "active" : "", command.emphasis === "primary" ? "toolbar-primary" : ""].filter(Boolean).join(" ")}
       disabled={command.disabled}
+      aria-pressed={command.id === "site-box-selection" ? command.active : undefined}
       title={command.title}
       onClick={command.run}
     >
