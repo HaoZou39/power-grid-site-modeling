@@ -54,8 +54,9 @@ def create_app(
     if favorite_db_path is None:
         favorite_db_path = favorites_db_path()
     scene_regions = SceneRegionRepository(favorite_db_path)
+    route_favorites = RouteFavoriteRepository(favorite_db_path)
     service = JobService(
-        scene_regions=scene_regions,
+        scene_regions=scene_regions, route_favorites=route_favorites,
         repository=create_job_repository(database_url),
         queue=create_task_queue(redis_url),
         registry=registry if registry is not None else build_registry(),
@@ -127,7 +128,7 @@ def create_app(
         experiment_root or os.getenv("EXPERIMENT_OUTPUT_ROOT", "outputs")
     )
     app.state.favorite_point_repository = FavoritePointRepository(favorite_db_path)
-    app.state.route_favorite_repository = RouteFavoriteRepository(favorite_db_path)
+    app.state.route_favorite_repository = route_favorites
     app.state.scene_regions = scene_regions
     app.include_router(scene_regions_router)
     app.include_router(router())

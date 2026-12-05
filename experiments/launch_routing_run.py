@@ -18,8 +18,8 @@ from config.project_config import RoutingConfig
 from experiments.output_writer import prepare_output_dir, staged_experiment
 from experiments.protected_farmland import MASK_NAME as FARMLAND_MASK, META_NAME as FARMLAND_METADATA
 from experiments.routing_output import write_routing_json, write_routing_outputs
-from experiments.building_cluster_zones import bind_building_clusters
-from experiments.power_line_catalog import bind_task, snapshot_for_task, snapshot_records
+from experiments.routing_constraints import bind_routing_sources
+from experiments.power_line_catalog import snapshot_for_task, snapshot_records
 from experiments.scene_lock import scene_write_lock
 from experiments.scene_store import ensure_scene_readable, scene_directory, scenes_root
 from experiments.scene_version import scene_data_version
@@ -167,13 +167,7 @@ def _launch_routing_run(task, reporter, output_root, routing_search, thread_repo
         snapshot = staged / "scene_snapshot"
         rgb_cache_report = {}
         flow_options = {"flow_task": task, "rgb_cache_report": rgb_cache_report} if task.algorithm.flow_matching.mode != "off" else {}
-        if not {"building_cluster_zones", "shared_power_lines"} <= task.model_fields_set:
-            scene = scene_directory(scenes_root(), task.scene_name)
-            with scene_write_lock(task.scene_name, scene.parent, blocking=True):
-                if "shared_power_lines" not in task.model_fields_set:
-                    task = bind_task(scene, task)
-                if "building_cluster_zones" not in task.model_fields_set:
-                    task = bind_building_clusters(scene, task)
+        task = bind_routing_sources(scene_directory(scenes_root(), task.scene_name), task, replay=True)
         if task.shared_power_lines is not None:
             flow_options["power_task"] = task
         metadata = snapshot_routing_scene(task.scene_name, snapshot, **flow_options)

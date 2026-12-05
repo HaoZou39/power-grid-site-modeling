@@ -21,8 +21,8 @@ from data_tools.metric_grid import frame_id
 from experiments.case_artifacts import number_routing_routes, write_routing_case
 from experiments.launch_routing_run import evaluation_metadata, problem_from_snapshot
 from experiments.protected_farmland import MASK_NAME as FARMLAND_MASK, META_NAME as FARMLAND_METADATA
-from experiments.building_cluster_zones import bind_building_clusters
-from experiments.power_line_catalog import bind_task, snapshot_for_task
+from experiments.routing_constraints import bind_routing_sources
+from experiments.power_line_catalog import snapshot_for_task
 from experiments.routing_table_metrics import fill_missing_clearances, fill_tower_terrain, restore_tower_displacements
 from experiments.routing_output import json_safe
 from experiments.routing_geometry_report import route_geometry_fields
@@ -117,7 +117,7 @@ def save_submitted_routes(output_root: Path, name: str, task, source: Path, subm
         frame = RoutingFrame.from_metadata(metadata)
         if json_safe(asdict(frame)) != original.get("frame"):
             raise ValueError("线路结果与当前场景的坐标网格不一致。")
-        task = bind_building_clusters(scene, bind_task(scene, task), check_request=True)
+        task = bind_routing_sources(scene, task, replay=False)
         names = _objective_names(task)
         distance = task.building_clearance_target_m or task.building_clearance_filter_m
         validate_submitted_routes(frame, task, submitted)
@@ -197,7 +197,7 @@ def save_routing_workspace(output_root: Path, name: str, task, source: Path, edi
             frame = RoutingFrame.from_metadata(metadata)
             if json_safe(asdict(frame)) != original.get("frame"):
                 raise ValueError("线路结果与当前场景的坐标网格不一致。")
-            task = bind_building_clusters(scene, bind_task(scene, task), check_request=True)
+            task = bind_routing_sources(scene, task, replay=False)
             _require_endpoints(frame, task, routes)
             fallback = _reuse_block_reason(metadata, task, original, source)
             validate_s = time.perf_counter() - validate_started

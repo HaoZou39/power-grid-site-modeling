@@ -107,4 +107,11 @@ def with_route_favorites(config, repository, config_model=None):
             except ValueError as exc:
                 raise ValueError("收藏线路超出当前场景范围，请删除该收藏或恢复场景范围后再计算。") from exc
             lines.append({"id": PREFIX + favorite["id"], "points": points})
-    return {**config, "existing_power_lines": lines}
+    result = {**config, "existing_power_lines": lines}
+    if config_model is not None and "favorite_line_by_route" in config_model.model_fields:
+        route_ids = {route.id for route in parsed.routes}
+        result["favorite_line_by_route"] = {
+            row["route_id"]: PREFIX + row["id"] for row in favorites
+            if parsed.source_experiment_id and row["experiment_id"] == parsed.source_experiment_id and row["route_id"] in route_ids
+        }
+    return result

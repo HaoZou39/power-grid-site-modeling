@@ -114,14 +114,20 @@ def save_routing_case(
     routes: list[dict[str, Any]] | None = None,
     evaluation_job_id: str | None = None,
     evaluation_job_ids: list[str] | None = None,
+    *, scene_regions=None, favorites=None,
 ) -> tuple[str, int]:
     from config.routing_task import RoutingRunConfig
     from experiments.save_routing_workspace import save_routing_workspace, save_submitted_routes
 
-    # The display name is stored separately from the task's directory name.
-    task = RoutingRunConfig.model_validate({**task_config, "experiment_name": "routing-workspace"})
-    require_idle_scene(repository, task.scene_name)
-    with pin_auto_result(catalog.root, source_id):
+    from backend.app.application.routing_workspace import bind_workspace_geometry
+    from experiments.scene_lock import scene_write_lock
+    from experiments.scene_store import scene_directory, scenes_root
+
+    task_config = {**task_config, "experiment_name": "routing-workspace"}
+    scene = scene_directory(scenes_root(), task_config.get("scene_name", RoutingRunConfig.model_fields["scene_name"].default))
+    with pin_auto_result(catalog.root, source_id), scene_write_lock(scene.name, scene.parent, blocking=True):
+        require_idle_scene(repository, scene.name)
+        task = RoutingRunConfig.model_validate(bind_workspace_geometry(scene.name, task_config, scene_regions, favorites))
         record = catalog.get_experiment(source_id)
         source_name = "filter_snapshot.json" if record.summary.get("case_kind") == "filter_result" else "routes.json"
         source, _ = catalog.resolve_artifact(source_id, source_name)

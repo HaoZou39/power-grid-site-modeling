@@ -13,6 +13,8 @@ from typing import Any
 
 from backend.app.domain.jobs import TERMINAL_JOB_STATUSES, JobCancelled, JobRecord, JobStatus
 from backend.app.domain.plugins import PluginError, PluginRegistry, PluginResult
+from backend.app.application.routing_workspace import bind_workspace_geometry
+from backend.app.infrastructure.route_favorites import RouteFavoriteRepository
 from backend.app.infrastructure.queue import TaskQueue
 from backend.app.infrastructure.repository import JobRepository
 from backend.app.infrastructure.scene_regions import SceneRegionRepository
@@ -44,11 +46,12 @@ def release_cuda_cache() -> None:
 
 class JobService:
     def __init__(self, repository: JobRepository, queue: TaskQueue, registry: PluginRegistry,
-                 scene_regions: SceneRegionRepository | None = None) -> None:
+                 scene_regions: SceneRegionRepository | None = None, route_favorites: RouteFavoriteRepository | None = None) -> None:
         self.repository = repository
         self.queue = queue
         self.registry = registry
         self.scene_regions = scene_regions
+        self.route_favorites = route_favorites
 
     def list_plugins(self) -> list[dict[str, Any]]:
         return [spec.to_dict() for spec in self.registry.list_specs()]
@@ -74,21 +77,19 @@ class JobService:
                 if str(scene_name) in self.repository.active_scene_names():
                     raise SceneBusyError("该场景已有排队、运行或取消中的任务。")
                 from experiments.scene_store import ensure_scene_writable, scene_directory, scenes_root
-                ensure_scene_writable(scene_directory(scenes_root(), str(scene_name)))
-                if self.scene_regions is not None:
-                    if plugin_id in {"routing.nsga2", "routing.reevaluate_routes"}:
-                        config = self.scene_regions.bind(str(scene_name), "routing", config)
-                    elif "feasible_zones" in defaults:
-                        config = self.scene_regions.bind(str(scene_name), "site", config, refine=refine_within_scene)
+                scene = scene_directory(scenes_root(), str(scene_name))
+                ensure_scene_writable(scene)
                 if plugin_id in {"routing.nsga2", "routing.reevaluate_routes"}:
                     from config.routing_task import RoutingRunConfig
-                    from experiments.power_line_catalog import bind_task
-                    from experiments.building_cluster_zones import bind_building_clusters
-                    scene = scene_directory(scenes_root(), str(scene_name))
+                    from experiments.routing_constraints import bind_routing_sources
+                    config = bind_workspace_geometry(scene.name, config, self.scene_regions, self.route_favorites,
+                                                     review=plugin_id == "routing.reevaluate_routes")
                     routing_config = {key: value for key, value in config.items() if key in RoutingRunConfig.model_fields}
-                    task = bind_task(scene, RoutingRunConfig.model_validate(routing_config))
-                    task = bind_building_clusters(scene, task, check_request=True)
+                    routing_config.setdefault("experiment_name", "reevaluation")
+                    task = bind_routing_sources(scene, RoutingRunConfig.model_validate(routing_config), replay=False)
                     config = {**config, **task.model_dump(include={"shared_power_lines", "building_cluster_zones"})}
+                elif self.scene_regions is not None and "feasible_zones" in defaults:
+                    config = self.scene_regions.bind(scene.name, "site", config, refine=refine_within_scene)
                 if plugin_id in {"site.reevaluate_poses", "routing.reevaluate_routes"}:
                     from experiments.scene_version import scene_data_version
                     version = scene_data_version(scene_directory(scenes_root(), str(scene_name)))

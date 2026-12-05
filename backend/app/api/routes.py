@@ -1161,15 +1161,11 @@ def router() -> APIRouter:
     @api.post("/routing-experiments", status_code=201)
     async def save_routing_experiment(payload: SaveRoutingExperimentRequest, request: Request) -> dict[str, Any]:
         try:
-            from backend.app.infrastructure.route_favorites import with_route_favorites
-            task = await asyncio.to_thread(with_route_favorites, {**payload.task, "experiment_name": "routing-workspace"},
-                                          request.app.state.route_favorite_repository)
-            scene_id = task.get("scene_name") or load_default_config().default_scene
-            task = await asyncio.to_thread(request.app.state.scene_regions.bind, scene_id, "routing", task)
             catalog = experiments(request)
             experiment_id, count = await asyncio.to_thread(
-                save_routing_case, catalog, service(request).repository, payload.name, task,
-                payload.source_experiment_id, edited_towers=payload.edited_towers, retained_route_ids=payload.retained_route_ids,
+                save_routing_case, catalog, service(request).repository, payload.name, payload.task,
+                payload.source_experiment_id, scene_regions=request.app.state.scene_regions, favorites=request.app.state.route_favorite_repository,
+                edited_towers=payload.edited_towers, retained_route_ids=payload.retained_route_ids,
                 routes=payload.routes, evaluation_job_id=payload.evaluation_job_id, evaluation_job_ids=payload.evaluation_job_ids)
         except SelectionChanged as exc:
             raise HTTPException(409, detail={"code": "building_clusters_changed", "message": str(exc)}) from exc
@@ -1287,11 +1283,6 @@ def router() -> APIRouter:
                 if isinstance(algorithm, dict) and not {"devices", "cpu_threads"} <= algorithm.keys():
                     from config.routing_task import new_routing_task
                     config = new_routing_task(config, await compute_inventory(request))
-            if payload.plugin_id in {"routing.nsga2", "routing.reevaluate_routes"}:
-                from backend.app.infrastructure.route_favorites import with_route_favorites
-                from plugins.routing_reevaluation_plugin import ReevaluateRoutesConfig
-                model = ReevaluateRoutesConfig if payload.plugin_id == "routing.reevaluate_routes" else None
-                config = await asyncio.to_thread(with_route_favorites, config, request.app.state.route_favorite_repository, model)
             record = await asyncio.to_thread(service(request).create_job, payload.plugin_id, config,
                                              refine_within_scene=payload.refine_within_scene)
         except SelectionChanged as exc:

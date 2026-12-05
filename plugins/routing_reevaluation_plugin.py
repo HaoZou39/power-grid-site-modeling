@@ -51,6 +51,7 @@ class ReevaluateRoutesConfig(RoutingRunConfig):
     expected_frame_id: str = Field(min_length=1)
     source_experiment_id: str | None = None
     expected_edit_revision: int | None = Field(default=None, ge=0)
+    favorite_line_by_route: dict[str, str] | None = None
     routes: list[SubmittedRoute] = Field(min_length=1)
 
     @model_validator(mode="after")
@@ -68,7 +69,7 @@ class ReevaluateRoutesPlugin:
 
     def describe(self):
         schema = plugin_schema(ReevaluateRoutesConfig)
-        for key in ("building_cluster_zones", "shared_power_lines"):
+        for key in ("building_cluster_zones", "shared_power_lines", "favorite_line_by_route"):
             schema["properties"].pop(key)
         return PluginSpec(self.id, self.version, "evaluation", "重新评价已有线路",
                           "固定已有杆塔坐标，按当前工程约束重新评价，不搜索。", schema)
@@ -86,7 +87,7 @@ class ReevaluateRoutesPlugin:
         from modeling.routing.types import RoutingFrame
 
         parsed = ReevaluateRoutesConfig.model_validate(config)
-        task = RoutingRunConfig.model_validate(parsed.model_dump(exclude={"expected_revision", "expected_frame_id", "routes", "source_experiment_id", "expected_edit_revision"}))
+        task = RoutingRunConfig.model_validate(parsed.model_dump(exclude={"expected_revision", "expected_frame_id", "routes", "source_experiment_id", "expected_edit_revision", "favorite_line_by_route"}))
         routes = [route.model_dump() for route in parsed.routes]
         reporter(0.02, "snapshot", "正在读取本轮评价的场景快照")
         started = time.perf_counter()
@@ -101,7 +102,9 @@ class ReevaluateRoutesPlugin:
             routing_frame = RoutingFrame.from_metadata(metadata)
             validate_submitted_routes(routing_frame, task, routes)
             reporter(0.12, "context", "正在准备选线评价上下文")
-            own_lines = _favorite_lines(task.scene_name, parsed.source_experiment_id, routes)
+            own_lines = parsed.favorite_line_by_route
+            if own_lines is None:  # Tasks queued before favorite ownership was frozen.
+                own_lines = _favorite_lines(task.scene_name, parsed.source_experiment_id, routes)
             if own_lines:
                 route_problems = [problem_from_snapshot(scene, task, metadata, line_records=[
                     line for line in task.existing_power_lines if line.id != own_lines.get(item["id"])]) for item in routes]

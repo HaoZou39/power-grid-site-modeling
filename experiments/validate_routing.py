@@ -12,6 +12,7 @@ import numpy as np
 
 from experiments.launch_routing_run import launch_routing_run, problem_from_snapshot
 from experiments.routing_flow_input import FLOW_RGB, snapshot_flow_imagery
+from experiments.routing_constraints import bind_routing_sources
 from experiments.routing_output import write_routing_json
 from experiments.scene_store import scene_directory, scenes_root
 from modeling.routing.evaluator import RouteEvaluator
@@ -40,12 +41,7 @@ def _verify_snapshot_inputs(source, snapshot, hashes, task):
 def validate_routing(task: RoutingRunConfig, output_root: Path, *, repeat: bool) -> dict:
     import resource
 
-    from experiments.building_cluster_zones import bind_building_clusters
-    from experiments.power_line_catalog import bind_task
-    if "shared_power_lines" not in task.model_fields_set:
-        task = bind_task(scene_directory(scenes_root(), task.scene_name), task)
-    if "building_cluster_zones" not in task.model_fields_set:
-        task = bind_building_clusters(scene_directory(scenes_root(), task.scene_name), task)
+    task = bind_routing_sources(scene_directory(scenes_root(), task.scene_name), task, replay=True)
     output_root.mkdir(parents=True, exist_ok=True)
     report = lambda progress, stage, message: print(f"{progress:.0%} {stage}: {message}", flush=True)
     directory = launch_routing_run(task, report, output_root=output_root / "runs")
