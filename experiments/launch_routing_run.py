@@ -82,7 +82,7 @@ def evaluation_metadata(directory: Path, metadata: dict, task) -> dict:
     return metadata
 
 
-def problem_from_snapshot(directory: Path, task, metadata: dict, *, cache_report: dict | None = None):
+def problem_from_snapshot(directory: Path, task, metadata: dict, *, cache_report: dict | None = None, line_records=None):
     from experiments.routing_context_cache import RASTER_CACHE
     from experiments.routing_disk_cache import ALGORITHM, FORMAT, build_lock, cache_scene, discard_derived, load_derived, save_derived
     frame = RoutingFrame.from_metadata(metadata)
@@ -145,7 +145,8 @@ def problem_from_snapshot(directory: Path, task, metadata: dict, *, cache_report
                              no_tower_zones=polygons(task.no_tower_zones) + zones, no_cross_zones=polygons(task.no_cross_zones) + zones,
                              building_clearance_target_m=task.building_clearance_target_m,
                              building_clearance_filter_m=task.building_clearance_filter_m, cached_buildings=buildings)
-    return overlay_existing_lines(problem, task.existing_power_lines, task.existing_line_crossing_buffer_m,
+    records = task.existing_power_lines if line_records is None else line_records
+    return overlay_existing_lines(problem, records, task.existing_line_crossing_buffer_m,
                                   imported=snapshot_records(metadata, task))
 
 

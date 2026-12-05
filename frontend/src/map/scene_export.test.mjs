@@ -99,8 +99,8 @@ const commands = toolbarCommands({
   focusSite: () => undefined,
   setTool: () => undefined,
 });
-const png = commands.find((command) => command.id === "export-scene-png");
-assert.equal(png.label, "导出优化场景 PNG");
+const png = commands.find((command) => command.id === "filter-png");
+assert.equal(png.label, "导出 PNG");
 assert.equal(png.group, "文件");
 assert.ok(commands.filter((command) => command.id.startsWith("filter-")).every((command) => command.group === "文件" && command.disabled));
 assert.equal(toolbarCommands({
@@ -108,17 +108,15 @@ assert.equal(toolbarCommands({
   notify: () => undefined,
   focusSite: () => undefined,
   setTool: () => undefined,
-  sceneExportDisabled: true,
-}).find((command) => command.id === "export-scene-png").disabled, true);
+}).find((command) => command.id === "filter-png").disabled, true);
 let opened = false;
 toolbarCommands({
   tool: "pan",
   notify: () => undefined,
   focusSite: () => undefined,
   setTool: () => undefined,
-  sceneExportDisabled: false,
-  onExportScenePng: () => { opened = true; },
-}).find((command) => command.id === "export-scene-png").run();
+  filteredResults: { total: 3, retained: 2, disabled: false, onSave() {}, onExport: (format) => { opened = format === "png"; } },
+}).find((command) => command.id === "filter-png").run();
 assert.equal(opened, true);
 
 const workspace = readFileSync(new URL("./map_workspace.tsx", import.meta.url), "utf8");
@@ -137,7 +135,7 @@ assert.equal(exportBody.includes("setFeasibilityVisible"), false);
 assert.equal(exportBody.includes("setEdit("), false);
 assert.equal(exportBody.includes(": routing.fileRoutes;"), true);
 assert.equal(exportBody.includes("routes: exportRoutes"), true);
-assert.equal(workspace.includes('sceneExportDisabled={!sceneReady || exportingScene || (problemType === "routing" && routing.fileRoutes.length === 0)}'), true);
+assert.equal(workspace.includes('disabled: !activeFilterSource?.total || !sceneReady'), true);
 assert.equal(workspace.includes("captureRef={mapCapture}"), true);
 assert.equal(dialog.includes('role="dialog"'), true);
 assert.equal(dialog.includes("第 {layer} 层"), true);

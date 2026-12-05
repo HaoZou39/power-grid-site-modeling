@@ -20,6 +20,16 @@ export function addTower(route: RoutingSolution, point: LocalPoint): RoutingSolu
   return edited(route, [...route.points.slice(0, segment), { x: point.x, y: point.y, z: null, role: "tower" }, ...route.points.slice(segment)]);
 }
 
+export function deleteTower(route: RoutingSolution, pointIndex: number): RoutingSolution {
+  if (route.points[pointIndex]?.role !== "tower") return route;
+  return edited(route, route.points.filter((_, index) => index !== pointIndex));
+}
+
+export function restoreInitialGeometry(route: RoutingSolution): RoutingSolution {
+  if (!route.baseline_points || route.baseline_points.length < 2) return route;
+  return edited(route, route.baseline_points.map((point) => ({ ...point })));
+}
+
 function edited(route: RoutingSolution, points: RoutingSolution["points"]): RoutingSolution {
   const spans = points.slice(1).map((point, index) => {
     const previous = points[index];
@@ -38,5 +48,6 @@ function edited(route: RoutingSolution, points: RoutingSolution["points"]): Rout
     max_turn_deg: undefined, max_turn_tower: undefined,
     turns_deg: points.slice(1, -1).map(() => null), tower_slopes_deg: points.slice(1, -1).map(() => null),
     tower_ranges_m: points.slice(1, -1).map(() => null),
-    existing_line_crossings: [], tortuosity_k: null, tortuosity_status: undefined, manual_edit_pending_evaluation: true };
+    existing_line_crossings: [], tortuosity_k: null, tortuosity_status: undefined, manual_edit_pending_evaluation: true,
+    violation_details: undefined };
 }

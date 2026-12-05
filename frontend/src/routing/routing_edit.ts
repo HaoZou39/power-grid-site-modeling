@@ -192,7 +192,7 @@ export class RoutingEdit {
   defaults(schema: JsonSchema): RoutingEdit {
     const properties = schema.properties ?? {};
     const values = { ...this.values };
-    for (const name of ["road_setback_m", "highway_setback_m"] as const) {
+    for (const name of Object.keys(ROUTING_FIELD_LABELS) as RoutingFields[]) {
       if (!values[name] && typeof properties[name]?.default === "number") values[name] = String(properties[name].default);
     }
     const algorithmDefaults = properties.algorithm?.default as Record<string, unknown> | undefined;
@@ -275,6 +275,15 @@ export class RoutingEdit {
       existing_power_lines: lines, existing_line_crossing_buffer_m: buffer,
       building_clearance_target_m: this.clearanceMode === "objective" ? target : null,
       building_clearance_filter_m: this.clearanceMode === "filter" ? target : null };
+  }
+
+  searchTask(sceneName: string, experimentName: string, frame: SiteFrame): Record<string, unknown> {
+    const mechanisms = (this.pilotParameters.enabled_mechanisms as string[] ?? []).filter((name) => name !== "cd_rl" && name !== "cd_ql");
+    return this.copy({ algorithm: { ...this.algorithm,
+      seed: this.algorithmDefaults.seed,
+      pilot: { ...this.pilotParameters, enabled_mechanisms: mechanisms },
+      flow_matching: { ...this.flowMatchingParameters, mode: this.tensorPilot ? "auto" : "off" },
+    } }).task(sceneName, experimentName, frame);
   }
 
   static fromTask(task: Record<string, unknown>): RoutingEdit {

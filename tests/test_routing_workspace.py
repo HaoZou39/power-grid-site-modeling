@@ -359,7 +359,7 @@ def test_fast_save_reuses_filtered_evaluations(routing_workspace, monkeypatch):
     routes = [complete_route(f"route-{index + 1:06d}", index + 1, pareto=index == 0) for index in range(290)]
     version = install_trusted(scene, source, task, routes)
     forbid_reevaluation(monkeypatch)
-    monkeypatch.setattr("experiments.save_routing_workspace.routing_front_indices", lambda *_: pytest.fail("unchanged full set rebuilt Pareto"))
+    monkeypatch.setattr("algorithms.routing.pareto.routing_front_indices", lambda *_: pytest.fail("unchanged full set rebuilt Pareto"))
     changed = json.loads(json.dumps(task))
     changed["algorithm"]["popsize"] = 32
     changed["algorithm"]["max_generations"] = 3
@@ -600,7 +600,7 @@ def test_workspace_save_excludes_erased_routes_and_checks_requested_ids(routing_
     assert response.status_code == 201, response.text
     case = root / response.json()["id"]
     routes = json.loads((case / "routes.json").read_text())["routes"]
-    assert [(r["id"], r["number"], r["is_pareto"]) for r in routes] == [("second", 2, True)]
+    assert [(r["id"], r["number"], r["is_pareto"]) for r in routes] == [("second", 2, False)]
     assert json.loads((case / "run_summary.json").read_text())["evaluation_path"] == "fast_save"
 
 def _review_payload(task, version, route):

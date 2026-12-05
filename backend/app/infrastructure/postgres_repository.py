@@ -115,6 +115,9 @@ class PostgresJobRepository(JobRepository):
     def succeed_job(self, job_id: str, result: dict[str, Any]) -> bool:
         return self._transition(job_id, (JobStatus.RUNNING,), **successful_job_fields(result))
 
+    def complete_committed_job(self, job_id: str, result: dict[str, Any]) -> bool:
+        return self._transition(job_id, (JobStatus.RUNNING, JobStatus.CANCELLING), **successful_job_fields(result))
+
     def fail_job(self, job_id: str, error: dict[str, Any]) -> None:
         self._transition(job_id, (JobStatus.QUEUED, JobStatus.RUNNING), status=JobStatus.FAILED.value,
                          stage=_failure_stage(error.get("stage")), message=error.get("message", "Job failed"),

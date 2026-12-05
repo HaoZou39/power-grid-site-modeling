@@ -13,11 +13,14 @@ import type { LngLat } from "./map/site_frame";
 export function getRouteFavorites(sceneId: string): Promise<RouteFavorite[]> {
   return request(`/api/v1/scenes/${encodeURIComponent(sceneId)}/route-favorites`);
 }
-export function createRouteFavorite(sceneId: string, points: LngLat[]): Promise<RouteFavorite> {
-  return request(`/api/v1/scenes/${encodeURIComponent(sceneId)}/route-favorites`, { method: "POST", body: JSON.stringify({ points }) });
+export function createRouteFavorite(sceneId: string, points: LngLat[], source?: { experiment_id: string; route_id: string; geometry_hash?: string }): Promise<RouteFavorite> {
+  return request(`/api/v1/scenes/${encodeURIComponent(sceneId)}/route-favorites`, { method: "POST", body: JSON.stringify({ points, ...source }) });
 }
 export function deleteRouteFavorite(sceneId: string, id: string): Promise<void> {
   return request(`/api/v1/scenes/${encodeURIComponent(sceneId)}/route-favorites/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+export function deleteRoutingEdit(experimentId: string, body: { route_id: string; expected_edit_revision: number; scene_name: string; frame_id: string }) {
+  return request<{ workspace_revision: number }>(`/api/v1/experiments/${encodeURIComponent(experimentId)}/routing-edits/delete`, { method: "POST", body: JSON.stringify(body) });
 }
 import type { SiteReport } from "./map/site_report_types";
 export type { SiteReport } from "./map/site_report_types";

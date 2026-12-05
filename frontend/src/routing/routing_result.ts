@@ -19,8 +19,10 @@ export type RoutingSolution = {
   objectives: RoutingObjectives & { bend_sum_rad?: number; building_clearance_deficit_m?: number; existing_line_crossing_count?: number };
   is_feasible: boolean | null;
   is_pareto: boolean;
+  pareto_origin?: "historical";
   violations: Record<string, number>;
   points: { x: number; y: number; z: number | null; role: "start" | "tower" | "end"; longitude_deg?: number; latitude_deg?: number }[];
+  baseline_points?: RoutingSolution["points"];
   spans: { horizontal_m: number | null; length_3d_m: number | null; crossing_3d_m: number | null }[];
   max_turn_deg?: number;
   max_turn_tower?: number | null;
@@ -47,8 +49,22 @@ export type RoutingSolution = {
   manual_edit_pending_evaluation?: boolean;
   constraint_review_pending?: boolean;
   evaluation_error?: string;
+  violation_details?: RoutingViolationDetail[];
 };
-export type RoutingBundle = { objective_names?: string[]; screened_routes?: RoutingSolution[]; building_clearance_filter_m?: number | null; schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[] };
+
+export type RoutingViolationDetail = {
+  kind: "blocked" | "forbidden_crossing" | "span_excess" | "turn_excess" | "tower_overlap" | "outside" | "invalid_dem" | "invalid_geometry";
+  tower?: number;
+  towers?: number[];
+  span?: number;
+  endpoint?: "start" | "end";
+  length_m?: number;
+  limit_m?: number;
+  angle_deg?: number;
+  limit_deg?: number;
+  overlap_m?: number;
+};
+export type RoutingBundle = { objective_names?: string[]; screened_routes?: RoutingSolution[]; building_clearance_filter_m?: number | null; schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[]; edited?: boolean };
 
 export type RoutingSortKey = keyof RoutingObjectives | "bend_sum_rad" | "building_clearance_deficit_m" | "tortuosity_k" | "min_building_clearance_m" | "existing_line_crossing_count";
 export type RoutingSort = { objective: RoutingSortKey; direction: "ascending" | "descending" };
@@ -84,7 +100,7 @@ export function routingFlowMatchingNotice(summary: Record<string, unknown> | nul
 }
 
 export function retainedRoutingChoices(bundle: RoutingBundle | null, summary: Record<string, unknown> | null): RoutingSolution[] {
-  if (summary?.is_case === true || summary?.algorithm === "routing_workspace") return bundle?.routes ?? [];
+  if (summary?.is_case === true || summary?.algorithm === "routing_workspace" || bundle?.edited) return bundle?.routes ?? [];
   return bundle?.routes.filter((route) => routeMetricsPending(route) || (route.is_pareto && route.is_feasible)) ?? [];
 }
 
@@ -220,12 +236,35 @@ export function parseRoutingResult(text: string | RoutingBundle, sceneName: stri
         || !route.tower_ranges_m.every(value => value === null || (Number.isFinite(value) && value >= 0))))) {
       throw new Error("线路逐档或塔基报告无效。");
     }
+    readViolationDetails(route);
   }
   return result;
 }
 
 function optionalFinite(value: unknown): boolean {
   return value == null || (typeof value === "number" && Number.isFinite(value));
+}
+
+function readViolationDetails(route: RoutingSolution) {
+  const details = route.violation_details;
+  if (details == null) return;
+  const towerCount = Math.max(0, route.points.length - 2);
+  const spanCount = route.points.length - 1;
+  const towerOk = (value: unknown) => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= towerCount;
+  const spanOk = (value: unknown) => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= spanCount;
+  if (!Array.isArray(details)) throw new Error("线路约束违反明细无效。");
+  for (const item of details) {
+    if (!item || typeof item !== "object") throw new Error("线路约束违反明细无效。");
+    const towers = item.towers;
+    const located = item.kind === "invalid_dem"
+      ? (item.endpoint == null || item.endpoint === "start" || item.endpoint === "end") && (item.tower == null || towerOk(item.tower)) && (item.endpoint != null || item.tower != null)
+      : item.kind === "tower_overlap" ? Array.isArray(towers) && towers.length === 2 && towers.every(towerOk)
+      : item.kind === "blocked" || item.kind === "outside" ? towerOk(item.tower)
+      : item.kind === "turn_excess" ? towerOk(item.tower) && Number.isFinite(item.angle_deg) && Number.isFinite(item.limit_deg)
+      : item.kind === "span_excess" ? spanOk(item.span) && Number.isFinite(item.length_m) && Number.isFinite(item.limit_m)
+      : (item.kind === "forbidden_crossing" || item.kind === "invalid_geometry") && spanOk(item.span);
+    if (!located) throw new Error("线路约束违反明细无效。");
+  }
 }
 
 function normalizeOptionalReport(route: RoutingSolution) {
@@ -316,6 +355,119 @@ export function sameEvaluationValue(left: unknown, right: unknown): boolean {
 
 export function routeMetricsPending(route: { manual_edit_pending_evaluation?: boolean; constraint_review_pending?: boolean; evaluation_error?: string }): boolean {
   return route.manual_edit_pending_evaluation === true || route.constraint_review_pending === true || Boolean(route.evaluation_error);
+}
+
+function formatMeasure(value: number): string {
+  const text = value.toFixed(1);
+  return text.endsWith(".0") ? text.slice(0, -2) : text;
+}
+
+function sortedNumbers(values: readonly number[]): number[] {
+  return [...new Set(values)].sort((left, right) => left - right);
+}
+
+function detailNumbers(details: readonly RoutingViolationDetail[], key: "tower" | "span"): number[] {
+  return sortedNumbers(details.flatMap((item) => typeof item[key] === "number" ? [item[key]] : []));
+}
+
+/** Report rows name towers and spans. Older reports without that list keep the cumulative summary. */
+export function routingViolationLines(route: RoutingSolution, task?: Record<string, unknown> | null): string[] {
+  if (routeMetricsPending(route) || route.is_feasible !== false) return [];
+  const details = route.violation_details;
+  if (Array.isArray(details) && details.length > 0) return formatViolationDetails(details);
+  return legacyViolationLines(route, task);
+}
+
+function formatViolationDetails(details: readonly RoutingViolationDetail[]): string[] {
+  const grouped = new Map<RoutingViolationDetail["kind"], RoutingViolationDetail[]>();
+  for (const item of details) {
+    const rows = grouped.get(item.kind) ?? [];
+    rows.push(item);
+    grouped.set(item.kind, rows);
+  }
+  const lines: string[] = [];
+  const blocked = detailNumbers(grouped.get("blocked") ?? [], "tower");
+  if (blocked.length) lines.push(`禁止落塔：第${blocked.join("、")}基塔的塔基与不可建区域冲突。`);
+  const crossings = detailNumbers(grouped.get("forbidden_crossing") ?? [], "span");
+  if (crossings.length) lines.push(`禁止跨越：第${crossings.join("、")}档与禁止跨越区冲突。`);
+  for (const item of [...(grouped.get("span_excess") ?? [])].sort((left, right) => (left.span ?? 0) - (right.span ?? 0))) {
+    lines.push(`档距超限：第${item.span}档档距${formatMeasure(item.length_m ?? 0)} m，超过上限${formatMeasure(item.limit_m ?? 0)} m。`);
+  }
+  for (const item of [...(grouped.get("turn_excess") ?? [])].sort((left, right) => (left.tower ?? 0) - (right.tower ?? 0))) {
+    lines.push(`转角超限：第${item.tower}基塔转角${formatMeasure(item.angle_deg ?? 0)}°，超过上限${formatMeasure(item.limit_deg ?? 0)}°。`);
+  }
+  const overlaps = [...(grouped.get("tower_overlap") ?? [])].filter((item) => item.towers?.length === 2)
+    .sort((left, right) => (left.towers![0] - right.towers![0]) || (left.towers![1] - right.towers![1]));
+  if (overlaps.length) lines.push(`塔基重叠：${overlaps.map((item) => `第${item.towers![0]}基塔与第${item.towers![1]}基塔`).join("、")}的塔基重叠。`);
+  const outside = detailNumbers(grouped.get("outside") ?? [], "tower");
+  if (outside.length) lines.push(`场景越界：第${outside.join("、")}基塔的塔基超出场景边界。`);
+  const dem = grouped.get("invalid_dem") ?? [];
+  if (dem.length) {
+    const towers = detailNumbers(dem, "tower");
+    const places = [
+      ...(dem.some((item) => item.endpoint === "start") ? ["起点"] : []),
+      ...(towers.length ? [`第${towers.join("、")}基塔`] : []),
+      ...(dem.some((item) => item.endpoint === "end") ? ["终点"] : []),
+    ];
+    lines.push(`高程无效：${places.join("、")}高程数据缺失或无效。`);
+  }
+  const broken = detailNumbers(grouped.get("invalid_geometry") ?? [], "span");
+  if (broken.length) lines.push(`无效几何：第${broken.join("、")}档长度为0。`);
+  return lines;
+}
+
+function legacyViolationLines(route: RoutingSolution, task?: Record<string, unknown> | null): string[] {
+  const lines: string[] = [];
+  const maxSpan = Number(task?.max_span_m);
+  const locatedSpans = Number.isFinite(maxSpan) ? route.spans?.flatMap((span, index) =>
+    span.horizontal_m != null && span.horizontal_m > maxSpan ? [`第${index + 1}档水平档距 ${span.horizontal_m.toFixed(1)} m，超过最大档距 ${maxSpan} m。`] : []) ?? [] : [];
+  const maxTurn = Number(task?.max_turn_deg);
+  const locatedTurns = Number.isFinite(maxTurn) ? route.turns_deg?.flatMap((turn, index) =>
+    turn != null && turn > maxTurn ? [`第${index + 1}个塔位转角 ${turn.toFixed(1)}°，超过最大允许转角 ${maxTurn}°。`] : []) ?? [] : [];
+  lines.push(...locatedSpans, ...locatedTurns);
+  const violations = route.violations ?? {};
+  const summary: Record<string, (value: number) => string> = {
+    invalid_geometry: () => "存在无效线路几何或零长度档段。",
+    outside_tower_count: (value) => `存在 ${value} 处超出场景范围的塔位。`,
+    blocked_tower_count: (value) => `存在 ${value} 处违反禁止落塔条件的塔位。`,
+    invalid_dem_count: (value) => `存在 ${value} 处高程数据缺失或无效的塔位。`,
+    tower_overlap_m: (value) => `塔基范围重叠累计 ${value.toFixed(1)} m。`,
+    span_excess_m: (value) => `档距累计超出 ${value.toFixed(1)} m。`,
+    turn_excess_rad: (value) => `转角累计超出 ${(value * 180 / Math.PI).toFixed(1)}°。`,
+    forbidden_crossing_count: (value) => `存在 ${value} 处禁止跨越区域冲突。`,
+  };
+  for (const [key, value] of Object.entries(violations)) {
+    if (typeof value !== "number" || value === 0) continue;
+    if ((key === "span_excess_m" && locatedSpans.length) || (key === "turn_excess_rad" && locatedTurns.length)) continue;
+    lines.push(summary[key]?.(value) ?? `${key}：${value}`);
+  }
+  return lines;
+}
+
+export function violationHighlight(route: RoutingSolution): { towers: number[]; spans: number[]; endpoints: ("start" | "end")[] } {
+  const empty = { towers: [] as number[], spans: [] as number[], endpoints: [] as ("start" | "end")[] };
+  if (routeMetricsPending(route) || route.is_feasible !== false || !Array.isArray(route.violation_details)) return empty;
+  const towers = new Set<number>();
+  const spans = new Set<number>();
+  const endpoints = new Set<"start" | "end">();
+  for (const item of route.violation_details) {
+    if (item.kind === "blocked" || item.kind === "outside" || item.kind === "turn_excess") {
+      if (typeof item.tower === "number") towers.add(item.tower);
+    } else if (item.kind === "invalid_dem") {
+      if (item.endpoint === "start" || item.endpoint === "end") endpoints.add(item.endpoint);
+      if (typeof item.tower === "number") towers.add(item.tower);
+    } else if (item.kind === "tower_overlap") {
+      for (const tower of item.towers ?? []) if (typeof tower === "number") towers.add(tower);
+    } else if (item.kind === "span_excess" || item.kind === "forbidden_crossing" || item.kind === "invalid_geometry") {
+      if (typeof item.span === "number") spans.add(item.span);
+    }
+  }
+  return { towers: [...towers].sort((left, right) => left - right), spans: [...spans].sort((left, right) => left - right), endpoints: [...endpoints] };
+}
+
+/** Same sentences as the detail card, joined for one CSV cell. Pending and feasible routes stay blank. */
+export function routingViolationSummary(route: RoutingSolution, task?: Record<string, unknown> | null): string {
+  return routingViolationLines(route, task).join("；");
 }
 
 const LIVE_ROUTING_METRICS = new Set<RoutingSortKey>(["tower_count", "tortuosity_k"]);

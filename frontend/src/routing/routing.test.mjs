@@ -3,13 +3,13 @@ import maplibre from "maplibre-gl";
 import { validateStyleMin } from "@maplibre/maplibre-gl-style-spec";
 import { existsSync, readFileSync } from "node:fs";
 import { RoutingEdit, commitExistingLine, workerAlgorithmDefaults, defaultCpuThreads, deviceChoices, nextExistingLineId, routingRunCheck } from "../../.tmp-routing/routing/routing_edit.js";
-import { buildingClearanceText, lineCrossingText, showLineCrossings, routeRankingValue, dropRouteReview, finiteEntries, formatFinite, horizontalTortuosity, nextRoutingSort, parseRoutingResult, protectDisplayedRoutes, rememberRouteReviews, retainedRoutingChoices, routingCandidateRecord, routingEndpointNotice, routingFilterCaseBlocked, routingFlowMatchingNotice, routingGeometryPending, routingMetricValue, routingOrdinarySaveStatus, routingRouteNumbers, routingSaveNeedsReevaluation, routingViewScope, ROUTING_REEVALUATE_STATUS, ROUTING_SAVE_STATUS, routeTortuosity, sortRoutingSolutions, visibleSpanColumns } from "../../.tmp-routing/routing/routing_result.js";
+import { buildingClearanceText, lineCrossingText, showLineCrossings, routeRankingValue, dropRouteReview, finiteEntries, formatFinite, horizontalTortuosity, nextRoutingSort, parseRoutingResult, protectDisplayedRoutes, rememberRouteReviews, retainedRoutingChoices, routingCandidateRecord, routingEndpointNotice, routingFilterCaseBlocked, routingFlowMatchingNotice, routingGeometryPending, routingMetricValue, routingOrdinarySaveStatus, routingRouteNumbers, routingSaveNeedsReevaluation, routingViewScope, routingViolationLines, routingViolationSummary, violationHighlight, ROUTING_REEVALUATE_STATUS, ROUTING_SAVE_STATUS, routeTortuosity, sortRoutingSolutions, visibleSpanColumns } from "../../.tmp-routing/routing/routing_result.js";
+import { addTower, moveTower, restoreInitialGeometry } from "../../.tmp-routing/routing/routing_manual_edit.js";
 import { ROUTING_CORRIDOR_COLOR, routingFeatures, syncRoutingLayer } from "../../.tmp-routing/routing/routing_layer.js";
 import { activateSiteFrame, siteFrame, siteFrameFromInfo } from "../../.tmp-routing/map/site_frame.js";
 import { SolutionGeneration } from "../../.tmp-routing/map/solution_generation.js";
 import { readRoutingExperiment } from "../../.tmp-routing/routing/routing_experiment.js";
 import { routingCsv, routingJson } from "../../.tmp-routing/routing/routing_export.js";
-import { addTower, moveTower } from "../../.tmp-routing/routing/routing_manual_edit.js";
 import { markConstraintReview, refreshConstraintStatus, reportGeometryId, routeGeometryKey, withPareto } from "../../.tmp-routing/routing/routing_review.js";
 import { exportFilterResult } from "../../.tmp-routing/results/filter_export.js";
 import { routingToolbarCommands } from "../../.tmp-routing/routing/routing_toolbar.js";
@@ -80,8 +80,8 @@ for (const [reason, text] of [
 assert.equal(routingFlowMatchingNotice({ execution_details: { flow_matching: { mode: "auto", reason: "endpoint_unreachable" } } }), "");
 const info = { crs: "EPSG:32651", transform: [1, 0, 221000, 0, -1, 3046000], width: 32, height: 32 };
 const frame = siteFrameFromInfo(info);
-const schema = { properties: { road_setback_m: { default: defaults.modeling.road_setback_m },
-  highway_setback_m: { default: defaults.modeling.highway_setback_m }, algorithm: { default: defaults.routing, "x-quick-generations": defaults.routing_quick_generations } } };
+const schema = { properties: { ...Object.fromEntries(Object.entries(defaults.routing_constraints).map(([key, value]) => [key, { default: value }])),
+  algorithm: { default: defaults.routing, "x-quick-generations": defaults.routing_quick_generations } } };
 let edit = new RoutingEdit().defaults(schema);
 const quick = edit.useGenerationPreset("quick");
 assert.deepEqual(quick.algorithm, { ...edit.algorithm, max_generations: defaults.routing_quick_generations });
@@ -90,7 +90,8 @@ assert.deepEqual(quick.useGenerationPreset("refinement").algorithm, edit.algorit
 const oldBudget = edit.copy({ algorithm: { ...edit.algorithm, max_generations: 19 } }).defaults(schema);
 assert.equal(oldBudget.generationLimit, 19);
 assert.equal(oldBudget.useGenerationPreset("refinement").generationLimit, defaults.routing.max_generations);
-assert.equal(edit.values.max_span_m, "");
+for (const [key, value] of Object.entries(defaults.routing_constraints)) assert.equal(edit.values[key], String(value));
+assert.equal(edit.copy({ values: { ...edit.values, max_span_m: "325" } }).defaults(schema).values.max_span_m, "325");
 assert.throws(() => edit.task("test", "run", frame));
 edit = edit.picked("start", { x: 4, y: 8 }, frame).picked("end", { x: 28, y: 8 }, frame);
 assert.ok(Math.abs(edit.localPoint("start", frame).x - 4) < .001);
@@ -126,6 +127,15 @@ assert.equal(tensorPilot.algorithm.evaluation_backend, "tensor");
 const flowDefaults = defaults.routing.flow_matching;
 assert.equal(tensorPilot.flowMatchingParameters.mode, "off");
 assert.equal(tensorPilot.tensorPilot, true);
+const retired = tensorPilot.toggleMechanism("cd_rl", true);
+const activeSearch = retired.searchTask("test", "new-search", frame);
+assert.equal(activeSearch.algorithm.flow_matching.mode, "auto");
+assert.equal(retired.algorithmParameter("seed", 999).searchTask("test", "default-seed", frame).algorithm.seed, retired.algorithmDefaults.seed);
+assert.equal(retired.algorithmParameter("seed", 999).task("test", "saved-seed", frame).algorithm.seed, 999);
+assert.equal(activeSearch.algorithm.pilot.enabled_mechanisms.includes("cd_rl"), false);
+assert.equal(retired.task("test", "history", frame).algorithm.pilot.enabled_mechanisms.includes("cd_rl"), true);
+assert.equal(retired.toggleMechanism("cd_ql", true).searchTask("test", "new-search", frame).algorithm.pilot.enabled_mechanisms.includes("cd_ql"), false);
+assert.equal(referenceEdit.searchTask("test", "cpu-reference", frame).algorithm.flow_matching.mode, "off");
 const threshold = flowDefaults.min_length_m + 1;
 const automaticFlow = tensorPilot.flowMatchingParameter("mode", "auto").flowMatchingParameter("min_length_m", String(threshold));
 const automaticTask = automaticFlow.task("test", "auto-fm", frame);
@@ -215,7 +225,7 @@ assert.equal(boundedEdit.pilotParameter("rrt_goal_bias", .95).task("test", "cali
 const legacy = { ...task, algorithm: { algorithm_name: "routing_nsga2", seed: 42 } };
 assert.equal(RoutingEdit.fromTask(legacy).defaults(schema).task("test", "again", frame).algorithm.seed, 42);
 assert.equal(RoutingEdit.fromTask(legacy).defaults(schema).algorithm.evolution_backend, defaults.routing.evolution_backend);
-assert.equal(RoutingEdit.fromTask(legacy).defaults(schema).task("test", "again", frame).algorithm.flow_matching.mode, "off");
+assert.equal(RoutingEdit.fromTask(legacy).defaults(schema).task("test", "again", frame).algorithm.flow_matching.mode, flowDefaults.mode);
 assert.throws(() => edit.copy({ algorithm: { ...edit.algorithm, seed: "" } }).task("test", "run", frame), /随机种子/);
 assert.deepEqual(RoutingEdit.fromTask(task).task("test", "run", frame), task);
 assert.equal(task.existing_line_crossing_buffer_m, defaults.routing.existing_line_crossing_buffer_m);
@@ -298,21 +308,24 @@ assert.equal(routeRankingValue({ ...withClearance, manual_edit_pending_evaluatio
 assert.equal(buildingClearanceText({ ...engineeringRoute, min_building_clearance_m: null }), "无已识别建筑");
 assert.equal(buildingClearanceText({ ...engineeringRoute, points: [solution.points[0], solution.points.at(-1)] }), "无新增塔");
 assert.equal(buildingClearanceText(engineeringRoute), "未评价");
-assert.ok(routingCsv({ ...bundle, routes: [withClearance] }).includes('"20.24999"'));
+assert.ok(routingCsv({ ...bundle, routes: [withClearance] }).includes('"20.25"'));
+assert.equal(routingCsv({ ...bundle, routes: [withClearance] }).includes("20.24999"), false);
 const setbackRoute = { ...engineeringRoute, objectives: { ...engineeringObjectives, building_clearance_deficit_m: 9 },
   building_clearance: { target_m: 50, status: "below_target", nearest_tower: 1, capped_tower_gaps_m: [41] } };
 const setbackBundle = { ...bundle, routes: [setbackRoute] };
 assert.equal(parseRoutingResult(JSON.stringify(setbackBundle), "test", info).routes[0].building_clearance.nearest_tower, 1);
 assert.equal(routingComparison([setbackRoute], [setbackRoute.id])[0].values.length, 5);
-assert.match(routingCsv(setbackBundle), /最大退距缺口/);
+assert.match(routingCsv(setbackBundle), /建筑退距缺口\(m\)/);
+assert.match(routingCsv(setbackBundle), /"9.00"/);
+assert.doesNotMatch(routingCsv(setbackBundle), /最近塔号|退距状态|筛选建筑净距|below_target/);
 assert.equal(edit.copy({ buildingClearance: "50" }).task("test", "run", frame).building_clearance_target_m, 50);
 assert.equal(RoutingEdit.fromTask(task).buildingClearance, "");
 assert.throws(() => edit.copy({ buildingClearance: "0" }).task("test", "run", frame), /建筑期望退距/);
 const currentBundle = { ...bundle, routes: [engineeringRoute] };
 assert.deepEqual(parseRoutingResult(JSON.stringify(currentBundle), "test", info).routes[0].objectives, engineeringObjectives);
 assert.equal(routingComparison([engineeringRoute], [engineeringRoute.id])[0].values.length, 4);
-assert.match(routingCsv(currentBundle), /最大单塔转角/);
-assert.doesNotMatch(routingCsv(currentBundle), /水平曲折/);
+assert.match(routingCsv(currentBundle), /最大水平转角\(°\)/);
+assert.doesNotMatch(routingCsv(currentBundle), /最大转角塔号|转角总和|水平曲折/);
 assert.deepEqual(orderedIds(null), ["route-1", "route-2", "route-3"]);
 assert.deepEqual(orderedIds({ objective: "tower_count", direction: "ascending" }), ["route-1", "route-3", "route-2"]);
 assert.deepEqual(orderedIds({ objective: "tower_count", direction: "descending" }), ["route-2", "route-1", "route-3"]);
@@ -402,8 +415,9 @@ assert.match(routedTurns[0].content, /"tower_count":1/);
 assert.match(routedTurns[0].content, /站址字段|站址策略/);
 assert.match(routedTurns[0].content, /result_stale/);
 assert.match(routedTurns[0].content, /已有线路时必须先清空线路才能调整起终点/);
-assert.match(routedTurns[0].content, /另存按当前约束重新评价/);
+assert.match(routedTurns[0].content, /保存前完成待评价线路的重评/);
 assert.match(routedTurns[0].content, /各轴按全部可行线路分别归一化/);
+assert.match(routedTurns[0].content, /各走廊分别保留轮次/);
 const savedPreferences = new Map();
 const preferenceStorage = { getItem: (key) => savedPreferences.get(key) ?? null, setItem: (key, value) => savedPreferences.set(key, value) };
 assert.equal(readRoutingPreference(preferenceStorage), null);
@@ -429,7 +443,7 @@ const scene = { id: "test", frame: info };
 const texts = { "/routes": JSON.stringify(bundle), "/config": JSON.stringify(task) };
 const loaded = await readRoutingExperiment(record, scene, async (url) => texts[url]);
 assert.deepEqual(loaded.edit.defaults(schema).task("test", "run", frame), task);
-assert.deepEqual(loaded.bundle, bundle);
+assert.deepEqual(loaded.bundle, { ...bundle, edited: false, routes: bundle.routes.map((route) => ({ ...route, baseline_points: route.points.map((point) => ({ ...point })) })) });
 const filterSnapshot = {
   schema_version: 1, problem_type: "routing", scene_name: "test", source_experiment_id: "removed-source",
   scene_version: { scene_revision: "old-revision" }, captured_at: "2026-11-19T00:00:00Z", scope: { display_mode: "all" },
@@ -439,8 +453,8 @@ const filterSnapshot = {
 };
 const restoredFilter = await readRoutingExperiment({ artifacts: [{ name: "filter_snapshot.json", url: "/filter" }] }, scene,
   async (url) => { assert.equal(url, "/filter"); return JSON.stringify(filterSnapshot); });
-assert.deepEqual(restoredFilter.bundle.routes, bundle.routes.map((route, index) => ({ ...route, number: index + 1 })));
-assert.deepEqual(restoredFilter.filterSnapshot, filterSnapshot);
+assert.deepEqual(restoredFilter.bundle.routes, bundle.routes.map((route, index) => ({ ...route, number: index + 1, baseline_points: route.points.map((point) => ({ ...point })) })));
+assert.deepEqual(restoredFilter.filterSnapshot, { ...filterSnapshot, candidates: filterSnapshot.candidates.map((item) => ({ ...item, data: { ...item.data, number: item.original_number, baseline_points: item.data.points.map((point) => ({ ...point })) } })) });
 assert.deepEqual(restoredFilter.edit.defaults(schema).task("test", "run", frame), task);
 await assert.rejects(readRoutingExperiment({ artifacts: [{ name: "filter_snapshot.json", url: "/filter" }] },
   { ...scene, frame: { ...info, width: 40 } }, async () => JSON.stringify(filterSnapshot)), /网格/);
@@ -467,7 +481,8 @@ assert.doesNotMatch(routingCsv(bundle), /route-1/);
 assert.equal(JSON.parse(routingJson(bundle, task)).routes[0].number, 1);
 assert.deepEqual(JSON.parse(routingJson(bundle, task)).routes[0].points, expectedGeographic(info, solution.points));
 assert.equal(JSON.parse(routingJson(bundle, task)).routes[0].points[0].x, undefined);
-assert.match(routingCsv(bundle), /""role"":""tower""/);
+assert.match(routingCsv(bundle), /""类型"":""塔位""/);
+assert.doesNotMatch(routingCsv(bundle), /longitude_deg|"role"/);
 function csvRows(csv) {
   const text = csv.replace(/^\ufeff/, "").trim();
   const rows = [];
@@ -498,11 +513,19 @@ function expectedGeographic(frameInfo, points) {
     return { longitude_deg: Number(lng.toFixed(6)), latitude_deg: Number(lat.toFixed(6)), z: point.z, role: point.role };
   });
 }
+function expectedCsvPoints(frameInfo, points) {
+  const roles = { start: "起点", tower: "塔位", end: "终点" };
+  return expectedGeographic(frameInfo, points).map((point) => ({
+    经度: point.longitude_deg, 纬度: point.latitude_deg,
+    高程: point.z == null || !Number.isFinite(point.z) ? null : Number(Number(point.z).toFixed(2)),
+    类型: roles[point.role] ?? point.role,
+  }));
+}
 const geometryBefore = JSON.stringify(solution.points);
 const exportedCsv = routingCsv(bundle);
 assert.match(exportedCsv, /线路点\(CGCS2000经纬度JSON\)/);
 assert.equal(exportedCsv.includes("局部米坐标"), false);
-assert.deepEqual(csvGeographicPoints(exportedCsv), expectedGeographic(info, solution.points));
+assert.deepEqual(csvGeographicPoints(exportedCsv), expectedCsvPoints(info, solution.points));
 assert.equal(JSON.stringify(solution.points), geometryBefore);
 assert.equal(solution.points[1].role, "tower");
 const zone50 = { ...info, crs: "EPSG:32650" };
@@ -512,28 +535,71 @@ const direct = { ...solution, id: "direct", objectives: { ...solution.objectives
 for (const [label, frameInfo, route] of [["utm-50", zone50, solution], ["shifted-origin", shifted, solution], ["no-tower", info, direct]]) {
   const sample = { ...bundle, scene_name: label, frame: frameInfo, routes: [route] };
   const before = JSON.stringify(route.points);
-  assert.deepEqual(csvGeographicPoints(routingCsv(sample)), expectedGeographic(frameInfo, route.points), label);
+  assert.deepEqual(csvGeographicPoints(routingCsv(sample)), expectedCsvPoints(frameInfo, route.points), label);
   assert.equal(JSON.stringify(route.points), before, label);
 }
-assert.notEqual(csvGeographicPoints(routingCsv({ ...bundle, frame: zone50 }))[0].longitude_deg, csvGeographicPoints(exportedCsv)[0].longitude_deg);
-assert.notEqual(csvGeographicPoints(routingCsv({ ...bundle, frame: shifted }))[0].longitude_deg, csvGeographicPoints(exportedCsv)[0].longitude_deg);
+assert.notEqual(csvGeographicPoints(routingCsv({ ...bundle, frame: zone50 }))[0].经度, csvGeographicPoints(exportedCsv)[0].经度);
+assert.notEqual(csvGeographicPoints(routingCsv({ ...bundle, frame: shifted }))[0].经度, csvGeographicPoints(exportedCsv)[0].经度);
 const globalFrame = { crs: siteFrame.crs, transform: [siteFrame.xScale, 0, siteFrame.originX, 0, siteFrame.yScale, siteFrame.originY], width: siteFrame.widthM, height: siteFrame.heightM };
 activateSiteFrame(shifted);
 try {
-  assert.deepEqual(csvGeographicPoints(routingCsv(bundle)), expectedGeographic(info, solution.points));
+  assert.deepEqual(csvGeographicPoints(routingCsv(bundle)), expectedCsvPoints(info, solution.points));
 } finally { activateSiteFrame(globalFrame); }
 const exportedCase = { ...bundle, scene_name: "saved-case", frame: zone50 };
-assert.deepEqual(csvGeographicPoints(routingCsv(exportedCase)), expectedGeographic(zone50, solution.points));
-assert.notDeepEqual(csvGeographicPoints(routingCsv(exportedCase)), expectedGeographic(info, solution.points));
+assert.deepEqual(csvGeographicPoints(routingCsv(exportedCase)), expectedCsvPoints(zone50, solution.points));
+assert.notDeepEqual(csvGeographicPoints(routingCsv(exportedCase)), expectedCsvPoints(info, solution.points));
 const filteredCsv = exportFilterResult(multiFilter, "csv");
 assert.equal(filteredCsv.replace(/^\ufeff/, "").trim().split("\r\n").length, 2);
 assert.match(filteredCsv.split("\r\n")[1], /^"1",/);
-assert.deepEqual(csvGeographicPoints(filteredCsv), expectedGeographic(info, solution.points));
+assert.deepEqual(csvGeographicPoints(filteredCsv), expectedCsvPoints(info, solution.points));
 const filteredJson = JSON.parse(exportFilterResult(multiFilter, "json"));
 assert.equal(filteredJson.routes.length, 1);
 assert.deepEqual(filteredJson.routes[0].points, expectedGeographic(info, solution.points));
 assert.equal(filteredJson.filter_snapshot.candidates[0].data.points[0].x, solution.points[0].x);
 assert.equal(filteredJson.filter_snapshot.retained_ids[0], "route-keep");
+const catalog = {
+  ...multiFilter,
+  scope: { save_all_candidates: true },
+  context: { frame: info, task, corridor_grouping: { groups: [
+    { id: "a", member_route_ids: ["route-drop"] },
+    { id: "b", member_route_ids: ["route-keep"] },
+  ] } },
+};
+const catalogRows = csvRows(exportFilterResult(catalog, "csv"));
+assert.deepEqual(catalogRows[0].slice(0, 4), ["线路编号", "所属走廊", "筛选状态", "可行性"]);
+assert.deepEqual([catalogRows[1][0], catalogRows[1][1], catalogRows[1][2]], ["1", "走廊2", "保留"]);
+assert.deepEqual([catalogRows[2][0], catalogRows[2][1], catalogRows[2][2]], ["2", "走廊1", "筛除"]);
+assert.equal(catalogRows[0].includes("保留顺序") || catalogRows[0].includes("筛选记录") || catalogRows[0].includes("最大转角塔号"), false);
+assert.equal(catalogRows[0].at(-1), "线路点(CGCS2000经纬度JSON)");
+assert.equal(catalogRows.length, 3);
+const pendingRow = csvRows(routingCsv({ ...bundle, routes: [pendingRoute] }));
+const pendingAt = (label) => pendingRow[1][pendingRow[0].indexOf(label)];
+assert.equal(pendingAt("可行性"), "待评价");
+assert.equal(pendingAt("线路三维长度(m)"), "待评价");
+assert.equal(pendingAt("新增塔数"), "7");
+assert.equal(pendingAt("不可行原因"), "");
+assert.equal(pendingRow[1].includes("99"), false);
+const siteChoice = { id: "s1", x: 12.5, y: 23.25, theta: 0, demSoft: "0.20", roadDistance: "18", demandDistance: "4",
+  roadHaul: "6.5", offroadHaul: "3.5", haulRise: "1.2", obstacleHardCount: "8", feasible: "可行",
+  rawMetrics: { roadHaul: 6.5, haulRise: 1.234 } };
+const siteSnapshot = { schema_version: 1, problem_type: "site", scene_name: "test", source_experiment_id: null, scene_version: {},
+  captured_at: "2026-12-05T00:00:00.000Z", scope: { save_all_candidates: true },
+  context: { frame: info, widthM: 10, heightM: 8, form: { origin_x: 1, origin_y: 2 } },
+  candidates: [
+    { id: "s1", original_number: 1, data: siteChoice, geometry: {}, metrics: {} },
+    { id: "s2", original_number: 2, data: { ...siteChoice, id: "s2", feasible: "不可行" }, geometry: {}, metrics: {} },
+  ], retained_ids: ["s1"], stages: [], display_sort: null };
+const siteRows = csvRows(exportFilterResult(siteSnapshot, "csv"));
+assert.deepEqual(siteRows[0], ["方案编号", "经度（CGCS2000，度）", "纬度（CGCS2000，度）", "方位角（宽边，度）", "地形平整度", "道路距离（米）", "进站长度（米）", "进站累计高差（米）", "沿路运输长度（米）", "可行性", "筛选状态"]);
+assert.equal(siteRows[1].at(-1), "保留");
+assert.equal(siteRows[2].at(-1), "筛除");
+assert.equal(siteRows[1][7], "1.23");
+assert.equal(siteRows[1][8], "6.50");
+assert.equal(siteRows[0].includes("需求点距离") || siteRows[0].includes("禁建覆盖格数") || siteRows[0].includes("保留顺序"), false);
+const siteWithoutOrigin = csvRows(exportFilterResult({ ...siteSnapshot, context: { ...siteSnapshot.context, form: {} } }, "csv"));
+assert.equal(siteWithoutOrigin[0].includes("沿路运输长度（米）"), false);
+assert.equal(siteWithoutOrigin[0].length, 10);
+assert.equal(JSON.parse(exportFilterResult(siteSnapshot, "json")).solutions[0].demand_distance_m, 4);
 for (const broken of [null, { crs: "EPSG:4326", transform: info.transform, width: 32, height: 32 },
   { ...info, transform: [0, 1, 0, 1, 0, 0] }, { ...info, crs: "" }]) {
   assert.throws(() => routingCsv({ ...bundle, frame: broken }), /无法导出地理坐标/, JSON.stringify(broken?.crs ?? broken));
@@ -553,11 +619,11 @@ if (existsSync(juxiRoot)) {
   routes.forEach((route, index) => {
     assert.deepEqual(route.points, frozen[index]);
     const points = JSON.parse(juxiRows[index + 1].at(-1));
-    assert.deepEqual(points, expectedGeographic(pareto.frame, route.points));
-    assert.deepEqual([points[0].longitude_deg, points[0].latitude_deg], [120.076372, 27.551803]);
-    assert.deepEqual([points.at(-1).longitude_deg, points.at(-1).latitude_deg], [120.199933, 27.490414]);
-    assert.equal(points[0].role, "start");
-    assert.equal(points.at(-1).role, "end");
+    assert.deepEqual(points, expectedCsvPoints(pareto.frame, route.points));
+    assert.deepEqual([points[0].经度, points[0].纬度], [120.076372, 27.551803]);
+    assert.deepEqual([points.at(-1).经度, points.at(-1).纬度], [120.199933, 27.490414]);
+    assert.equal(points[0].类型, "起点");
+    assert.equal(points.at(-1).类型, "终点");
   });
   const juxiJson = JSON.parse(routingJson({ ...pareto, routes }, {}));
   routes.forEach((route, index) => {
@@ -570,7 +636,7 @@ if (existsSync(juxiRoot)) {
 let picked = "";
 let saved = false;
 const commands = toolbarCommands({ tool: "pan", notify() {}, focusSite() {}, setTool() {},
-  exportDisabled: false, saveExperimentDisabled: false, onSaveExperiment() { saved = true; } });
+  filteredResults: { total: 4, retained: 2, disabled: false, onSave() { saved = true; }, onExport() {} } });
 const routingCommands = routingToolbarCommands(commands, { busy: false, editDisabled: false, picking: null, beginPick: (kind) => { picked = kind; } });
 assert.ok(routingCommands.some((item) => item.id === "new-scene"));
 assert.ok(routingCommands.some((item) => item.id === "landuse-water"));
@@ -587,7 +653,7 @@ assert.deepEqual(routingRectangle({ x: 20, y: 12 }, { x: 10, y: 4 }),
 assert.throws(() => routingRectangle({ x: 3, y: 2 }, { x: 3, y: 5 }), /宽度和高度/);
 assert.ok(routingStroke([{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 20 }, { x: 0, y: 0 }]).length >= 3);
 assert.throws(() => routingStroke([{ x: 0, y: 0 }, { x: 1, y: 1 }]), /画一圈/);
-routingCommands.find((item) => item.id === "save-experiment").run();
+routingCommands.find((item) => item.id === "filter-save").run();
 assert.equal(saved, true);
 const fixedEndpoints = routingToolbarCommands(commands, { busy: false, editDisabled: false, endpointsLocked: true, picking: null, beginPick() {} });
 for (const id of ["routing-start", "routing-end", "routing-adjust-endpoints"]) assert.equal(fixedEndpoints.find((item) => item.id === id).disabled, true);
@@ -610,7 +676,7 @@ assert.equal(clearBody.includes("setJobId(null)"), true);
 assert.equal(clearBody.includes("clearRoutingRecovery"), true);
 assert.equal(clearBody.includes("importedJob.current = null"), true);
 assert.equal(clearBody.includes("readingJob.current = null"), true);
-assert.equal(clearBody.includes("setEdit"), false);
+assert.equal(clearBody.includes("setEdit("), false);
 assert.equal(clearBody.includes("deleteExperiment"), false);
 assert.equal(controlsSource.includes("暂不能另存"), false);
 assert.equal(controlsSource.includes("正在读取选线结果。"), true);
@@ -650,12 +716,10 @@ assert.equal(routingExperimentMatches({ id: "exp-finished", summary: { problem_t
 assert.equal(routingExperimentMatches({ id: "exp-finished", summary: {} }, sceneId, "exp-finished"), false);
 assert.equal(importBody.includes("setResultRead(\"failed\")"), true);
 const workspaceSource = readFileSync(new URL("../map/map_workspace.tsx", import.meta.url), "utf8");
-assert.equal(workspaceSource.includes("routing.busy || !routing.loadedExperimentId || routing.saveCount === 0"), true);
-assert.equal(workspaceSource.includes("routingGeometryPending(routing.fileRoutes)"), true);
-assert.equal(workspaceSource.includes("线路尚未完成当前约束下的重新评价，请先重新评价后再保存。"), true);
-assert.equal(workspaceSource.includes("evaluation_job_id: routing.savedReviewJobId"), true);
-assert.equal(workspaceSource.includes("evaluation_job_ids: routing.trustedReviews.map((item) => item.jobId)"), true);
-assert.equal(workspaceSource.includes("routingOrdinarySaveStatus"), true);
+assert.equal(workspaceSource.includes("!activeFilterSource?.total"), true);
+assert.equal(workspaceSource.includes("saveFilterCase({ name, snapshot })"), true);
+assert.equal(workspaceSource.includes("ensureReviewed(snapshot.candidates.map((item) => item.data as RoutingSolution))"), true);
+assert.equal(workspaceSource.includes("正在重新评价并保存"), true);
 const dialogSource = readFileSync(new URL("../map/save_experiment_dialog.tsx", import.meta.url), "utf8");
 assert.equal(dialogSource.includes("statusText ?? (filtered"), true);
 assert.equal(dialogSource.includes("正在评价并保存方案，请稍候…"), true);
@@ -679,7 +743,6 @@ assert.equal(ROUTING_SAVE_STATUS, "正在保存方案，请稍候…");
 assert.equal(routingGeometryPending([{ manual_edit_pending_evaluation: true }]), true);
 assert.equal(routingGeometryPending([{}]), false);
 assert.equal(workspaceSource.includes("暂不能另存"), false);
-assert.equal(workspaceSource.includes('routing.resultRead === "failed"'), true);
 const deselectBody = controllerSource.slice(controllerSource.indexOf("const deselectRoute = useCallback"), controllerSource.indexOf("const layer = useMemo"));
 assert.equal(deselectBody.includes("setSelectedId(null)"), true);
 assert.equal(deselectBody.includes("setInspection(null)"), true);
@@ -687,7 +750,7 @@ assert.equal(deselectBody.includes("setCompared"), false);
 assert.equal(deselectBody.includes("setBundle"), false);
 assert.match(controllerSource, /setSelectedId\(null\);\s+setEdit\(restored\)/);
 assert.equal(controllerSource.includes("setSelectedId(opening"), false);
-assert.equal(controllerSource.includes("closeInspection: () => { finishTowerEditRef.current(); setInspection(null); }"), true);
+assert.equal(controllerSource.includes("closeInspection: () => { if (towerEditRouteId) return; setInspection(null); }"), true);
 assert.equal(controllerSource.includes("routing.reevaluate_routes"), true);
 assert.equal(controllerSource.includes("请重新选线"), false);
 const resultsSource = readFileSync(new URL("./routing_results.tsx", import.meta.url), "utf8").replaceAll("\r\n", "\n");
@@ -722,7 +785,7 @@ assert.equal(replaceBody.includes("routingCandidateRecord(route, item.original_n
 assert.equal(writeBody.includes("routingCandidateRecord(route, item.original_number)"), true);
 assert.equal(writeBody.includes("scene_version: version"), true);
 assert.equal(controllerSource.includes("writeRoutes(merged, data.data_version, displayTask, data.objective_names)"), true);
-const reviewLost = controllerSource.slice(controllerSource.indexOf("if (!reviewMissing || !reviewJobId) return;"), controllerSource.indexOf("}, [reviewMissing, reviewJobId]);"));
+const reviewLost = controllerSource.slice(controllerSource.indexOf("if (!reviewMissing || !reviewJobId) return;"), controllerSource.indexOf("}, [reviewMissing, reviewJobId"));
 assert.equal(reviewLost.includes("setReviewJobId(null)"), true);
 assert.equal(reviewLost.includes("reviewRequest.current = null"), true);
 assert.equal(reviewLost.includes("setReviewing(false)"), true);
@@ -780,7 +843,8 @@ const afterTowerEdit = keepWorkspaceView(keptFilter, 4, { stages: [], sort: null
 assert.deepEqual(afterTowerEdit.view, keptFilter.view);
 assert.deepEqual(keepWorkspaceView(afterTowerEdit, 5, { stages: [], sort: null, focus: null, mode: "all" }).view.stages, []);
 assert.equal(resultsSource.includes("routeRankingValue"), true);
-assert.equal((workspaceSource.match(/routingFilterCaseBlocked\(/g) ?? []).length, 3);
+assert.equal((workspaceSource.match(/await reviewFileSnapshot\(snapshot\)/g) ?? []).length, 2);
+assert.match(workspaceSource, /ensureReviewed\(snapshot\.candidates/);
 assert.equal(resultsSource.includes("if (selectedId && !members.has(selectedId)) state.deselectRoute()"), true);
 assert.doesNotMatch(resultsSource, /if \(selectedId && !members\.has\(selectedId\)\) state\.closeInspection\(\)/);
 const worldMapSource = readFileSync(new URL("../map/world_map.tsx", import.meta.url), "utf8");
@@ -802,9 +866,8 @@ assert.equal(controlsSource.includes("请先完成或取消当前绘制"), true)
 assert.equal(controllerSource.includes("routingSketchPending(pick, draft.length, boxAnchor.current != null)"), true);
 assert.equal(controllerSource.includes('if (pick) { setError("请先完成当前绘制，再重新评价。"); return; }'), false);
 assert.match(controllerSource, /if \(pick\) beginPick\(null\)/);
-const unavailable = toolbarCommands({ tool: "pan", notify() {}, focusSite() {}, setTool() {}, saveExperimentDisabled: true,
-  saveExperimentDisabledReason: "结果尚未读取成功" }).find((item) => item.id === "save-experiment");
-assert.equal(unavailable.title, "结果尚未读取成功");
+const unavailable = toolbarCommands({ tool: "pan", notify() {}, focusSite() {}, setTool() {} }).find((item) => item.id === "filter-save");
+assert.equal(unavailable.disabled, true);
 const infeasible = { ...solution, id: "infeasible", is_feasible: false, is_pareto: false };
 const retained = { ...bundle, routes: [solution, infeasible] };
 assert.equal(retainedRoutingChoices(retained, { algorithm: "routing_nsga2" }).length, 1);
@@ -909,9 +972,10 @@ const endpointText = routingHoverText({ kind: "endpoint", endpoint: "start", rou
   { ...hoverState, start: locatedRoute.points[0], routes: [locatedRoute] }, frame);
 assert.match(endpointText, /经度 120\.0000000°[\s\S]*地面海拔 0\.00 m/);
 const storedCsv = routingCsv({ ...bundle, routes: [locatedRoute] });
-assert.equal(csvGeographicPoints(storedCsv)[1].longitude_deg, 120.01);
-assert.equal(csvRows(storedCsv)[0].at(-2), "绕行系数 K");
-assert.equal(Number(csvRows(storedCsv)[1].at(-2)), routeTortuosity(locatedRoute).k);
+assert.deepEqual(csvGeographicPoints(storedCsv)[1], { 经度: 120.01, 纬度: 27.1, 高程: -3.25, 类型: "塔位" });
+const [storedHeader, storedRow] = csvRows(storedCsv);
+assert.equal(storedRow[storedHeader.indexOf("绕行系数 K")], routeTortuosity(locatedRoute).k.toFixed(3));
+assert.equal(JSON.parse(routingJson({ ...bundle, routes: [locatedRoute] }, {})).routes[0].points[1].longitude_deg, 120.01);
 const overlapping = focusedTowers.map(feature => ({ ...feature, geometry: { type: "Point", coordinates: [10, 10] } }));
 const hitMap = { getLayer: () => true, queryRenderedFeatures: () => overlapping, project: ([x, y]) => ({ x, y }) };
 assert.equal(routingPointAt(hitMap, { x: 10, y: 10 }, "route-2").properties.route_id, "route-2");
@@ -951,7 +1015,12 @@ const mapLayers = new Map([
 const fakeMap = {
   getSource() { return source; },
   getLayer(id) { return mapLayers.get(id); },
-  addLayer(layer, before) { assert.equal(before, "routing-boundaries"); mapLayers.set(layer.id, layer); },
+  addLayer(layer, before) {
+    const anchor = layer.id === "routing-violation-lines" ? "routing-points"
+      : layer.id === "routing-existing-highlight" ? "routing-lines" : "routing-boundaries";
+    assert.equal(before, anchor);
+    mapLayers.set(layer.id, layer);
+  },
   getFilter(id) { return mapLayers.get(id).filter; },
   setFilter(id, filter) { mapLayers.get(id).filter = filter; },
   getPaintProperty(id, key) { return mapLayers.get(id).paint?.[key]; },
@@ -1025,6 +1094,82 @@ assert.equal(painted.features.length, 0, "clearing a routing layer must not leav
 assert.equal(solution.objectives.length_3d_m, 30);
 const generation = new SolutionGeneration(); const previous = generation.capture(); generation.advance();
 assert.equal(generation.isCurrent(previous), false);
+const violationRoute = { ...solution, is_feasible: false, violations: {
+  blocked_tower_count: 2, forbidden_crossing_count: 2, span_excess_m: 50, turn_excess_rad: 0.1,
+  tower_overlap_m: 0.4, outside_tower_count: 1, invalid_dem_count: 2, invalid_geometry: 2,
+}, violation_details: [
+  { kind: "blocked", tower: 8 }, { kind: "blocked", tower: 5 },
+  { kind: "forbidden_crossing", span: 7 }, { kind: "forbidden_crossing", span: 3 },
+  { kind: "span_excess", span: 3, length_m: 450, limit_m: 400 },
+  { kind: "turn_excess", tower: 5, angle_deg: 95.6, limit_deg: 90 },
+  { kind: "tower_overlap", towers: [6, 8], overlap_m: 0.2 }, { kind: "tower_overlap", towers: [4, 5], overlap_m: 0.2 },
+  { kind: "outside", tower: 6 },
+  { kind: "invalid_dem", tower: 2 }, { kind: "invalid_dem", endpoint: "start" },
+  { kind: "invalid_geometry", span: 4 }, { kind: "invalid_geometry", span: 3 },
+] };
+assert.deepEqual(routingViolationLines(violationRoute), [
+  "禁止落塔：第5、8基塔的塔基与不可建区域冲突。",
+  "禁止跨越：第3、7档与禁止跨越区冲突。",
+  "档距超限：第3档档距450 m，超过上限400 m。",
+  "转角超限：第5基塔转角95.6°，超过上限90°。",
+  "塔基重叠：第4基塔与第5基塔、第6基塔与第8基塔的塔基重叠。",
+  "场景越界：第6基塔的塔基超出场景边界。",
+  "高程无效：起点、第2基塔高程数据缺失或无效。",
+  "无效几何：第3、4档长度为0。",
+]);
+assert.equal(routingViolationLines(violationRoute).some((line) => line.includes("累计") || line.includes("存在")), false);
+assert.equal(routingViolationSummary(violationRoute).startsWith("禁止落塔："), true);
+assert.deepEqual(routingViolationLines({ ...violationRoute, manual_edit_pending_evaluation: true }), []);
+assert.deepEqual(routingViolationLines({ ...violationRoute, constraint_review_pending: true }), []);
+assert.deepEqual(routingViolationLines({ ...violationRoute, evaluation_error: "失败" }), []);
+assert.deepEqual(routingViolationLines({ ...solution, is_feasible: true, violation_details: [] }), []);
+const legacyRoute = { ...solution, is_feasible: false, violations: { blocked_tower_count: 2, span_excess_m: 12.5 },
+  spans: [{ horizontal_m: 450, length_3d_m: 450, crossing_3d_m: 0 }], turns_deg: [95.6] };
+const legacyLines = routingViolationLines(legacyRoute, { max_span_m: 400, max_turn_deg: 90 });
+assert.equal(legacyLines.some((line) => line.includes("第1档水平档距")), true);
+assert.equal(legacyLines.some((line) => line.includes("累计超出")), false);
+assert.equal(legacyLines.some((line) => line.includes("存在 2 处违反禁止落塔")), true);
+assert.equal(routingViolationSummary(legacyRoute, { max_span_m: 400, max_turn_deg: 90 }), legacyLines.join("；"));
+assert.equal(csvRows(routingCsv({ ...bundle, routes: [violationRoute] }))[1].at(-2), routingViolationLines(violationRoute).join("；"));
+assert.equal(csvRows(routingCsv({ ...bundle, routes: [legacyRoute] }, { max_span_m: 400, max_turn_deg: 90 }))[1].at(-2).includes("blocked_tower_count"), false);
+assert.equal(routingViolationSummary(legacyRoute).includes("blocked_tower_count"), false);
+assert.equal(routingViolationSummary({ ...legacyRoute, is_feasible: true }), "");
+assert.equal(routingViolationSummary({ ...legacyRoute, manual_edit_pending_evaluation: true }), "");
+assert.deepEqual(violationHighlight(violationRoute), { towers: [2, 4, 5, 6, 8], spans: [3, 4, 7], endpoints: ["start"] });
+assert.deepEqual(violationHighlight({ ...violationRoute, is_feasible: true }), { towers: [], spans: [], endpoints: [] });
+const editedAway = moveTower(violationRoute, 1, { x: 12, y: 8 });
+assert.equal(editedAway.violation_details, undefined);
+assert.equal(editedAway.manual_edit_pending_evaluation, true);
+assert.deepEqual(violationHighlight(editedAway), { towers: [], spans: [], endpoints: [] });
+const restoredGeometry = restoreInitialGeometry({ ...violationRoute, baseline_points: solution.points });
+assert.equal(restoredGeometry.manual_edit_pending_evaluation, true);
+assert.deepEqual(violationHighlight(restoredGeometry), { towers: [], spans: [], endpoints: [] });
+const mapRoute = { ...solution, is_feasible: false, violation_details: [
+  { kind: "blocked", tower: 1 },
+  { kind: "span_excess", span: 1, length_m: 20, limit_m: 10 },
+  { kind: "forbidden_crossing", span: 2 },
+  { kind: "invalid_dem", endpoint: "start" },
+] };
+const marked = routingFeatures(frame, { ...state, routes: [mapRoute], selectedId: mapRoute.id, towerRouteIds: [mapRoute.id] }).features;
+assert.equal(marked.find((feature) => feature.properties.kind === "tower").properties.violation, true);
+assert.equal(marked.find((feature) => feature.properties.kind === "tower").properties.color, "#ff3b30");
+assert.equal(marked.find((feature) => feature.properties.kind === "footprint").properties.color, "#ff3b30");
+assert.deepEqual(marked.filter((feature) => feature.properties.kind === "violation-span").map((feature) => feature.geometry.coordinates.length), [2, 2]);
+assert.equal(marked.find((feature) => feature.properties.endpoint === "start").properties.violation, true);
+assert.equal(marked.find((feature) => feature.properties.endpoint === "end").properties.violation, undefined);
+const clearedMarks = routingFeatures(frame, { ...state, routes: [editedAway], selectedId: editedAway.id, towerRouteIds: [editedAway.id] }).features;
+assert.equal(clearedMarks.some((feature) => feature.properties.kind === "violation-span" || feature.properties.violation), false);
+const otherRoute = { ...solution, id: "route-2" };
+const switched = routingFeatures(frame, { ...state, routes: [mapRoute, otherRoute], selectedId: "route-2",
+  towerRouteIds: [mapRoute.id, otherRoute.id] }).features;
+assert.equal(switched.some((feature) => feature.properties.kind === "violation-span"), false);
+assert.equal(switched.find((feature) => feature.properties.kind === "tower" && feature.properties.route_id === mapRoute.id).properties.violation, undefined);
+const reviewedAgain = { ...mapRoute, is_feasible: true, violation_details: [] };
+assert.equal(routingFeatures(frame, { ...state, routes: [reviewedAgain], selectedId: reviewedAgain.id }).features
+  .some((feature) => feature.properties.kind === "violation-span" || feature.properties.violation), false);
+assert.equal(parseRoutingResult({ ...bundle, routes: [mapRoute] }, "test", info).routes[0].violation_details.length, 4);
+assert.throws(() => parseRoutingResult({ ...bundle, routes: [{ ...mapRoute, violation_details: [{ kind: "blocked", tower: 9 }] }] }, "test", info), /约束违反明细/);
+assert.equal(parseRoutingResult(bundle, "test", info).routes[0].violation_details, undefined);
 console.log("routing: coordinate inputs, separate zones, task roundtrip, result identity and map features passed");
 
 const hybrid = new RoutingEdit().defaults(schema).algorithmParameter("search_strategy", "pilot_reference")

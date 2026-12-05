@@ -1096,7 +1096,8 @@ def router() -> APIRouter:
             raise HTTPException(status_code=422, detail={"code": "filter_save_rejected", "message": str(exc)}) from exc
         except OSError as exc:
             raise HTTPException(status_code=500, detail={"code": "filter_save_failed", "message": "结果目录不可写，无法保存。"}) from exc
-        return {"id": case_id, "name": payload.name, "solution_count": len(payload.snapshot.retained_ids)}
+        count = len(payload.snapshot.candidates) if payload.snapshot.scope.get("save_all_candidates") else len(payload.snapshot.retained_ids)
+        return {"id": case_id, "name": payload.name, "solution_count": count}
 
     @api.post("/experiments", status_code=201)
     async def save_experiment(payload: SaveExperimentRequest, request: Request) -> dict[str, Any]:
@@ -1184,6 +1185,24 @@ def router() -> APIRouter:
             ],
         }
 
+    class RoutingEditDeleteRequest(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        route_id: str = Field(min_length=1)
+        expected_edit_revision: int = Field(ge=0)
+        scene_name: str = Field(min_length=1)
+        frame_id: str = Field(min_length=1)
+
+    @api.post("/experiments/{experiment_id}/routing-edits/delete")
+    async def delete_routing_edit(experiment_id: str, payload: RoutingEditDeleteRequest, request: Request) -> dict[str, Any]:
+        from experiments.routing_edited_store import EditedRoutesError, delete_route
+        try:
+            document = await asyncio.to_thread(
+                delete_route, experiments(request).root, experiment_id, scene_name=payload.scene_name,
+                frame_id=payload.frame_id, route_id=payload.route_id, expected_revision=payload.expected_edit_revision)
+        except EditedRoutesError as exc:
+            raise HTTPException(status_code=409, detail={"code": "routing_edit_rejected", "message": str(exc)}) from exc
+        return {"workspace_revision": document["workspace_revision"]}
+
     @api.delete("/experiments/{experiment_id}")
     async def delete_experiment(experiment_id: str, request: Request) -> dict[str, Any]:
         try:
@@ -1216,7 +1235,7 @@ def router() -> APIRouter:
                               "routing_portfolio_manifest.json"}:
             from experiments.auto_result_retention import note_displayed_auto_result
             note_displayed_auto_result(experiments(request).root, experiment_id)
-        if routing_table and artifact.name in {"routes.json", "routes_all_pareto.json", "filter_snapshot.json"}:
+        if routing_table and artifact.name in {"routes.json", "routes_all_pareto.json", "filter_snapshot.json", "routes_edited.json"}:
             from experiments.routing_table_metrics import routing_table_artifact
             document = await asyncio.to_thread(routing_table_artifact, path)
             if document is not None:

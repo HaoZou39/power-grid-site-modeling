@@ -7,9 +7,11 @@ import { RoutingComparePanel } from "./routing_compare_panel";
 import { useState, type ReactNode, type RefObject } from "react";
 import type { SchemePanelPlacement } from "../map/use_scheme_panel";
 import type { RoutingController, RoutingWorkspaceProps } from "./use_routing_controller";
+import { routeGeometryKey } from "./routing_review";
 import "./routing.css";
 
 export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: RoutingController; buildingMaskControl: ReactNode; resizeHandle?: ReactNode; children?: ReactNode;
+  resultsOpen: boolean; onCloseResults: () => void;
   obstacles: readonly SchemeScreenRect[] | null;
   positionRef: RefObject<SchemePanelPlacement | null>;
   projection: SchemeProjection | null; workspaceBounds: WorkspaceBounds | null;
@@ -19,8 +21,8 @@ export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: Routing
 
   const [outsideFilterId, setOutsideFilterId] = useState<string | null>(null);
   return <div style={{ display: props.active ? "contents" : "none" }}>
-    <RoutingControls buildingMaskControl={props.buildingMaskControl} state={state} scene={props.scene} landuseBlocked={props.landuseBlocked} resizeHandle={props.resizeHandle}>{props.children}</RoutingControls>
-    {state.bundle && <RoutingResults key={state.resultLoad} active={props.active} state={state}
+    <RoutingControls buildingMaskControl={props.buildingMaskControl} state={state} scene={props.scene} landuseBlocked={props.landuseBlocked} landuseStartBlocked={props.landuseStartBlocked} resizeHandle={props.resizeHandle}>{props.children}</RoutingControls>
+    {state.bundle && <RoutingResults key={state.resultLoad} active={props.active} open={props.resultsOpen} onClose={props.onCloseResults} state={state}
       sceneName={props.scene?.title ?? "当前场景"} frame={props.scene?.frame ?? null}
       onDisplayedRoutesChange={props.onDisplayedRoutesChange} onCorridorViewChange={props.onCorridorViewChange}
       onFilterSourceChange={props.onFilterSourceChange} onOutsideFilterChange={setOutsideFilterId} />}
@@ -32,14 +34,25 @@ export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: Routing
       route={state.selected} target={state.inspection} state={state.layer} frame={props.frame}
       selectionKey={`routing:${state.selected.id}:${state.inspectionToken}`}
       busy={state.busy} towerEdit={state.towerEditRouteId === state.selected.id} addingTower={state.addingTowerRouteId === state.selected.id}
+      deletingTower={state.deletingTowerRouteId === state.selected.id}
+      canRestore={!!state.selected.baseline_points && routeGeometryKey(state.selected) !== routeGeometryKey({ points: state.selected.baseline_points })}
+      task={state.resultTask}
       outsideFilter={outsideFilterId === state.selected.id}
       onToggleTowerEdit={() => { state.towerEditRouteId === state.selected!.id ? state.finishTowerEdit() : state.beginTowerEdit(state.selected!.id); }}
-      onAddTower={() => { state.beginTowerEdit(state.selected!.id); state.setAddingTowerRouteId(state.addingTowerRouteId === state.selected!.id ? null : state.selected!.id); }}
+      onDragTower={() => { state.setAddingTowerRouteId(null); state.setDeletingTowerRouteId(null); }}
+      onAddTower={() => { state.setDeletingTowerRouteId(null); state.setAddingTowerRouteId(state.selected!.id); }}
+      onDeleteTower={() => { state.setAddingTowerRouteId(null); state.setDeletingTowerRouteId(state.selected!.id); }}
+      onRestore={() => void state.restoreSelected()}
       onRetry={() => void state.reviewRoutes([state.selected!])}
       onReview={() => void state.reviewRoutes(state.catalog)}
       compared={state.compared.includes(state.selected.id)} onToggleCompare={() => state.toggleCompared(state.selected!.id)}
-      onFavorite={() => void favorites.save(state.selected!)} favoriteSaving={favorites.saving}
-      favoriteId={favorites.findFavorite(state.selected)?.id ?? null} onRemoveFavorite={(id) => void favorites.remove(id)} favoriteError={favorites.error} favoriteDisabled={state.busy || !favorites.ready || props.scene?.read_only === true}
+      onFavorite={() => void (async () => {
+        const route = state.selected!;
+        const current = route.manual_edit_pending_evaluation || route.constraint_review_pending || route.evaluation_error
+          ? (await state.ensureReviewed([route]))?.[0] : route;
+        if (current) await favorites.save(current);
+      })()} favoriteSaving={favorites.saving}
+      favoriteId={favorites.findFavorite(state.selected)?.id ?? null} onRemoveFavorite={(id) => void favorites.remove(id)} favoriteError={favorites.error} favoriteDisabled={state.busy || !favorites.ready || props.scene?.read_only === true || state.towerEditRouteId === state.selected.id}
       onAsk={props.onAsk} onClose={state.closeInspection} zIndex={props.zIndex} onBringToFront={props.onBringToFront} />}
   </div>;
 }

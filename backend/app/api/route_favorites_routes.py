@@ -16,11 +16,16 @@ class GeographicPoint(BaseModel):
 class RouteFavoriteCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     points: list[GeographicPoint] = Field(min_length=2)
+    experiment_id: str | None = None
+    route_id: str | None = None
+    geometry_hash: str | None = None
 
     @model_validator(mode="after")
     def distinct_neighbors(self):
         if any(a == b for a, b in zip(self.points, self.points[1:])):
             raise ValueError("线路连续顶点不能重合")
+        if (self.experiment_id is None) != (self.route_id is None):
+            raise ValueError("收藏来源需要同时提供实验和线路。")
         return self
 
 
@@ -39,7 +44,9 @@ def create_favorite(scene_id: str, payload: RouteFavoriteCreate, request: Reques
                 frame.to_local(point.lng, point.lat)
         except (ValueError, FileNotFoundError) as exc:
             raise HTTPException(422, detail={"code": "invalid_route", "message": str(exc)}) from exc
-        return request.app.state.route_favorite_repository.create(scene_id, [point.model_dump() for point in payload.points])
+        return request.app.state.route_favorite_repository.create(
+            scene_id, [point.model_dump() for point in payload.points], experiment_id=payload.experiment_id,
+            route_id=payload.route_id, geometry_hash=payload.geometry_hash)
 
 
 @router.delete("/{favorite_id}", status_code=204)

@@ -584,6 +584,23 @@ class VAELikeMultiheadConfig:
 
 
 @dataclass(frozen=True)
+class RoutingConstraintsConfig:
+    max_span_m: float
+    tower_radius_m: float
+    max_turn_deg: float
+    road_setback_m: float
+    highway_setback_m: float
+
+    def __post_init__(self) -> None:
+        for name in ("max_span_m", "tower_radius_m", "max_turn_deg", "road_setback_m", "highway_setback_m"):
+            value = getattr(self, name)
+            if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+                raise ValueError(f"routing_constraints.{name} must be finite and nonnegative")
+        if self.max_span_m == 0 or self.tower_radius_m == 0 or self.max_turn_deg > 180:
+            raise ValueError("routing_constraints requires positive span/radius and turn <= 180")
+
+
+@dataclass(frozen=True)
 class ProjectConfig:
     default_scene: str
     data: DataConfig
@@ -592,6 +609,7 @@ class ProjectConfig:
     cma_es: CMAESConfig
     guided_search: GuidedSearchConfig
     routing: RoutingConfig
+    routing_constraints: RoutingConstraintsConfig
     routing_building_clearance_target_m: float | None
     routing_building_clearance_filter_m: float | None
     routing_result: RoutingResultConfig
@@ -664,6 +682,7 @@ def load_project_config(path: str | Path) -> ProjectConfig:
         cma_es=CMAESConfig(**raw["cma_es"]),
         guided_search=GuidedSearchConfig(**raw["guided_search"]),
         routing=RoutingConfig(**raw["routing"]),
+        routing_constraints=RoutingConstraintsConfig(**raw["routing_constraints"]),
         routing_building_clearance_target_m=raw["routing_building_clearance_target_m"],
         routing_building_clearance_filter_m=raw["routing_building_clearance_filter_m"],
         routing_result=RoutingResultConfig(**raw["routing_result"]),

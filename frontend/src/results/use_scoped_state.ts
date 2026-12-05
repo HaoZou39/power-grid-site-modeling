@@ -10,5 +10,5 @@ export function useScopedState<T>(source: unknown, scope: string, initial: T) {
     const entries = current.source === source ? current.values : {};
     return { source, values: { ...entries, [scope]: change(entries[scope] ?? initial) } };
   });
-  return [value, update] as const;
+  return [value, update, { ...values, [scope]: value }] as const;
 }

@@ -1,11 +1,9 @@
 """Evaluate submitted routing polylines. This does not search or move towers."""
 
 from dataclasses import replace
-import time
 
 import numpy as np
 
-from algorithms.routing.pareto import routing_front_indices
 from experiments.routing_output import evaluated_route_report
 from modeling.routing.evaluator import RouteEvaluator
 from modeling.routing.types import Route
@@ -50,9 +48,9 @@ def validate_submitted_routes(frame, task, routes) -> None:
 
 
 def evaluate_submitted_routes(problem, routes, *, reporter=None) -> tuple[list[dict], float]:
-    """One RoutingProblem, then exact RouteEvaluator reports. Pareto is only within this set."""
+    """One RoutingProblem, then exact RouteEvaluator reports. Manual review does not recompute Pareto."""
     evaluator = RouteEvaluator(problem)
-    saved, evaluations = [], []
+    saved = []
     total = len(routes)
     for index, item in enumerate(routes):
         if reporter is not None:
@@ -63,18 +61,11 @@ def evaluate_submitted_routes(problem, routes, *, reporter=None) -> tuple[list[d
             evaluator = RouteEvaluator(replace(problem, start=coords[0], end=coords[-1]))
         route = Route(coords[1:-1])
         evaluation = evaluator.evaluate(route, report=True)
-        evaluations.append(evaluation)
         record = evaluated_route_report(evaluator.problem, route, evaluation, item["id"], is_pareto=False)
         record["number"] = item["number"]
         if "terrain_refinement" in item and not item.get("manual_edit_pending_evaluation"):
             record["terrain_refinement"] = item["terrain_refinement"]
         saved.append(record)
-    started = time.perf_counter()
-    objectives = np.asarray([item.objectives for item in evaluations], dtype=float)
-    feasible = np.asarray([item.is_feasible for item in evaluations])
-    for index in routing_front_indices(objectives, feasible):
-        saved[int(index)]["is_pareto"] = True
-    pareto_s = time.perf_counter() - started
     if reporter is not None:
         reporter(total, total)
-    return saved, pareto_s
+    return saved, 0.0

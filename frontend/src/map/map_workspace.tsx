@@ -3,7 +3,6 @@ import { clampWorkPanelWidth, WorkPanelResize } from "./work_panel_resize";
 import type { CSSProperties, ReactNode, RefObject } from "react";
 import { useRoutingController } from "../routing/use_routing_controller";
 import { routingEscapeAction } from "../routing/routing_interaction";
-import { routingCsv, routingJson } from "../routing/routing_export";
 import type { RoutingCorridorView, RoutingMapState } from "../routing/routing_layer";
 import { SetbackInput } from "./setback_input";
 import { StationSizeInputs } from "./station_size_inputs";
@@ -11,15 +10,17 @@ import { CoordinateDialog } from "./coordinate_dialog";
 import { CoordinateInputs } from "./coordinate_inputs";
 import { coordinatePosition, originCoordinatePosition } from "./pose_coordinates";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ApiRequestError, cancelJob, createJob, deleteExperiment, deleteProtectedFarmland, deleteScene, fetchArtifactText, fetchConstructionFeasibilityOverlay, fetchPoseObjectives, fetchSiteReport, getAdminBoundaries, getExperiments, getJob, getLanduseEdits, getPlugins, getRoadSegments, getSceneLayerInfo, getScenes, pickLandusePatch, renameScene, replaceLanduseEdits, saveRoutingExperiment } from "../api";
+import { ApiRequestError, cancelJob, createJob, deleteExperiment, deleteProtectedFarmland, deleteScene, fetchArtifactText, fetchConstructionFeasibilityOverlay, fetchPoseObjectives, fetchSiteReport, getAdminBoundaries, getExperiments, getJob, getLanduseEdits, getPlugins, getRoadSegments, getSceneLayerInfo, getScenes, pickLandusePatch, renameScene, replaceLanduseEdits } from "../api";
 import type { AdminBoundaryCollection, ExperimentRecord, JobRecord, RoadSegment, SceneLayerInfo, SceneRecord, SiteReport } from "../api";
 import { mapJobStatusLine, submittedExperimentId } from "../run_status";
 import { completionAlert } from "./completion_alert_browser";
 import { SiteResults } from "./site_results";
+import { reviewedRoutingSnapshot } from "../routing/routing_filter_snapshot";
 import { readFilterSnapshot, type FilterSnapshot } from "../results/filter_snapshot";
 import type { FilterCaseSource } from "../results/use_filter_case_source";
 import { exportFilterResult, retainedFilterData } from "../results/filter_export";
-import { routingFilterCaseBlocked, routingGeometryPending, routingOrdinarySaveStatus, type RoutingSolution } from "../routing/routing_result";
+import { routingExportCorridors } from "../routing/routing_export";
+import type { RoutingSolution } from "../routing/routing_result";
 import { WorldMap } from "./world_map";
 import type { WorldMapCapture } from "./world_map";
 import { BuildingFootprint } from "./building_footprint";
@@ -79,11 +80,10 @@ import { HistoryPanel } from "./history_panel";
 import { acceptCaseListResponse, siteImportSceneError, visibleSavedCases } from "./saved_cases";
 import { SoftwareUpdateDialog, useSoftwareUpdate } from "./software_update_dialog";
 import { MapToolbar } from "./map_toolbar";
-import { exportSolutionsCsv, exportSolutionsJson } from "./solution_export";
 import { SceneDataImportDialog } from "./scene_data_import_dialog";
-import { saveExperiment, saveFilterCase } from "../api";
-import { filteredExperimentName, siteExperimentName, routingExperimentName } from "../experiment_name";
-import { captureFastSaveProvenance, experimentSaveBody, fastSaveSourceExperimentId } from "./save_experiment";
+import { saveFilterCase } from "../api";
+import { siteExperimentName, routingExperimentName } from "../experiment_name";
+import { captureFastSaveProvenance } from "./save_experiment";
 import type { FastSaveProvenance } from "./save_experiment";
 import { installSearchSolutions, preserveDisplayedSize, submittedBuildingSize } from "./site_size";
 import type { SubmittedBuildingSize } from "./site_size";
@@ -363,6 +363,9 @@ export function MapWorkspace({ health }: { health: string }) {
   const savingExperimentRef = useRef(false);
   const [saveExperimentError, setSaveExperimentError] = useState("");
   const [agentOpen, setAgentOpen] = useState(false);
+  const [siteResultsOpen, setSiteResultsOpen] = useState(false);
+  const [routingResultsOpen, setRoutingResultsOpen] = useState(false);
+  const [seenRoutingLoad, setSeenRoutingLoad] = useState(0);
   const [askPose, setAskPose] = useState<AskPose | null>(null);
   const [askRouting, setAskRouting] = useState<AskRouting | null>(null);
   const [previewOps, setPreviewOps] = useState<readonly EditOp[] | null>(null);
@@ -654,6 +657,7 @@ export function MapWorkspace({ health }: { health: string }) {
     const restored = restoreReevaluation(pending);
     editRef.current = restored;
     setEdit(restored);
+    setSiteResultsOpen(restored.poses.length > 0);
     diversityPool.current = pending.poses;
     setDiversityLevel(pending.diversityLevel);
     setRectW(String(restored.widthM)); setRectH(String(restored.heightM));
@@ -1010,6 +1014,7 @@ export function MapWorkspace({ health }: { health: string }) {
       return;
     }
     workspaceGeneration.current += 1;
+    const leavingScene = sceneRef.current?.id !== next.id;
     sceneRef.current = next;
     publicationPending.current = null;
     setPublicationBlocked(false);
@@ -1079,6 +1084,8 @@ export function MapWorkspace({ health }: { health: string }) {
     setAzimuthDeg("");
     evaluationFailed.current.clear();
     setLoadedCaseId(null);
+    setSiteResultsOpen(false);
+    if (leavingScene) setRoutingResultsOpen(false);
     setComparedIds([]);
     setRecommendedIds([]);
     setSchemeCardOpen(false);
@@ -1517,6 +1524,7 @@ export function MapWorkspace({ health }: { health: string }) {
     editRef.current = cleared;
     setEdit(cleared);
     setLoadedCaseId(null);
+    setSiteResultsOpen(false);
     fastSaveProvenance.current = null;
     setComparedIds([]);
     setRecommendedIds([]);
@@ -1687,6 +1695,19 @@ export function MapWorkspace({ health }: { health: string }) {
     }
   }
 
+  async function cancelSiteOptimization() {
+    const current = jobRef.current;
+    if (!current || !current.plugin_id.startsWith("site.") || current.plugin_id === "site.reevaluate_poses"
+      || !JobFollowUp.isActive(current.status) || current.status === "cancelling") return;
+    try {
+      const record = await cancelJob(current.job_id);
+      if (jobRef.current?.job_id !== current.job_id) return;
+      jobRef.current = record; setJob(record);
+    } catch (reason) {
+      if (jobRef.current?.job_id === current.job_id) setNotice(reason instanceof Error ? reason.message : "无法取消优化");
+    }
+  }
+
   async function stopPrepare() {
     if (!job || (job.plugin_id !== PREPARE_PLUGIN && job.plugin_id !== BUILD_SCENE_PLUGIN)) return;
     try {
@@ -1806,6 +1827,7 @@ export function MapWorkspace({ health }: { health: string }) {
       const imported = restored.withPoses(choices);
       editRef.current = imported;
       setEdit(imported);
+      setSiteResultsOpen(choices.length > 0);
       setDiversityLevel(1);
       setParetoLayerNote("");
       if (size) {
@@ -1871,15 +1893,12 @@ export function MapWorkspace({ health }: { health: string }) {
     }
   }
 
-  function routingSaveStatusText(): string | undefined {
-    if (!saveExperimentOpen || problemType !== "routing" || filterSave || !scene || !sceneFrame) return undefined;
-    try {
-      if (routingGeometryPending(routing.fileRoutes)) return routingOrdinarySaveStatus(null, null, null, null);
-      return routingOrdinarySaveStatus({ ...routing.edit.task(scene.id, "routing-workspace", sceneFrame), building_cluster_zones: routing.clusters.data?.pin ?? null, shared_power_lines: routing.sharedPower.layer?.pin ?? null },
-        routing.resultTask, routing.bundle?.data_version, dataVersion);
-    } catch {
-      return routingOrdinarySaveStatus(null, null, null, null);
-    }
+  async function reviewFileSnapshot(snapshot: FilterSnapshot): Promise<FilterSnapshot> {
+    if (routingLive.current.loadedExperimentId !== snapshot.source_experiment_id) throw new Error("当前选线实验已变化，请重新操作。");
+    const reviewed = await routingLive.current.ensureReviewed(snapshot.candidates.map((item) => item.data as RoutingSolution));
+    if (!reviewed) throw new Error("线路尚未完成当前约束下的评价，请重试。");
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return reviewedRoutingSnapshot(snapshot, filterSourceRef.current?.capture());
   }
 
   async function saveCurrentExperiment(name: string) {
@@ -1889,54 +1908,22 @@ export function MapWorkspace({ health }: { health: string }) {
       if (optimizationActive() || adjusting) throw new Error("请在优化和方案调整结束后保存。");
       if (!scene?.ready) throw new Error("请先准备当前场景数据。");
       if (filterSave) {
-        if (filterSave.snapshot.problem_type === "routing" && routingFilterCaseBlocked(filterSave.snapshot.candidates.map((item) => item.data as RoutingSolution))) {
-          throw new Error("线路尚未完成当前约束下的重新评价，请先重新评价后再保存。");
-        }
+        if (routingAction.current) return;
+        routingAction.current = true;
         savingExperimentRef.current = true; setSavingExperiment(true); setSaveExperimentError("");
-        const saved = await saveFilterCase({ name, snapshot: filterSave.snapshot });
-        setSaveExperimentOpen(false); setHistory(null);
-        if (filterSave.snapshot.problem_type === "routing") await routing.refreshHistory();
-        setNotice(`已保存「${saved.name}」，共 ${saved.solution_count} 个方案，可从「导入案例」重新打开。`);
+        try {
+          let snapshot = filterSave.snapshot;
+          if (snapshot.problem_type === "routing") {
+            setNotice("正在重新评价并保存");
+            snapshot = await reviewFileSnapshot(snapshot);
+          }
+          const saved = await saveFilterCase({ name, snapshot });
+          setSaveExperimentOpen(false); setHistory(null);
+          if (snapshot.problem_type === "routing") await routingLive.current.refreshHistory();
+          setNotice(`已保存「${saved.name}」，共 ${saved.solution_count} 个方案，可从「导入案例」重新打开。`);
+        } finally { routingAction.current = false; }
         return;
       }
-      if (problemType === "routing") {
-        if (routing.busy || !routing.loadedExperimentId || routing.saveCount === 0 || !sceneFrame) throw new Error("暂无可保存的线路。");
-        if (routingProps.landuseBlocked) throw new Error("请先保存或放弃土地类型修改。");
-        if (routingGeometryPending(routing.fileRoutes)) throw new Error("线路尚未完成当前约束下的重新评价，请先重新评价后再保存。");
-        if (!routing.routeFavorites.ready || routing.routeFavorites.saving) throw new Error("请等待收藏线路加载或保存完成。");
-        if (routing.clusters.blocked) throw new Error(routing.clusters.error || "请等候楼群禁跨区状态刷新。");
-        if (routing.sharedPower.blocked) throw new Error(routing.sharedPower.error || "正在读取既有电力线，请稍候。");
-        const task = { ...routing.edit.task(scene.id, name, sceneFrame), building_cluster_zones: routing.clusters.data?.pin ?? null, shared_power_lines: routing.sharedPower.layer?.pin ?? null };
-        const routes = routing.fileRoutes.map((route) => ({ ...route, number: routing.routeNumbers[route.id] ?? route.number }));
-        savingExperimentRef.current = true; setSavingExperiment(true); setSaveExperimentError("");
-        const saved = await saveRoutingExperiment({ name, source_experiment_id: routing.loadedExperimentId, task, routes, evaluation_job_id: routing.savedReviewJobId,
-          evaluation_job_ids: routing.trustedReviews.map((item) => item.jobId) });
-        setSaveExperimentOpen(false); setHistory(null);
-        await routing.refreshHistory();
-        setNotice(`已保存「${saved.name}」，共 ${saved.solution_count} 条线路，可从「导入案例」重新打开。`);
-        return;
-      }
-      requireSolutionContext(editRef.current.solutionContext, editRef.current.sceneName, sceneRef.current?.frame ?? undefined);
-      const version = evaluationSnapshot.current.dataVersion as { frame_id?: string | null; scene_revision?: string };
-      const fastSourceId = fastSaveSourceExperimentId(
-        fastSaveProvenance.current,
-        editRef.current,
-        diversityPool.current,
-        {
-          sceneId: scene.id,
-          frameId: typeof version.frame_id === "string" ? version.frame_id : null,
-          sceneRevision: version.scene_revision,
-        },
-        landuseStateRef.current.dirty || landuseStateRef.current.conflict,
-      );
-      const body = experimentSaveBody(name, editRef.current, diversityPool.current, loadedCaseId, fastSourceId);
-      savingExperimentRef.current = true;
-      setSavingExperiment(true);
-      setSaveExperimentError("");
-      const saved = await saveExperiment(body);
-      setSaveExperimentOpen(false);
-      setHistory(null);
-      setNotice(`已保存「${saved.name}」，共 ${saved.solution_count} 个方案，可从「导入案例」重新打开。`);
     } catch (reason) {
       if (reason instanceof ApiRequestError && reason.code === "building_clusters_changed") routing.clusters.refresh();
       if (reason instanceof ApiRequestError && reason.code === "power_line_source_changed") routing.sharedPower.refresh();
@@ -1948,23 +1935,22 @@ export function MapWorkspace({ health }: { health: string }) {
   }
 
   function openFilterSave() {
-    if (!activeFilterSource?.hasFilter || !activeFilterSource.retained) return;
+    if (!activeFilterSource?.total || routingAction.current) return;
     try {
       const snapshot = activeFilterSource.capture();
-      if (snapshot.problem_type === "routing" && routingFilterCaseBlocked(snapshot.candidates.map((item) => item.data as RoutingSolution))) {
-        throw new Error("线路尚未完成当前约束下的重新评价，请先重新评价后再保存。");
-      }
-      setFilterSave({ snapshot, name: filteredExperimentName(defaultExperimentName) });
+      setFilterSave({ snapshot, name: defaultExperimentName });
       setHistoryOpen(false); setSaveExperimentError(""); setSaveExperimentOpen(true);
     } catch (error) { setNotice(error instanceof Error ? error.message : String(error)); }
   }
 
-  function downloadFiltered(format: "csv" | "json" | "png") {
-    if (!activeFilterSource?.hasFilter || !activeFilterSource.retained) return;
+  async function downloadFiltered(format: "csv" | "png") {
+    if (!activeFilterSource?.total || routingAction.current) return;
     try {
-      const snapshot = activeFilterSource.capture();
-      if (snapshot.problem_type === "routing" && routingFilterCaseBlocked(snapshot.candidates.map((item) => item.data as RoutingSolution))) {
-        throw new Error("线路尚未完成当前约束下的重新评价，请先重新评价后再保存。");
+      let snapshot = activeFilterSource.capture();
+      if (snapshot.problem_type === "routing") {
+        routingAction.current = true;
+        setNotice("正在重新评价并导出");
+        snapshot = await reviewFileSnapshot(snapshot);
       }
       if (format === "png") {
         setSceneExportFilter(snapshot);
@@ -1975,54 +1961,12 @@ export function MapWorkspace({ health }: { health: string }) {
       const task = snapshot.context.task as { start: { lng: number; lat: number }; end: { lng: number; lat: number } };
       const baseName = snapshot.problem_type === "site" ? `${snapshot.scene_name}-solutions`
         : routingExperimentName(scene?.title ?? snapshot.scene_name, task.start, task.end);
-      const url = URL.createObjectURL(new Blob([exportFilterResult(snapshot, format)], { type: format === "csv" ? "text/csv;charset=utf-8" : "application/json;charset=utf-8" }));
-      const link = document.createElement("a"); link.href = url; link.download = `${filteredExperimentName(baseName)}.${format}`; link.click();
+      const url = URL.createObjectURL(new Blob([exportFilterResult(snapshot, format)], { type: "text/csv;charset=utf-8" }));
+      const link = document.createElement("a"); link.href = url; link.download = `${baseName}.${format}`; link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 0);
-      setNotice(`已导出筛选版，共 ${snapshot.retained_ids.length} 个方案（${format.toUpperCase()}）。`);
+      setNotice(`已导出全部 ${snapshot.candidates.length} 个方案及筛选状态（${format.toUpperCase()}）。`);
     } catch (error) { setNotice(error instanceof Error ? error.message : String(error)); }
-  }
-
-  function downloadSolutions(format: "csv" | "json") {
-    if (edit.poses.length === 0) {
-      setNotice("暂无可导出的方案，请先导入案例或完成一次优化。");
-      return;
-    }
-    try {
-      const context = requireSolutionContext(edit.solutionContext, edit.sceneName, sceneRef.current?.frame ?? undefined);
-      const exported = edit.poses.map((pose) => presentChoice(pose, freshnessOf(pose)));
-      const content = format === "csv"
-        ? exportSolutionsCsv(context, exported)
-        : exportSolutionsJson(context, edit.widthM, edit.heightM, exported);
-      const staleExport = exported.some((pose) => pose.demSoft === STALE);
-      const blob = new Blob([content], { type: format === "csv" ? "text/csv;charset=utf-8" : "application/json;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `${edit.sceneName}-solutions.${format}`;
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 0);
-      setNotice(staleExport
-        ? `已导出 ${edit.poses.length} 个方案（${format.toUpperCase()}）。待重评方案的目标值已留空。`
-        : `已导出 ${edit.poses.length} 个方案（${format.toUpperCase()}）。`);
-    } catch (reason) { setNotice(reason instanceof Error ? reason.message : String(reason)); }
-  }
-
-  function downloadRouting(format: "csv" | "json") {
-    if (!routing.bundle || !routing.resultTask || routing.fileRoutes.length === 0) return;
-    try {
-      const bundle = { ...routing.bundle, routes: routing.fileRoutes };
-      const content = format === "csv" ? routingCsv(bundle, routing.resultTask) : routingJson(bundle, routing.resultTask);
-      const blob = new Blob([content], { type: format === "csv" ? "text/csv;charset=utf-8" : "application/json;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      const start = routing.resultTask.start as { lng: number; lat: number };
-      const end = routing.resultTask.end as { lng: number; lat: number };
-      link.download = `${routingExperimentName(scene?.title ?? routing.bundle.scene_name, start, end)}.${format}`;
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 0);
-      setNotice(`已导出 ${routing.fileRoutes.length} 条线路（${format.toUpperCase()}）。`);
-    } catch (reason) { setNotice(reason instanceof Error ? reason.message : String(reason)); }
+    finally { routingAction.current = false; }
   }
 
   async function exportScenePng(value: SceneExportDialogValue) {
@@ -2041,13 +1985,15 @@ export function MapWorkspace({ health }: { health: string }) {
     setSceneExportError("");
     setNotice("正在生成图片…");
     const pool = problemType === "site" ? mergeDisplayedChoices(diversityPool.current, editRef.current.poses) : [];
-    const poses = sceneExportFilter?.problem_type === "site"
-      ? retainedFilterData(sceneExportFilter) as ParetoChoice[] : selectExportPoses(pool, value.pareto);
+    const poses = selectExportPoses(sceneExportFilter?.problem_type === "site"
+      ? retainedFilterData(sceneExportFilter) as ParetoChoice[] : pool, value.pareto);
     // Export the captured retained set, independently of map-only visibility controls.
     const exportRoutes = sceneExportFilter?.problem_type === "routing"
       ? retainedFilterData(sceneExportFilter) as RoutingSolution[] : routing.fileRoutes;
     const captureRouting = problemType === "routing" && value.showRouting && routingLayer
-      ? { ...routingLayer, routes: exportRoutes, towerRouteIds: exportRoutes.map((route) => route.id), picking: false, draft: [] } : null;
+      ? { ...routingLayer, routes: exportRoutes, towerRouteIds: exportRoutes.map((route) => route.id), picking: false, draft: [],
+          selectedId: null, compared: [], corridorView: routingExportCorridors(sceneExportFilter?.context.corridor_grouping,
+            sceneExportFilter?.candidates.map(item => item.data as RoutingSolution) ?? exportRoutes, exportRoutes) } : null;
     const rankIds = value.showRecommendRanks
       ? recommendedIds.filter((id) => {
         const pose = poses.find((item) => item.id === id);
@@ -2138,11 +2084,13 @@ export function MapWorkspace({ health }: { health: string }) {
           })),
           pareto: ([1, 2, 3] as const).map((layer) => ({
             layer,
-            selected: sceneExportFilter !== null || value.pareto[layer],
+            selected: value.pareto[layer],
             count: poses.filter((pose) => (pose.paretoLayer ?? 1) === layer).length,
           })),
-        }), ...(captureRouting?.routes.length
-          ? [{ label: "选线方案", color: "#49e4cf" }] : [])],
+        }), ...(captureRouting?.corridorView
+          ? captureRouting.corridorView.bands.flatMap((band, index) => band.routes.length
+            ? [{ label: `走廊 ${index + 1}（${band.routes.length} 条）`, color: band.color }] : [])
+          : captureRouting?.routes.length ? [{ label: "选线方案", color: "#ba9cfa" }] : [])],
         landuseVisible: {
           field: value.layers.field,
           building: value.layers.building,
@@ -2472,6 +2420,7 @@ export function MapWorkspace({ health }: { health: string }) {
     const originIndex = current.poses.findIndex((pose) => pose.id === refine.origin.id);
     const next = current.withPoses([...current.poses, ...added]);
     setEdit(added.length > 0 ? next.selectPose(added[0].id) : next);
+    if (added.length > 0) setSiteResultsOpen(true);
     setSchemeCardOpen(schemeCardShouldOpen("automatic", added.length > 0));
     setFocusToken((token) => token + 1);
     const first = current.poses.length + 1;
@@ -2581,6 +2530,7 @@ export function MapWorkspace({ health }: { health: string }) {
     if (submittedSize) pendingDisplaySize.current = null;
     setDiversityLevel(1);
     setParetoLayerNote("");
+    setSiteResultsOpen(choices.length > 0);
     setComparedIds([]);
     setRecommendedIds([]);
     setSchemeCardOpen(schemeCardShouldOpen("automatic", choices.length > 0));
@@ -3245,10 +3195,35 @@ export function MapWorkspace({ health }: { health: string }) {
     onFilterSourceChange: setRoutingFilterSource,
     onBeginPick: () => selectTool("pan"), onRegionErased: onRoutingRegionErased,
     landuseBlocked: landuseState.dirty || landuseState.saving || landuseState.conflict,
+    landuseStartBlocked: landuseBusy,
+    beforeStart: async () => {
+      const sceneId = sceneRef.current?.id;
+      const result = await actionGate.current.run("optimize", () => afterLandusePublish({
+        publish: publishLanduseDraft,
+        sceneRevision: () => evaluationSnapshot.current.dataVersion.scene_revision,
+        run: async () => {
+          if (sceneRef.current?.id !== sceneId) throw new Error("场景已切换，未开始选线。");
+        },
+      }));
+      if (result.skipped) throw new Error("正在处理上一次操作，请稍后重试。");
+      if (!result.value.ran) throw new Error(computeStoppedNotice("优化", result.value.outcome) ?? "土地类型尚未保存，未开始选线。");
+    },
     externalBusy: running || landuseState.saving || savingExperiment,
     sceneVersion: dataVersion,
   };
   const routing = useRoutingController(routingProps);
+  if (routing.resultLoad !== seenRoutingLoad) {
+    setSeenRoutingLoad(routing.resultLoad);
+    const nextOpen = routing.bundle != null;
+    if (nextOpen !== routingResultsOpen) setRoutingResultsOpen(nextOpen);
+  } else if (routing.bundle == null && routingResultsOpen) {
+    setRoutingResultsOpen(false);
+  }
+  const routingLive = useRef(routing);
+  routingLive.current = routing;
+  const filterSourceRef = useRef(activeFilterSource);
+  filterSourceRef.current = activeFilterSource;
+  const routingAction = useRef(false);
   const buildingMaskControl = <label className="cluster-mask"><input type="checkbox"
     checked={landuseClassVisible.building} disabled={!layerInfo?.landuse.building}
     onChange={() => setLanduseLayers(current => toggleLanduseVisibility(
@@ -3302,6 +3277,7 @@ export function MapWorkspace({ health }: { health: string }) {
           || routing.undoRegionErase() || undoLanduseDraftChange();
         if (undone) event.preventDefault();
       } else if (key === "escape") {
+        if (routing.towerEditRouteId) return;
         if (routingEscapeAction(routing.pick !== null, tool === "pan") === "cancel-tool") {
           routing.beginPick(null);
           selectTool("pan");
@@ -3497,7 +3473,7 @@ export function MapWorkspace({ health }: { health: string }) {
           <img src={theme === "light" ? "/westlake-logo-ink.png" : "/westlake-logo.png"} alt="西湖大学" />
         </div>
       </header>
-      <RoutingWorkspace buildingMaskControl={buildingMaskControl} positionRef={schemePosition} obstacles={routingSchemeSnapshot?.boxes ?? null}
+      <RoutingWorkspace buildingMaskControl={buildingMaskControl} resultsOpen={routingResultsOpen} onCloseResults={() => setRoutingResultsOpen(false)} positionRef={schemePosition} obstacles={routingSchemeSnapshot?.boxes ?? null}
         projection={routingSchemeSnapshot ? routingProjection : null} workspaceBounds={workspaceBounds} {...routingProps} state={routing} resizeHandle={resizeHandle}
         zIndex={floatingPanelZIndex(panelOrder, "scheme")} onBringToFront={() => bringToFront("scheme")}
         compareZIndex={floatingPanelZIndex(panelOrder, "compare")} onCompareBringToFront={() => bringToFront("compare")}
@@ -3556,42 +3532,22 @@ export function MapWorkspace({ health }: { health: string }) {
           }
         })()}
         sceneSwitchDisabled={running || routingBusy || exportingScene || savingExperiment}
-        sceneLabel={preparing ? "终止构建" : "准备当前场景数据"}
+        sceneLabel={preparing ? "终止构建" : "数据有效性检查"}
         sceneDisabled={scene?.read_only === true || routingBusy || (!preparing && running)}
         onPrepare={() => void (preparing ? stopPrepare() : prepareScene())}
         onNewScene={() => setSceneBuildOpen(true)}
         onImportData={() => setFarmlandImportOpen(true)}
         importDataDisabled={!sceneReady || scene?.read_only === true || routingBusy}
         optimizeLabel={problemType === "routing" ? (routingBusy ? "正在选线…" : "开始选线") : running && !preparing ? "正在优化…" : "开始优化"}
-        optimizeDisabled={running || routingBusy || !sceneReady || scene?.read_only === true || landuseBusy || (problemType === "routing" && (routingProps.landuseBlocked || routing.sharedPower.blocked || routing.clusters.blocked))}
+        optimizeDisabled={running || routingBusy || !sceneReady || scene?.read_only === true || landuseBusy || (problemType === "routing" && (routing.sharedPower.blocked || routing.clusters.blocked))}
         onOptimize={() => void (problemType === "routing" ? routing.start() : startOptimization())}
         clearSolutionsDisabled={problemType === "routing" ? routing.clearRoutesDisabled : running || retainedCount === 0}
         onClearSolutions={problemType === "routing" ? routing.clearRoutes : clearDisplayedSolutionsFromUi}
         historyOpen={historyOpen}
         onImportCase={() => void toggleHistory()}
-        onSaveExperiment={() => {
-          setFilterSave(null);
-          setHistoryOpen(false);
-          setSaveExperimentError("");
-          setSaveExperimentOpen(true);
-        }}
-        saveExperimentDisabled={!sceneReady || scene?.read_only === true || running || adjusting || savingExperiment || (problemType === "routing" ? routing.busy || !routing.loadedExperimentId || routing.saveCount === 0 : retainedCount === 0)}
-        saveExperimentDisabledReason={problemType === "routing" && !routing.loadedExperimentId && routing.resultRead === "loading"
-          ? "正在读取选线结果。"
-          : problemType === "routing" && !routing.loadedExperimentId && routing.resultRead === "failed"
-            ? routing.error || "选线结果读取失败。" : undefined}
-        onExportCsv={() => problemType === "routing" ? downloadRouting("csv") : downloadSolutions("csv")}
-        onExportJson={() => problemType === "routing" ? downloadRouting("json") : downloadSolutions("json")}
-        exportDisabled={problemType === "routing" ? routing.fileRoutes.length === 0 : edit.poses.length === 0}
         filteredResults={{ total: activeFilterSource?.total ?? 0, retained: activeFilterSource?.retained ?? 0,
-          disabled: !activeFilterSource?.hasFilter || !activeFilterSource.retained || !sceneReady || scene?.read_only === true || running || adjusting || savingExperiment || routing.busy || exportingScene,
+          disabled: !activeFilterSource?.total || !sceneReady || scene?.read_only === true || running || adjusting || savingExperiment || routing.busy || exportingScene,
           onSave: openFilterSave, onExport: downloadFiltered }}
-        onExportScenePng={() => {
-          setSceneExportFilter(null);
-          setSceneExportError("");
-          setSceneExportOpen(true);
-        }}
-        sceneExportDisabled={!sceneReady || exportingScene || (problemType === "routing" && routing.fileRoutes.length === 0)}
         landuseEditDisabled={{
           field: !sceneReady || layerInfo?.landuse.field !== true,
           building: !sceneReady || layerInfo?.landuse.building !== true,
@@ -3610,6 +3566,12 @@ export function MapWorkspace({ health }: { health: string }) {
         }}
         updateDisabled={softwareUpdate.busy}
         agentOpen={agentOpen}
+        resultsAvailable={problemType === "routing" ? routing.bundle != null : edit.poses.length > 0}
+        resultsOpen={problemType === "routing" ? routingResultsOpen : siteResultsOpen}
+        onToggleResults={() => {
+          if (problemType === "routing") setRoutingResultsOpen((open) => !open);
+          else setSiteResultsOpen((open) => !open);
+        }}
         onToggleAgent={() => {
           setAgentOpen((open) => !open);
           setPreviewOps(null);
@@ -3623,11 +3585,10 @@ export function MapWorkspace({ health }: { health: string }) {
         onLanduseClass={chooseLanduseClass}
       />
       {saveExperimentOpen && <SaveExperimentDialog
-        count={filterSave?.snapshot.retained_ids.length ?? (problemType === "routing" ? routing.saveCount : retainedCount)}
+        count={filterSave?.snapshot.candidates.length ?? (problemType === "routing" ? routing.saveCount : retainedCount)}
         filtered={filterSave !== null}
         routingFiltered={routing.portfolio?.status === "complete"}
         routing={problemType === "routing"}
-        statusText={routingSaveStatusText()}
         defaultName={filterSave?.name ?? defaultExperimentName}
         busy={savingExperiment}
         error={saveExperimentError}
@@ -3747,7 +3708,8 @@ export function MapWorkspace({ health }: { health: string }) {
           origin: { available: origin !== null, visible: true, reason: "当前没有进货原点" },
           favorites: { available: favoriteOverlayPoints.length > 0, visible: true, reason: "当前没有收藏站址" },
         }).filter((layer) => problemType === "site" || !["feasibility", "exclusion", "feasible", "haul", "origin", "favorites"].includes(layer.id))}
-        paretoCounts={paretoLayerCounts(problemType === "site" ? diversityPool.current : [])}
+        paretoCounts={paretoLayerCounts(problemType === "site" ? (sceneExportFilter?.problem_type === "site"
+          ? retainedFilterData(sceneExportFilter) as ParetoChoice[] : diversityPool.current) : [])}
         busy={exportingScene}
         error={sceneExportError}
         onClose={() => { if (!exportingScene) setSceneExportOpen(false); }}
@@ -3885,6 +3847,8 @@ export function MapWorkspace({ health }: { health: string }) {
       )}
       <SiteResults
         active={problemType === "site"}
+        open={siteResultsOpen}
+        onClose={() => setSiteResultsOpen(false)}
         key={`${scene?.id}:${loadedCaseId}:${siteFilterCase?.load ?? 0}`}
         poses={edit.poses}
         restoredSnapshot={siteFilterCase?.id === loadedCaseId ? siteFilterCase.snapshot : null}
@@ -4005,6 +3969,10 @@ export function MapWorkspace({ health }: { health: string }) {
           <button type="button" className="primary" onClick={() => void startOptimization()} disabled={publicationBlocked || running || !sceneReady || scene?.read_only === true || landuseBusy}>
             {running && job?.plugin_id === "site.reevaluate_poses" ? "正在重新评价…" : running && !preparing ? "正在优化…" : "开始优化"}
           </button>
+          {running && job?.plugin_id.startsWith("site.") && job.plugin_id !== "site.reevaluate_poses" && !preparing && <button type="button"
+            disabled={job.status === "cancelling"} onClick={() => void cancelSiteOptimization()}>
+            {job.status === "cancelling" ? "正在取消优化…" : "取消优化"}
+          </button>}
           {(staleRetained.length > 0 || (landuseState.dirty && retainedCount > 0) || landuseState.conflict) && (
             <button type="button" onClick={() => void reevaluateStaleSolutions()} disabled={publicationBlocked || running || reevaluating || !sceneReady || scene?.read_only === true || landuseBusy}>
               {reevaluating ? "正在重新评价…" : "重新评价旧方案"}

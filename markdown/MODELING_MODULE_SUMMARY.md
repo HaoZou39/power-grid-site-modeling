@@ -848,7 +848,7 @@ d_i = \sqrt{(x_{i+1}-x_i)^2 + (y_{i+1}-y_i)^2} \leq D_{\max}
 
 `modeling/routing/context.py` 的 `build_routing_problem` 已实现只读上下文：从标准数组组合道路控制范围、跨越并集和禁落塔掩膜；永农只并入后者。输入帧、类别、道路类型和多边形不合法时明确报错。原始数组不被改写，不构建站址运输距离场。既有线路由 `modeling/routing/existing_lines.py` 在读出缓存之后按当前任务叠加，不改缓存里的 DEM、土地利用和基础跨越掩膜。
 
-`modeling/routing/geometry.py` 提供圆-像元方格相交、精确穿格长度、连续 DEM 采样和水平转角；相切判定仅加入与坐标尺度和机器精度相关的舍入容差，不增加工程退距。`evaluator.py` 的 `RouteEvaluator` 是统一入口，支持变长列表与带有效数量的 `[B,K,2]` 批量输入。完整坡度报告仅在 `report=True` 计算，搜索阶段不重复生成报告。
+`modeling/routing/geometry.py` 提供圆-像元方格相交、精确穿格长度、连续 DEM 采样和水平转角；相切判定仅加入与坐标尺度和机器精度相关的舍入容差，不增加工程退距。`evaluator.py` 的 `RouteEvaluator` 是统一入口，支持变长列表与带有效数量的 `[B,K,2]` 批量输入。完整坡度报告仅在 `report=True` 计算，搜索阶段不重复生成报告。同一次报告另写入 `violation_details`：新增塔从 1 编号且不含起终点，档段从起点连接段起按 1 编号。明细使用与 `violations` 相同的判定和容差，不改变汇总值、归一化 `violation` 或可行性；`report=False` 不收集明细。
 
 重复相邻点形成零长度档段，始终计入无效几何。其相邻转角按原 CPU 口径记零，不允许编译后端因负零的 `atan2` 得到额外 pi；无效几何不会因此被接受为可行。该边界同时保护搜索评价与完整产物重建的一致性。
 

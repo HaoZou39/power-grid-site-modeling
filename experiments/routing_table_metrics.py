@@ -10,6 +10,7 @@ import numpy as np
 from experiments.scene_files import ROAD_REBUILD_MARKER, read_scene_json, scene_directory, scenes_root
 from experiments.scene_lock import scene_write_lock
 from experiments.scene_version import scene_data_version
+from experiments.routing_edited_store import EDITED_NAME, evaluation_digest
 from experiments.routing_geometry_report import route_geometry_fields
 from modeling.routing.building_clearance import BuildingIndex
 from modeling.routing.geometry import footprint_terrain
@@ -142,6 +143,9 @@ def bind_filter_geometry(snapshot, directory):
 def routing_table_artifact(path: Path) -> dict | None:
     """Return an enriched response only when needed. The archived file stays immutable."""
     payload = read_scene_json(path)
+    if path.name == EDITED_NAME:
+        evaluation = payload.get("evaluation")
+        return {**payload, "evaluation_hash": evaluation_digest(evaluation)} if isinstance(evaluation, dict) else None
     if payload.get("problem_type") != "routing":
         return None
     directory = path.parent

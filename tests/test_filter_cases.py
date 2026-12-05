@@ -41,6 +41,35 @@ def snapshot(problem_type="routing"):
     }
 
 
+@pytest.mark.parametrize("empty", [False, True])
+def test_workspace_saves_all_corridors_and_restores_independent_rules(tmp_path, empty):
+    value = snapshot()
+    value["scope"] = {"display_mode": "filtered", "save_all_candidates": True, "corridor_id": "second"}
+    value["stages"], value["display_sort"] = [], None
+    first = [f"s-{i}" for i in range(40)]
+    second = [f"s-{i}" for i in range(40, 75)]
+    value["ranking_scopes"] = {
+        "first": {"candidate_ids": first, "retained_ids": [] if empty else first[:10],
+                  "stages": [{"key": "length", "direction": "ascending", "lower": 0, "upper": 0 if empty else 10,
+                              "retained_count": 0 if empty else 10}], "display_sort": None},
+        "second": {"candidate_ids": second, "retained_ids": [] if empty else list(reversed(second[:5])),
+                   "stages": [{"key": "length", "direction": "descending", "lower": 40, "upper": 40 if empty else 45,
+                               "retained_count": 0 if empty else 5}], "display_sort": None},
+    }
+    value["retained_ids"] = [key for scope in value["ranking_scopes"].values() for key in scope["retained_ids"]]
+    with TestClient(create_app("sqlite://:memory:", "", experiment_root=tmp_path)) as client:
+        response = client.post("/api/v1/filter-cases", json={"name": "workspace", "snapshot": value})
+        assert response.status_code == 201, response.text
+        assert response.json()["solution_count"] == 75
+        folder = tmp_path / response.json()["id"]
+        reopened = json.loads((folder / "filter_snapshot.json").read_text(encoding="utf-8"))
+        assert reopened["scope"]["corridor_id"] == "second"
+        assert reopened["ranking_scopes"] == value["ranking_scopes"]
+        assert len(json.loads((folder / "routes.json").read_text(encoding="utf-8"))["routes"]) == 75
+        value["ranking_scopes"]["second"]["candidate_ids"].append("s-0")
+        assert client.post("/api/v1/filter-cases", json={"name": "bad", "snapshot": value}).status_code == 422
+
+
 @pytest.mark.parametrize("problem_type", ["site", "routing"])
 def test_save_reopen_and_version_without_source(tmp_path, problem_type):
     payload = {"name": "筛选案例", "snapshot": snapshot(problem_type)}
@@ -88,6 +117,20 @@ def test_save_reopen_and_version_without_source(tmp_path, problem_type):
         assert json.loads((tmp_path / case_id / "filter_snapshot.json").read_text(encoding="utf-8"))["retained_ids"] == reopened["retained_ids"]
 
 
+@pytest.mark.parametrize("problem_type", ["site", "routing"])
+def test_workspace_archive_includes_excluded_candidates(tmp_path, problem_type):
+    value = snapshot(problem_type)
+    value["scope"]["save_all_candidates"] = True
+    with TestClient(create_app("sqlite://:memory:", "", experiment_root=tmp_path)) as client:
+        response = client.post("/api/v1/filter-cases", json={"name": "workspace", "snapshot": value})
+        assert response.status_code == 201, response.text
+        assert response.json()["solution_count"] == 75
+        folder = tmp_path / response.json()["id"]
+        doc = json.loads((folder / ("routes.json" if problem_type == "routing" else "workspace_solutions.json")).read_text(encoding="utf-8"))
+        rows = doc["routes"] if problem_type == "routing" else doc["solutions"]
+        assert len(rows) == 75
+
+
 @pytest.mark.parametrize("bad", ["count", "order", "duplicate", "bounds", "empty", "data_id", "duplicate_number", "data_number"])
 def test_inconsistent_snapshot_is_rejected_without_partial_case(tmp_path, bad):
     value = snapshot()
@@ -114,8 +157,8 @@ def test_edited_geometry_is_preserved_without_counting_it_as_feasible(tmp_path):
         response = client.post("/api/v1/filter-cases", json={"name": "pending", "snapshot": value})
         assert response.status_code == 201, response.text
     directory = tmp_path / response.json()["id"]
-    summary = json.loads((directory / "run_summary.json").read_text())
+    summary = json.loads((directory / "run_summary.json").read_text(encoding="utf-8"))
     assert summary["n_feasible"] == summary["n_pareto"] == len(value["retained_ids"]) - 1
-    saved = json.loads((directory / "routes.json").read_text())["routes"][-1]
+    saved = json.loads((directory / "routes.json").read_text(encoding="utf-8"))["routes"][-1]
     assert saved["id"] == row["id"] and [(p["x"], p["y"]) for p in saved["points"]] == [(p["x"], p["y"]) for p in row["points"]]
     assert saved["is_feasible"] is None and saved["manual_edit_pending_evaluation"] is True

@@ -1,7 +1,9 @@
 """Evaluate existing routing polylines. No search, and no partial publication."""
 
 import json
+import os
 import time
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -9,6 +11,20 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from backend.app.domain.plugins import PluginResult, PluginSpec
 from config.routing_task import RoutingRunConfig
 from plugins.schema import plugin_schema
+
+
+def _favorite_lines(scene_name: str, experiment_id: str | None, routes: list[dict]) -> dict[str, str]:
+    """Favorite line ids that belong to the routes in this review. Each route excludes only its own."""
+    if not experiment_id:
+        return {}
+    from backend.app.infrastructure.route_favorites import PREFIX, RouteFavoriteRepository, favorites_db_path
+    repository = RouteFavoriteRepository(favorites_db_path())
+    found = {}
+    for route in routes:
+        row = repository.find_binding(scene_name, experiment_id, route["id"])
+        if row is not None:
+            found[route["id"]] = PREFIX + row["id"]
+    return found
 
 
 class SubmittedPoint(BaseModel):
@@ -33,6 +49,8 @@ class ReevaluateRoutesConfig(RoutingRunConfig):
     experiment_name: str = "reevaluation"
     expected_revision: str = Field(min_length=1)
     expected_frame_id: str = Field(min_length=1)
+    source_experiment_id: str | None = None
+    expected_edit_revision: int | None = Field(default=None, ge=0)
     routes: list[SubmittedRoute] = Field(min_length=1)
 
     @model_validator(mode="after")
@@ -68,7 +86,7 @@ class ReevaluateRoutesPlugin:
         from modeling.routing.types import RoutingFrame
 
         parsed = ReevaluateRoutesConfig.model_validate(config)
-        task = RoutingRunConfig.model_validate(parsed.model_dump(exclude={"expected_revision", "expected_frame_id", "routes"}))
+        task = RoutingRunConfig.model_validate(parsed.model_dump(exclude={"expected_revision", "expected_frame_id", "routes", "source_experiment_id", "expected_edit_revision"}))
         routes = [route.model_dump() for route in parsed.routes]
         reporter(0.02, "snapshot", "正在读取本轮评价的场景快照")
         started = time.perf_counter()
@@ -80,25 +98,70 @@ class ReevaluateRoutesPlugin:
             version = metadata["data_version"]
             if version.get("scene_revision") != parsed.expected_revision or version.get("frame_id") != parsed.expected_frame_id:
                 raise ValueError("场景版本或坐标网格已变化，请刷新后重新评价。")
-            frame = RoutingFrame.from_metadata(metadata)
-            validate_submitted_routes(frame, task, routes)
+            routing_frame = RoutingFrame.from_metadata(metadata)
+            validate_submitted_routes(routing_frame, task, routes)
             reporter(0.12, "context", "正在准备选线评价上下文")
-            problem = problem_from_snapshot(scene, task, metadata, cache_report=cache_report)
+            own_lines = _favorite_lines(task.scene_name, parsed.source_experiment_id, routes)
+            if own_lines:
+                route_problems = [problem_from_snapshot(scene, task, metadata, line_records=[
+                    line for line in task.existing_power_lines if line.id != own_lines.get(item["id"])]) for item in routes]
+                problem = route_problems[-1]
+            else:
+                route_problems = None
+                problem = problem_from_snapshot(scene, task, metadata, cache_report=cache_report)
         context_s = time.perf_counter() - started
         evaluate_started = time.perf_counter()
 
         def progress(done, total):
             reporter(0.15 + 0.8 * done / total, "evaluating", f"正在评价 {done}/{total} 条线路")
 
-        saved, pareto_s = evaluate_submitted_routes(problem, routes, reporter=progress)
+        if route_problems is None:
+            saved, pareto_s = evaluate_submitted_routes(problem, routes, reporter=progress)
+        else:
+            saved, pareto_s = [], 0.0
+            for index, (item, route_problem) in enumerate(zip(routes, route_problems, strict=True)):
+                part, _ = evaluate_submitted_routes(route_problem, [item])
+                saved.extend(part)
+                progress(index + 1, len(routes))
         evaluate_s = time.perf_counter() - evaluate_started - pareto_s
         frame = asdict(problem.frame)
-        reporter(1, "publishing", "评价完成，正在发布整轮结果")
+        evaluation = task.model_dump(include=set(EVALUATION_FIELDS))
+        reporter(0.96, "publishing", "正在保存评价结果")
+        workspace_revision = None
+        edit_committed = False
+        synced_favorites = []
+        if parsed.source_experiment_id is not None:
+            if parsed.expected_edit_revision is None:
+                raise ValueError("缺少工作区修订，评价结果未保存。")
+            from experiments.routing_edited_store import EditedRoutesError, commit_route_reports, geometry_hash
+            from backend.app.infrastructure.route_favorites import RouteFavoriteRepository, favorites_db_path
+
+            def sync(reports):
+                repository = RouteFavoriteRepository(favorites_db_path())
+                for route in reports:
+                    if route["id"] not in own_lines:
+                        continue
+                    points = [{"lng": lng, "lat": lat} for point in route["points"] for lng, lat in [routing_frame.to_wgs84((point["x"], point["y"]))]]
+                    digest = geometry_hash(route["points"])
+                    if repository.sync_bound(task.scene_name, parsed.source_experiment_id, route["id"], points, digest):
+                        synced_favorites.append({"route_id": route["id"], "geometry_hash": digest})
+
+            try:
+                persisted = commit_route_reports(
+                    Path(os.environ.get("EXPERIMENT_OUTPUT_ROOT", "outputs")), parsed.source_experiment_id,
+                    scene_name=task.scene_name, frame_id=parsed.expected_frame_id, scene_revision=parsed.expected_revision,
+                    evaluation=evaluation, routes=saved, expected_revision=parsed.expected_edit_revision, sync=sync)
+            except EditedRoutesError as exc:
+                raise ValueError(str(exc)) from exc
+            workspace_revision = persisted["workspace_revision"]
+            edit_committed = True
         feasible = sum(bool(route["is_feasible"]) for route in saved)
         return PluginResult("succeeded", {"route_count": len(saved), "feasible_count": feasible}, {
-            "clearance_status": "净空未校核", "pareto_scope": "submitted_candidates",
+            "clearance_status": "净空未校核", "pareto_scope": "not_recomputed", "edit_committed": edit_committed,
+            "workspace_revision": workspace_revision, "source_experiment_id": parsed.source_experiment_id,
+            "synced_favorites": synced_favorites,
             "data_version": version, "frame": frame, "routes": saved,
             **({"shared_power_layer": metadata["shared_power_snapshot"]["layer"]} if task.shared_power_lines else {}),
-            "objective_names": list(problem.objective_names), "evaluation": task.model_dump(include=set(EVALUATION_FIELDS)),
+            "objective_names": list(problem.objective_names), "evaluation": evaluation,
             "timings": {"context_s": context_s, "evaluate_s": evaluate_s, "pareto_s": pareto_s,
                         "cache_hit": bool(cache_report.get("hit")), "cache_level": cache_report.get("level")}})
