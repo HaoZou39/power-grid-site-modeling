@@ -331,7 +331,7 @@ API 层不读取算法代码，Worker 不处理 HTTP，插件不读取数据库�
 
 ## 共享电力线导入
 
-`GET /api/v1/power-line-datasets` 列出活动版本。`POST /api/v1/power-line-datasets/preview` 接收文件、数据集名称或编号、当前场景及检索距离，`POST /api/v1/power-line-datasets/confirm` 按预览令牌发布。`GET /api/v1/scenes/{scene_id}/power-lines` 返回来源、命中统计和 GeoJSON，`PUT /api/v1/scenes/{scene_id}/power-lines/source` 保存场景的来源选择。预览仅生成候选版本，确认时核对预览所依据的活动版本。API 和 Worker 从同一个持久化场景根目录读写。新任务固定版本引用，Worker 从该版提取到任务快照。普通另存按当前数据重新判断评价上下文，历史结果与筛选快照保留原版。数据契约见 `markdown/DATA_MODULE_SUMMARY.md`。
+`GET /api/v1/power-line-datasets` 列出活动版本。`POST /api/v1/power-line-datasets/preview` 接收文件、数据集名称或编号、当前场景及检索距离，`POST /api/v1/power-line-datasets/confirm` 按预览令牌发布。`GET /api/v1/scenes/{scene_id}/power-lines` 返回场景当前自动采用的来源、命中统计和 GeoJSON。预览仅生成候选版本，确认时核对预览所依据的活动版本。API 和 Worker 从同一个持久化场景根目录读写。新选线和线路重评以服务端受理时的目录为准，即使提交来自旧案例，也在入队时固定当前适用版本。Worker 从该版提取到任务快照。普通另存按当前数据重新判断评价上下文，历史结果与筛选快照保留原版。数据契约见 `markdown/DATA_MODULE_SUMMARY.md`。
 
 ### 场景楼群避让
 

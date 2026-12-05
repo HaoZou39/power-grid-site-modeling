@@ -125,7 +125,7 @@ def save_submitted_routes(output_root: Path, name: str, task, source: Path, subm
         frame = RoutingFrame.from_metadata(metadata)
         if json_safe(asdict(frame)) != original.get("frame"):
             raise ValueError("线路结果与当前场景的坐标网格不一致。")
-        task = bind_building_clusters(scene, bind_task(scene, task, check_request=True), check_request=True)
+        task = bind_building_clusters(scene, bind_task(scene, task), check_request=True)
         names = _objective_names(task)
         distance = task.building_clearance_target_m or task.building_clearance_filter_m
         validate_submitted_routes(frame, task, submitted)
@@ -203,7 +203,7 @@ def save_routing_workspace(output_root: Path, name: str, task, source: Path, edi
             frame = RoutingFrame.from_metadata(metadata)
             if json_safe(asdict(frame)) != original.get("frame"):
                 raise ValueError("线路结果与当前场景的坐标网格不一致。")
-            task = bind_building_clusters(scene, bind_task(scene, task, check_request=True), check_request=True)
+            task = bind_building_clusters(scene, bind_task(scene, task), check_request=True)
             _require_endpoints(frame, task, routes)
             fallback = _reuse_block_reason(metadata, task, original, source)
             validate_s = time.perf_counter() - validate_started

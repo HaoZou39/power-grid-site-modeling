@@ -76,7 +76,7 @@ class JobService:
                     from experiments.building_cluster_zones import bind_building_clusters
                     scene = scene_directory(scenes_root(), str(scene_name))
                     routing_config = {key: value for key, value in config.items() if key in RoutingRunConfig.model_fields}
-                    task = bind_task(scene, RoutingRunConfig.model_validate(routing_config), check_request=True)
+                    task = bind_task(scene, RoutingRunConfig.model_validate(routing_config))
                     task = bind_building_clusters(scene, task, check_request=True)
                     config = {**config, **task.model_dump(include={"shared_power_lines", "building_cluster_zones"})}
                 if plugin_id in {"site.reevaluate_poses", "routing.reevaluate_routes"}:

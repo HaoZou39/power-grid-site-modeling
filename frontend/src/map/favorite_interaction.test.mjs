@@ -29,6 +29,8 @@ assert.equal(mapSource.includes("onPreviewFavoriteMove"), false);
 const selected = [], created = [];
 const context = {
   tool: "pan",
+  routingPointAt: (map, point) => map.getLayer("routing-points")
+    ? map.queryRenderedFeatures(point, { layers: ["routing-points"] })[0] : undefined,
   powerFeatureAt: () => null,
   powerPopup: { current: null },
   routingRef: { current: null },

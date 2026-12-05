@@ -425,15 +425,10 @@ export const getPowerDatasets = () => request<{ items: PowerDataset[] }>("/api/v
 export const previewPowerDataset = (body: FormData) => request<PowerPreview>("/api/v1/power-line-datasets/preview", { method: "POST", body });
 export const confirmPowerDataset = (token: string) =>
   request<PowerDataset>("/api/v1/power-line-datasets/confirm", { method: "POST", body: JSON.stringify({ token }) });
-export function getScenePowerLines(scene: string, reach: number, preview: string | null, signal?: AbortSignal) {
+export function getScenePowerLines(scene: string, reach: number, signal?: AbortSignal) {
   const query = new URLSearchParams({ reach_m: String(reach) });
-  if (preview) query.set("preview_id", preview);
   return request<PowerLayer>(`/api/v1/scenes/${encodeURIComponent(scene)}/power-lines?${query}`, { signal });
 }
-export const choosePowerSource = (scene: string, id: string, reach: number) =>
-  request<PowerLayer>(`/api/v1/scenes/${encodeURIComponent(scene)}/power-lines/source`, {
-    method: "PUT", body: JSON.stringify({ dataset_id: id, reach_m: reach }),
-  });
 
 import type { ClusterState, ClusterPreview } from "./routing/building_cluster_types";
 const clusterPath = (scene: string) => `/api/v1/scenes/${encodeURIComponent(scene)}/building-clusters`;

@@ -259,12 +259,11 @@ def _publish_scene_directory(staged: Path, destination: Path) -> None:
         shutil.rmtree(backup)
     from experiments.building_cluster_zones import SELECTION_FILE
 
-    for relative in (Path("power_line_source.json"), SELECTION_FILE):
-        previous = destination / relative
-        if previous.is_file():
-            target = staged / relative
-            target.parent.mkdir(exist_ok=True)
-            shutil.copyfile(previous, target)
+    previous = destination / SELECTION_FILE
+    if previous.is_file():
+        target = staged / SELECTION_FILE
+        target.parent.mkdir(exist_ok=True)
+        shutil.copyfile(previous, target)
     os.replace(destination, backup)
     try:
         os.replace(staged, destination)

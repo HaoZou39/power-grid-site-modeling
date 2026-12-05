@@ -860,9 +860,9 @@ Correctness probes use `python -m experiments.validate_pilot_components --tasks 
 
 ## Import an existing power-line dataset
 
-In the map, open **File → Import data → Shared power-line dataset** (文件 → 导入数据 → 共享电力线数据集). Choose a single polyline Shapefile ZIP, preview the counts and scene overlay, then confirm publication. To publish a revision, select the existing dataset before choosing the file. The GIS panel shows the scene intersections and nearby overhead lines. If two overhead sources cover the same scene, preview the alternatives and select the source to use for routing.
+In the map, open **File → Import data → Shared power-line dataset** (文件 → 导入数据 → 共享电力线数据集). Choose a single polyline Shapefile ZIP, preview the counts and scene overlay, then confirm publication. To publish a revision, select the existing dataset before choosing the file. The GIS panel shows the scene intersections and nearby overhead lines. If several datasets contain overhead lines within range, the most recently published one applies automatically.
 
-The API and worker must share `SCENE_ROOT`. Preserve its `.power-lines/` directory when moving or backing up the scene library. Each published version contains the original ZIP, metadata and a part-level spatial index. A new routing task resolves the current scene source. Opening an existing routing case reads the saved version and layer. Geometry and evaluation rules are documented in `markdown/DATA_MODULE_SUMMARY.md` and `markdown/MODELING_MODULE_SUMMARY.md`.
+The API and worker must share `SCENE_ROOT`. Preserve its `.power-lines/` directory when moving or backing up the scene library. Each published version contains the original ZIP, metadata and a part-level spatial index. Opening a saved case shows the current shared layer. Each new search or route evaluation uses the applicable version at submission. If the dataset has changed, the existing route metrics are marked for reevaluation. Each archived calculation retains its original inputs for replay. Geometry and evaluation rules are documented in `markdown/DATA_MODULE_SUMMARY.md` and `markdown/MODELING_MODULE_SUMMARY.md`.
 
 ### Review building clusters before routing
 

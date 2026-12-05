@@ -57,6 +57,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   ] }), [storedEdit, routeFavorites.lines]);
   const reach = Math.max(Number(edit.values.tower_radius_m) || 0, Number(edit.existingLineBuffer || defaultConfig.routing.existing_line_crossing_buffer_m) || 0, 0);
   const sharedPower = usePowerLines(scene?.ready ? scene.id : null, scene?.frame?.frame_id, Number.isFinite(reach) ? reach : 0);
+  const refreshPower = sharedPower.refresh;
   const [computeInventory, setComputeInventory] = useState<ComputeInventory | null>(null);
   const [pick, setPick] = useState<PickingMode>(null);
   const [draft, setDraft] = useState<LocalPoint[]>([]);
@@ -80,7 +81,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   const clusters = useBuildingClusters(active && scene?.ready ? scene.id : null, sceneRevision ?? scene?.frame?.scene_revision, historicalClusters);
   const resultStale = Boolean(bundle?.routes.some(route => route.constraint_review_pending)) || Boolean(resultTask && clusters.data && historicalClusters?.digest !== clusters.data.pin?.digest)
     || Boolean(resultTask && sharedPower.layer &&
-    (sharedPower.layer.status === "choose" || !sameEvaluationValue(resultTask.shared_power_lines, sharedPower.layer.pin)));
+      !sameEvaluationValue(resultTask.shared_power_lines, sharedPower.layer.pin));
   const [loadedExperimentId, setLoadedExperimentId] = useState<string | null>(null);
   const [resultRead, setResultRead] = useState<"idle" | "loading" | "ready" | "failed">("idle");
   const [filterSnapshot, setFilterSnapshot] = useState<FilterSnapshot | null>(null);
@@ -419,12 +420,13 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     setTowerEditRouteId(null); setAddingTowerRouteId(null);
     setSelectedId(null);
     setEdit(restored);
+    refreshPower();
     setError("");
     setNotice(snapshot
       ? `已恢复筛选案例：${snapshot.candidates.length} 个候选，保留 ${snapshot.retained_ids.length} 个。`
       : routingEndpointNotice(record.summary));
     return true;
-  }, [scene?.id, scene?.frame]);
+  }, [scene?.id, scene?.frame, refreshPower]);
 
   useEffect(() => {
     if (!scene?.frame || jobId || skipExperimentRestore.current) return;
@@ -514,7 +516,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     if (!routeFavorites.ready || routeFavorites.saving) { setError("请等待收藏线路加载或保存完成后再开始选线。"); return; }
     if (landuseBlocked) { setError("请先保存或放弃土地类型修改，再开始选线。"); return; }
     if (clusters.blocked) { setError(clusters.error || "请等候楼群禁跨区状态刷新。"); return; }
-    if (sharedPower.blocked) { setError(sharedPower.error || "请先确认共享电力线来源。"); return; }
+    if (sharedPower.blocked) { setError(sharedPower.error || "正在读取既有电力线，请稍候。"); return; }
     const token = generation.current.advance();
     onBeginPick();
     skipExperimentRestore.current = true;
@@ -529,6 +531,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
       }, { lng: Number(edit.end.lng), lat: Number(edit.end.lat) })}_${Date.now()}`, frame);
       const created = await createJob({ plugin_id: "routing.nsga2", config: { ...task, shared_power_lines: sharedPower.layer?.pin ?? null, building_cluster_zones: clusters.data?.pin ?? null } });
       if (!generation.current.isCurrent(token)) return;
+      if (!sameEvaluationValue(sharedPower.layer?.pin, created.config.shared_power_lines)) refreshPower();
       liveJob.current = created.job_id;
       setJobId(created.job_id);
       rememberRoutingJob(sessionStorage, scene.id, created.job_id);
@@ -635,7 +638,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   async function reviewRoutes(routes: RoutingBundle["routes"]) {
     if (!scene?.ready || scene.read_only || !frame || !bundle || reviewing || routingBusy) return;
     if (landuseBlocked) { setError("请先保存或放弃土地类型修改，再重新评价。"); return; }
-    if (!liveTask || !liveEvaluation) { setError(clusters.error || sharedPower.error || "请先核对场景版本、楼群和电力线来源。"); return; }
+    if (!liveTask || !liveEvaluation) { setError(clusters.error || sharedPower.error || "请等待场景与工程约束加载完成。"); return; }
     if (routingSketchPending(pick, draft.length, boxAnchor.current != null)) { setError("请先完成或取消当前绘制"); return; }
     if (pick) beginPick(null);
     const revision = sceneVersion?.scene_revision;
@@ -652,7 +655,8 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
       const created = await createJob({ plugin_id: "routing.reevaluate_routes", config: { ...task, expected_revision: revision, expected_frame_id: frameId,
         routes: numbered.map((route) => ({ id: route.id, number: route.number, points: route.points.map(({ x, y, role }) => ({ x, y, role })) })) } });
       if (!reviewGeneration.current.isCurrent(token)) { void cancelJob(created.job_id); return; }
-      reviewRequest.current = { keys, task, token, catalog: submittedCatalog };
+      if (!sameEvaluationValue(task.shared_power_lines, created.config.shared_power_lines)) refreshPower();
+      reviewRequest.current = { keys, task: { ...task, shared_power_lines: created.config.shared_power_lines }, token, catalog: submittedCatalog };
       setReviewJobId(created.job_id);
       setNotice(numbered.length === 1 ? "正在重新评价目标与约束…" : "正在重新评价已有线路…");
     } catch (reason) {

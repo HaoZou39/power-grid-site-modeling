@@ -90,7 +90,6 @@ import type { SubmittedBuildingSize } from "./site_size";
 import { SaveExperimentDialog } from "./save_experiment_dialog";
 import type { ImportMapPreview } from "./scene_data_import_dialog";
 import { PowerLineControls } from "./power_line_controls";
-import type { PowerLayer } from "./power_lines";
 import { LayerPanel } from "./layer_panel";
 import { FavoritePanel } from "./favorite_panel";
 import { mergeDisplayedChoices, PARETO_LAYER_COLORS, visibleAtLevel } from "./solution_diversity";
@@ -288,7 +287,6 @@ export function MapWorkspace({ health }: { health: string }) {
   const [farmlandImportOpen, setFarmlandImportOpen] = useState(false);
   const [powerVisible, setPowerVisible] = useState(true);
   const [powerPreview, setPowerPreview] = useState<GeoJSON.FeatureCollection | null>(null);
-  const [livePowerFor, setLivePowerFor] = useState<number | null>(null);
   const [farmlandVisible, setFarmlandVisible] = useState(false);
   const [farmlandVersion, setFarmlandVersion] = useState(0);
   const [farmlandPreviewUrl, setFarmlandPreviewUrl] = useState<string | null>(null);
@@ -1907,7 +1905,7 @@ export function MapWorkspace({ health }: { health: string }) {
         if (routingGeometryPending(routing.fileRoutes)) throw new Error("线路尚未完成当前约束下的重新评价，请先重新评价后再保存。");
         if (!routing.routeFavorites.ready || routing.routeFavorites.saving) throw new Error("请等待收藏线路加载或保存完成。");
         if (routing.clusters.blocked) throw new Error(routing.clusters.error || "请等候楼群禁跨区状态刷新。");
-        if (routing.sharedPower.blocked) throw new Error(routing.sharedPower.error || "请先确认共享电力线来源。");
+        if (routing.sharedPower.blocked) throw new Error(routing.sharedPower.error || "正在读取既有电力线，请稍候。");
         const task = { ...routing.edit.task(scene.id, name, sceneFrame), building_cluster_zones: routing.clusters.data?.pin ?? null, shared_power_lines: routing.sharedPower.layer?.pin ?? null };
         const routes = routing.fileRoutes.map((route) => ({ ...route, number: routing.routeNumbers[route.id] ?? route.number }));
         savingExperimentRef.current = true; setSavingExperiment(true); setSaveExperimentError("");
@@ -3262,10 +3260,7 @@ export function MapWorkspace({ health }: { health: string }) {
     selected_for_review: routing.clusters.preview ? routing.clusters.ids.length : null,
     needs_review: !!routing.clusters.data?.needs_review,
   };
-  const hasPowerHistory = problemType === "routing" && !!routing.resultTask && routing.resultTask.scene_name === scene?.id;
-  const showPowerHistory = hasPowerHistory && livePowerFor !== routing.resultLoad;
-  const archivedPower = routing.resultTask?.shared_power_layer as PowerLayer | undefined;
-  const mapPower = showPowerHistory ? archivedPower : routing.sharedPower.layer;
+  const mapPower = routing.sharedPower.layer;
   const defaultExperimentName = problemType === "routing" ? routingExperimentName(scene?.title ?? edit.sceneName,
     { lng: Number(routing.edit.start.lng), lat: Number(routing.edit.start.lat) },
     { lng: Number(routing.edit.end.lng), lat: Number(routing.edit.end.lat) })
@@ -3669,7 +3664,7 @@ export function MapWorkspace({ health }: { health: string }) {
         onClose={() => setFarmlandImportOpen(false)}
         powerReach={routing.sharedPower.reach}
         onPowerPreview={setPowerPreview}
-        onPowerPublished={() => { routing.sharedPower.refresh(); setPowerVisible(true); setLivePowerFor(routing.resultLoad); setNotice("共享电力线数据集已发布。"); }}
+        onPowerPublished={() => { routing.sharedPower.published(); setPowerVisible(true); setNotice("共享电力线数据集已发布。"); }}
         roadProvider={layerInfo?.roads.provider ?? ""}
         onCadFeasible={(zones) => {
           setEdit((current) => zones.reduce((next, zone) => next.addFeasible(zone.points.map(([x, y]) => ({ x, y }))), current).cancelDraft());
@@ -3767,9 +3762,7 @@ export function MapWorkspace({ health }: { health: string }) {
       <LayerPanel
         routing={problemType === "routing"}
         dataLocked={routing.busy || running}
-        powerLines={<PowerLineControls state={routing.sharedPower} visible={powerVisible} onVisible={() => setPowerVisible(!powerVisible)}
-          disabled={routing.busy || !sceneReady || scene?.read_only === true} archived={showPowerHistory} historical={archivedPower ?? null}
-          showHistory={hasPowerHistory ? show => setLivePowerFor(show ? null : routing.resultLoad) : null} />}
+        powerLines={<PowerLineControls state={routing.sharedPower} visible={powerVisible} onVisible={() => setPowerVisible(!powerVisible)} />}
         routingRegions={routing.regionVisibility}
         onToggleRoutingRegion={(kind) => routing.setRegionVisibility((current) => ({ ...current, [kind]: !current[kind] }))}
         open={layersOpen}

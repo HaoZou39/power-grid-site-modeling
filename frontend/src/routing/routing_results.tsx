@@ -294,6 +294,8 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
       {!minimized && !activeFocusGroupId && <div className="routing-scene-brief" title="当前场景信息">
         <strong>{sceneName}</strong>{frame && <span>{frame.width} × {frame.height} 格 · {Math.abs(frame.transform[0]).toFixed(2)} m/格 · {frame.crs}</span>}
       </div>}
+      {!minimized && (resultStale || state.constraintsPending) && <p role="status">{state.constraintsPending
+        ? "当前工程约束已更新，线路指标待重新评价。" : "当前输入已变化，线路指标来自上次评价。"}</p>}
       {!minimized && groups.length > 0 && !activeFocusGroupId && <section className="corridor-groups" aria-label="线路走廊分组">
         <div className="corridor-groups-head">
           <strong>走廊概览 · {groups.length} 组</strong>
@@ -328,7 +330,6 @@ export function RoutingResults({ active = true, state, sceneName, frame, onDispl
           onChange={(event) => state.setRouteQuery(event.target.value)} />}
       </div>}
       {corridorResult.error && <p role="status">走廊分组不可用：{corridorResult.error}，已显示原线路列表。</p>}
-      {(resultStale || state.constraintsPending) && <p role="status">{state.constraintsPending ? "当前工程约束已修改，线路指标待重新评价。" : "当前接入点、配置或电力线来源已变化。显示的结果使用案例保存时的数据。"}</p>}
       {!activeFocusGroupId && typeof resultSummary?.generation_count === "number" && <p aria-label="选线实际预算">
         实际完成 {resultSummary.generation_count} 代，搜索评价 {String(resultSummary.evaluation_count)} 次（其中初始化 {String(resultSummary.initialization_evaluations)} 次）。
       </p>}
