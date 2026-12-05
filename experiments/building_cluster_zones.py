@@ -14,6 +14,9 @@ from experiments.scene_files import ensure_scene_readable, ensure_scene_writable
 from experiments.scene_version import scene_data_version
 
 
+SELECTION_FILE = Path(".building-clusters/selection.json")
+
+
 class SelectionChanged(ValueError):
     pass
 
@@ -30,7 +33,7 @@ def _source(scene):
 
 
 def _state(scene, source):
-    path = scene / ".building-clusters" / "selection.json"
+    path = scene / SELECTION_FILE
     record = read_scene_json(path) if path.exists() else {}
     current = record.get("source") == source
     return {"revision": record.get("revision"), "pin": record.get("pin") if current else None,
@@ -83,14 +86,14 @@ def publish(scene, generation, expected_revision, selected_ids):
            "zones": zones} if zones else None
     if pin != current["pin"] or current["needs_review"]:
         record = {"source": source, "pin": pin, "revision": uuid4().hex}
-        atomic_json(scene / ".building-clusters" / "selection.json", record)
+        atomic_json(scene / SELECTION_FILE, record)
     return state(scene)
 
 
 def bind_building_clusters(scene, task, *, check_request=False):
     from config.routing_task import BuildingClusterPin
 
-    path = scene / ".building-clusters" / "selection.json"
+    path = scene / SELECTION_FILE
     review = _state(scene, _source(scene)) if path.is_file() else {}
     if review.get("needs_review"):
         raise SelectionChanged("场景建筑数据已更新，请重新预览并确认楼群，或确认撤销原禁区。")

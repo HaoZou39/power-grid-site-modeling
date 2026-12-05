@@ -15,6 +15,7 @@ import type { AdminBoundaryCollection, ExperimentRecord, JobRecord, RoadSegment,
 import { mapJobStatusLine, submittedExperimentId } from "../run_status";
 import { completionAlert } from "./completion_alert_browser";
 import { SiteResults } from "./site_results";
+import { reviewedRoutingSnapshot } from "../routing/routing_filter_snapshot";
 import { readFilterSnapshot, type FilterSnapshot } from "../results/filter_snapshot";
 import type { FilterCaseSource } from "../results/use_filter_case_source";
 import { exportFilterResult, retainedFilterData } from "../results/filter_export";
@@ -90,7 +91,6 @@ import type { SubmittedBuildingSize } from "./site_size";
 import { SaveExperimentDialog } from "./save_experiment_dialog";
 import type { ImportMapPreview } from "./scene_data_import_dialog";
 import { PowerLineControls } from "./power_line_controls";
-import type { PowerLayer } from "./power_lines";
 import { LayerPanel } from "./layer_panel";
 import { FavoritePanel } from "./favorite_panel";
 import { mergeDisplayedChoices, PARETO_LAYER_COLORS, visibleAtLevel } from "./solution_diversity";
@@ -281,7 +281,6 @@ export function MapWorkspace({ health }: { health: string }) {
   const [buildFormError, setBuildFormError] = useState("");
   const [sceneBuildOpen, setSceneBuildOpen] = useState(false);
   const [rectSelecting, setRectSelecting] = useState(false);
-  const [siteReviewOpen, setSiteReviewOpen] = useState(false);
   const previousSiteZones = useRef<{ scope: string; zones: string } | null>(null);
   const [zoneReview, setZoneReview] = useState<{ scope: string; keys: ReadonlyMap<string, string> } | null>(null);
   const [buildPreviewRing, setBuildPreviewRing] = useState<readonly [number, number][] | null>(null);
@@ -291,14 +290,12 @@ export function MapWorkspace({ health }: { health: string }) {
   const [farmlandImportOpen, setFarmlandImportOpen] = useState(false);
   const [powerVisible, setPowerVisible] = useState(true);
   const [powerPreview, setPowerPreview] = useState<GeoJSON.FeatureCollection | null>(null);
-  const [livePowerFor, setLivePowerFor] = useState<number | null>(null);
   const [farmlandVisible, setFarmlandVisible] = useState(false);
   const [farmlandVersion, setFarmlandVersion] = useState(0);
   const [farmlandPreviewUrl, setFarmlandPreviewUrl] = useState<string | null>(null);
   const [farmlandDeleting, setFarmlandDeleting] = useState(false);
   const [exportingScene, setExportingScene] = useState(false);
   const [sceneExportError, setSceneExportError] = useState("");
-  const buildRequest = useRef<Parameters<typeof createJob>[0]["config"] | null>(null);
   const [scene, setScene] = useState<SceneRecord | null>(null);
   const [sceneFrame, setSceneFrame] = useState<SiteFrame | null>(siteFrame);
   const [sceneVersion, setSceneVersion] = useState(0);
@@ -553,7 +550,6 @@ export function MapWorkspace({ health }: { health: string }) {
     previousSiteZones.current = { scope: zoneScope, zones: zoneSignature };
     if (zonesChanging && retainedSitePoses.length) {
       setZoneReview({ scope: zoneScope, keys: new Map(retainedSitePoses.map(pose => [pose.id, keyOf(pose)])) });
-      setSiteReviewOpen(true);
     }
   }, [zoneScope, zoneSignature, zonesChanging, retainedSitePoses]);
   const selectedKey = selected ? keyOf(selected) : "";
@@ -647,9 +643,7 @@ export function MapWorkspace({ health }: { health: string }) {
     void reevaluateStaleSolutions([pose.id]);
   }
 
-  async function scoreWaiting(sceneId: string, requestedIds: readonly string[],
-    closeDialogOnSuccess = false,
-  ): Promise<"ok" | "failed" | "empty"> {
+  async function scoreWaiting(sceneId: string, requestedIds: readonly string[]): Promise<"ok" | "failed" | "empty"> {
     setLanduseAwaitingReview(false);
     const current = editRef.current;
     if (current.elevationProblem()) return "failed";
@@ -671,7 +665,7 @@ export function MapWorkspace({ health }: { health: string }) {
     const context = requireSolutionContext(current.solutionContext, sceneId, sceneRef.current?.frame ?? undefined);
     const pending: PendingReevaluation = {format: 2, jobId: record.job_id, sceneId, context, inputs, poses: retained,
       diversityLevel, selectedId: current.selectedPoseId, generation,
-      requestedIds: waiting.map(pose => pose.id), experimentId: loadedCaseId, closeDialogOnSuccess};
+      requestedIds: waiting.map(pose => pose.id), experimentId: loadedCaseId};
     pendingReevaluation.current = pending;
     setRecoveryJobId(record.job_id);
     try {
@@ -783,7 +777,6 @@ export function MapWorkspace({ health }: { health: string }) {
       for (const pose of updated.pool) {
         if (reviewed.has(pose.id)) evaluationFailed.current.delete(requestKey(pose));
       }
-      if (pending.closeDialogOnSuccess) setSiteReviewOpen(false);
     } catch (reason) {
       pendingReevaluation.current = null;
       setRecoveryAvailable(true);
@@ -796,9 +789,7 @@ export function MapWorkspace({ health }: { health: string }) {
     setNotice(pending.experimentId ? "重评完成，已保存到实验记录。" : "方案重评完成。");
   }, [job, layerInfo, scene?.id]);
 
-  async function reevaluateStaleSolutions(requestedIds: readonly string[],
-    closeDialogOnSuccess = false,
-  ) {
+  async function reevaluateStaleSolutions(requestedIds: readonly string[]) {
     if (publicationPending.current) { setNotice("场景版本尚未确认，请等待或重试刷新。"); return; }
     const elevationProblem = editRef.current.elevationProblem();
     if (elevationProblem) {
@@ -822,7 +813,7 @@ export function MapWorkspace({ health }: { health: string }) {
           sceneRevision: () => evaluationSnapshot.current.sceneId === sceneId
             ? evaluationSnapshot.current.dataVersion.scene_revision
             : undefined,
-          run: () => scoreWaiting(sceneId, requestedIds, closeDialogOnSuccess),
+          run: () => scoreWaiting(sceneId, requestedIds),
         });
         if (!step.ran) {
           const stopped = computeStoppedNotice("重新评价", step.outcome);
@@ -942,8 +933,7 @@ export function MapWorkspace({ health }: { health: string }) {
   }));
 
   function reviewAllPendingSitePoses() {
-    void reevaluateStaleSolutions(landuseState.dirty ? retainedSitePoses.map(({ id }) => id) : [...siteReviewColors.keys()],
-      true);
+    void reevaluateStaleSolutions(landuseState.dirty ? retainedSitePoses.map(({ id }) => id) : [...siteReviewColors.keys()]);
   }
 
   const preparing = running && (job?.plugin_id === PREPARE_PLUGIN || job?.plugin_id === BUILD_SCENE_PLUGIN);
@@ -1184,7 +1174,6 @@ export function MapWorkspace({ health }: { health: string }) {
     setAzimuthDeg("");
     evaluationFailed.current.clear();
     setLoadedCaseId(null);
-    setSiteReviewOpen(false);
     setZoneReview(null);
     setSiteResultsOpen(false);
     if (leavingScene) {
@@ -1630,7 +1619,6 @@ export function MapWorkspace({ health }: { health: string }) {
     setEdit(cleared);
     setLoadedCaseId(null);
     sessionStorage.removeItem("site-open-result");
-    setSiteReviewOpen(false);
     previousSiteZones.current = null;
     setZoneReview(null);
     setSiteResultsOpen(false);
@@ -1752,6 +1740,18 @@ export function MapWorkspace({ health }: { health: string }) {
     setFocusToken((token) => token + 1);
   }
 
+  async function queueBuild(config: Record<string, unknown>) {
+    setBuildFormError("");
+    setNotice("");
+    try {
+      await createTrackedJob({ plugin_id: BUILD_SCENE_PLUGIN, config });
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : "无法提交场景构建任务。";
+      setBuildFormError(message);
+      setNotice(message);
+    }
+  }
+
   async function submitBuild() {
     if (optimizationActive()) return;
     const parsed = parseBuildSceneConfig({
@@ -1765,29 +1765,12 @@ export function MapWorkspace({ health }: { health: string }) {
       setNotice(parsed.error);
       return;
     }
-    setBuildFormError("");
-    setNotice("");
-    const config: Record<string, unknown> = { ...parsed.config };
-    buildRequest.current = config;
-    try {
-      await createTrackedJob({ plugin_id: BUILD_SCENE_PLUGIN, config });
-    } catch (reason) {
-      setNotice(reason instanceof Error ? reason.message : "无法构建场景");
-    }
+    await queueBuild(parsed.config);
   }
 
   async function retryBuild() {
-    const config = buildRequest.current;
-    if (!config || optimizationActive()) {
-      setNotice(config ? "已有任务在运行。" : "没有可以重试的构建参数。");
-      return;
-    }
-    setNotice("");
-    try {
-      await createTrackedJob({ plugin_id: BUILD_SCENE_PLUGIN, config });
-    } catch (reason) {
-      setNotice(reason instanceof Error ? reason.message : "无法重试构建");
-    }
+    if (job?.plugin_id !== BUILD_SCENE_PLUGIN || job.status !== "failed" || optimizationActive()) return;
+    await queueBuild(job.config);
   }
 
   async function prepareScene() {
@@ -1959,7 +1942,6 @@ export function MapWorkspace({ health }: { health: string }) {
       evaluationFailed.current.clear();
       previousSiteZones.current = null;
       setZoneReview(null);
-      setSiteReviewOpen(false);
       if (restoring) {
         sitePanelCollapsedAfterSubmit.current = true;
         setPanelMinimized(true);
@@ -2021,6 +2003,14 @@ export function MapWorkspace({ health }: { health: string }) {
     }
   }
 
+  async function reviewFileSnapshot(snapshot: FilterSnapshot): Promise<FilterSnapshot> {
+    if (routingLive.current.loadedExperimentId !== snapshot.source_experiment_id) throw new Error("当前选线实验已变化，请重新操作。");
+    const reviewed = await routingLive.current.ensureReviewed(snapshot.candidates.map((item) => item.data as RoutingSolution));
+    if (!reviewed) throw new Error("线路尚未完成当前约束下的评价，请重试。");
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return reviewedRoutingSnapshot(snapshot, filterSourceRef.current?.capture());
+  }
+
   async function saveCurrentExperiment(name: string) {
     if (publicationPending.current) { setSaveExperimentError("场景版本尚未确认，请等待或重试刷新。"); return; }
     if (savingExperimentRef.current) return;
@@ -2035,10 +2025,7 @@ export function MapWorkspace({ health }: { health: string }) {
           let snapshot = filterSave.snapshot;
           if (snapshot.problem_type === "routing") {
             setNotice("正在重新评价并保存");
-            const reviewed = await routingLive.current.ensureReviewed(snapshot.candidates.map((item) => item.data as RoutingSolution));
-            if (!reviewed) throw new Error("重新评价未完成，实验没有保存。");
-            await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-            snapshot = filterSourceRef.current?.capture() ?? snapshot;
+            snapshot = await reviewFileSnapshot(snapshot);
           }
           const saved = await saveFilterCase({ name, snapshot });
           setSaveExperimentOpen(false); setHistory(null);
@@ -2073,10 +2060,7 @@ export function MapWorkspace({ health }: { health: string }) {
       if (snapshot.problem_type === "routing") {
         routingAction.current = true;
         setNotice("正在重新评价并导出");
-        const reviewed = await routingLive.current.ensureReviewed(snapshot.candidates.map((item) => item.data as RoutingSolution));
-        if (!reviewed) throw new Error("重新评价未完成，没有导出。");
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        snapshot = filterSourceRef.current?.capture() ?? snapshot;
+        snapshot = await reviewFileSnapshot(snapshot);
       }
       if (format === "png") {
         setSceneExportFilter(snapshot);
@@ -2670,7 +2654,6 @@ export function MapWorkspace({ health }: { health: string }) {
     evaluationFailed.current.clear();
     previousSiteZones.current = null;
     setZoneReview(null);
-    setSiteReviewOpen(false);
     if (edited) {
       setRectW(String(edited.form.rect_w_m));
       setRectH(String(edited.form.rect_h_m));
@@ -3387,10 +3370,7 @@ export function MapWorkspace({ health }: { health: string }) {
     selected_for_review: routing.clusters.preview ? routing.clusters.ids.length : null,
     needs_review: !!routing.clusters.data?.needs_review,
   };
-  const hasPowerHistory = problemType === "routing" && !!routing.resultTask && routing.resultTask.scene_name === scene?.id;
-  const showPowerHistory = hasPowerHistory && livePowerFor !== routing.resultLoad;
-  const archivedPower = routing.resultTask?.shared_power_layer as PowerLayer | undefined;
-  const mapPower = showPowerHistory ? archivedPower : routing.sharedPower.layer;
+  const mapPower = routing.sharedPower.layer;
   const defaultExperimentName = problemType === "routing" ? routingExperimentName(scene?.title ?? edit.sceneName,
     { lng: Number(routing.edit.start.lng), lat: Number(routing.edit.start.lat) },
     { lng: Number(routing.edit.end.lng), lat: Number(routing.edit.end.lat) })
@@ -3780,7 +3760,7 @@ export function MapWorkspace({ health }: { health: string }) {
         onClose={() => setFarmlandImportOpen(false)}
         powerReach={routing.sharedPower.reach}
         onPowerPreview={setPowerPreview}
-        onPowerPublished={() => { routing.sharedPower.refresh(); setPowerVisible(true); setLivePowerFor(routing.resultLoad); setNotice("共享电力线数据集已发布。"); }}
+        onPowerPublished={() => { routing.sharedPower.published(); setPowerVisible(true); setNotice("共享电力线数据集已发布。"); }}
         roadProvider={layerInfo?.roads.provider ?? ""}
         onCadFeasible={(zones) => {
           setEdit((current) => zones.reduce((next, zone) => next.addFeasible(zone.points.map(([x, y]) => ({ x, y }))), current).cancelDraft());
@@ -3879,9 +3859,7 @@ export function MapWorkspace({ health }: { health: string }) {
       <LayerPanel
         routing={problemType === "routing"}
         dataLocked={routing.busy || running}
-        powerLines={<PowerLineControls state={routing.sharedPower} visible={powerVisible} onVisible={() => setPowerVisible(!powerVisible)}
-          disabled={routing.busy || !sceneReady || scene?.read_only === true} archived={showPowerHistory} historical={archivedPower ?? null}
-          showHistory={hasPowerHistory ? show => setLivePowerFor(show ? null : routing.resultLoad) : null} />}
+        powerLines={<PowerLineControls state={routing.sharedPower} visible={powerVisible} onVisible={() => setPowerVisible(!powerVisible)} />}
         routingRegions={routing.regionVisibility}
         onToggleRoutingRegion={(kind) => routing.setRegionVisibility((current) => ({ ...current, [kind]: !current[kind] }))}
         open={layersOpen}
@@ -4026,30 +4004,11 @@ export function MapWorkspace({ health }: { health: string }) {
         comparedIds={comparedIds}
         onToggleCompare={toggleSiteComparison}
         onSelect={selectPoseFromList}
-        review={{ pending: sitePendingCount, busy: !!siteReviewJob || reevaluating, onOpen: () => setSiteReviewOpen(true) }}
+        review={{ pending: sitePendingCount, busy: !!siteReviewJob || reevaluating, onOpen: () => {
+          const pose = edit.poses.find(item => siteReviewColors.has(item.id)) ?? edit.poses[0];
+          if (pose) selectPoseAndOpen(pose.id);
+        } }}
       />
-      {problemType === "site" && siteReviewOpen && (sitePendingCount > 0 || siteReviewJob || reevaluating) && edit.poses.length > 0 &&
-        <section className="site-review-dialog" role="dialog" aria-label="方案重评">
-          <header>
-            <strong>方案重评</strong>
-            <button type="button" className="agent-min" aria-label="关闭方案重评"
-              onClick={() => setSiteReviewOpen(false)}>×</button>
-          </header>
-          {sitePendingCount > 0 && <p>{sitePendingCount} 个方案待重评</p>}
-          <div className="site-review-actions">
-            {sitePendingCount > 0 && <button type="button" disabled={siteReviewDisabled}
-              onClick={reviewAllPendingSitePoses}>
-              重评全部待评方案（{sitePendingCount}）
-            </button>}
-            {siteReviewJob && siteReviewJob.status !== "cancelling" && <button type="button" onClick={() => {
-              void cancelJob(siteReviewJob.job_id).then(record => { jobRef.current = record; setJob(record); })
-                .catch(() => setNotice("无法取消重评，请稍后重试。"));
-            }}>取消重评</button>}
-          </div>
-          {(siteReviewJob || reevaluating) && <p role="status">
-            {siteReviewJob ? mapJobStatusLine(siteReviewJob, false) : "正在提交重评…"}
-          </p>}
-        </section>}
       <div style={{ display: problemType === "site" ? "contents" : "none" }}>
       <aside className={panelMinimized ? "hud-panel minimized" : "hud-panel"}>
         {!panelMinimized && resizeHandle}
@@ -4234,6 +4193,13 @@ export function MapWorkspace({ health }: { health: string }) {
           onRetry={() => retrySelectedEvaluation(selected)}
           failedCount={failedSiteIds.length}
           onRetryAll={() => void reevaluateStaleSolutions(failedSiteIds)}
+          pendingCount={siteConstraintsPending ? sitePendingCount : 0}
+          onReviewAll={reviewAllPendingSitePoses}
+          reviewJob={siteReviewJob}
+          onCancelReview={() => {
+            if (siteReviewJob) void cancelJob(siteReviewJob.job_id).then(record => { jobRef.current = record; setJob(record); })
+              .catch(() => setNotice("无法取消重评，请稍后重试。"));
+          }}
           staleMessage={selectedFreshness === "history-stale"
             ? "这是导入的历史结果，目标值尚未按当前约束评价。"
             : selectedFreshness === "revision-stale"
@@ -4345,6 +4311,10 @@ function SchemeCard({
   onRetry,
   failedCount,
   onRetryAll,
+  pendingCount,
+  onReviewAll,
+  reviewJob,
+  onCancelReview,
   staleMessage,
   canReevaluate,
   onReevaluate,
@@ -4382,6 +4352,10 @@ function SchemeCard({
   onRetry: () => void;
   failedCount: number;
   onRetryAll: () => void;
+  pendingCount: number;
+  onReviewAll: () => void;
+  reviewJob: JobRecord | null;
+  onCancelReview: () => void;
   staleMessage: string;
   canReevaluate: boolean;
   onReevaluate: () => void;
@@ -4470,6 +4444,13 @@ function SchemeCard({
             <button type="button" onClick={onReevaluate} disabled={!canReevaluate}>重评本方案</button>
           </p>
         )}
+        {pendingCount > 0 && <div className="hud-evaluation">
+          <span>{pendingCount} 个方案待重评。</span>
+          <button type="button" onClick={onReviewAll} disabled={!canReevaluate}>重评全部待评方案（{pendingCount}）</button>
+        </div>}
+        {reviewJob && <p role="status">{mapJobStatusLine(reviewJob, false)}
+          {reviewJob.status !== "cancelling" && <button type="button" onClick={onCancelReview}>取消重评</button>}
+        </p>}
         <p className="hud-kicker">目标</p>
         <dl className="hud-metrics">{card.objectives.map((row) => <Metric key={row.label} row={row} />)}</dl>
         <div className="hud-actions">

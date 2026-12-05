@@ -2,7 +2,7 @@
 
 JSON 里的 `guide_batch_size`、`evaluation_batch_size` 和这里的 `REPORT_BATCH_LIMIT`
 只做上限。CUDA 上按足迹窗口和当时剩余显存定一次，之后不再改。
-CPU 不查询 CUDA，批次保持上限与候选数的较小值。
+CPU 评价按足迹窗口限制单批工作量。
 """
 
 from __future__ import annotations
@@ -47,6 +47,8 @@ HOST_RESERVE_FLOOR_BYTES = 8 * 1024**3
 
 # 最终报告的历史上限。不是运行中改写的全局批次。
 REPORT_BATCH_LIMIT = 8192
+# Bound the temporary soft-footprint arrays circulated through CPU memory.
+CPU_EVALUATION_WINDOW_PIXELS = 1 << 22
 
 
 @dataclass(frozen=True)
@@ -179,10 +181,12 @@ def plan_guided_batches(
     kind = getattr(device, "type", device_name)
     if kind == "cpu":
         clipped = tuple(min(limit, population) for limit in limits)
+        fit = max(1, CPU_EVALUATION_WINDOW_PIXELS // (window * window))
+        evaluation = min(clipped[1], 1 << (fit.bit_length() - 1))
         return BatchPlan(
             gpu_name=None, free_gpu_bytes=None, total_gpu_bytes=None, usable_gpu_bytes=None,
             free_host_bytes=None, usable_host_bytes=None, memory_query="cpu",
-            guide_batch_size=clipped[0], evaluation_batch_size=clipped[1], report_batch_size=clipped[2],
+            guide_batch_size=clipped[0], evaluation_batch_size=evaluation, report_batch_size=clipped[2],
             **common,
         )
     if kind != "cuda":

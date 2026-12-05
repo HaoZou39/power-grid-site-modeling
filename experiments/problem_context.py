@@ -15,6 +15,7 @@ from data_tools.demand_tool import generate_demand_points
 from data_tools.io_utils import write_json
 from data_tools.landuse_tool import build_landuse_product
 from data_tools.traffic_tool import build_road_product
+from experiments.constraint_mask import SiteConstraints
 from experiments.base_constraint_cache import (
     SceneBufferSources,
     cached_highway_buffer,
@@ -50,6 +51,7 @@ def context_from_arrays(
     *,
     sources: SceneBufferSources | None = None,
     study_outside: np.ndarray | None = None,
+    constraints: SiteConstraints | None = None,
 ) -> SiteProblemContext:
     """Turn saved scene arrays into the tensors used by a search."""
 
@@ -82,8 +84,7 @@ def context_from_arrays(
         road_buffer = road_building_buffer(landuse, osm_road_mask, setback)
         water_buffer = water_building_buffer(landuse, water_setback)
         highway_buffer = highway_building_buffer(road_segments, kinds, dem.shape, highway_setback)
-    building_obstacle_mask = merge_building_hard_mask(obstacle_mask, road_buffer, water_buffer, highway_buffer, study_outside)
-    return SiteProblemContext(
+    context = SiteProblemContext(
         dem=dem,
         obstacle_mask=obstacle_mask,
         road_segments=road_segments,
@@ -100,9 +101,7 @@ def context_from_arrays(
         device=device,
         obstacle_soft_mask=obstacle_mask,
         obstacle_soft_tensor=None,
-        building_soft_tensor=_tensor_4d(np.maximum(obstacle_mask, building_obstacle_mask), device),
         osm_road_mask=osm_road_mask,
-        building_obstacle_mask=building_obstacle_mask,
         landuse=landuse,
         road_setback_m=setback,
         road_buffer=road_buffer,
@@ -110,6 +109,15 @@ def context_from_arrays(
         water_buffer=water_buffer,
         study_outside=study_outside,
     )
+    if constraints is not None:
+        context = with_constraint_masks(context, constraints.building_hard, constraints.building_soft,
+                                        access_mask=constraints.access_hard, max_elevation_m=constraints.max_elevation_m)
+        return replace(context, initialization_feasible_zones=constraints.feasible_zones,
+                       initialization_exclusion_zones=constraints.exclusion_zones,
+                       access_connector_blocked=constraints.connector_blocked)
+    building = merge_building_hard_mask(obstacle_mask, road_buffer, water_buffer, highway_buffer, study_outside)
+    return replace(context, building_obstacle_mask=building,
+                   building_soft_tensor=_tensor_4d(np.maximum(obstacle_mask, building), device))
 
 
 def with_constraint_masks(

@@ -11,6 +11,15 @@ from dataclasses import dataclass
 
 import numpy as np
 import torch
+from numba.extending import register_jitable
+
+
+def raster_is_finite(raster: torch.Tensor) -> torch.Tensor:
+    """Both extrema propagate NaN, so validation needs only two values on the device."""
+    if raster.is_floating_point() and raster.numel():
+        extrema = torch.stack(torch.aminmax(raster.detach()))
+        return torch.isfinite(extrema).all()
+    return torch.isfinite(raster).all()
 
 
 def compute_soft_footprint(
@@ -150,6 +159,7 @@ def compute_hard_footprints(
     return out
 
 
+@register_jitable
 def _rectangle_leaves_grid(
     x: float,
     y: float,

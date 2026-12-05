@@ -102,7 +102,7 @@ async function run() {
   map.stop();
   map.jumpTo({center:frame.localToLngLat({x:900,y:900}),zoom:16});
   await wait(450);
-  document.querySelector<HTMLButtonElement>('[aria-label="关闭方案重评"]')!.click();
+  check(!document.querySelector(".site-review-dialog"), "review has no popup");
   button("编辑")!.click();
   await wait();
   check(!button("框选重评方案"), "the edit toolbar has no site selection tool");
@@ -141,16 +141,15 @@ async function run() {
       `${action} requires completed evaluation`);
   }
   check(!csv, "CSV is not created while evaluation is pending");
-  const actions = document.querySelectorAll(".site-review-dialog .site-review-actions button");
-  check(actions.length === 1 && actions[0].textContent?.includes("重评全部待评方案"), "the dialog offers one review action");
+  check(button("重评全部待评方案")?.closest(".scheme-card"), "the all-pending action is in the site detail");
   const source = map.getSource<maplibre.GeoJSONSource>("footprints")!;
   button("重试本方案")!.click();
   for (let i = 0; i < 20 && !jobNumber; i++) await wait();
   check(request?.config.source_experiment_id === "source" && request.config.poses.length === 1 && request.config.poses[0].id === "a",
     "detail retry submits only the failed site and its source experiment");
-  check(document.querySelector(".site-review-dialog [role=status]"), "review progress stays visible after submission");
+  check(document.querySelector(".scheme-card [role=status]"), "review progress stays visible in the details");
   Object.assign(job!, {status:"failed", message:"失败", error:{message:"Failed to fetch"}});
-  for (let i = 0; i < 35 && document.querySelector(".site-review-dialog [role=status]"); i++) await wait();
+  await wait(1500);
   const rows = [...document.querySelectorAll<HTMLButtonElement>(".site-results tbody tr td:nth-child(2) button")];
   rows[0].click();
   await wait();
@@ -165,7 +164,7 @@ async function run() {
   for (let i = 0; i < 20 && jobNumber < 2; i++) await wait();
   check(request?.config.poses.length === 2, "the all-pending action submits both candidates");
   Object.assign(job!, {status:"failed", message:"失败", error:{message:"Failed to fetch"}});
-  for (let i = 0; i < 35 && document.querySelector(".site-review-dialog [role=status]"); i++) await wait();
+  await wait(1500);
   rows[0].click();
   await wait(450);
   const retryAll = button("重评所有失败方案（2）");
@@ -177,7 +176,7 @@ async function run() {
     coordinate_context:{scene_id:"sample",frame_id:"grid",frame:grid}, data_version:version,
     items:[{id:"a",metrics},{id:"b",metrics}],
   }}});
-  for (let i = 0; i < 35 && document.querySelector(".site-review-dialog [role=status]"); i++) await wait();
+  await wait(1500);
   const finished = await source.getData();
   check(finished.type === "FeatureCollection" && finished.features.length === 2
     && finished.features.every(feature => !feature.properties?.review_status), "successful review clears the status colors");

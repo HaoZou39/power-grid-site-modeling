@@ -9,9 +9,10 @@ from shapely.geometry import Point
 from modeling.routing.compiled_evaluator import CompiledRouteEvaluator
 from modeling.routing.compiled_geometry import project_clearance_points
 from modeling.routing.context import tower_clearance
-from modeling.routing.geometry import DISTANCE_TOL_M, FIELD_BASE_SLACK_M, box_gap, search_squares_meet
+from modeling.routing.geometry import DISTANCE_TOL_M, box_gap
 from modeling.routing.types import Route
 from .adapter import PilotAdapter
+from .cpu_projection import project_blocked_towers
 
 
 def dedup_path(points):
@@ -115,17 +116,25 @@ class RunState:
     def better(self, current, candidate, **kwargs):
         return candidate_is_better(current, candidate, self.core, **kwargs)
 
-    def clearance(self, point):
+    def clearance_field(self):
         if self._clearance is None:
             field = tower_clearance(self.problem)
             self._clearance = False if field is None else field
+        return None if self._clearance is False else self._clearance
+
+    @property
+    def projection_workspace(self):
+        return min(64 * 1024**2, self.config.evaluation_batch_size * 128)
+
+    def clearance(self, point):
+        field = self.clearance_field()
         x, y = point
         radius = self.problem.constraints.tower_radius_m
         margin = min(x, y, self.problem.frame.width - x, self.problem.frame.height - y) - radius
-        if self._clearance is not False:
+        if field is not None:
             row = int(np.clip(math.floor(y), 0, self.problem.frame.height - 1))
             col = int(np.clip(math.floor(x), 0, self.problem.frame.width - 1))
-            margin = min(margin, float(self._clearance[row, col]) - radius)
+            margin = min(margin, float(field[row, col]) - radius)
         x, y = float(x), float(y)
         for zone in self.problem.no_tower_zones:
             if box_gap(x, y, zone.bounds) - radius < margin:
@@ -148,24 +157,11 @@ class RunState:
 
     def _needs_exact_projection(self, points, radius):
         problem = self.problem
-        geometries = (*problem.no_tower_zones, *problem.existing_lines)
-        if not geometries:
+        if not (problem.no_tower_zones or problem.existing_lines):
             return np.zeros(len(points), dtype=bool)
         reach = max(1, math.ceil(radius / self.scale)) * self.scale
-        width, height = float(problem.frame.width), float(problem.frame.height)
-        if self._clearance is None:
-            field = tower_clearance(problem)
-            self._clearance = False if field is None else field
-        field = None if self._clearance is False else self._clearance
-        edge = np.minimum(np.minimum(points[:, 0], points[:, 1]),
-                          np.minimum(width - points[:, 0], height - points[:, 1]))
-        clearance = None
-        if field is not None:
-            rows = np.clip(np.floor(points[:, 1]).astype(np.int64), 0, field.shape[0] - 1)
-            cols = np.clip(np.floor(points[:, 0]).astype(np.int64), 0, field.shape[1] - 1)
-            clearance = field[rows, cols].astype(np.float64) + FIELD_BASE_SLACK_M
-        return search_squares_meet(points, np.full(len(points), reach), problem.constraints.tower_radius_m,
-                                   edge, geometries, clearance)
+        return problem.zone_index.affects_projection(points, reach, problem.constraints.tower_radius_m,
+                                                     problem.frame, self.clearance_field(), self.projection_workspace)
 
     def project_many(self, points, radius, *, prefer_clearance=0.):
         """project() of every row in [N, 2]. Exact ring walks stay on squares a zone or line can change."""
@@ -173,25 +169,32 @@ class RunState:
         evaluator = self.evaluator
         if type(evaluator) is not CompiledRouteEvaluator:
             return np.array([self._project(p, radius, prefer_clearance) for p in points]).reshape(-1, 2)
-        affected = self._needs_exact_projection(points, radius)
-        result = np.empty_like(points)
+        if not (self.problem.no_tower_zones or self.problem.existing_lines):
+            return self._project_compiled(points, radius, prefer_clearance=prefer_clearance)
+        result = points.copy()
+        legal = evaluator.towers_allowed(points)
+        self.adapter.node_checks += int(legal.sum())
+        blocked = np.flatnonzero(~legal)
+        if not len(blocked):
+            return result
+        affected = self._needs_exact_projection(points[blocked], radius)
         if not affected.all():
-            result[~affected] = self._project_compiled(points[~affected], radius, prefer_clearance=prefer_clearance)
+            rows = blocked[~affected]
+            result[rows] = self._project_compiled(points[rows], radius, prefer_clearance=prefer_clearance)
         if affected.any():
-            result[affected] = np.array([self._project(point, radius, prefer_clearance) for point in points[affected]])
+            rows = blocked[affected]
+            result[rows] = project_blocked_towers(self, points[rows], radius, prefer_clearance)
         return result
 
     def _project_compiled(self, points, radius, *, prefer_clearance=0.):
         evaluator = self.evaluator
-        if self._clearance is None:
-            field = tower_clearance(self.problem)
-            self._clearance = False if field is None else field
+        field = self.clearance_field()
         ring = max(1, math.ceil(radius / self.scale))
         blocked_distance, missing_distance = evaluator._distance_fields()
         xs, ys, found = project_clearance_points(
             np.ascontiguousarray(points[:, 0]), np.ascontiguousarray(points[:, 1]), np.full(len(points), ring, np.int64),
             blocked_distance, missing_distance, evaluator._dem, evaluator._blocked,
-            np.zeros(1) if self._clearance is False else self._clearance, float(self.scale),
+            np.zeros(1) if field is None else field, float(self.scale),
             float(self.problem.constraints.tower_radius_m), float(prefer_clearance),
             float(self.problem.frame.width), float(self.problem.frame.height))
         # _project checks the origin, then only the new cells of rings 1..k.

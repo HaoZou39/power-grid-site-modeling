@@ -24,6 +24,17 @@ needs_diagnostics = pytest.mark.skipif(
 )
 
 
+def test_preview_keeps_dem_elevation_and_geographic_coordinates_with_the_frozen_line():
+    from experiments.materialize_routing_three_mode_preview import _route
+    frame = {"crs": "EPSG:32651", "transform": [1, 0, 221000, 0, -1, 3046000]}
+    coords = np.array([[0.5, 0.5], [1.5, 1.5], [2.5, 0.5]])
+    for dem, elevation in [(None, None), (np.full((3, 3), -1.25), -1.25)]:
+        record = _route("frozen", np.array([1, 3, 90, 0]), coords, frame, dem)
+        assert record["points"][1]["z"] == elevation
+        assert record["points"][1]["longitude_deg"] > 120 and record["points"][1]["latitude_deg"] > 27
+        assert record["tortuosity_k"] == pytest.approx(np.sqrt(2.0))
+
+
 def _front():
     ids = ["route-000001", "route-000002", "route-000003", "route-000004", "route-000005"]
     objectives = np.array([

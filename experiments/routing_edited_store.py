@@ -35,8 +35,9 @@ def geometry_hash(points: list[dict]) -> str:
     return hashlib.sha256(json.dumps(payload, separators=(",", ":")).encode()).hexdigest()
 
 
-def _canonical(value) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+def evaluation_digest(evaluation: dict) -> str:
+    canonical = json.dumps(evaluation, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 def _candidate_numbers(directory: Path) -> dict[str, int]:
@@ -107,7 +108,7 @@ def commit_route_reports(output_root: Path, experiment_id: str, *, scene_name: s
     if stored_scene and stored_scene != scene_name:
         raise EditedRoutesError("实验不属于当前场景。")
     numbers = _candidate_numbers(directory)
-    evaluation_hash = hashlib.sha256(_canonical(evaluation).encode()).hexdigest()
+    evaluation_hash = evaluation_digest(evaluation)
     stored: dict[str, dict] = {}
     now = datetime.now(timezone.utc).isoformat()
     for route in routes:
@@ -158,7 +159,7 @@ def committed_reports(directory: Path, *, scene_revision: str | None = None, eva
     document = read_edited_routes(directory)
     if document is None:
         return {}
-    expected = None if evaluation is None else hashlib.sha256(_canonical(evaluation).encode()).hexdigest()
+    expected = None if evaluation is None else evaluation_digest(evaluation)
     reports = {}
     for route_id, row in document["routes"].items():
         report = row.get("report") if isinstance(row, dict) else None

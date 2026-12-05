@@ -82,10 +82,9 @@ def dilate_mask(mask: np.ndarray, width_m: float) -> np.ndarray:
     blocked = np.asarray(mask, dtype=bool)
     if width_m <= 0 or not blocked.any():
         return blocked
-    from scipy.ndimage import distance_transform_edt
+    from modeling.road_control import setback_mask
 
-    distance = distance_transform_edt(~blocked)
-    return distance <= (width_m / 2.0)
+    return setback_mask(blocked, width_m / 2.0)
 
 
 def burn_farmland(

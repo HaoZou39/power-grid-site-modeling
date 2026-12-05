@@ -231,6 +231,25 @@ def test_existing_line_projection_matches_the_ring_walk_and_skips_distant_points
     assert affected.tolist() == [False, False, True, True]
 
 
+def test_compiled_zone_repair_batches_the_first_legal_ring_and_preserves_node_counts(monkeypatch):
+    from modeling.routing.compiled_evaluator import CompiledRouteEvaluator
+    from test_routing_zone_index import zone_problem
+
+    state = state_for(zone_problem())
+    state.adapter.evaluator = CompiledRouteEvaluator(state.problem)
+    xy = np.array([[12., 11.], [18., 18.], [42., 25.], [8., 34.], [31., 29.], [1., 1.]])
+    solve = state._project
+    monkeypatch.setattr(state, "_project", lambda *args: pytest.fail("used the scalar polygon ring walk"))
+    for bias in (0., state.core.mutation_clearance_bias):
+        state.adapter.node_checks = 0
+        expected = np.array([solve(point, 4., bias) for point in xy])
+        count = state.adapter.node_checks
+        state.adapter.node_checks = 0
+        actual = state.project_many(xy, 4., prefer_clearance=bias)
+        np.testing.assert_array_equal(actual.view(np.uint64), expected.view(np.uint64))
+        assert state.adapter.node_checks == count
+
+
 def test_astar_three_dimensional_cost_selects_a_shorter_spatial_detour():
     from algorithms.routing.pilot_reference.astar import astar_grid
     heights=np.zeros((3,5));heights[1,1:4]=100

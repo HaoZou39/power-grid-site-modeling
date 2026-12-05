@@ -239,7 +239,7 @@ API 层不读取算法代码，Worker 不处理 HTTP，插件不读取数据库�
 - `GET /api/v1/experiments`
 - `POST /api/v1/experiments`
 - `GET /api/v1/experiments/{experiment_id}`
-- `GET /api/v1/experiments/{experiment_id}/artifacts/{artifact_id}`。选线表格可附 `routing_table=true` 读取带实际建筑净距的历史线路或筛选快照，原产物按原样保存。
+- `GET /api/v1/experiments/{experiment_id}/artifacts/{artifact_id}`。选线表格可附 `routing_table=true` 读取补全显示字段的历史线路或筛选快照。补读使用归档的坐标网格，高程和实际建筑净距只从对应版本的栅格恢复，历史文件保持原样。
 - `DELETE /api/v1/experiments/{experiment_id}`
 - `POST /api/v1/jobs`
 - `POST /api/v1/jobs/{job_id}/cancel`
@@ -288,7 +288,7 @@ API 层不读取算法代码，Worker 不处理 HTTP，插件不读取数据库�
 
 `GET /scenes` 固定返回 `cangnan`（苍南）和 `yongjia`（永嘉），即使后者尚未构建。每项包含 `ready`、`missing`、显示名和地图 frame；就绪 frame 来自场景 metadata，未就绪预览 frame 来自该场景真实 reference GeoTIFF 与 landuse shape。`site.prepare_scene` 接受当前场景 id。苍南、永嘉使用 `experiments/scene_store.py` 中受控的四文件路径；其他已发布场景使用该目录 `scene.json` 记录的原始文件。构建在私有临时目录完成后发布；失败不产生 ready 场景。已 ready 场景在普通打开时直接复用；`rebuild: true` 会重新生成并融合官方水系。具体输入路径和发布口径见 `markdown/DATA_MODULE_SUMMARY.md`。
 
-`/scenes/{scene_id}/pose-objectives` 接收决策搜索的约束字段（`searchConfig()` 去掉 `scene_name`）和至多 200 个解码后的 `{x, y, theta}`，按 `experiments.launch_site_run.evaluate_form_poses` 返回与 `solutions.csv` 同列的记录。来源实验 id、场景版本与方案 id 一并传入时，成功响应前写入与重评 Job 相同的实验记录；仅评价请求仍可省略这些字段。该接口不提交任务。Worker 在优化阶段把进站距离场的安全数组缓存发布到 API 与 Worker 共享的场景卷；`pose-objectives` 与 `site-report` 按 `markdown/MODELING_MODULE_SUMMARY.md` 的原点绑定与失效规则跨进程复用。API 仍保留进程内 LRU；共享缓存缺失、损坏或版本不兼容时回退到原有构建流程。两个接口只在读取场景文件快照时持有场景锁，距离场在锁外读取或构建；同一缓存键用 `.haul_field_cache/.building/<key>.lock` 跨进程只构建一次，后到者等前者写完再读盘。`site-report` 进程内缓存命中不取场景锁。`POST /jobs` 取场景锁最多等待 30 s（`SUBMIT_SCENE_LOCK_WAIT_SECONDS`），仍被占用时返回 409 `scene_busy`，不再报 422。两个接口的日志都输出分段耗时：`pose_objectives total_s/scene_s/eval_s` 与 `pose_objectives scene_build problem_s/field_s`，`site_report total_s/field_s/...`。前端何时调用见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md` 7.5。
+`/scenes/{scene_id}/pose-objectives` 接收决策搜索的约束字段（`searchConfig()` 去掉 `scene_name`）和至多 200 个解码后的 `{x, y, theta}`，按 `experiments.launch_site_run.evaluate_form_poses` 返回与 `solutions.csv` 同列的记录。它不提交任务。Worker 在优化阶段把进站距离场的安全数组缓存发布到 API 与 Worker 共享的场景卷；`pose-objectives` 与 `site-report` 按 `markdown/MODELING_MODULE_SUMMARY.md` 的原点绑定与失效规则跨进程复用。API 仍保留进程内 LRU；共享缓存缺失、损坏或版本不兼容时回退到原有构建流程。两个接口只在读取场景文件快照时持有场景锁，距离场在锁外读取或构建；同一缓存键用 `.haul_field_cache/.building/<key>.lock` 跨进程只构建一次，后到者等前者写完再读盘。`site-report` 进程内缓存命中不取场景锁。`POST /jobs` 取场景锁最多等待 30 s（`SUBMIT_SCENE_LOCK_WAIT_SECONDS`），仍被占用时返回 409 `scene_busy`，不再报 422。两个接口的日志都输出分段耗时：`pose_objectives total_s/scene_s/eval_s` 与 `pose_objectives scene_build inputs_s/building_s/total_s`，进站距离场读盘或构建耗时记录在 `haul_field_cache`，详情耗时记录在 `site_report total_s/field_s/...`。前端何时调用见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md` 7.5。
 
 `/scenes/{scene_id}/construction-feasibility-overlay` 接收当前山地/农田策略及手绘禁区、可行域，只读加载场景 `landuse_1m.npy`，复用优化器的约束掩膜组合函数，并返回红绿二值 RGBA PNG。它不创建任务，不写场景或实验文件，也不改变优化约束；绿色仅表示对应 1 m 地表网格未被当前 hard mask 阻止。
 
@@ -319,9 +319,15 @@ API 层不读取算法代码，Worker 不处理 HTTP，插件不读取数据库�
 
 ## 选线任务接入
 
-`routing.nsga2` 通过现有 Jobs API 注册，配置为 `plugins/routing_plugin.py` 的 `RoutingRunConfig`，两端经纬度、最大水平档距、塔基半径、最大转角必填。它复用 Worker、取消、场景占用、实验目录和 artifact 查询，不新增队列或任务状态。`plugins/schema.py` 与站址共用嵌套 schema 展开。
+`routing.nsga2` 通过现有 Jobs API 注册，配置为 `plugins/routing_plugin.py` 的 `RoutingRunConfig`，必须提供两端经纬度和实验名。最大水平档距、塔基半径、最大转角和道路退距可显式填写，缺省值来自项目配置。它复用 Worker、取消、场景占用、实验目录和 artifact 查询，不新增队列或任务状态。`plugins/schema.py` 与站址共用嵌套 schema 展开。
 
 `experiments/launch_routing_run.py` 在场景锁内保存独立输入快照，之后只读计算；输入哈希及数据版本保存在 metadata。`routes.json` 保存有序线路和报告，`run_summary.json` 的 `problem_type=routing` 区分站址。`experiments/output_writer.py` 的 `staged_experiment` 由两类实验共同使用，发布失败恢复原目录；发布前进度回调是取消检查点。净空未校核。
+
+后端按线路 id 和有序点位归档几何。发布集、完整 Pareto 集、筛选变体、重评报告与另存案例中，每条线路记录自己的水平绕行系数 `tortuosity_k` 和 `tortuosity_status`。每个接入点和中间塔点一并保存局部米坐标 `x/y`、角色 `role`、WGS84 十进制度 `longitude_deg/latitude_deg` 和 DEM 地面海拔 `z`（米）。经纬度取自该方案自己的仿射网格。高程按建模文档的 DEM 像元中心双线性采样，无数据记为 null。K 用本条折线各档水平长度之和除以首末点水平直线距离，两端重合记为 null 和 invalid。按相同点序跳过两端接入点，线路报告保存当前塔基高差 `tower_ranges_m` 和最大坡度 `tower_slopes_deg`，每基一项，缺值记为 null。结束编辑后，后端按提交的点位和当前塔基半径重新计算。打开旧结果时可用原版本 DEM 和原任务半径补齐塔基地形，微调前后的记录独立保留。筛选快照中的点位和排序指标与归档线路同步；可读取原版本 DEM 时在后端取样，独立历史快照沿用已有高程。
+
+删除工作区线路使用 `POST /api/v1/experiments/{experiment_id}/routing-edits/delete`。JSON 请求体包含 `route_id`、`expected_edit_revision`、`scene_name` 和 `frame_id`。成功返回新的工作区修订号，修订冲突返回 409。
+
+读取人工编辑产物 `routes_edited.json` 的线路表视图时，API 根据文件中的工程约束生成 `evaluation_hash`。各条报告按自身的约束指纹和场景修订核对，既有归档文件可直接读取。
 
 ## 筛选案例接口
 
@@ -329,7 +335,7 @@ API 层不读取算法代码，Worker 不处理 HTTP，插件不读取数据库�
 
 ## 共享电力线导入
 
-`GET /api/v1/power-line-datasets` 列出活动版本。`POST /api/v1/power-line-datasets/preview` 接收文件、数据集名称或编号、当前场景及检索距离，`POST /api/v1/power-line-datasets/confirm` 按预览令牌发布。`GET /api/v1/scenes/{scene_id}/power-lines` 返回来源、命中统计和 GeoJSON，`PUT /api/v1/scenes/{scene_id}/power-lines/source` 保存场景的来源选择。预览仅生成候选版本，确认时核对预览所依据的活动版本。API 和 Worker 从同一个持久化场景根目录读写。新任务固定版本引用，Worker 从该版提取到任务快照。普通另存按当前数据重新判断评价上下文，历史结果与筛选快照保留原版。数据契约见 `markdown/DATA_MODULE_SUMMARY.md`。
+`GET /api/v1/power-line-datasets` 列出活动版本。`POST /api/v1/power-line-datasets/preview` 接收文件、数据集名称或编号、当前场景及检索距离，`POST /api/v1/power-line-datasets/confirm` 按预览令牌发布。`GET /api/v1/scenes/{scene_id}/power-lines` 返回场景当前自动采用的来源、命中统计和 GeoJSON。预览仅生成候选版本，确认时核对预览所依据的活动版本。API 和 Worker 从同一个持久化场景根目录读写。新选线和线路重评以服务端受理时的目录为准，即使提交来自旧案例，也在入队时固定当前适用版本。Worker 从该版提取到任务快照。普通另存按当前数据重新判断评价上下文，历史结果与筛选快照保留原版。数据契约见 `markdown/DATA_MODULE_SUMMARY.md`。
 
 ### 场景楼群避让
 

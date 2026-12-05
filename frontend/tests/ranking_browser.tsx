@@ -7,14 +7,15 @@ import { BuildingFootprint } from "../src/map/building_footprint.js";
 import { routingFeatures } from "../src/routing/routing_layer.js";
 import type { RoutingCorridorView, RoutingMapState } from "../src/routing/routing_layer.js";
 import type { RoutingSolution } from "../src/routing/routing_result.js";
-import { routingRouteNumbers } from "../src/routing/routing_result.js";
+import { routingCandidateRecord, routingRouteNumbers } from "../src/routing/routing_result.js";
 import type { RoutingPortfolio, RoutingDisplayMode } from "../src/routing/routing_portfolio.js";
 import type { SceneFrameInfo, SiteFrame } from "../src/map/site_frame.js";
 import { solutionContext } from "../src/map/solution_context.js";
-import { exportSolutionsCsv, exportSolutionsJson } from "../src/map/solution_export.js";
+import { exportSolutionsJson } from "../src/map/solution_export.js";
 import "../src/styles.css";
 import "../src/routing/routing.css";
 
+import { parseCsv } from "../src/solution_record.js";
 import { type FilterSnapshot } from "../src/results/filter_snapshot.js";
 import { exportFilterResult, retainedFilterData } from "../src/results/filter_export.js";
 import { SceneExportDialog } from "../src/map/scene_export_dialog.js";
@@ -25,23 +26,23 @@ import { HistoryPanel } from "../src/map/history_panel.js";
 import { floatingPanelZIndex } from "../src/map/floating_panel_order.js";
 import type { ExperimentRecord } from "../src/api.js";
 import { MapToolbar } from "../src/map/map_toolbar.js";
-import { filteredExperimentName, siteExperimentName, routingExperimentName } from "../src/experiment_name.js";
+import { siteExperimentName, routingExperimentName } from "../src/experiment_name.js";
 import { saveFilterCase } from "../src/api.js";
 const caseFrame = { crs: "EPSG:32651", transform: [1, 0, 221000, 0, -1, 3046000] as [number, number, number, number, number, number], width: 100, height: 100 };
 const crossingFixture = new URLSearchParams(location.search).has("crossings");
+const layoutFixture = new URLSearchParams(location.search).has("layout");
+const groupedFixture = layoutFixture || new URLSearchParams(location.search).has("grouped");
 const routes: RoutingSolution[] = Array.from({ length: 60 }, (_, index) => ({
   id: `route-${index + 1}`, is_feasible: true, is_pareto: true, violations: {},
   objectives: { ...(crossingFixture ? { existing_line_crossing_count: (index + 2) % 3, building_clearance_deficit_m: index % 5 } : { bend_sum_rad: index / 10 }), length_3d_m: index + 1, tower_count: index + 1, crossing_3d_m: index + 1 },
   ...(crossingFixture ? { existing_line_crossing_count: (index + 2) % 3 } : {}),
-  points: [{ x: 0, y: 0, z: 0, role: "start" }, { x: 7, y: Math.floor(index / 10) * 140 + 1, z: 0, role: "tower" }, { x: 14, y: 0, z: 0, role: "end" }],
+  points: [{ x: 0, y: 0, z: 0, role: "start" }, { x: 7, y: groupedFixture ? Math.floor(index / 10) * 140 + 1 : 1, z: 0, role: "tower" }, { x: 14, y: 0, z: 0, role: "end" }],
   min_building_clearance_m: index === 59 ? null : index === 0 ? 20.24999 : index + .25,
   spans: [], turns_deg: [], tower_slopes_deg: [], tortuosity_k: 1 + index / 10, tortuosity_status: "ok",
 }));
 const siteGrid: SceneFrameInfo = { crs: "EPSG:32651", transform: [1, 0, 253000, 0, -1, 3100000], width: 8000, height: 8000, frame_id: "captured-grid" };
 const noop = () => {};
 const site = new URLSearchParams(location.search).has("site");
-const layoutFixture = new URLSearchParams(location.search).has("layout");
-const groupedFixture = layoutFixture || new URLSearchParams(location.search).has("grouped");
 const metric = site ? "地形平整度" : "线路长度 m";
 const secondMetric = site ? "进站长度 m" : "新增塔位";
 const poses = routes.map((route, index) => ({ ...manualChoice(route.id, { x: index, y: index }, 0),
@@ -50,7 +51,7 @@ const state: ComponentProps<typeof RoutingResults>["state"] = {
   resultLoad: 1, filterSnapshot: null, resultTask: { scene_name: "fixture" }, bundle: { schema_version: 1, problem_type: "routing", scene_name: "fixture", frame: caseFrame, routes },
   front: routes, catalog: routes, routeNumbers: routingRouteNumbers(routes), loadedExperimentId: null, resultSummary: null, resultStale: false,
   selected: null, selectedId: null, compared: [], toggleCompared: noop, selectRoute: noop, deselectRoute: noop, closeInspection: noop,
-  portfolio: null, displayMode: "all", setDisplayMode: noop, paretoPage: 0, setParetoPage: noop,
+  portfolio: null, displayMode: "filtered", setDisplayMode: noop, paretoPage: 0, setParetoPage: noop,
   routeQuery: "", setRouteQuery: noop,
 };
 let displayed = { ids: [] as string[] };
@@ -63,7 +64,7 @@ root.dataset.theme = "dark";
 let saved: FilterSnapshot | null = null;
 window.fetch = async (_url, init) => {
   saved = JSON.parse(String(init?.body)).snapshot;
-  return new Response(JSON.stringify({ id: "saved-fixture", name: "测试筛选", solution_count: saved!.retained_ids.length }), { status: 201 });
+  return new Response(JSON.stringify({ id: "saved-fixture", name: "测试筛选", solution_count: saved!.candidates.length }), { status: 201 });
 };
 let restore = (_snapshot: FilterSnapshot) => {};
 let enableModes = () => {};
@@ -75,12 +76,13 @@ function Fixture() {
   const [page, setPage] = useState(0);
   const [snapshot, setSnapshot] = useState<FilterSnapshot | null>(null);
   const [portfolio, setPortfolio] = useState<RoutingPortfolio | null>(null);
-  const [displayMode, setDisplayMode] = useState<RoutingDisplayMode>(groupedFixture ? "filtered" : "all");
+  const [displayMode, setDisplayMode] = useState<RoutingDisplayMode>("filtered");
   const [resultLoad, setResultLoad] = useState(1);
-  enableModes = () => { setSnapshot(null); setDisplayMode("filtered"); setPortfolio({ status: "complete", message: null, routes, groups: [],
+  enableModes = () => { setSnapshot(null); setDisplayMode("filtered"); setResultLoad(value => value + 1); setPortfolio({ status: "complete", message: null, routes, groups: [],
+    refinedCatalog: routes.map((route, i) => ({ ...route, points: route.points.map(p => p.role === "tower" ? { ...p, y: 1 + 140 * Math.floor(i / 10) } : p) })),
     filteredRouteIds: routes.slice(0, 30).map((route) => route.id), maxTortuosity: null, counts: { all: 60, filtered: 30 } }); };
   replaceResult = () => setResultLoad(value => value + 1);
-  restore = setSnapshot;
+  restore = value => { setSnapshot(value); setPortfolio(null); setResultLoad(n => n + 1); };
   const [source, setSource] = useState<FilterCaseSource | null>(null);
   const [pending, setPending] = useState<FilterSnapshot | null>(null);
   const [png, setPng] = useState<FilterSnapshot | null>(null);
@@ -88,17 +90,17 @@ function Fixture() {
   const toolbar = { tool: "pan", scenes: [], sceneId: null, sceneLabel: "测试", notify: noop, focusSite: noop, setTool: noop,
     landuseOperation: "paint", landuseTargetClass: "field", landuseEditDisabled: {} } as ComponentProps<typeof MapToolbar>;
   return <><MapToolbar {...toolbar} filteredResults={{ total: source?.total ?? 0, retained: source?.retained ?? 0,
-    disabled: !source?.hasFilter || !source.retained, onSave: () => setPending(source!.capture()),
+    disabled: !source?.total, onSave: () => setPending(source!.capture()),
     onExport: (format) => { if (format === "png") setPng(source!.capture()); } }} />
     <SceneExportDialog open={png !== null} filteredCount={png?.retained_ids.length} mode={site ? "site" : "routing"}
       sceneTitle="测试" layers={[]} paretoCounts={{ 1: 0, 2: 0, 3: 0 }} busy={false} error="" onClose={() => setPng(null)} onExport={noop} />
-    {pending && <SaveExperimentDialog count={pending.retained_ids.length} busy={false} error="" filtered routing={!site}
-      defaultName={filteredExperimentName(baseName)} onClose={() => setPending(null)}
+    {pending && <SaveExperimentDialog count={pending.candidates.length} busy={false} error="" filtered routing={!site}
+      defaultName={baseName} onClose={() => setPending(null)}
       onSave={async (name) => { await saveFilterCase({ name, snapshot: pending }); setPending(null); }} />}
     {site ? <SiteResults active={active} key={snapshot ? "restored" : "original"} poses={poses} sourceKey="fixture" selectedId="route-60" hasOrigin={false} includeDemand={false}
     freshness={() => "current"} comparedIds={["route-59"]} onToggleCompare={noop} onSelect={noop} onRetainedChange={publish} onFilterSourceChange={setSource}
     restoredSnapshot={snapshot} caseContext={{ problem_type: "site", scene_name: "fixture", source_experiment_id: "source", scene_version: {}, scope: {}, context: { frame: siteGrid, widthM: 10, heightM: 20 } }} />
-    : <RoutingResults active={active} key={snapshot ? "restored" : "original"} sceneName="测试" frame={caseFrame} state={{ ...state, resultLoad, portfolio, displayMode, setDisplayMode, filterSnapshot: snapshot, paretoPage: page, setParetoPage: setPage }}
+    : <RoutingResults active={active} key={resultLoad} sceneName="测试" frame={caseFrame} state={{ ...state, resultLoad, portfolio, displayMode, setDisplayMode, filterSnapshot: snapshot, paretoPage: page, setParetoPage: setPage }}
       onDisplayedRoutesChange={publish} onCorridorViewChange={publishCorridor} onFilterSourceChange={setSource} />}</>;
 }
 createRoot(root).render(<Fixture />);
@@ -142,6 +144,10 @@ async function change(input: HTMLInputElement, value: number) {
 async function verifyRouting() {
   const groups = () => [...document.querySelectorAll<HTMLButtonElement>(".corridor-group-button")];
   const back = () => document.querySelector<HTMLButtonElement>('button[aria-label="返回走廊列表"]')!;
+  if (!groupedFixture) {
+    check(groups().length === 1, "Expected one corridor for the paging and filtering fixture");
+    groups()[0].click(); await settle();
+  }
   if (crossingFixture) {
     check(rowNumbers()[0] === 2, "New routing table did not sort by crossing count");
     button("输入次数").click(); await settle();
@@ -153,11 +159,11 @@ async function verifyRouting() {
     button("应用区间").click(); await settle();
     check(displayed.ids.length === 20 && displayed.ids.every(id => routes.find(r => r.id === id)?.existing_line_crossing_count === 0), "Zero-crossing filter retained crossings");
     button("关闭", document.querySelector(".ranking-range-detail")!).click();
-    button("文件").click(); await settle(); button("另存筛选版…").click(); await settle();
+    button("文件").click(); await settle(); button("另存当前实验…").click(); await settle();
     button("保存实验").click(); await settle();
-    check(saved?.retained_ids.length === 20 && saved.display_sort?.key === "existing_line_crossing_count", "Crossing filter snapshot lost its order");
+    check(saved?.retained_ids.length === 20 && Object.values(saved.ranking_scopes ?? {})[0]?.display_sort?.key === "existing_line_crossing_count", "Crossing filter snapshot lost its order");
     const csv = exportFilterResult(saved, "csv");
-    check(csv.includes("既有线路交叉次数") && csv.trim().split("\r\n").length === 21, "Crossing CSV was incomplete");
+    check(csv.includes("既有线路交叉次数") && csv.trim().split("\r\n").length === 61, "Crossing CSV was incomplete");
     restore(saved); await settle(); await settle();
     check(displayed.ids.join() === saved.retained_ids.join(), "Reloading changed the zero-crossing filter");
     return;
@@ -190,14 +196,14 @@ async function verifyRouting() {
   button("下一页").click(); await settle();
   check(rowNumbers()[0] === 51 && displayed.ids.length === 60, "Page two changed scope");
   button("上一页").click(); button("文件").click(); await settle();
-  check(button("另存筛选版…").disabled, "Unfiltered save enabled");
+  check(!button("另存当前实验…").disabled, "Unfiltered workspace must support saving");
   header(metric).click(); await settle(); mapCheckbox("只看前十").click(); await settle();
   await change(slider("上界"), 55.1);
-  check(displayed.ids.length === 10 && !button("另存筛选版…").disabled, "Map and file scopes were mixed");
-  button("另存筛选版…").click(); await settle();
+  check(displayed.ids.length === 10 && !button("另存当前实验…").disabled, "Map and file scopes were mixed");
+  button("另存当前实验…").click(); await settle();
   await change(slider("上界"), 3.1); button("保存实验").click(); await settle();
   check(saved?.candidates.length === 60 && saved.retained_ids.length === 55, "Filtered snapshot changed after capture");
-  check(exportFilterResult(saved, "csv").trim().split("\r\n").length === 56 && JSON.parse(exportFilterResult(saved, "json")).routes.length === 55, "Export lost retained routes");
+  check(exportFilterResult(saved, "csv").trim().split("\r\n").length === 61 && JSON.parse(exportFilterResult(saved, "json")).routes.length === 55, "Export lost retained routes");
   restore(saved); await settle(); await settle();
   check(displayed.ids.length === 55, "Reopened snapshot lost the retained routes");
   button("清空筛选").click(); await settle();
@@ -213,22 +219,24 @@ async function verifyRouting() {
   await change(slider("上界"), (low + high) / 2);
   const kept = displayed.ids.length;
   check(kept > 0 && kept < inGroup, "Corridor range did not narrow its own rows");
-  button("另存筛选版…").click(); await settle(); button("保存实验").click(); await settle();
-  check(saved?.scope.corridor_id === first.id && saved.candidates.length === inGroup && saved.retained_ids.length === kept,
-    "Corridor save included unrelated rows");
-  button("帕累托解：60 条").click(); await settle();
-  check(displayed.ids.length === 60 && !document.querySelector(".ranking-column.is-ranked"), "Pareto view inherited corridor filters");
-  header(metric).click(); await settle(); await change(slider("上界"), 8.1);
-  button("筛选方案：30 条").click(); await settle();
-  check(corridorView?.focusedGroupId === first.id && displayed.ids.length === kept, "Switching views lost corridor filters");
-  button("撤销上一轮").click(); await settle(); check(displayed.ids.length === inGroup, "Undo did not restore the corridor");
-  button("帕累托解：60 条").click(); await settle(); check(displayed.ids.length === 8, "Undo changed Pareto filters");
-  replaceResult(); await settle(); check(displayed.ids.length === 60 && button("另存筛选版…").disabled, "New result retained old filters");
-  restore({ ...saved!, display_sort: { key: "bend_sum_rad", direction: "descending" },
-    stages: [{ key: "bend_sum_rad", direction: "ascending", lower: 0, upper: 12, retained_count: 3 }] });
-  replaceResult(); await settle();
-  check(displayed.ids.join() === "route-3,route-2,route-1", "An archived turn filter or its sort order changed");
-  check(![...document.querySelectorAll("th")].some(cell => cell.textContent?.includes("转角总和")), "The archived turn column is visible");
+  button("另存当前实验…").click(); await settle(); button("保存实验").click(); await settle();
+  check(saved?.scope.corridor_id === first.id && saved.candidates.length === 30 && saved.retained_ids.length === 30 - inGroup + kept,
+    "Saving from a corridor lost candidates or applied its rule to the whole archive");
+  back().click(); await settle(); groups()[1].click(); await settle();
+  check(!document.querySelector(".ranking-column.is-ranked"), "Another corridor inherited the first corridor's filters");
+  back().click(); await settle(); groups()[0].click(); await settle();
+  check(displayed.ids.length === kept, "Returning to a corridor lost its filter");
+  button("撤销上一轮").click(); await settle(); check(displayed.ids.length === inGroup, "Undo did not restore this corridor");
+  replaceResult(); await settle(); check(groups().length >= 2 && !button("另存当前实验…").disabled, "New result retained the previous detail view");
+  const legacy = { ...saved!, candidates: routes.map((route, i) => ({ ...routingCandidateRecord(route, i + 1), id: route.id, original_number: i + 1 })),
+    retained_ids: routes.slice(0, 3).map(route => route.id).reverse(), scope: { display_mode: "filtered" }, context: { frame: caseFrame, task: { scene_name: "fixture" } },
+    ranking_scopes: undefined, display_sort: { key: "bend_sum_rad", direction: "descending" as const },
+    stages: [{ key: "bend_sum_rad", direction: "ascending" as const, lower: 0, upper: 12, retained_count: 3 }] };
+  restore(legacy); await settle();
+  groups()[0].click(); await settle();
+  check([...displayed.ids].sort().join() === "route-1,route-2,route-3" && rowNumbers().slice(0, 3).join() === "3,2,1",
+    "The archived turn bounds must select three map routes and restore descending table order");
+  check(![...document.querySelectorAll("th")].some(cell => cell.textContent?.includes("转角总和")), "Archived turn column is visible");
   button("清除旧转角条件").click(); await settle();
   check(displayed.ids.length === 60 && rowNumbers()[0] === 1, "Clearing the archived turn condition did not restore the original order");
 }
@@ -295,12 +303,11 @@ async function run() {
   check(!document.querySelector(".ranking-opacity-control"), "Opacity control remains");
   button("文件").click(); await settle();
   const fileGroup = document.querySelector(".filter-file-group")!;
-  check(fileGroup.firstElementChild?.className === "filter-file-count" && fileGroup.children[1] === button("另存筛选版…"), "Count should immediately precede filtered save inside its group");
-  check(button("另存筛选版…").disabled && button("导出筛选版 CSV").disabled, "Unfiltered result actions must be disabled");
-  check(button("导出筛选版 PNG").disabled, "Unfiltered PNG should be disabled");
+  check(fileGroup.children.length === 3 && fileGroup.firstElementChild === button("另存当前实验…"), "File actions must share one save and export group");
+  check(!button("另存当前实验…").disabled && !button("导出 CSV").disabled && !button("导出 PNG").disabled, "Loaded results should enable save and export before filtering");
   check(!document.querySelector(".filter-case-actions"), "Save panel still occupies the result area");
   header(metric).click(); await settle();
-  check(button("另存筛选版…").disabled, "Sorting alone enabled filtered save");
+  check(!button("另存当前实验…").disabled, "Sorting alone disabled workspace saving");
   mapCheckbox("只看前十").click(); await settle();
   check(displayed.ids.length === 10, "Top-ten map mode does not limit retained items");
   await change(slider("上界"), 55.1);
@@ -311,21 +318,21 @@ async function run() {
   setPanelActive(true); await settle();
   check(slider("上界").value === beforeSwitch && displayed.ids.length === 10 && document.querySelectorAll(".ranking-stage").length === 1,
     "Switching problem type lost filtering or map settings");
-  button("导出筛选版 PNG").click(); await settle();
+  button("导出 PNG").click(); await settle();
   const pngDialog = document.querySelector(".scene-export-dialog")!;
-  check(pngDialog.textContent?.includes("全部 55 个最终保留方案"), "PNG wrongly limited by top-ten map display");
-  check(pngDialog.querySelector<HTMLInputElement>('input:not([type])')?.value === defaultExportFilename("测试", site ? "site" : "routing") + "筛选版", "PNG naming differs from full export");
-  check(!pngDialog.textContent?.includes("第 1 层"), "Filtered PNG must not filter Pareto layers again");
+  check(pngDialog.textContent?.includes("筛选保留的 55 个站址"), "PNG wrongly limited by top-ten map display");
+  check(pngDialog.querySelector<HTMLInputElement>('input:not([type])')?.value === defaultExportFilename("测试", site ? "site" : "routing"), "PNG naming differs from full export");
+  check(pngDialog.textContent?.includes("第 1 层"), "Site PNG must offer Pareto layer selection");
   button("取消", pngDialog).click(); await settle();
-  check(!button("另存筛选版…").disabled, "Range filtering did not enable save");
-  button("另存筛选版…").click(); await settle();
+  check(!button("另存当前实验…").disabled, "Range filtering did not enable save");
+  button("另存当前实验…").click(); await settle();
   const name = document.querySelector<HTMLInputElement>('.scene-build-dialog input')!.value;
   const baseName = site ? siteExperimentName("测试", 10, 20) : routingExperimentName("测试", { lng: 120, lat: 27 }, { lng: 121, lat: 28 });
-  check(name === baseName + "筛选版", "Default name differs from full save naming");
+  check(name === baseName, "Default name differs from full save naming");
   await change(slider("上界"), 3.1);
   button("保存实验").click(); await settle();
   check(saved !== null && saved.retained_ids.length === 55, "Save must include all pages, ignoring top ten and later edits");
-  check(exportFilterResult(saved!, "csv").trim().split("\r\n").length === 56, "CSV lost retained rows");
+  check(exportFilterResult(saved!, "csv").trim().split("\r\n").length === 61, "CSV lost retained rows");
   const doc = JSON.parse(exportFilterResult(saved!, "json"));
   check((site ? doc.solutions : doc.routes).length === 55 && doc.filter_snapshot.candidates.length === 60, "JSON must keep domain format and complete filter trace");
   if (site) {
@@ -334,7 +341,10 @@ async function run() {
     const context = solutionContext("fixture", siteGrid);
     const kept = saved!.retained_ids.map((id) => poses.find((pose) => pose.id === id)!);
     const full = JSON.parse(exportSolutionsJson(context, 10, 20, kept, saved!.captured_at));
-    check(exportFilterResult(saved!, "csv") === exportSolutionsCsv(context, kept), "Filtered CSV differs from the full export of the same sites");
+    const csv = parseCsv(exportFilterResult(saved!, "csv"));
+    const status = csv[0].indexOf("筛选状态");
+    check(status >= 0 && csv.slice(1).filter(row => row[status] === "保留").length === 55 && csv.slice(1).filter(row => row[status] === "筛除").length === 5,
+      "CSV selection labels differ from the captured filter");
     check(JSON.stringify(doc.solutions) === JSON.stringify(full.solutions) && doc.coordinate_context.frame_id === siteGrid.frame_id, "Filtered JSON lost the captured coordinate frame");
   }
   check(retainedFilterData(saved!).map((item) => item.id).join() === saved!.retained_ids.join(), "PNG geometry selection must use all retained IDs in order");
@@ -404,7 +414,7 @@ async function run() {
   button("移除", records[1]).click(); await settle();
   check(slider("上界").max === "60", "Removing another round shrank this round's input range to its retained values");
   button("修改", document.querySelector(".ranking-stage")!).click(); await settle();
-  button("另存筛选版…").click(); await settle();
+  button("另存当前实验…").click(); await settle();
   button("保存实验").click(); await settle();
   const snapshot = saved!;
   check(snapshot.retained_ids.length === 3 && snapshot.candidates.length === 60 && snapshot.stages.length === 1, "Snapshot must preserve excluded candidates and rounds");
@@ -418,7 +428,7 @@ async function run() {
   mapCheckbox("全部方案").click(); await settle();
   button("清空").click(); await settle();
   check(displayed.ids.length === 60, "Clearing restored filters lost the candidate snapshot");
-  check(button("另存筛选版…").disabled, "Clearing filters did not disable save");
+  check(!button("另存当前实验…").disabled, "Clearing filters must leave the full result available to save");
   const historyHost = document.createElement("div");
   root.append(historyHost);
   const historyRoot = createRoot(historyHost);

@@ -373,10 +373,61 @@ def _expand_dijkstra(
         np.asarray(seeds, dtype=np.int64).reshape((-1, 2)),
         diagonal,
         access_elevation_weight,
+        np.int32 if dem.size <= np.iinfo(np.int32).max else np.int64,
     )
 
 
-@njit
+@njit(inline="always")
+def _precedes(cost, node, other_cost, other_node):
+    return cost < other_cost or (cost == other_cost and node < other_node)
+
+
+@njit(inline="always")
+def _sift_up(nodes, priorities, positions, slot, node, cost):
+    while slot > 0:
+        parent = (slot - 1) // 4
+        parent_node = nodes[parent]
+        parent_cost = priorities[parent]
+        if not _precedes(cost, node, parent_cost, parent_node):
+            break
+        nodes[slot] = parent_node
+        priorities[slot] = parent_cost
+        positions[parent_node] = slot
+        slot = parent
+    nodes[slot] = node
+    priorities[slot] = cost
+    positions[node] = slot
+
+
+@njit(inline="always")
+def _replace_root(nodes, priorities, positions, size):
+    node, cost = nodes[size], priorities[size]
+    slot = 0
+    child = 1
+    while child < size:
+        best = child
+        best_node, best_cost = nodes[child], priorities[child]
+        for offset in range(1, 4):
+            sibling = child + offset
+            if sibling >= size:
+                break
+            candidate, priority = nodes[sibling], priorities[sibling]
+            if _precedes(priority, candidate, best_cost, best_node):
+                best = sibling
+                best_node, best_cost = candidate, priority
+        if not _precedes(best_cost, best_node, cost, node):
+            break
+        nodes[slot] = best_node
+        priorities[slot] = best_cost
+        positions[best_node] = slot
+        slot = best
+        child = 4 * slot + 1
+    nodes[slot] = node
+    priorities[slot] = cost
+    positions[node] = slot
+
+
+@njit(cache=True, nogil=True)
 def _expand_dijkstra_compiled(
     dem: np.ndarray,
     walkable: np.ndarray,
@@ -391,124 +442,71 @@ def _expand_dijkstra_compiled(
     seeds: np.ndarray,
     diagonal: bool,
     access_elevation_weight: float,
+    index_dtype,
 ) -> np.ndarray:
     height, width = dem.shape
     node_count = height * width
-    heap = np.empty(node_count, dtype=np.int64)
-    heap_position = np.full(node_count, -1, dtype=np.int64)
-    heap_size = 0
+    # Only frontier slots are touched. The position map also marks settled cells.
+    heap = np.empty(node_count, dtype=index_dtype)
+    priorities = np.empty(node_count, dtype=np.float64)
+    positions = np.full(node_count, -1, dtype=index_dtype)
     order = np.empty(node_count, dtype=np.int32)
+    heap_size = 0
     settled = 0
-
-    for seed in seeds:
-        node = int(seed[0]) * width + int(seed[1])
-        position = heap_size
-        heap[position] = node
-        heap_position[node] = position
+    for row, col in seeds:
+        node = row * width + col
+        _sift_up(heap, priorities, positions, heap_size, node, selection_cost[row, col])
         heap_size += 1
-        while position > 0:
-            parent = (position - 1) // 2
-            parent_node = heap[parent]
-            node_cost = selection_cost[node // width, node % width]
-            parent_cost = selection_cost[parent_node // width, parent_node % width]
-            if node_cost > parent_cost or (node_cost == parent_cost and node >= parent_node):
-                break
-            heap[position] = parent_node
-            heap_position[parent_node] = position
-            position = parent
-            heap[position] = node
-            heap_position[node] = position
 
     row_steps = (-1, 1, 0, 0, -1, -1, 1, 1)
     col_steps = (0, 0, -1, 1, -1, 1, -1, 1)
     direction_count = 8 if diagonal else 4
-
+    diagonal_step = math.sqrt(2.0)
     while heap_size > 0:
-        current_node = heap[0]
-        order[settled] = current_node
+        node, current_cost = heap[0], priorities[0]
+        order[settled] = node
         settled += 1
-        current_row = current_node // width
-        current_col = current_node % width
-        heap_position[current_node] = -2
+        positions[node] = -2
         heap_size -= 1
-        if heap_size > 0:
-            last_node = heap[heap_size]
-            heap[0] = last_node
-            heap_position[last_node] = 0
-            position = 0
-            while True:
-                left = position * 2 + 1
-                if left >= heap_size:
-                    break
-                right = left + 1
-                child = left
-                left_node = heap[left]
-                if right < heap_size:
-                    right_node = heap[right]
-                    left_cost = selection_cost[left_node // width, left_node % width]
-                    right_cost = selection_cost[right_node // width, right_node % width]
-                    if right_cost < left_cost or (right_cost == left_cost and right_node < left_node):
-                        child = right
-                child_node = heap[child]
-                position_node = heap[position]
-                child_cost = selection_cost[child_node // width, child_node % width]
-                position_cost = selection_cost[position_node // width, position_node % width]
-                if child_cost > position_cost or (child_cost == position_cost and child_node >= position_node):
-                    break
-                heap[position] = child_node
-                heap_position[child_node] = position
-                heap[child] = position_node
-                heap_position[position_node] = child
-                position = child
+        if heap_size:
+            _replace_root(heap, priorities, positions, heap_size)
 
+        row, col = node // width, node % width
+        elevation = dem[row, col]
+        length = offroad[row, col]
+        current_rise = rise[row, col]
+        owner = gate_owner[row, col]
         for direction in range(direction_count):
-            row_step = row_steps[direction]
-            col_step = col_steps[direction]
-            neighbor_row = current_row + row_step
-            neighbor_col = current_col + col_step
-            if neighbor_row < 0 or neighbor_row >= height or neighbor_col < 0 or neighbor_col >= width:
+            dr, dc = row_steps[direction], col_steps[direction]
+            nr, nc = row + dr, col + dc
+            if nr < 0 or nr >= height or nc < 0 or nc >= width:
                 continue
-            if on_road[neighbor_row, neighbor_col] or not walkable[neighbor_row, neighbor_col]:
+            if on_road[nr, nc] or not walkable[nr, nc]:
                 continue
-            if diagonal and row_step != 0 and col_step != 0:
-                if not walkable[current_row, neighbor_col] or not walkable[neighbor_row, current_col]:
-                    continue
-            neighbor_node = neighbor_row * width + neighbor_col
-            if heap_position[neighbor_node] == -2:
+            if direction >= 4 and (not walkable[row, nc] or not walkable[nr, col]):
                 continue
-            step = math.sqrt(row_step * row_step + col_step * col_step)
-            rise_step = abs(dem[neighbor_row, neighbor_col] - dem[current_row, current_col])
-            new_cost = selection_cost[current_row, current_col] + step + access_elevation_weight * rise_step
-            if reachable[neighbor_row, neighbor_col] and new_cost >= selection_cost[neighbor_row, neighbor_col]:
+            neighbor = nr * width + nc
+            slot = positions[neighbor]
+            if slot == -2:
+                continue
+            step = diagonal_step if direction >= 4 else 1.0
+            rise_step = abs(dem[nr, nc] - elevation)
+            cost = current_cost + step + access_elevation_weight * rise_step
+            if reachable[nr, nc] and cost >= selection_cost[nr, nc]:
                 continue
 
-            selection_cost[neighbor_row, neighbor_col] = new_cost
+            selection_cost[nr, nc] = cost
             if road is not None:
-                road[neighbor_row, neighbor_col] = road[current_row, current_col]
-            offroad[neighbor_row, neighbor_col] = offroad[current_row, current_col] + step
-            rise[neighbor_row, neighbor_col] = rise[current_row, current_col] + rise_step
-            reachable[neighbor_row, neighbor_col] = True
-            predecessor[neighbor_row, neighbor_col] = _predecessor_code_numba(row_step, col_step)
-            gate_owner[neighbor_row, neighbor_col] = gate_owner[current_row, current_col]
-            position = heap_position[neighbor_node]
-            if position == -1:
-                position = heap_size
-                heap[position] = neighbor_node
-                heap_position[neighbor_node] = position
+                road[nr, nc] = road[row, col]
+            offroad[nr, nc] = length + step
+            rise[nr, nc] = current_rise + rise_step
+            reachable[nr, nc] = True
+            predecessor[nr, nc] = _predecessor_code_numba(dr, dc)
+            gate_owner[nr, nc] = owner
+            if slot == -1:
+                slot = heap_size
                 heap_size += 1
-            while position > 0:
-                parent = (position - 1) // 2
-                parent_node = heap[parent]
-                node_cost = selection_cost[neighbor_row, neighbor_col]
-                parent_cost = selection_cost[parent_node // width, parent_node % width]
-                if node_cost > parent_cost or (node_cost == parent_cost and neighbor_node >= parent_node):
-                    break
-                heap[position] = parent_node
-                heap_position[parent_node] = position
-                position = parent
-                heap[position] = neighbor_node
-                heap_position[neighbor_node] = position
-
+            _sift_up(heap, priorities, positions, slot, neighbor, cost)
     return order[:settled].copy()
 
 

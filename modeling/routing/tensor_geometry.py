@@ -23,6 +23,24 @@ def sample_dem(dem, points):
 SQUARE_CENTER_SLACK = 0.7071067811865476 + 0.05
 
 
+def boxes_meet_zones(lo, hi, bounds, workspace_bytes):
+    """Closed AABB intersections for points or spans, tiled over both inputs."""
+    shape = lo.shape[:-1]
+    lo, hi = lo.reshape(-1, 2), hi.reshape(-1, 2)
+    result = torch.zeros(len(lo), dtype=torch.bool, device=lo.device)
+    if not len(bounds):
+        return result.reshape(shape)
+    pairs = max(1, workspace_bytes // 8)
+    step = max(1, pairs // len(bounds))
+    for begin in range(0, len(lo), step):
+        lower, upper = lo[begin:begin + step], hi[begin:begin + step]
+        accepted = result[begin:begin + step]
+        for zones in bounds.split(max(1, pairs // len(lower))):
+            accepted |= ((upper[:, None, 0] >= zones[:, 0]) & (lower[:, None, 0] <= zones[:, 2])
+                         & (upper[:, None, 1] >= zones[:, 1]) & (lower[:, None, 1] <= zones[:, 3])).any(1)
+    return result.reshape(shape)
+
+
 def _distance_bounds(field, points):
     if field.ndim == 0:
         clear = torch.full((len(points),), float(field), device=points.device, dtype=torch.float64)

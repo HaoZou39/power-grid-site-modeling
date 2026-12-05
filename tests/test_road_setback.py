@@ -334,6 +334,40 @@ def test_setbacks_cross_tile_corners_at_exact_euclidean_threshold():
         np.testing.assert_array_equal(road_building_buffer(landuse, osm, radius), distance <= radius)
 
 
+def test_large_water_and_farmland_buffers_match_the_full_edt():
+    from experiments.protected_farmland import dilate_mask
+    from modeling.context import water_building_buffer
+
+    source = np.random.default_rng(17).random((520, 529)) < 0.003
+    source[:3, :40] = source[270:280, 280:410] = source[-1, -1] = True
+    water = np.where(source, 5, 0).astype(np.uint8)
+    distance = distance_transform_edt(~source)
+    for radius in (0., 0.75, np.nextafter(math.sqrt(5.), 0.), math.sqrt(5.), 5.5, 32., 32.5):
+        np.testing.assert_array_equal(water_building_buffer(water, radius), distance <= radius)
+        np.testing.assert_array_equal(dilate_mask(source, 2 * radius), distance <= radius)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_batched_osm_rasterization_preserves_sampled_cells(dtype):
+    from modeling.road_control import _road_cells, rasterize_road_mask
+
+    # Near an integer boundary float32 rounds some samples onto the next road cell.
+    segments = np.array([[-1.25, 0., 31.000001, 29.999999],
+                         [28.999999, 31.125, 1.000001, -0.5],
+                         [4., 2., 4., 2.], [-2., -3., -2., -3.]], dtype=dtype)
+    shape = (32, 32)
+    expected = set()
+    for x1, y1, x2, y2 in segments:
+        dx, dy = x2 - x1, y2 - y1
+        steps = max(1, math.ceil(math.hypot(float(dx), float(dy)) / 0.25))
+        for index in range(steps + 1):
+            row, col = math.floor(y1 + dy * (index / steps)), math.floor(x1 + dx * (index / steps))
+            if 0 <= row < shape[0] and 0 <= col < shape[1]:
+                expected.add((row, col))
+    assert _road_cells(segments, shape) == expected
+    assert set(zip(*np.nonzero(rasterize_road_mask(segments, shape)))) == expected
+
+
 def _centerline_mask() -> np.ndarray:
     from modeling.context import rasterize_osm_centerlines
 

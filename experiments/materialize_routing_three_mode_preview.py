@@ -14,6 +14,8 @@ import numpy as np
 
 from algorithms.routing.three_mode import build_filtered_portfolio
 from config.project_config import load_default_config
+from experiments.routing_geometry_report import route_geometry_fields
+from experiments.routing_table_metrics import fill_tower_terrain, original_routing_raster
 from experiments.routing_three_mode_output import write_three_mode_documents
 from modeling.routing.geometry import turn_angles
 
@@ -24,14 +26,10 @@ DISTANCE = ROOT / "diagnostics/CANGNAN_ENGINEERING_PREFERENCE_PORTFOLIO/hausdorf
 TARGET = ROOT / "outputs/routing-three-mode-preview-cangnan-e1"
 
 
-def _route(route_id: str, objectives: np.ndarray, line: np.ndarray) -> dict:
+def _route(route_id: str, objectives: np.ndarray, line: np.ndarray, frame: dict, dem) -> dict:
     spans = []
     for start, stop in zip(line[:-1], line[1:]):
         spans.append({"horizontal_m": float(np.linalg.norm(stop - start)), "length_3d_m": None, "crossing_3d_m": None})
-    points = []
-    for index, point in enumerate(line):
-        role = "start" if index == 0 else "end" if index == len(line) - 1 else "tower"
-        points.append({"x": float(point[0]), "y": float(point[1]), "z": None, "role": role})
     radians = float(np.radians(objectives[2]))
     return {
         "id": route_id,
@@ -44,7 +42,7 @@ def _route(route_id: str, objectives: np.ndarray, line: np.ndarray) -> dict:
         "is_feasible": True,
         "is_pareto": True,
         "violations": {},
-        "points": points,
+        **route_geometry_fields(frame, [{"x": x, "y": y} for x, y in line], dem=dem),
         "spans": spans,
         "turns_deg": np.degrees(turn_angles(line)).tolist(),
         "tower_slopes_deg": [None] * max(len(line) - 2, 0),
@@ -64,7 +62,11 @@ def main() -> None:
     distance = np.load(DISTANCE)
     limit = load_default_config().routing_result.max_tortuosity
     portfolio = build_filtered_portfolio(route_ids, degree_objectives, lines, distance=distance, max_tortuosity=limit)
-    geometries = [_route(route_id, degree_objectives[index], lines[index]) for index, route_id in enumerate(route_ids)]
+    frame = published["frame"]
+    dem = original_routing_raster(SOURCE, published["scene_name"], published["data_version"], None, "dem_1m.npy", frame)
+    geometries = [_route(route_id, degree_objectives[index], lines[index], frame, dem) for index, route_id in enumerate(route_ids)]
+    radius = json.loads((SOURCE / "resolved_config.json").read_text(encoding="utf-8"))["tower_radius_m"]
+    fill_tower_terrain(geometries, radius, lambda: dem)
     by_id = {item["id"]: item for item in geometries}
     published_ids = portfolio["filtered_route_ids"]
     if TARGET.exists():
@@ -88,6 +90,7 @@ def main() -> None:
         "display_name": "选线 苍南 E1",
         "is_case": True,
         "result_origin": "preview",
+        "evaluation_source_experiment_id": SOURCE.name,
         "n_pareto": portfolio["counts"]["all_pareto"],
         "n_solutions": len(published_routes),
         "three_mode": True,

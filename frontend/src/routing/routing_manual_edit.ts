@@ -4,7 +4,7 @@ import type { RoutingSolution } from "./routing_result.js";
 export function moveTower(route: RoutingSolution, index: number, point: LocalPoint): RoutingSolution {
   if (route.points[index]?.role !== "tower") return route;
   return edited(route, route.points.map((item, itemIndex) => itemIndex === index
-    ? { ...item, x: point.x, y: point.y, z: null } : item));
+    ? { role: item.role, x: point.x, y: point.y, z: null } : item));
 }
 
 export function addTower(route: RoutingSolution, point: LocalPoint): RoutingSolution {
@@ -47,6 +47,7 @@ function edited(route: RoutingSolution, points: RoutingSolution["points"]): Rout
     existing_line_crossing_length_m: undefined, existing_line_crossing_count: undefined,
     max_turn_deg: undefined, max_turn_tower: undefined,
     turns_deg: points.slice(1, -1).map(() => null), tower_slopes_deg: points.slice(1, -1).map(() => null),
+    tower_ranges_m: points.slice(1, -1).map(() => null),
     existing_line_crossings: [], tortuosity_k: null, tortuosity_status: undefined, manual_edit_pending_evaluation: true,
     violation_details: undefined };
 }

@@ -1,4 +1,5 @@
 import json
+import shutil
 
 import numpy as np
 import pytest
@@ -65,6 +66,31 @@ def test_local_extents_and_coverage_on_partial_edge_cells():
     for item, polygon in zones:
         assert polygon.is_valid and polygon.bounds[2] <= grid.shape[1] and polygon.bounds[3] <= grid.shape[0]
         assert item["coverage"] <= 1
+
+
+def test_republishing_scene_requires_review_of_its_confirmed_zones(tmp_path, monkeypatch):
+    from experiments.scene_store import publish_scene_directory
+
+    task, scene = routing_task(tmp_path, monkeypatch)
+    grid = roofs()
+    np.save(scene / "landuse_1m.npy", grid)
+    meta = json.loads((scene / "data_metadata.json").read_text())
+    meta["dem"]["shape"] = list(grid.shape)
+    write_scene_revision(scene, meta)
+    preview = clusters.preview(scene)
+    choice = clusters.publish(scene, preview["generation"], None, [preview["zones"][0]["id"]])
+    staged = shutil.copytree(scene, tmp_path / "rebuilt", ignore=shutil.ignore_patterns(".building-clusters"))
+    write_scene_revision(staged)
+
+    publish_scene_directory(staged, scene)
+    review = clusters.state(scene)
+    assert review["needs_review"] and review["pin"] is None
+    assert review["revision"] == choice["revision"]
+    assert not (scene / ".building-clusters" / (preview["generation"] + ".json")).exists()
+    with pytest.raises(clusters.SelectionChanged):
+        clusters.bind_building_clusters(scene, task)
+    updated = clusters.preview(scene)
+    assert not clusters.publish(scene, updated["generation"], review["revision"], [])["needs_review"]
 
 
 def test_review_revision_and_queued_geometry(tmp_path, monkeypatch):

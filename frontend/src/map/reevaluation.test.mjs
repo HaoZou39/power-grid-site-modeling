@@ -39,14 +39,13 @@ const context = {...evaluation, requireSolutionContext, sceneRef:{current:{id:"s
   createTrackedJob:async request=>{requests.push(request);return {job_id:"job"};},setNotice() {},
   setRecoveryJobId() {},window:{localStorage:{setItem:(key,value)=>storage.set(key,value)}}};
 const score = runInNewContext(compile(submit)+"\nscoreWaiting",context);
-await score("scene", ["a","b"], true);
+await score("scene", ["a","b"]);
 assert.equal(requests.length,1);
 assert.equal(requests[0].plugin_id,"site.reevaluate_poses");
 assert.equal(requests[0].config.expected_revision,"v2");
 assert.deepEqual(Array.from(requests[0].config.poses,p=>p.id),["a","b"]);
 assert.equal(requests[0].config.source_experiment_id,"source");
 assert.equal(storage.size,1);
-assert.equal(pending.current.closeDialogOnSuccess,true);
 const allPending = pending.current;
 await score("scene",["a"]);
 assert.deepEqual(Array.from(requests[1].config.poses,p=>p.id),["a"]);
@@ -81,9 +80,8 @@ const [legacyManual] = mergeSiteEdits([], {...saved, records:{"manual-1":{...row
 assert.equal(legacyManual.original.x,205);
 
 for(const mode of ["success","success-without-close","version","generation","pose","incomplete","cancel","failure"]){
-  const state = {edit:edit.withPoses([a]),notices:[],removed:0,closed:0};
-  const current = {...context,pendingReevaluation:{current:{...pending.current,
-    closeDialogOnSuccess:mode!=="success-without-close"}},
+  const state = {edit:edit.withPoses([a]),notices:[],removed:0};
+  const current = {...context,pendingReevaluation:{current:{...pending.current}},
     editRef:{current:state.edit},diversityPool:{current:[a,b]},
     evaluationSnapshot:{current:{sceneId:"scene",dataVersion:{scene_revision:mode==="version"?"v3":"v2"}}},
     solutionGeneration:{current:{capture:()=>mode==="generation"?4:3}},
@@ -93,11 +91,10 @@ for(const mode of ["success","success-without-close","version","generation","pos
         items:mode==="incomplete"?undefined:["a","b"].map(id=>({id,metrics:{dem_soft:7,is_feasible:true}}))}}},
     window:{localStorage:{removeItem(){state.removed++;}}},mergeReevaluation,
     setEdit:next=>{state.edit=next;},setNotice:message=>state.notices.push(message),useEffect:fn=>fn(),
-    setSiteReviewOpen:open=>{if (!open) state.closed++;}};
+    };
   if(mode==="pose")current.editRef.current=edit.withPoses([{...a,x:201}]);
   for (const match of finish.matchAll(/\b(set\w+)\(/g)) if (!(match[1] in current)) current[match[1]]=()=>{};
   runInNewContext(compile(finish),current);
-  assert.equal(state.closed, mode==="success" ? 1 : 0, mode);
   if(mode.startsWith("success")){
     assert.equal(Number(state.edit.poses[0].demSoft),7);
     assert.equal(current.diversityPool.current.length,2);

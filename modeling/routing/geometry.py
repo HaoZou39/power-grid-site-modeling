@@ -16,12 +16,8 @@ def box_gap(x, y, bounds) -> float:
     return math.hypot(max(minx - x, 0.0, x - maxx), max(miny - y, 0.0, y - maxy))
 
 
-def search_squares_meet(origins, reach, radius, edge, geometries, base_clearance=None) -> np.ndarray:
-    """Row-wise ``search_square_meets``. A box gap is still only a lower bound."""
-    from shapely import distance as shapely_distance
-    from shapely import points as shapely_points
-
-    origins = np.asarray(origins, dtype=float)
+def projection_zone_limits(reach, radius, edge, base_clearance=None):
+    """Outer radius of geometry that can affect legality or the clearance tie-break."""
     reach = np.asarray(reach, dtype=float)
     edge = np.asarray(edge, dtype=float)
     if base_clearance is None:
@@ -30,7 +26,16 @@ def search_squares_meet(origins, reach, radius, edge, geometries, base_clearance
         clearance = np.asarray(base_clearance, dtype=float)
         base = np.where(np.isfinite(clearance), np.minimum(edge, clearance), edge)
     diagonal = math.sqrt(2)
-    limit = np.maximum(radius + DISTANCE_TOL_M + reach * diagonal, base + reach * (1 + diagonal))
+    return np.maximum(radius + DISTANCE_TOL_M + reach * diagonal, base + reach * (1 + diagonal))
+
+
+def search_squares_meet(origins, reach, radius, edge, geometries, base_clearance=None) -> np.ndarray:
+    """Row-wise ``search_square_meets``. A box gap is still only a lower bound."""
+    from shapely import distance as shapely_distance
+    from shapely import points as shapely_points
+
+    origins = np.asarray(origins, dtype=float)
+    limit = projection_zone_limits(reach, radius, edge, base_clearance)
     finite = np.isfinite(origins).all(axis=1)
     affected = ~finite
     x, y = origins[:, 0], origins[:, 1]
@@ -115,6 +120,21 @@ def sample_dem(dem: np.ndarray, points: np.ndarray) -> np.ndarray:
     return result
 
 
+def horizontal_tortuosity(line: np.ndarray) -> float | None:
+    """Horizontal path length divided by endpoint separation, in local metres."""
+    points = np.asarray(line, dtype=float)
+    if points.ndim != 2 or points.shape[0] < 2 or points.shape[1] < 2:
+        return None
+    xy = points[:, :2]
+    if not np.isfinite(xy).all():
+        return None
+    length = float(np.linalg.norm(np.diff(xy, axis=0), axis=1).sum())
+    straight = float(np.linalg.norm(xy[-1] - xy[0]))
+    if not np.isfinite(length) or not np.isfinite(straight) or straight <= 0:
+        return None
+    return length / straight
+
+
 def turn_angles(points: np.ndarray) -> np.ndarray:
     edges = np.diff(points, axis=0)
     lengths = np.linalg.norm(edges, axis=1)
@@ -137,9 +157,22 @@ def slope_degrees(dem: np.ndarray) -> np.ndarray:
 
 
 def footprint_slope(dem: np.ndarray, rows: np.ndarray, cols: np.ndarray) -> float:
-    if not len(rows):
+    if not len(rows) or min(dem.shape) < 2:
         return float("nan")
     top, bottom = max(0, int(rows.min()) - 1), min(dem.shape[0], int(rows.max()) + 2)
     left, right = max(0, int(cols.min()) - 1), min(dem.shape[1], int(cols.max()) + 2)
     slope = slope_degrees(dem[top:bottom, left:right])
     return float(np.max(slope[rows - top, cols - left]))
+
+
+def footprint_terrain(dem, point, radius, *, cells=None) -> tuple[float, float]:
+    """Elevation range (m) and maximum slope (degrees) over the entire tower disk."""
+    x, y = point
+    height, width = dem.shape
+    if not (radius <= x <= width - radius and radius <= y <= height - radius):
+        return math.nan, math.nan
+    rows, cols = circle_cells(point, radius, dem.shape) if cells is None else cells
+    elevations = dem[rows, cols]
+    if not np.isfinite(elevations).all():
+        return math.nan, math.nan
+    return float(elevations.max()) - float(elevations.min()), footprint_slope(dem, rows, cols)

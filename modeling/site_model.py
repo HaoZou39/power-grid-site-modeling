@@ -16,7 +16,7 @@ import torch
 from .demand_model import compute_demand_distance_loss
 from .dem_model import compute_dem_hard_loss, compute_dem_soft_loss
 from .masks import compute_hard_footprints, compute_tensor_hard_footprint, compute_soft_footprint
-from .obstacle_model import compute_obstacle_hard_loss, compute_obstacle_soft_loss, compute_obstacle_tensor_violation
+from .obstacle_model import compute_cpu_obstacle_violation, compute_obstacle_hard_loss, compute_obstacle_soft_loss, compute_obstacle_tensor_violation
 from .road_model import compute_road_distance_loss
 
 
@@ -115,6 +115,8 @@ class ObstacleCountConstraint(SiteConstraint):
 
     违例等于图内禁止格数加上图外足迹格数。地形硬方差和硬极差一并返回，只用于报告。
     """
+
+    numpy_violation = staticmethod(compute_cpu_obstacle_violation)
 
     def violation(self, obstacle_mask: torch.Tensor, pose_batch: torch.Tensor, rect_w_m: float, rect_h_m: float) -> torch.Tensor:
         footprint = compute_tensor_hard_footprint(pose_batch, rect_w_m, rect_h_m, obstacle_mask.shape)

@@ -9,14 +9,17 @@ from plugins.routing_plugin import RoutingPlugin
 from test_routing_output import routing_task
 
 
-def test_schema_defaults_and_required_engineering_inputs():
+def test_schema_exposes_engineering_defaults_and_requires_endpoints():
     schema = RoutingPlugin().describe().config_schema
     defaults = load_default_config().routing
     algorithm = schema["properties"]["algorithm"]["default"]
     assert algorithm["seed"] == defaults.seed
     assert algorithm["devices"] == defaults.devices
     assert len(defaults.devices) == 1 and defaults.devices[0].startswith("cuda:")
-    assert {"max_span_m", "tower_radius_m", "max_turn_deg", "start", "end"} <= set(schema["required"])
+    assert {"start", "end", "experiment_name"} <= set(schema["required"])
+    for key in ("max_span_m", "tower_radius_m", "max_turn_deg"):
+        assert key not in schema["required"]
+        assert schema["properties"][key]["default"] == getattr(load_default_config().routing_constraints, key)
     with pytest.raises(ValueError):
         RoutingPlugin().validate_config({"scene_name": "missing"})
 

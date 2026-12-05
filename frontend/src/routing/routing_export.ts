@@ -1,7 +1,7 @@
 import { siteFrameFromInfo } from "../map/site_frame.js";
 import type { SceneFrameInfo } from "../map/site_frame.js";
 import type { RoutingBundle, RoutingSolution } from "./routing_result.js";
-import { buildingClearanceText, formatFinite, lineCrossingText, routeMetricsPending, routingMetricValue, routingRouteNumbers, routingViolationSummary, showLineCrossings } from "./routing_result.js";
+import { buildingClearanceText, formatFinite, lineCrossingText, routeMetricsPending, routingMetricValue, routingPointLocation, routingRouteNumbers, routingViolationSummary, showLineCrossings } from "./routing_result.js";
 import { restoreCorridorMembership } from "./corridor_groups.js";
 import { corridorColor } from "./corridor_colors.js";
 import type { RoutingCorridorView } from "./routing_layer.js";
@@ -20,21 +20,20 @@ export function routingExportCorridors(grouping: unknown, candidates: readonly R
 
 const GEOGRAPHIC_CRS = "EPSG:4490 CGCS2000 (WGS84 values used without datum shift)";
 
-/** Exported line points use the result frame. Stored routes keep local metres. */
+/** Geographic export uses the archived position, with result-frame projection for legacy points. */
 export function routingJson(bundle: RoutingBundle, task: Record<string, unknown>): string {
   const frame = routingExportFrame(bundle?.frame);
   const numbers = routingRouteNumbers(bundle.routes);
   return JSON.stringify({
     ...bundle,
     geographic_crs: GEOGRAPHIC_CRS,
-    routes: bundle.routes.map((route) => ({
-      number: numbers[route.id],
-      ...route,
-      is_pareto: false,
-      pareto_origin: "historical",
-      points: route.points.map((point) => geographicPoint(frame, point)),
-      evaluation_state: routeMetricsPending(route) ? "pending" : route.is_feasible ? "feasible" : "infeasible",
-    })),
+    routes: bundle.routes.map((route) => {
+      const k = routingMetricValue(route, "tortuosity_k");
+      return { ...route, number: numbers[route.id], tortuosity_k: k, tortuosity_status: k === null ? "invalid" : "ok",
+        is_pareto: false, pareto_origin: "historical",
+        points: route.points.map((point) => geographicPoint(frame, point)),
+        evaluation_state: routeMetricsPending(route) ? "pending" : route.is_feasible ? "feasible" : "infeasible" };
+    }),
     task,
   }, null, 2);
 }
@@ -54,12 +53,12 @@ function routingExportFrame(frame: SceneFrameInfo | null | undefined) {
 const CSV_ROLE = { start: "起点", tower: "塔位", end: "终点" } as const;
 
 function geographicPoint(frame: ReturnType<typeof siteFrameFromInfo>, point: RoutingSolution["points"][number]) {
-  const { lng, lat } = frame.localToLngLat({ x: point.x, y: point.y });
+  const { lng, lat } = routingPointLocation(point, frame);
   return { longitude_deg: Number(lng.toFixed(6)), latitude_deg: Number(lat.toFixed(6)), z: point.z, role: point.role };
 }
 
 function csvGeographicPoint(frame: ReturnType<typeof siteFrameFromInfo>, point: RoutingSolution["points"][number]) {
-  const { lng, lat } = frame.localToLngLat({ x: point.x, y: point.y });
+  const { lng, lat } = routingPointLocation(point, frame);
   const elevation = typeof point.z === "number" && Number.isFinite(point.z) ? Number(point.z.toFixed(2)) : null;
   return { 经度: Number(lng.toFixed(6)), 纬度: Number(lat.toFixed(6)), 高程: elevation, 类型: CSV_ROLE[point.role] ?? point.role };
 }

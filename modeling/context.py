@@ -16,7 +16,7 @@ from config.project_config import load_default_config
 from modeling.road_control import (
     ROAD_LANDUSE_CLASS, highway_building_buffer, mask_within_distance,
     rasterize_osm_centerlines, require_road_setback_m, road_building_buffer,
-    road_setback_distance, road_setback_source,
+    road_setback_distance, road_setback_source, setback_mask,
 )
 
 WATER_LANDUSE_CLASS = 5
@@ -113,8 +113,8 @@ def water_building_buffer(landuse: np.ndarray, water_setback_m: float) -> np.nda
     """
 
     setback = require_water_setback_m(water_setback_m)
-    distance = water_setback_distance(landuse)
-    return mask_within_distance(distance, setback, np.asarray(landuse).shape)
+    water = water_setback_source(landuse)
+    return np.zeros(np.shape(landuse), dtype=bool) if water is None else setback_mask(water, setback)
 
 
 def merge_building_hard_mask(

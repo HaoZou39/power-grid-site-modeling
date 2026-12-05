@@ -99,6 +99,32 @@ test("drawn and refinement boxes follow the study domain through request seriali
   }
 });
 
+test("rejected scene submission stays in the dialog and retry uses the failed job's config", async () => {
+  const methods = nodes("./map_workspace.tsx", node => ts.isFunctionDeclaration(node)
+    && ["queueBuild", "submitBuild", "retryBuild"].includes(node.name?.text));
+  const previous = {lat: 27.5, lon: 120.2, side_length_m: 192};
+  const edited = {...previous, side_length_m: 256};
+  const submitted = [];
+  let formError = "";
+  const context = {
+    BUILD_SCENE_PLUGIN: "site.build_scene", Error,
+    job: {plugin_id: "site.build_scene", status: "failed", config: previous},
+    optimizationActive: () => false, parseBuildSceneConfig: () => ({ok: true, config: edited}),
+    buildLat: "", buildLon: "", buildSide: "", buildName: "",
+    setBuildFormError: message => { formError = message; }, setNotice() {},
+    createTrackedJob: async request => {
+      submitted.push(request.config);
+      if (submitted.length === 1) throw new Error("服务暂时不可用");
+    },
+  };
+  const handlers = runInNewContext(compile(methods.join("\n")) + "\n({submitBuild, retryBuild})", context);
+  await handlers.submitBuild();
+  assert.equal(formError, "服务暂时不可用");
+  await handlers.retryBuild();
+  assert.deepEqual(JSON.parse(JSON.stringify(submitted)), [edited, previous]);
+  assert.equal(formError, "");
+});
+
 test("dateline preview bounds and rendered polygon use a local continuous interval", () => {
   const effects = nodes("./world_map.tsx", n => ts.isCallExpression(n) && n.expression.getText() === "useEffect"
     && n.arguments[1]?.getText().includes("buildPreviewRing"));

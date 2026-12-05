@@ -33,7 +33,7 @@ def test_reports_match_the_exact_evaluator_including_infeasible_geometry():
     problem = make_problem()
     routes = [_route(1, [(10, 8)]), _route(2, [(2, 30)]), _route(3, [])]
     reports, pareto_s = evaluate_submitted_routes(problem, routes)
-    assert pareto_s >= 0 and len(reports) == 3
+    assert pareto_s == 0 and len(reports) == 3
     evaluator = RouteEvaluator(problem)
     for route, report in zip(routes, reports):
         towers = np.asarray([[point["x"], point["y"]] for point in route["points"][1:-1]], dtype=float)
@@ -52,12 +52,26 @@ def test_reports_match_the_exact_evaluator_including_infeasible_geometry():
         assert report["violation_details"] == expected.violation_details
         assert report["spans"] == expected.spans
         assert report["tower_slopes_deg"] == [float(value) for value in expected.tower_slopes_deg]
+        assert report["tower_ranges_m"] == [0.0] * len(towers)
         assert report["tortuosity_status"] in {"ok", "invalid"}
     assert reports[0]["is_feasible"] is True
     assert reports[1]["is_feasible"] is False and reports[1]["violations"]["span_excess_m"] > 0
     assert reports[2]["objectives"]["tower_count"] == 0 and reports[2]["is_feasible"] is True
-    assert [route["is_pareto"] for route in reports] == [False, False, True]
+    assert all(route["is_pareto"] is False for route in reports)
     assert "manual_edit_pending_evaluation" not in reports[1]
+
+
+def test_submitted_endpoint_and_its_elevation_share_the_same_geometry():
+    y, x = np.indices((32, 32)) + 0.5
+    problem = make_problem(dem=x + 2 * y)
+    submitted = _route(1, [(8, 12)])
+    submitted["points"][0]["x"] += 4e-6
+    validate_submitted_routes(problem.frame, _task(problem.frame), [submitted])
+    reports, _ = evaluate_submitted_routes(problem, [submitted])
+    start = reports[0]["points"][0]
+    assert start["x"] == submitted["points"][0]["x"]
+    assert start["z"] == pytest.approx(start["x"] + 2 * start["y"], abs=1e-12, rel=0)
+    assert reports[0]["spans"][0]["horizontal_m"] == pytest.approx(np.hypot(8 - start["x"], 4), abs=1e-12, rel=0)
 
 
 def test_request_errors_are_not_engineering_violations():
@@ -106,6 +120,7 @@ def test_plugin_evaluates_the_batch_once_and_refuses_a_stale_scene(tmp_path, mon
     task = _task(frame).model_dump()
     config = {**task, "expected_revision": version["scene_revision"], "expected_frame_id": version["frame_id"],
               "routes": [_route(1, [(10, 8)]), _route(2, [(2, 30)])]}
+    config["routes"][0]["points"][1].update(z=900, longitude_deg=0, latitude_deg=0)
     calls = []
     original = __import__("experiments.launch_routing_run", fromlist=["problem_from_snapshot"]).problem_from_snapshot
 
@@ -117,6 +132,8 @@ def test_plugin_evaluates_the_batch_once_and_refuses_a_stale_scene(tmp_path, mon
     messages = []
     result = ReevaluateRoutesPlugin().run(config, lambda progress, stage, message: messages.append(message))
     assert calls == [1]
+    tower = result.data["routes"][0]["points"][1]
+    assert tower["z"] == 0 and tower["longitude_deg"] > 120 and tower["latitude_deg"] > 27
     assert result.data["routes"][1]["is_feasible"] is False
     assert result.data["clearance_status"] == "净空未校核"
     assert any(message == "正在评价 1/2 条线路" for message in messages)
@@ -129,6 +146,34 @@ def test_plugin_evaluates_the_batch_once_and_refuses_a_stale_scene(tmp_path, mon
         service.create_job("routing.reevaluate_routes", {**config, "expected_revision": "old"})
     with pytest.raises(SceneBusyError, match="坐标网格"):
         service.create_job("routing.reevaluate_routes", {**config, "expected_frame_id": "other-grid"})
+
+
+def test_edited_artifact_identifies_each_reports_evaluation_context(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from backend.app.main import create_app
+    from experiments.routing_edited_store import commit_route_reports
+
+    directory = tmp_path / "historical-case"
+    directory.mkdir()
+    (directory / "run_summary.json").write_text(json.dumps({"scene_name": "routing-test", "problem_type": "routing"}))
+    routes = [_route(1, [(10, 8)]), _route(2, [(12, 8)])]
+    (directory / "routes.json").write_text(json.dumps({"routes": routes}))
+    for revision, route in enumerate(routes):
+        commit_route_reports(tmp_path, directory.name, scene_name="routing-test", frame_id="grid",
+                             scene_revision="scene", evaluation={"max_span_m": 200 + revision},
+                             routes=[route], expected_revision=revision)
+    path = directory / "routes_edited.json"
+    archived = path.read_bytes()
+    with TestClient(create_app("sqlite://:memory:", "", experiment_root=tmp_path)) as client:
+        url = f"/api/v1/experiments/{directory.name}/artifacts/{path.name}"
+        response = client.get(url, params={"routing_table": "true"})
+        assert response.status_code == 200, response.text
+        table = response.json()
+        assert table["routes"]["route-1"]["evaluation_hash"] != table["evaluation_hash"]
+        assert table["routes"]["route-2"]["evaluation_hash"] == table["evaluation_hash"]
+        assert client.get(url).content == archived
+    assert path.read_bytes() == archived
 
 
 def test_cancelled_batch_does_not_return_a_partial_result(tmp_path, monkeypatch):

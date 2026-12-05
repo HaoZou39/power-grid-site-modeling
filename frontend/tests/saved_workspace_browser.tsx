@@ -2,7 +2,7 @@ import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { useState, type ComponentProps } from "react";
 import { RoutingResults } from "../src/routing/routing_results";
-import { captureRoutingWorkspace } from "../src/routing/routing_filter_snapshot";
+import { captureRoutingWorkspace, reviewedRoutingSnapshot } from "../src/routing/routing_filter_snapshot";
 import { routingExportCorridors } from "../src/routing/routing_export";
 import { corridorColor } from "../src/routing/corridor_colors";
 import { selectExportPoses } from "../src/map/scene_export";
@@ -87,6 +87,16 @@ async function run() {
   check(saved.candidates.length === 4, "save full candidate catalog from inside corridor");
   check(saved.scope.corridor_id === "r2", "remember last corridor");
   check(saved.retained_ids.join() === "r0,r2", "independent corridor filters");
+  const current = { ...structuredClone(initial), source_experiment_id: saved.source_experiment_id };
+  current.candidates[0].data.tower_ranges_m = [3.25];
+  const reviewed = reviewedRoutingSnapshot(saved, current);
+  check(reviewed.scope.corridor_id === "r2" && reviewed.retained_ids.join() === "r0,r2", "review keeps clicked corridor and ranking rules");
+  check((reviewed.candidates[0].data.tower_ranges_m as number[])[0] === 3.25, "save uses reviewed terrain");
+  for (const changed of [{ ...current, source_experiment_id: "other" }, { ...current, candidates: current.candidates.slice(1) }, undefined]) {
+    let rejected = false;
+    try { reviewedRoutingSnapshot(saved, changed); } catch { rejected = true; }
+    check(rejected, "a missing or different workspace cannot replace the clicked snapshot");
+  }
   const csv = parseCsv(exportFilterResult(saved, "csv"));
   check(csv.length === 5, "CSV contains excluded candidates");
   const status = csv[0].indexOf("筛选状态");

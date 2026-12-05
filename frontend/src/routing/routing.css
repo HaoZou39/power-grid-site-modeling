@@ -104,6 +104,11 @@
 .routing-results tr[aria-selected="true"] { background:#1d514e; }
 .routing-results details { margin-top:16px; }
 .routing-detail-card .hud-actions { flex-wrap: wrap; }
+.routing-detail-card .tower-terrain { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:4px 0 10px; }
+.tower-terrain dt, .routing-detail-card .tower-coordinates { color:var(--muted); font-size:12px; }
+.tower-terrain dd { margin:4px 0 0; color:var(--ink-strong); font-size:16px; font-weight:600; font-variant-numeric:tabular-nums; }
+.tower-terrain dd small { display:block; font-size:11px; font-weight:400; }
+.routing-detail-card .tower-coordinates { display:flex; flex-wrap:wrap; gap:3px 12px; margin:0 0 14px; font-variant-numeric:tabular-nums; }
 .routing-detail-card .hud-actions button[aria-pressed="true"] { background:#136d65; color:#fff; border-color:#49e4cf; }
 .routing-detail-card .drawer-close:disabled { opacity: .45; cursor: not-allowed; }
 .routing-detail-card .hud-actions + .hud-actions { margin-top: 8px; }
@@ -111,6 +116,10 @@
 .routing-detail-card .routing-inspection-text + .hud-kicker { margin-top: 12px; }
 .routing-detail-card details { margin-top: 14px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent); }
 .routing-detail-card details table { width: 100%; }
+.routing-tower-card details { margin:0 0 12px; padding-top:8px; }
+.routing-tower-card summary { font-size:13px; cursor:pointer; }
+.routing-tower-card .hud-actions { gap:6px; }
+.routing-tower-card .hud-actions button { padding:5px 9px; font-size:13px; line-height:1.4; }
 [data-theme="light"] .routing-results { background:#f8fbffff; color:#1e3544; }
 @media(max-width:800px) { .routing-results { right:0; bottom:0; top:auto; width:100%; max-width:none; max-height:52dvh; box-sizing:border-box; } .routing-results .corridor-group-button { width:100%; } .routing-controls { max-height:48vh; } }
 

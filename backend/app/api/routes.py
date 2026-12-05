@@ -234,14 +234,6 @@ class SiteReportRequest(BaseModel):
         return self
 
 
-class RoutingEditDeleteRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    route_id: str = Field(min_length=1)
-    expected_edit_revision: int = Field(ge=0)
-    scene_name: str = Field(min_length=1)
-    frame_id: str = Field(min_length=1)
-
-
 class PoseObjectivesRequest(BaseModel):
     """The search payload of the current edit plus decoded poses in 1 m local meters."""
 
@@ -348,6 +340,14 @@ class SaveRoutingExperimentRequest(BaseModel):
         if not self.name or not self.name.isprintable():
             raise ValueError("实验名称不能为空或包含控制字符。")
         return self
+
+
+class RoutingEditDeleteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    route_id: str = Field(min_length=1)
+    expected_edit_revision: int = Field(ge=0)
+    scene_name: str = Field(min_length=1)
+    frame_id: str = Field(min_length=1)
 
 
 class ExperimentResponse(BaseModel):
@@ -1256,7 +1256,7 @@ def router() -> APIRouter:
                               "routing_portfolio_manifest.json"}:
             from experiments.auto_result_retention import note_displayed_auto_result
             note_displayed_auto_result(experiments(request).root, experiment_id)
-        if routing_table and artifact.name in {"routes.json", "routes_all_pareto.json", "filter_snapshot.json"}:
+        if routing_table and artifact.name in {"routes.json", "routes_all_pareto.json", "filter_snapshot.json", "routes_edited.json"}:
             from experiments.routing_table_metrics import routing_table_artifact
             document = await asyncio.to_thread(routing_table_artifact, path)
             if document is not None:

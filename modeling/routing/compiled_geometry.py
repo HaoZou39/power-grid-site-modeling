@@ -55,6 +55,21 @@ def _clearance_class(field, x, y, limit, margin):
 
 
 @njit(cache=True, nogil=True)
+def span_misses_zones(field, ax, ay, bx, by):
+    """Four enclosing disks must all clear the conservative cover of the forbidden polygons."""
+    if field.size == 0:
+        return False
+    dx, dy = bx - ax, by - ay
+    radius = math.hypot(dx, dy) / 8
+    slack = DISTANCE_TOL_M + 16 * np.finfo(np.float64).eps * max(1., abs(ax), abs(ay), abs(bx), abs(by))
+    for part in range(4):
+        t = (part + .5) / 4
+        if _clearance_class(field, ax + t * dx, ay + t * dy, radius, slack) != 0:
+            return False
+    return True
+
+
+@njit(cache=True, nogil=True)
 def clearance_tower_flags(blocked_distance, missing_distance, dem, blocked, x, y, radius):
     height, width = dem.shape
     scale = max(1., abs(x), abs(y), radius)
@@ -75,6 +90,14 @@ def clearance_tower_flags(blocked_distance, missing_distance, dem, blocked, x, y
 def _placeable(blocked_distance, missing_distance, dem, blocked, x, y, radius):
     outside, hit, missing = clearance_tower_flags(blocked_distance, missing_distance, dem, blocked, x, y, radius)
     return not (outside or hit or missing)
+
+
+@njit(cache=True, nogil=True)
+def placeable_points(points, blocked_distance, missing_distance, dem, blocked, radius):
+    allowed = np.empty(len(points), dtype=np.bool_)
+    for i, (x, y) in enumerate(points):
+        allowed[i] = _placeable(blocked_distance, missing_distance, dem, blocked, x, y, radius)
+    return allowed
 
 
 @njit(cache=True, nogil=True)
@@ -156,6 +179,14 @@ def tower_flags(dem, blocked, x, y, radius):
                 hit |= blocked[row, col]
                 missing |= not math.isfinite(dem[row, col])
     return outside, hit, missing
+
+
+@njit(cache=True, nogil=True)
+def batch_tower_flags(points, dem, blocked, radius):
+    flags = np.empty((len(points), 3), dtype=np.bool_)
+    for i, (x, y) in enumerate(points):
+        flags[i, 0], flags[i, 1], flags[i, 2] = tower_flags(dem, blocked, x, y, radius)
+    return flags
 
 
 @njit(cache=True, nogil=True)

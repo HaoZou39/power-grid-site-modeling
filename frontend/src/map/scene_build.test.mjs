@@ -54,6 +54,18 @@ assert.equal(parseBuildSceneConfig({
   siteName: "",
 }).ok, false);
 
+for (const [lat, lon, label] of [
+  ["27.5016627", "120.194639", "纬度"],
+  ["27.501662", "120.1946393", "经度"],
+]) {
+  const input = parseBuildSceneConfig({ lat, lon, sideLengthM: "192", siteName: "" });
+  assert.equal(input.ok, false);
+  assert.match(input.error, new RegExp(label + ".*6"));
+}
+for (const lat of ["27.5016620", "27.501662000000001", "-27.501662", "0"]) {
+  assert.ok(parseBuildSceneConfig({lat, lon: "120.194639", sideLengthM: "192", siteName: ""}).ok);
+}
+
 const scenes = [
   { id: "cangnan", title: "苍南" },
   { id: "lat27.501662_lon120.194639_r0.900km_z18_g1800x1800_rb500m", title: "东片" },

@@ -119,7 +119,7 @@ def test_low_memory_refuses_a_single_candidate() -> None:
         _plan(500, 300, gpu=MemorySnapshot(reserve + costs["guide"] - 1, 40 * GiB, "simulated"))
 
 
-def test_cpu_plan_does_not_query_memory_and_keeps_the_limits() -> None:
+def test_cpu_evaluation_plan_bounds_the_footprint_working_set_without_querying_cuda() -> None:
     def forbidden(*_args, **_kwargs):
         raise AssertionError("memory was queried")
 
@@ -129,7 +129,7 @@ def test_cpu_plan_does_not_query_memory_and_keeps_the_limits() -> None:
     )
     assert plan.memory_query == "cpu"
     assert plan.gpu_name is None and plan.free_gpu_bytes is None
-    assert (plan.guide_batch_size, plan.evaluation_batch_size, plan.report_batch_size) == (8192, 8192, 8192)
+    assert (plan.guide_batch_size, plan.evaluation_batch_size, plan.report_batch_size) == (8192, 256, 8192)
     small = plan_guided_batches(
         4, 4, population=4, guide_limit=8192, evaluation_limit=8192, report_limit=8192,
         device=torch.device("cpu"), gpu_memory=forbidden, host_memory=forbidden,
@@ -193,6 +193,18 @@ def test_search_uses_the_supplied_plan_for_each_stage(monkeypatch) -> None:
     assert seen == {"guide": 2, "evaluation": 3, "report": 1}
     assert len(result.solutions) == 4
     assert result.normalization["batch_plan"]["report_batch_size"] == 1
+
+
+@pytest.mark.parametrize("batch_size", [1, 3, 32, 256])
+def test_numpy_cpu_evaluation_keeps_exact_scores_at_batch_boundaries(batch_size):
+    from modeling.numpy_evaluator import NumpySiteEvaluator
+
+    problem, field, modeling = _problem(torch.device("cpu"))
+    raw = np.random.default_rng(52).normal(size=(259, 3))
+    whole = NumpySiteEvaluator(problem, modeling, field, include_demand=True)(raw)
+    batched = NumpySiteEvaluator(problem, modeling, field, include_demand=True, batch_size=batch_size)(raw)
+    for expected, actual in zip(whole, batched):
+        np.testing.assert_array_equal(actual, expected)
 
 
 def test_changing_the_batch_keeps_the_results() -> None:

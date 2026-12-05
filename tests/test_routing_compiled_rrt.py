@@ -130,6 +130,34 @@ def test_compiled_rrt_matches_python_for_an_existing_line():
     assert ran["compiled_adapter"].rrt_profile["exact_tower"] > 0
 
 
+def test_blocked_extension_rejected_before_polygon_callback():
+    land = np.zeros((32, 32), dtype=np.int32)
+    land[8, 12] = 2
+    problem = make_problem(landuse=land, start=(4, 8), end=(28, 8),
+                           constraints=RoutingConstraints(10, 1, 90, 0, 0),
+                           no_cross_zones=(((6, 7), (7, 7), (7, 9), (6, 9)),))
+    ran = _assert_same(problem, corridor=False, seed=3, max_iters=8, goal_bias=1.0,
+                       min_step=8., max_step=8., free_attempts=2)
+    assert ran["compiled_path"] is None
+    assert ran["compiled_adapter"].edge_checks == 8
+    assert ran["compiled_adapter"].rrt_profile["exact_extension"] == 0
+
+
+def test_proven_clear_span_still_checks_target_on_an_existing_line():
+    from dataclasses import replace
+    from shapely.geometry import Polygon, box
+
+    p = make_problem(landuse=np.zeros((64, 64), dtype=np.int32), start=(16, 20), end=(48, 20),
+                     constraints=RoutingConstraints(15, 1, 90, 0, 0))
+    courtyard = Polygon(box(1, 1, 62, 62).exterior.coords, holes=[box(5, 5, 58, 58).exterior.coords])
+    p = _line(replace(p, no_cross_zones=(courtyard,)), [[28, 10], [28, 38]])
+    ran = _assert_same(p, corridor=False, seed=3, max_iters=8, goal_bias=1.0,
+                       min_step=12., max_step=12., free_attempts=2)
+    assert ran["compiled_path"] is None
+    profile = ran["compiled_adapter"].rrt_profile
+    assert profile["exact_extension"] == 0 and profile["exact_tower"] == 8
+
+
 def test_compiled_rrt_matches_python_with_zones_and_an_existing_line():
     problem = make_problem(start=(4, 8), end=(28, 22), constraints=RoutingConstraints(14, 1.0, 50, 0, 0),
                            no_tower_zones=(((12, 10), (16, 10), (16, 15), (12, 15)),),

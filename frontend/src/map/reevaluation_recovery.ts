@@ -15,7 +15,6 @@ export type PendingReevaluation = {
   diversityLevel: ParetoLayer; selectedId: string | null;
   generation: number; recovered?: boolean;
   requestedIds?: string[];
-  closeDialogOnSuccess?: boolean;
   experimentId?: string | null;
 };
 

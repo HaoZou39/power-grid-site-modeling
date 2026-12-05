@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from modeling.routing.geometry import horizontal_tortuosity
 
 from algorithms.routing.similarity import (
     a5_keep,
@@ -222,21 +223,6 @@ def build_three_mode(
 def legacy_portfolio_message(_published_count: int, _recorded_pareto_count: int | None) -> str:
     # Counts stay on the manifest. This sentence does not present them as the Pareto total.
     return LEGACY_PORTFOLIO_MESSAGE
-
-
-def horizontal_tortuosity(line: np.ndarray) -> float | None:
-    """K = horizontal path length / straight-line distance. None is not a passing value."""
-    points = np.asarray(line, dtype=float)
-    if points.ndim != 2 or points.shape[0] < 2 or points.shape[1] < 2:
-        return None
-    xy = points[:, :2]
-    if not np.isfinite(xy).all():
-        return None
-    length = float(np.linalg.norm(np.diff(xy, axis=0), axis=1).sum())
-    straight = float(np.linalg.norm(xy[-1] - xy[0]))
-    if not np.isfinite(length) or not np.isfinite(straight) or straight <= 0:
-        return None
-    return length / straight
 
 
 def build_filtered_portfolio(

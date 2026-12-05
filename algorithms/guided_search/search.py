@@ -215,7 +215,8 @@ class GuidedSearch(SiteSearch):
                 batch_size=batch_plan.evaluation_batch_size, pose_bounds=self.pose_bounds)
         else:
             evaluate = NumpySiteEvaluator(problem, modeling, field,
-                include_demand=bool(config.include_demand), pose_bounds=self.pose_bounds)
+                include_demand=bool(config.include_demand), pose_bounds=self.pose_bounds,
+                batch_size=batch_plan.evaluation_batch_size if problem.dem_tensor.device.type == "cpu" else None)
 
         def on_generation(generation: int, total: int) -> None:
             report(0.58 + 0.27 * (generation + 1) / total, "search", f"已完成进化第 {generation + 1}/{total} 代")
@@ -385,17 +386,14 @@ def pose_records(
     pose = np.concatenate(poses)
     objectives = {name: np.concatenate([part[name] for part in objective_parts]) for name in objective_parts[0]}
     hard = {name: np.concatenate([part[name] for part in hard_parts]) for name in hard_parts[0]}
-    walkable, connector_blocked = _access_walkable(problem)
-    haul, blocked = haul_objectives(
-        problem.dem,
-        walkable,
-        problem.road_segments,
-        origin,
-        pose[:, :2],
-        field=field,
-        connector_blocked=connector_blocked,
-        segment_kinds=problem.road_segment_kinds,
-    )
+    if field is None:
+        walkable, connector_blocked = _access_walkable(problem)
+        haul, blocked = haul_objectives(problem.dem, walkable, problem.road_segments, origin, pose[:, :2],
+                                        connector_blocked=connector_blocked, segment_kinds=problem.road_segment_kinds)
+    else:
+        from modeling.haul_field import query_exact
+
+        haul, blocked = query_exact(field, pose[:, :2])
     return [
         _solution_record(index, None if raw is None else raw[index], pose[index], objectives, hard, haul[index], bool(blocked[index]))
         for index in range(len(pose))

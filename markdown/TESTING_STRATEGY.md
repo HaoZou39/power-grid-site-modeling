@@ -47,6 +47,10 @@ both CPU and CUDA.
 They also verify actual CPU/GPU execution messages, distinguish NumPy evolution
 with CUDA evaluation, check monotonic progress and the final-report phase, and
 require the saved execution description to agree with the running messages.
+`tests/test_guided_cpu_selection.py` compares the CPU selector with the scalar
+implementation, including ordered survivors, crowding ties and equal violations.
+`tests/test_hard_metrics.py` compares the search-time CPU violation count with
+the reporting geometry for rotated sites, grid edges and overhangs.
 `python -m experiments.compare_road_voronoi --output-dir outputs/road-voronoi-check --threads 64`
 separately measures the original scene and complete 9000×9000 scaled/tiled
 stress grids against the original CPU source. It reports first and warm calls,
@@ -225,8 +229,13 @@ isolation, manual-case protection, in-use protection, and rejection of
 incomplete, unknown, or out-of-root directories. It does not run an optimizer.
 
 `tests/test_coordinate_scene.py` covers the coordinate-to-scene job with a
-mocked pipeline and synthetic GeoTIFFs. It does not download imagery or run
-Mask2Former.
+mocked pipeline and synthetic GeoTIFFs. It checks that uncovered target grids
+fail before the first download, malformed road features produce a bundle error,
+and rebuilding the same grid preserves its saved display title. The masking
+pipeline tests exercise display-name-independent bundle identity and DEM
+crops with missing or non-finite values. The scene publication test in
+`tests/test_building_clusters.py` confirms that a rebuilt scene requires
+review of its previously confirmed zones before another routing job can run.
 
 `tests/test_scene_store.py` also verifies that source paths inside the repository
 are saved relative to its root, survive moving the repository together with the
@@ -524,6 +533,8 @@ Run real-scene acceptance explicitly with `python -m experiments.validate_routin
 
 ### Routing acceleration
 
+`test_routing_zone_index.py` compares tower and span decisions and route violation counts with the independent scalar evaluator. It exercises polygon holes, subpixel exclusions, closed boundaries, overlapping regions, centerlines without a distance field, small work tiles and consecutive tasks with different exclusions. The dual-device case compares candidate order and values in both device orders. For a timed release comparison, replay the same frozen task on the same device and compare ordered evaluation records at every generation, the full feasible front, saved tower coordinates and the building-clearance filter. Record solver time through final CPU validation and wall time through result publication separately.
+
 The FM snapshot tests check independent cold and warm copies, recovery from a damaged cache entry, and changes to both the TIFF and its external mask. The road setback tests compare cell values across tile corners at and just below the exact Euclidean threshold.
 
 Validate each acceleration independently against the NumPy/CPU reference before combining changes. Frozen objectives test dominance, ranks, crowding and stable selection; controlled operator inputs test variable tower counts and fixed endpoints. Compare every constraint and objective on exact grid boundaries, thin features, DEM nodata, polygons and masked padding. Feasibility must match; objective tolerance is atol=1e-8, rtol=1e-10. Recheck all published feasible routes on CPU.
@@ -664,7 +675,7 @@ Routing workspace save checks cover selecting the recorded filtered-route IDs fr
 
 ## Shared power-line imports
 
-Run `tests/test_shared_power_lines.py` for ZIP validation, version conflicts, scene source selection, job admission, snapshot replay and ordinary case saves. The geometric fixtures cover an outside centerline, disconnected parts, duplicate contacts within one source record, zero-width buffers, voltage labels and cable-only scenes. Compare reference, compiled CPU and tensor evaluators on the same routes. Use the real archive separately to check catalog totals, scene hit counts and map inspection. Use `experiments.validate_routing --repeat` with a fixed task to compare the published routes byte for byte.
+Run `tests/test_shared_power_lines.py` for ZIP validation, version conflicts, automatic selection by publication order, job admission from an older case, snapshot replay and ordinary case saves. The geometric fixtures cover an outside centerline, disconnected parts, duplicate contacts within one source record, zero-width buffers, voltage labels and cable-only scenes. Compare reference, compiled CPU and tensor evaluators on the same routes. Use the real archive separately to check catalog totals, scene hit counts and map inspection. Use `experiments.validate_routing --repeat` with a fixed task to compare the published routes byte for byte.
 
 `tests/test_building_clusters.py` covers dense patches, isolated sheds, sparse chains, interior holes, barrier separation, non-divisible scene edges, stale review conflicts, pinned job geometry and exact span/tower checks. For a release, compare two real routing jobs with identical endpoints and search settings before and after confirming one candidate. Check every feasible route against the reviewed polygon and inspect the overlay on registered scene imagery.
 
@@ -675,5 +686,7 @@ Run `tests/test_shared_power_lines.py` for ZIP validation, version conflicts, sc
 ## Route favorites
 
 `tests/test_route_favorites.py` protects API persistence, duplicate creation, scene isolation, invalid geometry, read-only scenes, snapshot replacement after deletion, and equality with manually drawn existing-line evaluation. Route favorites never enter candidate collections; clearing candidates retains their independent state. Browser regression coverage lives in `frontend/tests/route_favorites_browser.tsx`, including the original detail-card action: save, two-step removal, cancel, failed removal retention, and restoring the save action without opening a separate popup.
+
+The route favorites browser fixture reopens reports from two evaluation contexts, checks that an interrupted review releases all waiting actions, and submits a retry. The saved workspace fixture keeps the corridor and filters captured at the click while updating reviewed metrics.
 
 Routing browser regressions also verify failed land-use publication prevents job submission, successful publication completes before submission, and removed scheduling/FM mode controls and explanatory blocks stay absent. Routing task tests distinguish current UI search settings from historical task roundtrips; Jobs regression tests cover cancellation and terminal-state protection.

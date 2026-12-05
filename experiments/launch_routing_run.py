@@ -230,8 +230,7 @@ def main() -> None:
     parser.add_argument("--output-root", type=Path)
     args = parser.parse_args()
     raw = json.loads(args.config.read_text(encoding="utf-8"))
-    if raw.get("shared_power_lines") is None:
-        raw.pop("shared_power_lines", None)  # A new CLI task resolves the active scene sources.
+    raw.pop("shared_power_lines", None)  # A new CLI search uses the current published lines.
     if raw.get("building_cluster_zones") is None:
         raw.pop("building_cluster_zones", None)
     task = RoutingRunConfig.model_validate(new_routing_task(raw, compute_inventory()))

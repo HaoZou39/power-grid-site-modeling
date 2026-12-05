@@ -117,6 +117,7 @@ class RouteEvaluation:
     elevations: np.ndarray
     spans: list[dict[str, float]]
     tower_slopes_deg: list[float]
+    tower_ranges_m: list[float] | None = None
     # Tower numbers start at 1 and skip the fixed endpoints. Span numbers include those connections.
     violation_details: list[dict[str, Any]] = field(default_factory=list)
 

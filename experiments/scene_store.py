@@ -14,6 +14,7 @@ import numpy as np
 
 from config.project_config import load_default_config
 from data_tools.io_utils import write_json
+from experiments.constraint_mask import SiteConstraints
 from experiments.problem_context import context_from_arrays
 from experiments.scene_lock import scene_write_lock
 from experiments.scene_files import (
@@ -89,6 +90,7 @@ def load_scene(
     water_setback_m: float,
     highway_setback_m: float,
     snapshot: dict | None = None,
+    constraints: SiteConstraints | None = None,
 ):
     """Load one finished scene onto the requested device."""
 
@@ -99,6 +101,7 @@ def load_scene(
         arrays, device, road_setback_m=road_setback_m, water_setback_m=water_setback_m,
         highway_setback_m=highway_setback_m, sources=snapshot["sources"],
         study_outside=None if frame is None else outside_study_mask(frame["study_domain"]["ring"], arrays["dem"].shape),
+        constraints=constraints,
     ), snapshot["metadata"]
 
 
@@ -254,9 +257,13 @@ def _publish_scene_directory(staged: Path, destination: Path) -> None:
     backup.parent.mkdir(parents=True, exist_ok=True)
     if backup.exists():
         shutil.rmtree(backup)
-    source_choice = destination / "power_line_source.json"
-    if source_choice.is_file():
-        shutil.copyfile(source_choice, staged / source_choice.name)
+    from experiments.building_cluster_zones import SELECTION_FILE
+
+    previous = destination / SELECTION_FILE
+    if previous.is_file():
+        target = staged / SELECTION_FILE
+        target.parent.mkdir(exist_ok=True)
+        shutil.copyfile(previous, target)
     os.replace(destination, backup)
     try:
         os.replace(staged, destination)

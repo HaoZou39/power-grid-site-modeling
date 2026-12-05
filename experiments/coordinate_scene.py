@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from experiments.scene_files import scene_directory
 from experiments.scene_store import prepare_scene_from_sources, scenes_root
 from experiments.scene_lock import CoordinateSceneError, scene_write_lock
 from data_tools.metric_grid import metric_grid, download_radius_km
@@ -186,6 +187,7 @@ def inspect_published_bundle(site_dir: Path, request: BuildRequest) -> dict[str,
     import numpy as np
     import rasterio
 
+    from masking_pipeline.bundle import validate_road_collection
     from masking_pipeline.geo_utils import bounds_contain, transform_bounds
 
     site_dir = Path(site_dir)
@@ -232,18 +234,10 @@ def inspect_published_bundle(site_dir: Path, request: BuildRequest) -> dict[str,
     if not classes.issubset(set(range(6))):
         raise CoordinateSceneError(f"用地类别必须在 0 到 5 之间，实际包含 {sorted(classes - set(range(6)))}")
 
-    roads = _read_json(paths["osm_roads"])
-    features = roads.get("features") if roads.get("type") == "FeatureCollection" else None
-    if not isinstance(features, list) or not features:
-        raise CoordinateSceneError("OSM 道路必须是非空的 FeatureCollection")
-    bad = [
-        (feature.get("geometry") or {}).get("type")
-        for feature in features
-        if not isinstance(feature, dict)
-        or (feature.get("geometry") or {}).get("type") not in {"LineString", "MultiLineString"}
-    ]
-    if bad:
-        raise CoordinateSceneError(f"OSM 道路包含非线几何：{bad[:5]}")
+    try:
+        validate_road_collection(_read_json(paths["osm_roads"]))
+    except ValueError as exc:
+        raise CoordinateSceneError(str(exc)) from exc
 
     with rasterio.open(paths["dem"]) as source:
         if source.crs is None:
@@ -292,9 +286,12 @@ def build_scene_from_coordinates(
         return round(time.perf_counter() - started, 3)
 
     with scene_write_lock(target_name, scene_root):
-        reporter(0.05, "generating_data", f"正在生成 {request.site_id} 的卫星、道路、DEM 和用地")
+        reporter(0.05, "generating_data", "正在检查区域高程数据的覆盖范围")
+        from masking_pipeline.dem import check_dem_grid_coverage
         from masking_pipeline.run import run_pipeline
 
+        target_grid = request.target_grid
+        check_dem_grid_coverage(paths.dem_source, target_grid)
         site_paths = build_site_paths(request.source_site_id, output_root=str(output_root))
         for step, progress, message in (
             ("download", 0.15, "正在下载卫星影像"),
@@ -349,6 +346,9 @@ def build_scene_from_coordinates(
         def relay(progress: float, _stage: str, message: str) -> None:
             reporter(min(0.96, 0.82 + 0.14 * progress), "rebuilding_scene", message)
 
+        record_path = scene_directory(scene_root, target_name) / "scene.json"
+        record = _read_json(record_path) if record_path.is_file() else {}
+        title = record.get("title") or request.title
         scene_dir = prepare_scene_from_sources(
             target_name,
             {
@@ -358,11 +358,11 @@ def build_scene_from_coordinates(
                 "reference_geotiff_path": bundle_paths["satellite"],
             },
             relay,
-            title=request.title,
+            title=title,
             source_site_id=request.source_site_id,
             root=scene_root,
             progress_stage="rebuilding_scene",
-            reference_frame=request.target_grid,
+            reference_frame=target_grid,
         )
         from experiments.scene_store import scene_rebuild_notice
 
@@ -376,7 +376,7 @@ def build_scene_from_coordinates(
             "site_id": request.site_id,
             "source_site_id": request.source_site_id,
             "download_radius_km": request.download_radius_km,
-            "title": request.title,
+            "title": title,
             "bundle_dir": str(Path(site_paths["bundle_dir"])),
             "scene_dir": str(scene_dir),
             "elapsed_s": elapsed(),

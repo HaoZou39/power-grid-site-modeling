@@ -141,7 +141,22 @@ def test_padded_batch_ignores_padding_and_slope_only_reports():
     assert violation.tolist() == [0, 0]
     result = evaluator.evaluate(Route(np.array([[16., 8.]])), report=True)
     assert result.tower_slopes_deg == pytest.approx([45])
+    assert result.tower_ranges_m == [1.0]
+    assert evaluator.evaluate(Route(np.array([[16., 8.]]))).tower_ranges_m is None
     np.testing.assert_allclose(result.objectives, objectives[1].numpy())
+
+
+def test_tower_terrain_respects_the_whole_disk_and_keeps_tower_order():
+    dem = np.tile(np.arange(32, dtype=float), (32, 1))
+    dem[12, 12] = np.nan
+    evaluator = RouteEvaluator(make_problem(dem=dem, constraints=RoutingConstraints(30, 1, 90, 0, 0)))
+    # At integral x the closed disk touches four columns. A clipped or missing disk has no reading.
+    route = Route(np.array([[16., 8.], [12.5, 12.5], [0.5, 8.], [14.5, 12.5]]))
+    report = evaluator.evaluate(route, report=True)
+    np.testing.assert_allclose(report.tower_ranges_m, [3, np.nan, np.nan, 2])
+    # Only the slope's gradient halo reaches the missing cell at the fourth tower.
+    np.testing.assert_allclose(report.tower_slopes_deg, [45, np.nan, np.nan, np.nan])
+    assert evaluator.evaluate(Route(np.empty((0, 2))), report=True).tower_ranges_m == []
 
 
 def test_invalid_geometry_dem_and_outside_cannot_be_feasible():

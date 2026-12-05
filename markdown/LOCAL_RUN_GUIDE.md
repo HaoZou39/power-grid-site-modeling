@@ -16,18 +16,87 @@ Do not run those commands with the base Conda interpreter (`python` or `python3`
 
 ### CAD feasible zones
 
-Install the current data dependencies, including `ezdxf==1.4.3`. DXF files can
-then be parsed directly. DWG files additionally require the official
-[LibreDWG converter](https://github.com/LibreDWG/libredwg/releases).
-Set `CAD_DWG_CONVERTER` to the absolute `dwg2dxf` executable path in the process
-environment or repository `.env`, or put `dwg2dxf` on PATH. The API and worker
-Dockerfiles build pinned LibreDWG 0.14 from a SHA256-checked source archive.
-Uploading an attachment remains available when this optional converter is absent;
-attempting DWG parsing reports the missing dependency explicitly.
+The project installs `ezdxf` in `torch311` to read DXF files. DWG imports also
+need the `dwg2dxf` executable on the machine or in the container that runs the API.
+An attachment can upload successfully before the API tries to read its geometry.
 
-Open **File → Import data → Import CAD**, select a DWG/DXF drawing with one
-geometry layer, and enter the source CRS supplied with the CAD. Generate the
-feasible-zone preview and apply it. The actual closed outlines are clipped to the
+#### Install the converter on a Linux host
+
+For an API started directly with Uvicorn, install GNU LibreDWG as the account that
+runs the API. On Debian or Ubuntu, install these build tools if needed.
+
+```bash
+sudo apt-get update
+sudo apt-get install --no-install-recommends build-essential ca-certificates curl xz-utils
+```
+
+The following commands build the same release used in the container images. The
+release and SHA-256 digest are pinned in [the Docker installer](../deploy/install_libredwg.sh).
+
+```bash
+(
+  set -eu
+  build_dir="$(mktemp -d)"
+  trap 'rm -rf -- "$build_dir"' EXIT
+  cd "$build_dir"
+  curl -fL -o libredwg-0.14.tar.xz \
+    https://github.com/LibreDWG/libredwg/releases/download/0.14/libredwg-0.14.tar.xz
+  echo '62ebb73b984f865960f20ed26619ea5f8789d5e3fd088fa40a2598384da81275  libredwg-0.14.tar.xz' | sha256sum -c -
+  tar -xf libredwg-0.14.tar.xz
+  cd libredwg-0.14
+  ./configure --disable-shared --disable-bindings
+  make -j2
+  install -d "$HOME/.local/bin"
+  install -m 0755 programs/dwg2dxf "$HOME/.local/bin/dwg2dxf"
+  "$HOME/.local/bin/dwg2dxf" --version
+)
+```
+
+A successful install prints `dwg2dxf 0.14`.
+With `CAD_DWG_CONVERTER` unset or empty, the API looks up `dwg2dxf` on its own
+`PATH` on each DWG request. If that path already includes the installation directory,
+retry the saved attachment immediately. Otherwise, set `CAD_DWG_CONVERTER` in the
+service environment or repository-root `.env` to the executable's full absolute
+path (for example, `/home/site/.local/bin/dwg2dxf`). An explicit path takes
+precedence over `PATH`. Restart the API after active jobs finish to load a changed
+environment setting.
+
+#### Verify a Docker deployment
+
+The API and worker Dockerfiles build and install the converter at
+`/usr/local/bin/dwg2dxf`. Check both running containers from the repository root.
+
+```bash
+docker compose -f deploy/compose.yaml exec -T api /usr/local/bin/dwg2dxf --version
+docker compose -f deploy/compose.yaml exec -T worker /usr/local/bin/dwg2dxf --version
+```
+
+If an older API image lacks the executable, wait for active jobs to finish, run
+`docker compose -f deploy/compose.yaml up -d --build api`, and repeat the version
+check. Use `worker` in that command to update the worker image.
+
+#### Check the import through the API
+
+Use a DWG attachment already saved in a scene. Substitute the scene ID below,
+then use the attachment ID returned by the first request for `cad_id`. The native
+API defaults to port 8010 and Compose exposes port 8000.
+
+```bash
+api=http://127.0.0.1:8010
+scene=YOUR_SCENE_ID
+curl --fail-with-body -sS "$api/api/v1/scenes/$scene/cad-files"
+cad_id=YOUR_DWG_ATTACHMENT_ID
+curl --fail-with-body -sS -X POST "$api/api/v1/scenes/$scene/cad-files/$cad_id/inspect"
+```
+
+HTTP 200 with a `layers` array confirms the running API can convert and parse the
+drawing. In **File → Import data → CAD**, select the saved attachment and choose
+**Generate feasible zone**. For a drawing with one geometry layer and closed
+outlines, enter its source CRS from the drawing provider, generate the preview and
+compare it with the original before applying it. A conversion warning can indicate
+an incomplete boundary.
+
+The actual closed outlines are clipped to the
 study domain and appended to existing editable feasible zones; existing zones
 and exclusions remain. Search uses the union of feasible zones together with all
 normal land, farmland and setback constraints. Existing poses need reevaluation.
@@ -604,7 +673,7 @@ The regional OSM extract and DEM are in the repository:
 - `masking_pipeline/data/regional/water_polygons.shp` and its `.shx`, `.dbf`, `.prj`, `.cpg` sidecars
 - `masking_pipeline/data/regional/water_lines.shp` and its `.shx`, `.dbf`, `.prj`, `.cpg` sidecars
 
-The DEM must cover the requested site. The provincial `zhejiang.tif` is not the default and is not required. `osmium-tool` is optional;
+The worker checks the target square against the configured DEM before downloading imagery. The default DEM covers Wenzhou. Set `MASKING_DEM_SOURCE` to a georeferenced DEM covering the entire site when building elsewhere. The provincial `zhejiang.tif` is not the default and is not required. `osmium-tool` is optional;
 without it the pipeline uses its built-in PBF reader. The first segmentation
 job downloads `mfaytin/mask2former-satellite` into `HF_HOME`. Later jobs reuse
 that cache. `MASKING_DEVICE=auto` uses CUDA when the installed PyTorch can see
@@ -691,9 +760,9 @@ recovery contract is in `markdown/DATA_MODULE_SUMMARY.md`.
 
 ## Guided-search backend selection
 
-`guided_search.evolution_backend` in `config/default_config.json` defaults to `tensor`; set it to `numpy` to use the original evolution implementation. The same parameter is accepted by both guided-search plugins. With CUDA available, the original evolution can still use CUDA model evaluation. Without CUDA, both requests use NumPy evolution and CPU evaluation automatically. Explicit `device: cpu` reproduces this mode on a GPU machine; `device: auto` prefers CUDA.
+`guided_search.evolution_backend` in `config/default_config.json` defaults to `tensor`. Both guided-search plugins also accept `numpy` for CPU evolution with the original random stream and tie ordering. With CUDA available, NumPy evolution can use CUDA model evaluation. Without CUDA, both settings use NumPy evolution and CPU evaluation. Explicit `device: cpu` selects this mode on a GPU machine. `device: auto` prefers CUDA. The CPU evaluator sizes its batches using the station footprint and the configured batch limit.
 
-The CPU path retains initial Adam guidance and all configured population/generation counts. Actual device/backend and any fallback are written to `normalization.json`. Full prepared-scene checks are documented in `markdown/TESTING_STRATEGY.md`; performance experiments that explicitly measure CUDA remain GPU-only.
+The CPU path retains initial Adam guidance and all configured population and generation counts. `normalization.json` records the actual device and backend. The CPU timings in `markdown/EXPERIMENT_LOG.md` use one hardware thread per allocated physical core, with matching PyTorch and BLAS thread counts. Use the same allocation when comparing runs on a deployment machine. Prepared-scene checks are documented in `markdown/TESTING_STRATEGY.md`. CUDA timing experiments require a GPU.
 
 
 The default scene id comes from `default_scene` in the project JSON. Its source files are the verified snapshot under `data/sites/cangnan-utm-v2/`; `SOURCES.json` records input hashes. `data.target_grid` explicitly supplies the WGS84 UTM CRS, affine transform and dimensions to both scene preparation and standalone algorithm/modeling entry points. Replacing raw input paths also requires an explicit matching target grid. The original DEM sampling interval is recorded independently of the 1 m working grid.
@@ -791,9 +860,9 @@ Correctness probes use `python -m experiments.validate_pilot_components --tasks 
 
 ## Import an existing power-line dataset
 
-In the map, open **File → Import data → Shared power-line dataset** (文件 → 导入数据 → 共享电力线数据集). Choose a single polyline Shapefile ZIP, preview the counts and scene overlay, then confirm publication. To publish a revision, select the existing dataset before choosing the file. The GIS panel shows the scene intersections and nearby overhead lines. If two overhead sources cover the same scene, preview the alternatives and select the source to use for routing.
+In the map, open **File → Import data → Shared power-line dataset** (文件 → 导入数据 → 共享电力线数据集). Choose a single polyline Shapefile ZIP, preview the counts and scene overlay, then confirm publication. To publish a revision, select the existing dataset before choosing the file. The GIS panel shows the scene intersections and nearby overhead lines. If several datasets contain overhead lines within range, the most recently published one applies automatically.
 
-The API and worker must share `SCENE_ROOT`. Preserve its `.power-lines/` directory when moving or backing up the scene library. Each published version contains the original ZIP, metadata and a part-level spatial index. A new routing task resolves the current scene source. Opening an existing routing case reads the saved version and layer. Geometry and evaluation rules are documented in `markdown/DATA_MODULE_SUMMARY.md` and `markdown/MODELING_MODULE_SUMMARY.md`.
+The API and worker must share `SCENE_ROOT`. Preserve its `.power-lines/` directory when moving or backing up the scene library. Each published version contains the original ZIP, metadata and a part-level spatial index. Opening a saved case shows the current shared layer. Each new search or route evaluation uses the applicable version at submission. If the dataset has changed, the existing route metrics are marked for reevaluation. Each archived calculation retains its original inputs for replay. Geometry and evaluation rules are documented in `markdown/DATA_MODULE_SUMMARY.md` and `markdown/MODELING_MODULE_SUMMARY.md`.
 
 ### Review building clusters before routing
 

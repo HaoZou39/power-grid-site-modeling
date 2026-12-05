@@ -10,12 +10,12 @@ from .compiled_evaluator import CompiledRouteEvaluator, VIOLATION_NAMES, total_v
 from .evaluator import RouteEvaluator, tower_cache_budget
 from .geometry import DISTANCE_TOL_M
 from .device_memory import require_workspace
-from .clearance import zone_mask
-from .context import mask_distance
 from .existing_lines import CENTERLINE_RASTER_SLACK_M, tower_hits_existing_line
 from .tensor_crossing_cache import CrossingSpanCache
-from .tensor_geometry import _distance_bounds, clearance_miss, crossing_lengths, crossing_lengths_reusing_spans, sample_dem, tower_flags
+from .tensor_geometry import (_distance_bounds, boxes_meet_zones, clearance_miss, crossing_lengths,
+                              crossing_lengths_reusing_spans, sample_dem, tower_flags)
 from .types import RouteEvaluation
+from .zone_index import zone_query_rows
 
 
 def _counts_failure(batch):
@@ -66,6 +66,8 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
             estimated += index.segments.nbytes + index.blocks.nbytes
         if problem.existing_line_distance is not None:
             estimated += problem.existing_line_distance.nbytes
+        if problem.no_tower_zones:
+            estimated += problem.dem.size * np.dtype(np.float32).itemsize
         if self.device.type == "cuda":
             if not torch.cuda.is_available():
                 raise ValueError("routing explicitly requested CUDA but CUDA is unavailable")
@@ -92,27 +94,36 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         self.end = torch.tensor(np.asarray(problem.end), device=self.device, dtype=torch.float64)
         self.blocked_distance = self._distance_tensor(problem.blocked_distance)
         self.missing_distance = self._distance_tensor(problem.missing_distance)
-        self.tower_zone_distance = (self._distance_tensor(mask_distance(zone_mask(problem.no_tower_zones, dem.shape)))
-                                    if problem.no_tower_zones else None)
-        self.nocross_mask = torch.tensor(zone_mask(problem.no_cross_zones, dem.shape), device=self.device) if problem.no_cross_zones else None
-        self.no_tower_bounds = self._zone_bounds(problem.no_tower_zones)
+        self.tower_zone_distance = self._distance_tensor(problem.tower_zone_distance) if problem.no_tower_zones else None
+        self.no_tower_bounds = self._zone_bounds(problem.no_tower_zones, problem.constraints.tower_radius_m + DISTANCE_TOL_M)
         self.no_cross_bounds = self._zone_bounds(problem.no_cross_zones)
         self.existing_line_distance = self._distance_tensor(problem.existing_line_distance)
 
-    def _zone_bounds(self, zones):
+    def _zone_bounds(self, zones, padding=0.):
         if not zones:
             return None
-        return torch.tensor([zone.bounds for zone in zones], device=self.device, dtype=torch.float64)
+        bounds = np.array([zone.bounds for zone in zones], dtype=np.float64)
+        if padding:
+            bounds[:, :2] = np.nextafter(bounds[:, :2] - padding, -np.inf)
+            bounds[:, 2:] = np.nextafter(bounds[:, 2:] + padding, np.inf)
+        return torch.as_tensor(bounds, device=self.device)
 
     def _distance_tensor(self, field):
         if field is None:
             return torch.tensor(float("inf"), device=self.device)
         return torch.tensor(field, device=self.device)
 
+    def possible_existing_line(self, points):
+        if self.existing_line_distance.ndim != 2:
+            return torch.ones(len(points), dtype=torch.bool, device=self.device)
+        lower, _, known = _distance_bounds(self.existing_line_distance, points)
+        limit = self.problem.constraints.tower_radius_m + DISTANCE_TOL_M + CENTERLINE_RASTER_SLACK_M
+        return (~known) | (lower <= limit)
+
     def close(self):
         self._span_cache = self.device_crossings = None
         self.dem = self.blocked = self.crossing = self.building_words = self.building_tiles = None
-        self.blocked_distance = self.missing_distance = self.tower_zone_distance = self.nocross_mask = None
+        self.blocked_distance = self.missing_distance = self.tower_zone_distance = None
         self.no_tower_bounds = self.no_cross_bounds = self.existing_line_distance = None
         self._index_cache.clear()
         if self.device.type == "cuda":
@@ -175,12 +186,10 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
             values[:, column] += work.sum(1)
         work = torch.zeros_like(tower_valid); work[tower_valid] = critical
         near |= work.any(1)
-        if self.existing_line_distance.ndim == 2 and bool(tower_valid.any()):
+        if p.existing_lines and bool(tower_valid.any()):
             # The raster total already counted landuse hits. A centerline can add a hit
             # only where its distance bound reaches the tower radius; the rest of the route stays.
-            lower, _, known = _distance_bounds(self.existing_line_distance, xy[tower_valid])
-            margin = c.tower_radius_m + DISTANCE_TOL_M + CENTERLINE_RASTER_SLACK_M
-            unsure = (~known) | (lower <= margin)
+            unsure = self.possible_existing_line(xy[tower_valid])
             if bool(unsure.any()):
                 candidates = xy[tower_valid][unsure].detach().cpu().numpy()
                 already = hit[unsure].detach().cpu().numpy()
@@ -219,12 +228,9 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
                                                self.crossing, self.workspace_bytes)
             crossings[traversal] = spatial[traversal] * planar / horizontal[traversal]
         if p.no_tower_zones:
-            missed = clearance_miss(self.tower_zone_distance, xy[tower_valid], c.tower_radius_m + DISTANCE_TOL_M)
             tower_points = xy[tower_valid]
-            possible = ((tower_points[:, None, 0] + c.tower_radius_m >= self.no_tower_bounds[None, :, 0])
-                        & (tower_points[:, None, 0] - c.tower_radius_m <= self.no_tower_bounds[None, :, 2])
-                        & (tower_points[:, None, 1] + c.tower_radius_m >= self.no_tower_bounds[None, :, 1])
-                        & (tower_points[:, None, 1] - c.tower_radius_m <= self.no_tower_bounds[None, :, 3])).any(1)
+            missed = clearance_miss(self.tower_zone_distance, tower_points, c.tower_radius_m + DISTANCE_TOL_M)
+            possible = boxes_meet_zones(tower_points, tower_points, self.no_tower_bounds, self.workspace_bytes)
             zone_hit = torch.zeros_like(tower_valid)
             zone_hit[tower_valid] = ~missed & possible
             near |= zone_hit.any(1)
@@ -234,22 +240,18 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
             active = spans_valid & (horizontal > 0) & within[:, :-1] & within[:, 1:]
             segment_lo = points[:, :-1].minimum(points[:, 1:])
             segment_hi = points[:, :-1].maximum(points[:, 1:])
-            possible = ((segment_hi[..., None, 0] >= self.no_cross_bounds[None, None, :, 0])
-                        & (segment_lo[..., None, 0] <= self.no_cross_bounds[None, None, :, 2])
-                        & (segment_hi[..., None, 1] >= self.no_cross_bounds[None, None, :, 1])
-                        & (segment_lo[..., None, 1] <= self.no_cross_bounds[None, None, :, 3])).any(-1)
-            active &= possible
+            active &= boxes_meet_zones(segment_lo, segment_hi, self.no_cross_bounds, self.workspace_bytes)
             if bool(active.any()):
-                from shapely import intersects as shapely_intersects
-                from shapely import linestrings
-                a = points[:, :-1][active].detach().cpu().numpy()
-                b = points[:, 1:][active].detach().cpu().numpy()
-                lines = linestrings(np.stack((a, b), axis=1))
-                hit = np.zeros(len(a), dtype=bool)
-                for zone in p.no_cross_zones:
-                    hit |= shapely_intersects(lines, zone)
+                route_ids, span_ids = active.nonzero(as_tuple=True)
+                tile = zone_query_rows(self.workspace_bytes, len(p.no_cross_zones), 128)
                 added = torch.zeros_like(active, dtype=xy.dtype)
-                added[active] = torch.as_tensor(hit, device=xy.device, dtype=xy.dtype)
+                for start in range(0, len(span_ids), tile):
+                    rows_in_tile = route_ids[start:start + tile]
+                    spans_in_tile = span_ids[start:start + tile]
+                    a = points[rows_in_tile, spans_in_tile].detach().cpu().numpy()
+                    b = points[rows_in_tile, spans_in_tile + 1].detach().cpu().numpy()
+                    hits = p.zone_index.span_hits(a, b)
+                    added[rows_in_tile, spans_in_tile] = torch.as_tensor(hits, device=xy.device, dtype=xy.dtype)
                 values[:, 7] += added.sum(1)
         objectives = torch.stack((counts.double(), torch.where(spans_valid, spatial, 0).sum(1),
             torch.where(spans_valid, crossings, 0).sum(1)), 1)

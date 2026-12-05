@@ -203,7 +203,7 @@ def _same_value(saved, current) -> bool:
 def assert_site_identity(site_dir: str, site_id: str, parameters: dict) -> None:
     """Refuse to overwrite a directory whose saved identity is different.
 
-    Documentation fields such as ``radius_km_meaning`` are not part of the identity.
+    Identity uses the spatial inputs encoded in the directory name.
     """
     meta_path = os.path.join(site_dir, "metadata.json")
     if not os.path.isfile(meta_path):
@@ -215,7 +215,6 @@ def assert_site_identity(site_dir: str, site_id: str, parameters: dict) -> None:
     center = saved.get("center") or {}
     checks = {
         "site_id": _same_value(saved_id, site_id),
-        "site_name": saved.get("site_name") == parameters["site_name"],
         "lat": _same_value(center.get("lat"), parameters["lat"]),
         "lon": _same_value(center.get("lon"), parameters["lon"]),
     }

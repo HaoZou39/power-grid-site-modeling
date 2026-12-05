@@ -5,6 +5,7 @@ import pytest
 import torch
 
 from algorithms.routing.pilot_reference.hybrid import resample_path
+from algorithms.routing.pilot_reference.projection_cache import ProjectionCache
 from algorithms.routing.pilot_reference.tensor_geometry import PilotTensorGeometry
 from modeling.routing.tensor_evaluator import TensorRouteEvaluator
 from modeling.routing.tensor_queries import TensorRouteGeometry
@@ -68,6 +69,73 @@ def test_table_projection_matches_the_reference_neighborhood(device):
             reference = geometry._project_reference(tensor, radius, prefer_clearance=bias)
             table = geometry._project_table(tensor, radius, prefer_clearance=bias)
             np.testing.assert_array_equal(table.cpu(), reference.cpu())
+    finally:
+        engine.close()
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_projection_reuses_only_identical_requests_across_batches(device, monkeypatch):
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    state, engine, geometry = path_geometry(device, True, 65536)
+    points = torch.tensor([[14., 14.], [21., 20.]], dtype=torch.float64, device=device)
+    runs = []
+    solve = geometry._project_zones
+
+    def counted(xy, radius, prefer):
+        runs.append(len(xy))
+        return solve(xy, radius, prefer)
+
+    monkeypatch.setattr(geometry, "_project_zones", counted)
+    try:
+        first = geometry.project(points, 6.)
+        reference = first.clone()
+        first.fill_(1000.)
+        np.testing.assert_array_equal(geometry.project(points.flip(0), 6.).cpu(), reference.flip(0).cpu())
+        assert runs == [2]
+        radii = torch.tensor([np.nextafter(6., 7.), 6.], dtype=torch.float64, device=device)
+        geometry.project(points, radii)
+        geometry.project(points, 6., prefer_clearance=state.core.mutation_clearance_bias)
+        assert runs == [2, 1, 2]
+        geometry.close()
+        geometry.project(points, 6.)
+        assert runs == [2, 1, 2, 2]
+    finally:
+        engine.close()
+
+
+@pytest.mark.parametrize("capacity", [0, 1, 2])
+def test_projection_cache_preserves_signed_zero_duplicates_and_evicted_values(capacity):
+    cache = ProjectionCache(256 * capacity)
+    points = torch.tensor([[0., 2.], [-0., 2.], [3., 4.], [0., 2.]], dtype=torch.float64)
+    radii = torch.ones(len(points), dtype=torch.float64)
+    computed = []
+
+    def copy(xy, radius, prefer):
+        computed.append(len(xy))
+        return xy.clone()
+
+    for rows in ([0, 1, 2, 3], [2, 2], [3, 1, 0]):
+        result = cache.project(points[rows], radii[rows], 0., copy)
+        assert torch.equal(result.view(torch.int64), points[rows].view(torch.int64))
+        assert len(cache.entries) <= capacity
+    assert computed == ([3, 1, 2] if capacity == 0 else [3, 2])
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_projection_restores_repeated_rows_and_distinguishes_radii(device):
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    state, engine, geometry = path_geometry(device, True, 1024)
+    centers = np.array([[14., 14.], [21., 20.], [14., 14.], [21., 20.], [np.nextafter(14., 15.), 14.]])
+    coords = np.tile(centers, (4, 1))
+    radii = np.tile([.5, 6., 8., 6., 8.], 4)
+    try:
+        for bias in (0., state.core.mutation_clearance_bias):
+            expected = np.asarray([state.project(xy, r, prefer_clearance=bias) for xy, r in zip(coords, radii)])
+            actual = geometry.project(torch.tensor(coords, device=device), torch.tensor(radii, device=device),
+                                      prefer_clearance=bias).cpu().numpy()
+            np.testing.assert_array_equal(actual.view(np.uint64), expected.view(np.uint64))
     finally:
         engine.close()
 

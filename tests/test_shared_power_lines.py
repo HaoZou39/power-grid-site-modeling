@@ -108,26 +108,61 @@ def test_import_preview_types_versions_and_invalid_inputs(source_scene):
     assert layer()["status"] == "no_hits"
 
 
-def test_shared_source_choice_is_per_scene_and_required_at_admission(source_scene):
+def test_latest_published_overhead_source_applies_to_maps_and_jobs(source_scene):
     client, scene, frame, task = source_scene
-    sources = [confirm(client, preview(client, scene, archive(frame, [LINE]), name=name)).json()
-               for name in ("省", "市")]
+    url = f"/api/v1/scenes/{scene.name}/power-lines"
+    def layer():
+        response = client.get(url, params={"reach_m": 3})
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    first_preview = preview(client, scene, archive(frame, [LINE]), name="省")
+    province = confirm(client, first_preview).json()
+    revision = preview(client, scene, archive(frame, [LINE, EDGE]), dataset_id=province["id"])
+    city = confirm(client, preview(client, scene, archive(frame, [EDGE]), name="市")).json()
+    cable = confirm(client, preview(client, scene, archive(frame, [CABLE]), name="电缆")).json()
+    confirm(client, preview(client, scene, archive(frame, [FAR]), name="外地")).raise_for_status()
+
+    # Existing scenes may still have a manual preference saved by an older release.
+    (scene / "power_line_source.json").write_text(json.dumps({"id": province["id"]}))
     next_scene = scene.parent / "新场景"
     next_scene.mkdir()
     (next_scene / "data_metadata.json").write_bytes((scene / "data_metadata.json").read_bytes())
-    assert catalog.scene_sources(next_scene, frame, 3)["status"] == "choose"
-    raw_task = task.model_dump(exclude_unset=True)
-    start = lambda: client.post("/api/v1/jobs", json={"plugin_id": "routing.nsga2", "config": raw_task})
-    assert start().status_code == 409
-    url = f"/api/v1/scenes/{scene.name}/power-lines"
-    result = client.get(url, params={"reach_m": 3, "preview_id": sources[1]["id"]}).json()
-    assert result["shown"] == sources[1]["id"] and result["selected"] is None
-    result = client.put(url + "/source", json={"dataset_id": sources[1]["id"], "reach_m": 3}).json()
-    assert result["selected"] == sources[1]["id"]
-    other = client.get(url, params={"reach_m": 3, "preview_id": sources[0]["id"]}).json()
-    assert other["pin"] == result["pin"]
-    assert start().json()["config"]["shared_power_lines"] == result["pin"]
-    assert catalog.scene_sources(next_scene, frame, 3)["status"] == "choose"
+    confirm(client, first_preview).raise_for_status()
+    active = layer()
+    assert active["status"] == "ready" and active["selected"] == city["id"]
+    assert {f["properties"]["id"] for f in active["features"]["features"]} == {city["id"], cable["id"]}
+    assert catalog.scene_sources(next_scene, frame, 3)["pin"] == active["pin"]
+
+    updated = confirm(client, revision).json()
+    latest = layer()
+    assert latest["selected"] == province["id"]
+    assert latest["pin"]["versions"] == {province["id"]: updated["version"], cable["id"]: cable["version"]}
+    assert {f["properties"]["version"] for f in latest["features"]["features"]} == {updated["version"], cable["version"]}
+    assert catalog.scene_sources(next_scene, frame, 3)["pin"] == latest["pin"]
+    raw_task = {**task.model_dump(exclude_unset=True), "shared_power_lines": active["pin"]}
+    wrong_grid = {**raw_task, "shared_power_lines": {**active["pin"], "frame_id": "0" * 64}}
+    rejected = client.post("/api/v1/jobs", json={"plugin_id": "routing.nsga2", "config": wrong_grid})
+    assert rejected.status_code == 409 and "网格" in rejected.text
+    job = client.post("/api/v1/jobs", json={"plugin_id": "routing.nsga2", "config": raw_task})
+    assert job.status_code == 202, job.text
+    assert job.json()["config"]["shared_power_lines"] == latest["pin"]
+    confirm(client, preview(client, scene, archive(frame, [FAR]), dataset_id=province["id"])).raise_for_status()
+    assert layer()["pin"] == active["pin"]
+
+
+def test_legacy_catalog_without_publication_order(source_scene):
+    client, scene, frame, _ = source_scene
+    province = confirm(client, preview(client, scene, archive(frame, [LINE]), name="省")).json()
+    city = confirm(client, preview(client, scene, archive(frame, [EDGE]), name="市")).json()
+    path = scene.parent / catalog.LIBRARY / "catalog.json"
+    entries = json.loads(path.read_text())
+    for item in entries.values():
+        item.pop("publication_order", None)
+    path.write_text(json.dumps(entries))
+    assert catalog.current_pin(scene, 3)["line_source"] == city["id"]
+    updated = confirm(client, preview(client, scene, archive(frame, [LINE, EDGE]), dataset_id=province["id"])).json()
+    assert catalog.current_pin(scene, 3)["versions"] == {province["id"]: updated["version"]}
 
 
 def test_queued_task_replays_old_snapshot_and_ordinary_save_uses_current_version(source_scene, tmp_path):
@@ -151,7 +186,15 @@ def test_queued_task_replays_old_snapshot_and_ordinary_save_uses_current_version
     assert read(out, "resolved_config.json")["shared_power_layer"]["selected"] == old["id"]
     markers = [m for row in old_routes["routes"] for m in row["existing_line_crossings"]]
     assert markers and all(m["dataset_id"] == old["id"] and m["record_id"] == 1 for m in markers)
-    key, _ = save_routing_workspace(runs, "另存复核", task, out / "routes.json")
+    historical_task = task.model_copy(update={"shared_power_lines": pin})
+    submitted = [{**r, "number": i} for i, r in enumerate(old_routes["routes"], start=1)]
+    copied = client.post("/api/v1/routing-experiments", json={"name": "从旧页面另存", "source_experiment_id": out.name,
+                         "task": historical_task.model_dump(exclude_unset=True), "routes": submitted})
+    assert copied.status_code == 201, copied.text
+    latest_copy = runs / copied.json()["id"]
+    assert read(latest_copy, "resolved_config.json")["shared_power_lines"]["versions"] == {old["id"]: newer["version"]}
+    assert EXISTING_LINE_CROSSINGS not in read(latest_copy, "routes.json")["objective_names"]
+    key, _ = save_routing_workspace(runs, "另存复核", historical_task, out / "routes.json")
     saved = read(runs / key, "resolved_config.json")
     assert saved["shared_power_layer"]["status"] == "cable_only"
     assert saved["shared_power_lines"]["versions"][old["id"]] == newer["version"]
@@ -176,8 +219,7 @@ def test_review_job_pins_imported_lines_and_reports_all_five_objectives(source_s
               "routes": [geometry], "expected_revision": version["scene_revision"], "expected_frame_id": version["frame_id"]}
     def submit(settings):
         return client.post("/api/v1/jobs", json={"plugin_id": "routing.reevaluate_routes", "config": settings})
-    assert submit({**config, "shared_power_lines": None}).status_code == 409
-    queued = submit(config)
+    queued = submit({**config, "shared_power_lines": None})
     assert queued.status_code == 202, queued.text
     job = queued.json()
     assert job["config"]["shared_power_lines"]["versions"][dataset["id"]] == dataset["version"]

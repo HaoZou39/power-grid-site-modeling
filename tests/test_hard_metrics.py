@@ -72,6 +72,22 @@ def test_rectangle_entirely_outside_the_grid_is_rejected() -> None:
     pose = torch.tensor([[-100.0, -100.0, 0.0]], dtype=torch.float32)
     with pytest.raises(ValueError, match="no pixels"):
         compute_hard_footprints(pose, 4.0, 4.0, (20, 20))
+    with pytest.raises(ValueError, match="no pixels"):
+        ObstacleCountConstraint.numpy_violation(np.zeros((20, 20)), pose.numpy().astype(np.float64), 4.0, 4.0)
+    with pytest.raises(ValueError, match="shape"):
+        ObstacleCountConstraint.numpy_violation(np.zeros((20, 20)), np.ones((2, 2)), 4.0, 4.0)
+
+
+@pytest.mark.parametrize("size", [(1., 1.), (4., 4.), (77., 51.5)])
+def test_numpy_search_counts_match_report_for_rotated_and_overhanging_footprints(size):
+    rng = np.random.default_rng(42)
+    mask = rng.choice([-1., 0., 2.], (120, 150)).astype(np.float32)
+    poses = np.column_stack((rng.integers(0, 150, 80) + .5, rng.integers(0, 120, 80) + .5,
+                             rng.uniform(-math.pi, math.pi, 80)))
+    poses = np.vstack((poses, [[1.9, 46.5, 0.], [75.5, .5, math.pi / 2], [0.5, .5, 0.]]))
+    constraint = ObstacleCountConstraint()
+    expected = constraint.metrics(np.zeros_like(mask), mask, poses, *size, device="cpu")
+    np.testing.assert_array_equal(constraint.numpy_violation(mask, poses, *size), expected["constraint_violation"])
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
@@ -92,11 +108,15 @@ def test_rotated_rectangle_touching_boundary_survives_pose_rounding(dtype, side)
     pose = np.array([[x, y, theta]], dtype=dtype)
     metrics = ObstacleCountConstraint().metrics(dem, np.zeros_like(dem), pose, width, height, device="cpu")
     assert metrics["constraint_violation"].tolist() == [0.0]
+    np.testing.assert_array_equal(ObstacleCountConstraint.numpy_violation(dem, pose.astype(np.float64), width, height),
+                                  metrics["constraint_violation"])
     assert metrics["is_feasible"].tolist() == [True]
 
     dx, dy = {"left": (-0.1, 0), "right": (0.1, 0), "top": (0, -0.1), "bottom": (0, 0.1)}[side]
     overhang = np.array([[x + dx, y + dy, theta]], dtype=dtype)
     outside = ObstacleCountConstraint().metrics(dem, np.zeros_like(dem), overhang, width, height, device="cpu")
     assert outside["constraint_violation"][0] > 0
+    np.testing.assert_array_equal(ObstacleCountConstraint.numpy_violation(dem, overhang.astype(np.float64), width, height),
+                                  outside["constraint_violation"])
     assert outside["is_feasible"].tolist() == [False]
 

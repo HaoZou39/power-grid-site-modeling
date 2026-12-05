@@ -11,7 +11,7 @@ from shapely.geometry import LineString, Point
 from .context import RoutingProblem
 from .existing_lines import tower_hits_existing_line
 from .line_crossings import reference_crossings
-from .geometry import DISTANCE_TOL_M, circle_cells, footprint_slope, mask_intersection_length, sample_dem, turn_angles
+from .geometry import DISTANCE_TOL_M, circle_cells, footprint_terrain, mask_intersection_length, sample_dem, turn_angles
 from .building_clearance import reference_gaps
 from .types import Route, RouteEvaluation
 
@@ -154,6 +154,7 @@ class RouteEvaluator:
         # Same predicates as the totals above. Indexes are collected only for a report.
         details = [] if report else None
         slopes = []
+        ranges = [] if report else None
         if report:
             for endpoint, elevation in (("start", elevations[0]), ("end", elevations[-1])):
                 if not np.isfinite(elevation):
@@ -165,8 +166,10 @@ class RouteEvaluator:
             violations["outside_tower_count"] += int(outside)
             violations["blocked_tower_count"] += int(blocked)
             violations["invalid_dem_count"] += int(missing)
-            if report:
-                slopes.append(footprint_slope(problem.dem, rows, cols))
+            if ranges is not None:
+                relief, slope = footprint_terrain(problem.dem, point, radius, cells=(rows, cols))
+                ranges.append(relief)
+                slopes.append(slope)
                 number = index + 1
                 if blocked:
                     details.append({"kind": "blocked", "tower": number})
@@ -223,7 +226,8 @@ class RouteEvaluator:
         if problem.existing_lines:
             objectives = np.append(objectives, reference_crossings(points, problem.existing_lines))
         objectives[~np.isfinite(objectives)] = math.inf
-        return RouteEvaluation(objectives, violations, float(violation), elevations, spans, slopes, details or [])
+        return RouteEvaluation(objectives, violations, float(violation), elevations, spans, slopes,
+                               tower_ranges_m=ranges, violation_details=details or [])
 
     def batch(self, routes: list[Route]) -> tuple[torch.Tensor, torch.Tensor]:
         evaluations = self.evaluate_many(routes)

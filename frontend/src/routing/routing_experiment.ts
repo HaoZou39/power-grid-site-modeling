@@ -9,7 +9,8 @@ import { pruneCorridorMembers, type CorridorSnapshot } from "./corridor_groups.j
 type EditedDocument = {
   schema_version: number; experiment_id: string; frame_id?: string; workspace_revision: number;
   scene_revision?: string | null; evaluation?: Record<string, unknown> | null;
-  routes: Record<string, { report?: RoutingSolution }>; deleted_route_ids: string[];
+  evaluation_hash?: string;
+  routes: Record<string, { report?: RoutingSolution; evaluation_hash?: string; scene_revision?: string }>; deleted_route_ids: string[];
 };
 
 async function readEditedDocument(record: { artifacts: readonly { name: string; url: string }[] }, readText: (url: string) => Promise<string>): Promise<EditedDocument | null> {

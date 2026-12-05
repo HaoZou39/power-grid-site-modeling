@@ -5,7 +5,7 @@ import type { RoutingController, RoutingWorkspaceProps } from "../src/routing/us
 import { SiteFrame } from "../src/map/site_frame";
 import type { RouteFavorite } from "../src/routing/route_favorites";
 import type { RoutingSolution } from "../src/routing/routing_result";
-import type { SceneRecord } from "../src/api";
+import type { ExperimentRecord, SceneRecord } from "../src/api";
 import defaults from "../../config/default_config.json";
 import { RoutingFavoriteAction } from "../src/routing/routing_favorite_action";
 import { RoutingAlgorithmControls } from "../src/routing/routing_algorithm_controls";
@@ -13,6 +13,8 @@ import { RoutingAlgorithmControls } from "../src/routing/routing_algorithm_contr
 const output = document.querySelector("#result")!;
 window.addEventListener("error", (event) => { output.textContent += `\nERROR: ${event.message}\n${event.error?.stack}`; });
 const frame = new SiteFrame(221000, 3046000, 1, -1, 32, 32, "EPSG:32651");
+const reviewVersion = { frame_id: "review-grid", scene_revision: "current" };
+const reviewFrame = { ...reviewVersion, crs: "EPSG:32651", transform: [1, 0, 221000, 0, -1, 3046000], width: 32, height: 32 };
 const database = new Map<string, RouteFavorite[]>();
 let failWrite = false, delayWrite: (() => void) | null = null, delayList: (() => void) | null = null;
 let delayedScene = "", posts = 0;
@@ -23,12 +25,19 @@ window.fetch = async (input, init) => {
   const url = String(input), method = init?.method ?? "GET";
   if (url.endsWith("/building-clusters")) return Response.json({ pin: null, needs_review: false, revision: null, defaults: {} });
   if (url.includes("/power-lines?")) return Response.json({ status: "empty_catalog", pin: null, selected: null, sources: [], features: { type: "FeatureCollection", features: [] } });
+  if (url.endsWith("/routing/resolve-parameters")) return Response.json(JSON.parse(String(init?.body)));
+  if (url.includes("/review-fixture/")) return Response.json(reviewArtifacts[String(new URL(url).pathname.split("/").at(-1))]);
   if (url.endsWith("/jobs") && method === "POST") {
     const payload = JSON.parse(String(init?.body));
+    if (payload.plugin_id === "routing.reevaluate_routes") {
+      reviewPosts++;
+      return Response.json({ job_id: "lost-review", config: payload.config, status: "queued" }, { status: 202 });
+    }
     submitted.push(payload.config);
     submittedJob = { job_id: "workflow-job", plugin_id: payload.plugin_id, config: payload.config, status: "queued", progress: 0 };
     return Response.json(submittedJob, { status: 202 });
   }
+  if (url.endsWith("/jobs/lost-review")) return Response.json({ detail: "job not found" }, { status: 404 });
   if (url.includes("/jobs/workflow-job")) return Response.json(submittedJob);
   const match = /scenes\/([^/]+)\/route-favorites(?:\/(.*))?$/.exec(url);
   if (match) {
@@ -52,7 +61,8 @@ window.fetch = async (input, init) => {
 let controller: RoutingController;
 const noop = () => {};
 function Harness({ sceneId }: { sceneId: string }) {
-  controller = useRoutingController({ active: true, scene: { id: sceneId, title: sceneId, ready: true, frame: null } as unknown as SceneRecord,
+  controller = useRoutingController({ active: true, scene: { id: sceneId, title: sceneId, ready: true, frame: sceneId === "review" ? reviewFrame : null } as unknown as SceneRecord,
+    sceneVersion: sceneId === "review" ? reviewVersion : undefined,
     scenes: [], frame, onLayer: noop, onBusy: noop, onBeginPick: noop, onRegionErased: noop,
     onSceneChange: noop, onFocus: noop, onDisplayedRoutesChange: noop, onCorridorViewChange: noop,
     externalBusy: false, landuseBlocked: Boolean(prepareStart), beforeStart: prepareStart } satisfies RoutingWorkspaceProps);
@@ -63,6 +73,8 @@ function Harness({ sceneId }: { sceneId: string }) {
     <RoutingAlgorithmControls edit={controller.edit} update={controller.update} inventory={controller.computeInventory} /></div>;
 }
 const route = { id: "candidate", points: [{ x: 2, y: 8 }, { x: 16, y: 12 }, { x: 28, y: 8 }] } as RoutingSolution;
+const reviewArtifacts: Record<string, unknown> = {};
+let reviewPosts = 0;
 const root = createRoot(document.querySelector("#root")!);
 function check(value: unknown, message: string) { if (!value) throw new Error(message); }
 async function until(condition: () => boolean) {
@@ -156,7 +168,33 @@ async function run() {
   check(submitted.length === 0, "保存未完成不得提前提交选线");
   releasePublish!(); await pendingStart;
   await until(() => submitted.length === 1);
-  output.textContent = "PASS: persistence, clear protection, write failure, scene isolation, stale responses";
+  prepareStart = undefined;
+  flushSync(() => root.render(<Harness key="review" sceneId="review" />));
+  await until(() => controller.routeFavorites.ready && !controller.sharedPower.blocked && !controller.clusters.blocked);
+  const task = { ...submitted[0], scene_name: "review" };
+  const routes = ["old", "current"].map((id, i) => ({ ...route, id, number: i + 1, is_feasible: true, is_pareto: false,
+    points: route.points.map((p, j) => ({ ...p, z: 0, role: ["start", "tower", "end"][j] })),
+    objectives: { tower_count: 1, length_3d_m: 30, crossing_3d_m: 0 }, spans: [], turns_deg: [], tower_slopes_deg: [] }));
+  reviewArtifacts["routes.json"] = { schema_version: 1, problem_type: "routing", scene_name: "review", frame: reviewFrame, data_version: reviewVersion, routes };
+  reviewArtifacts["resolved_config.json"] = task;
+  reviewArtifacts["routes_edited.json"] = { schema_version: 1, experiment_id: "review-case", ...reviewVersion, workspace_revision: 2,
+    evaluation: task, evaluation_hash: "new", deleted_route_ids: [], routes: Object.fromEntries(routes.map((report, i) =>
+      [report.id, { report, scene_revision: "current", evaluation_hash: i ? "new" : "old" }])) };
+  await controller.loadHistory({ id: "review-case", summary: { is_case: true },
+    artifacts: Object.keys(reviewArtifacts).map(name => ({ name, url: "/review-fixture/" + name })) } as ExperimentRecord);
+  await until(() => controller.catalog.length === 2 && !controller.sharedPower.blocked && !controller.clusters.blocked);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const [older, latest] = controller.catalog;
+  check(older.constraint_review_pending && !latest.constraint_review_pending, "重新打开时须逐条核对工程约束版本");
+  let joined: boolean[] | undefined;
+  void Promise.all([controller.reviewRoutes([older]), controller.reviewRoutes([older])]).then(results => { joined = results; });
+  await until(() => controller.notice.includes("已中断"));
+  check(reviewPosts === 1, "同时等待同一次重评只能提交一个任务");
+  await until(() => joined !== undefined);
+  check(joined!.every(ok => !ok), "任务丢失须结束所有等待中的操作");
+  const retry = await controller.reviewRoutes([older]);
+  check(!retry && Number(reviewPosts) === 2, "任务丢失后应能重新提交评价");
+  output.textContent = "PASS: favorites, lookup by review context, interrupted review and retry";
   output.setAttribute("data-result", "PASS");
 }
 void run().catch((error) => { output.textContent = output.textContent + String(error.stack ?? error) + JSON.stringify({ ready: controller?.routeFavorites.ready, error: controller?.routeFavorites.error, records: controller?.routeFavorites.favorites, posts }); output.setAttribute("data-result", "FAIL"); });

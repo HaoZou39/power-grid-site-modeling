@@ -138,6 +138,10 @@ def save_filter_case(root: Path, request: SaveFilterCaseRequest) -> str:
         folder = Path(staging) / "case"
         folder.mkdir()
         captured = snapshot.model_dump(mode="json")
+        if snapshot.problem_type == "routing":
+            from experiments.routing_table_metrics import bind_filter_geometry
+            bind_filter_geometry(captured, root / case_id)
+            FilterSnapshot.model_validate(captured)  # Stored K must reproduce all saved ranges and their order.
         write_filter_artifacts(folder, captured, summary)
         write_documents(folder, {"filter_snapshot.json": captured})
         folder.rename(root / case_id)

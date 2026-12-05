@@ -3,22 +3,32 @@
 from __future__ import annotations
 import math
 import numpy as np
+from numba import njit
 from scipy.ndimage import distance_transform_edt
 
 ROAD_LANDUSE_CLASS = 3
 
 
-def _road_cells(segments: np.ndarray, shape: tuple[int, int], *, require_crossing: bool = True) -> set[tuple[int, int]]:
-    cells: set[tuple[int, int]] = set()
+def _sampled_road_cells(segments: np.ndarray, shape: tuple[int, int]):
+    """Sample each OSM segment at the original 0.25 m spacing and precision."""
     height, width = shape
     for x1, y1, x2, y2 in segments:
-        length = math.hypot(float(x2 - x1), float(y2 - y1))
+        dx, dy = x2 - x1, y2 - y1
+        length = math.hypot(float(dx), float(dy))
         steps = max(1, int(math.ceil(length / 0.25)))
-        for index in range(steps + 1):
-            weight = index / steps
-            cell = _cell((x1 + (x2 - x1) * weight, y1 + (y2 - y1) * weight), shape, require_inside=False)
-            if cell is not None and 0 <= cell[0] < height and 0 <= cell[1] < width:
-                cells.add(cell)
+        weight_dtype = np.asarray(dx * 1.0).dtype
+        for start in range(0, steps + 1, 65536):
+            indices = np.arange(start, min(start + 65536, steps + 1), dtype=np.float64)
+            weight = (indices / steps).astype(weight_dtype, copy=False)
+            xs, ys = x1 + dx * weight, y1 + dy * weight
+            inside = (xs >= 0) & (xs < width) & (ys >= 0) & (ys < height)
+            yield ys[inside].astype(np.intp), xs[inside].astype(np.intp)
+
+
+def _road_cells(segments: np.ndarray, shape: tuple[int, int], *, require_crossing: bool = True) -> set[tuple[int, int]]:
+    cells: set[tuple[int, int]] = set()
+    for rows, cols in _sampled_road_cells(segments, shape):
+        cells.update(zip(rows.tolist(), cols.tolist()))
     if not cells and require_crossing:
         raise ValueError("road does not cross the grid")
     return cells
@@ -28,8 +38,12 @@ def rasterize_road_mask(segments: np.ndarray, shape: tuple[int, int], *, allow_e
     """Rasterize OSM centerlines with the same cells used by haul-field gates."""
 
     mask = np.zeros(shape, dtype=bool)
-    for row, col in _road_cells(segments, shape, require_crossing=not allow_empty):
-        mask[row, col] = True
+    crossed = False
+    for rows, cols in _sampled_road_cells(segments, shape):
+        mask[rows, cols] = True
+        crossed |= bool(rows.size)
+    if not crossed and not allow_empty:
+        raise ValueError("road does not cross the grid")
     return mask
 
 
@@ -113,8 +127,52 @@ def mask_within_distance(
     return distance <= setback_m
 
 
-def _setback_mask(source: np.ndarray, setback: float) -> np.ndarray:
+@njit(cache=True, nogil=True)
+def _dilate_row_runs(source, radius):
+    """Accumulate the exact disk around each source run in a rolling band of rows."""
     height, width = source.shape
+    limit = int(math.floor(radius))
+    spans = np.empty(2 * limit + 1, np.int32)
+    for dy in range(-limit, limit + 1):
+        dx = limit
+        while math.sqrt(dx * dx + dy * dy) > radius:
+            dx -= 1
+        spans[dy + limit] = dx
+    band = min(height, 2 * limit + 1)
+    changes = np.zeros((band, width + 1), np.int32)
+    result = np.empty(source.shape, np.bool_)
+    for row in range(height + limit):
+        if row < height:
+            col = 0
+            while col < width:
+                if not source[row, col]:
+                    col += 1
+                    continue
+                start = col
+                col += 1
+                while col < width and source[row, col]:
+                    col += 1
+                for target in range(max(0, row - limit), min(height, row + limit + 1)):
+                    dx = spans[target - row + limit]
+                    changes[target % band, max(0, start - dx)] += 1
+                    changes[target % band, min(width, col + dx)] -= 1
+        # Later source rows can no longer reach this target.
+        target = row - limit
+        if target >= 0:
+            line = changes[target % band]
+            count = 0
+            for col in range(width):
+                count += line[col]
+                result[target, col] = count > 0
+            line[:] = 0
+    return result
+
+
+def setback_mask(source: np.ndarray, setback: float) -> np.ndarray:
+    """Exact 1 m centre-distance threshold for a non-negative finite radius."""
+    height, width = source.shape
+    if source.size > 512 * 512 and setback <= 32:
+        return _dilate_row_runs(source, setback)
     halo = math.ceil(setback)
     # Only sources within the halo can change the threshold in this tile.
     tile = max(512, 2 * halo)
@@ -144,7 +202,7 @@ def road_building_buffer(
 
     setback = require_road_setback_m(road_setback_m)
     source = road_setback_source(landuse, osm_road_mask)
-    return np.zeros(np.shape(landuse), dtype=bool) if source is None else _setback_mask(source, setback)
+    return np.zeros(np.shape(landuse), dtype=bool) if source is None else setback_mask(source, setback)
 
 
 def highway_building_buffer(segments: np.ndarray, kinds: np.ndarray, shape: tuple[int, int], setback_m: float) -> np.ndarray:
@@ -157,5 +215,5 @@ def highway_building_buffer(segments: np.ndarray, kinds: np.ndarray, shape: tupl
     shifted = highway + np.asarray([padding, padding, padding, padding])
     expanded = (shape[0] + 2 * padding, shape[1] + 2 * padding)
     source = rasterize_osm_centerlines(shifted, expanded)
-    buffer = _setback_mask(source, setback)
+    buffer = setback_mask(source, setback)
     return buffer[padding:padding + shape[0], padding:padding + shape[1]].copy()

@@ -55,6 +55,10 @@ export function parseBuildSceneConfig(input: {
   const sideLengthM = Number(input.sideLengthM.trim());
   if (!input.lat.trim() || !Number.isFinite(lat) || lat < -80 || lat > 84) return { ok: false, error: "纬度必须是 -80 到 84 之间的有限数字。" };
   if (!input.lon.trim() || !Number.isFinite(lon) || lon < -180 || lon > 180) return { ok: false, error: "经度必须是 -180 到 180 之间的有限数字。" };
+  // The scene ID stores six decimal places and tolerates floating-point noise.
+  const centerLat = Number(lat.toFixed(6)), centerLon = Number(lon.toFixed(6));
+  if (Math.abs(lat - centerLat) > 1e-8) return { ok: false, error: `纬度最多保留 6 位小数，可填写 ${centerLat}。` };
+  if (Math.abs(lon - centerLon) > 1e-8) return { ok: false, error: `经度最多保留 6 位小数，可填写 ${centerLon}。` };
   if (!Number.isInteger(sideLengthM) || sideLengthM < 2 || sideLengthM > MAX_SIDE_LENGTH_M || sideLengthM % 2 !== 0) {
     return { ok: false, error: `边长必须是 2 到 ${MAX_SIDE_LENGTH_M} 之间的偶数米。一格是 1 m，网格等于边长乘边长。` };
   }
@@ -65,8 +69,8 @@ export function parseBuildSceneConfig(input: {
   return {
     ok: true,
     config: {
-      lat,
-      lon,
+      lat: centerLat,
+      lon: centerLon,
       side_length_m: sideLengthM,
       ...(siteName ? { site_name: siteName } : {}),
     },

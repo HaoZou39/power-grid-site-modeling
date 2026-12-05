@@ -115,14 +115,11 @@ export function SceneBuildDialog({
                 <span style={{ width: `${Math.round(Math.min(1, Math.max(0, job.progress)) * 100)}%` }} />
               </div>
               <p className="hud-note">任务 {job.job_id}</p>
-              <p className="hud-note">{messageLabel(job.message)}</p>
+              <p className="hud-note">{job.status === "failed" ? failure : messageLabel(job.message)}</p>
               {elapsed !== null && <p className="hud-note">已用时 {elapsed} 秒</p>}
               {job.status === "succeeded" && <p className="hud-note">场景已构建。地图会切换到这个新场景。</p>}
               {job.status === "failed" && (
-                <>
-                  <p className="hud-note">{failure}</p>
-                  <button type="button" onClick={onRetry} disabled={submitDisabled}>重试</button>
-                </>
+                <button type="button" onClick={onRetry} disabled={submitDisabled}>重试</button>
               )}
               {active && <button type="button" onClick={onStop}>终止构建</button>}
             </section>

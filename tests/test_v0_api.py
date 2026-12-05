@@ -1,4 +1,5 @@
 from fastapi.testclient import TestClient
+import json
 import time
 
 from backend.app.main import create_app
@@ -9,6 +10,36 @@ def test_api_root_opens_the_frontend() -> None:
     response = client.get("/", follow_redirects=False)
     assert response.status_code == 307
     assert response.headers["location"] == "http://127.0.0.1:5176"
+
+
+def test_openapi_describes_route_deletion_as_json() -> None:
+    client = TestClient(create_app("sqlite://:memory:", ""))
+    response = client.get("/openapi.json")
+    assert response.status_code == 200
+    document = response.json()
+    operation = document["paths"]["/api/v1/experiments/{experiment_id}/routing-edits/delete"]["post"]
+    model = operation["requestBody"]["content"]["application/json"]["schema"]["$ref"].split("/")[-1]
+    assert set(document["components"]["schemas"][model]["required"]) == {
+        "route_id", "expected_edit_revision", "scene_name", "frame_id"}
+
+
+def test_delete_route_from_workspace_checks_revision_and_preserves_original(tmp_path) -> None:
+    directory = tmp_path / "case-a"
+    directory.mkdir()
+    (directory / "run_summary.json").write_text(json.dumps({"scene_name": "scene-a", "problem_type": "routing"}))
+    routes = directory / "routes.json"
+    routes.write_text(json.dumps({"routes": [{"id": "line-a", "number": 1}, {"id": "line-b", "number": 2}]}))
+    original = routes.read_bytes()
+    with TestClient(create_app("sqlite://:memory:", "", experiment_root=tmp_path)) as client:
+        url = "/api/v1/experiments/case-a/routing-edits/delete"
+        body = {"route_id": "line-a", "expected_edit_revision": 0, "scene_name": "scene-a", "frame_id": "grid-a"}
+        assert client.post(url, json={**body, "expected_edit_revision": -1}).status_code == 422
+        response = client.post(url, json=body)
+        assert response.status_code == 200, response.text
+        assert response.json() == {"workspace_revision": 1}
+        assert client.post(url, json={**body, "route_id": "line-b"}).status_code == 409
+    assert json.loads((directory / "routes_edited.json").read_text())["deleted_route_ids"] == ["line-a"]
+    assert routes.read_bytes() == original
 
 
 def test_api_exposes_health_and_plugins() -> None:

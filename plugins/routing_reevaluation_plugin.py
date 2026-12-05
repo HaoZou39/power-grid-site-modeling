@@ -32,6 +32,8 @@ class SubmittedPoint(BaseModel):
     x: float
     y: float
     z: float | None = None
+    longitude_deg: float | None = Field(default=None, ge=-180, le=180)
+    latitude_deg: float | None = Field(default=None, ge=-90, le=90)
     role: Literal["start", "tower", "end"]
 
 
