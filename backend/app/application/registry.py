@@ -13,11 +13,11 @@ from plugins.site_plugin import (
 )
 
 
-def build_registry() -> PluginRegistry:
+def build_registry(route_favorites=None) -> PluginRegistry:
     registry = PluginRegistry()
     registry.register(DemoAlgorithmPlugin())
     registry.register(RoutingPlugin())
-    registry.register(ReevaluateRoutesPlugin())
+    registry.register(ReevaluateRoutesPlugin(route_favorites))
     registry.register(GuidedSitePlugin())
     registry.register(PartitionedGuidedSitePlugin())
     registry.register(CmaEsSitePlugin())

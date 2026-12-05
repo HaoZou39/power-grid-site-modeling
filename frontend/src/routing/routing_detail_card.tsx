@@ -10,6 +10,7 @@ import { routingHoverText, towerEngineeringDetails, towerReadings, worstTowerRel
 import type { RoutingInspection, RoutingMapState } from "./routing_layer";
 import { formatFinite, maxTurnText, routeMetricsPending, routingViolationLines, visibleSpanColumns } from "./routing_result";
 import type { RoutingSolution } from "./routing_result";
+import { RoutingSpanTable } from "./routing_span_table";
 import { RoutingFavoriteAction } from "./routing_favorite_action";
 
 export function RoutingDetailCard({ positionRef, obstacles, projection, workspaceBounds, selectionKey, route, target, state, frame, busy, towerEdit, addingTower, deletingTower, canRestore, task, outsideFilter = false,
@@ -52,10 +53,7 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
   const spanSource = pending
     ? route.spans.map((span) => ({ horizontal_m: span.horizontal_m, length_3d_m: null, crossing_3d_m: null }))
     : route.spans;
-  const spanColumns = visibleSpanColumns(spanSource);
-  const spanTable = spanColumns.length > 0 && <table><thead><tr><th>档</th>{spanColumns.map(column => <th key={column.key}>{column.label}</th>)}</tr></thead><tbody>
-    {spanSource.map((span, index) => <tr key={index}><td>{index + 1}</td>{spanColumns.map(column => <td key={column.key}>{formatFinite(span[column.key])}</td>)}</tr>)}
-  </tbody></table>;
+  const spanTable = visibleSpanColumns(spanSource).length > 0 && <RoutingSpanTable spans={spanSource} />;
   const routeMetrics = <>{routeSummary && <p className="routing-inspection-text">{routeSummary}</p>}{maxTurn && <p>{maxTurn}</p>}</>;
   return <><SchemeConnector target={currentProjection?.target ?? null} cardBounds={panel.bounds} workspaceBounds={workspaceBounds} visible={true} /><aside ref={panelRef} aria-label="线路详情"
     className={["scheme-card scheme-detail-panel routing-detail-card", tower ? "routing-tower-card" : "", panel.dragging ? "panel-dragging" : "", panel.resizing ? "panel-resizing" : ""].filter(Boolean).join(" ")}

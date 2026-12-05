@@ -3,6 +3,7 @@ import { OptimizationPanel } from "../map/optimization_panel";
 import { formatElapsedTime, jobElapsedSeconds, JOB_STATUS_LABEL } from "../run_status";
 import { ROUTING_FIELD_LABELS } from "./routing_edit";
 import { powerLayerLabel } from "../map/power_lines";
+import { RouteFavoritesList } from "./route_favorite_details";
 import { BuildingClusterPanel } from "./building_cluster_panel";
 import { RoutingAlgorithmControls } from "./routing_algorithm_controls";
 import type { RoutingEdit, RoutingFields } from "./routing_edit";
@@ -26,6 +27,7 @@ export function RoutingControls({ open, onClose, state, scene, landuseBlocked, r
   const reviewingLines = shownJob?.plugin_id === "routing.reevaluate_routes";
   const elapsed = shownJob ? jobElapsedSeconds(shownJob) : null;
   return <OptimizationPanel mode="routing" open={open} onClose={onClose} resizeHandle={resizeHandle} footer={children}>
+      <RouteFavoritesList favorites={state.routeFavorites} readOnly={busy || !scene?.ready || scene.read_only === true} />
       <fieldset disabled={busy || !scene?.ready || scene.read_only === true}>
         <BuildingClusterPanel buildingMaskControl={buildingMaskControl} clusters={state.clusters} beginReview={state.beginClusterReview} locked={landuseBlocked || busy || !!state.regionProblem} />
         {state.savedRegions.length > 0 && <section className="routing-zone-list" aria-label="选线禁区">
@@ -85,22 +87,6 @@ export function RoutingControls({ open, onClose, state, scene, landuseBlocked, r
             : pick.endsWith("-box") ? (draft.length ? "请单击对角点完成方框。" : "请单击方框第一个角点。")
             : "按住鼠标画圈，松开后自动闭合。"}</p>}
           {pick && <button type="button" onClick={() => { beginPick(null); }}>取消点选</button>}
-          {state.routeFavorites.loading && <p role="status">正在加载收藏线路…</p>}
-          {state.routeFavorites.saving && <p role="status">正在保存收藏线路…</p>}
-          {state.routeFavorites.error && <p role="alert">{state.routeFavorites.error} <button type="button" onClick={state.routeFavorites.retry}>重新加载</button></p>}
-          {state.routeFavorites.favorites.map((item, index) => <div key={item.id} className="routing-region-row">
-            <button type="button" onClick={() => state.routeFavorites.select(item.id)}>收藏线路 {index + 1}{state.routeFavorites.local.find((line) => line.id.endsWith(item.id))?.outside ? "（当前范围外）" : ""}</button>
-            {state.routeFavorites.selectedId === item.id && <div>
-              <p>已永久保存 · 作为既有输电线路参与后续计算</p>
-              <details><summary>线路坐标</summary>{item.points.map((point, i) => <p key={i}>{i + 1}：{point.lng.toFixed(7)}, {point.lat.toFixed(7)}</p>)}</details>
-              <button type="button" disabled={state.routeFavorites.saving} onClick={() => state.routeFavorites.confirmDelete
-                ? void state.routeFavorites.remove(item.id) : state.routeFavorites.setConfirmDelete(true)}>
-                {state.routeFavorites.confirmDelete ? "确认取消" : "取消收藏"}
-              </button>
-              {state.routeFavorites.confirmDelete && <button type="button" disabled={state.routeFavorites.saving} onClick={() => state.routeFavorites.setConfirmDelete(false)}>取消</button>}
-              <button type="button" onClick={() => state.routeFavorites.select(null)}>收起</button>
-            </div>}
-          </div>)}
           {edit.existingLines.filter((line) => !line.id.startsWith("favorite-route:")).map((line) => <div key={line.id} className="routing-region-row">
             <span>既有线路 {line.id}</span>
             <button type="button" onClick={() => removeExistingLine(line.id)}>删除</button>

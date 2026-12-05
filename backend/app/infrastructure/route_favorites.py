@@ -1,87 +1,104 @@
-"""Persistent geographic route geometry; submitted tasks retain their own snapshot."""
+"""SQLite route favorites with independently readable geometry and engineering reports."""
 
 import json
 import uuid
 
-from backend.app.infrastructure.favorite_repository import FavoritePointRepository
-from backend.app.infrastructure.user_state_database import favorites_db_path as favorites_db_path
+from backend.app.infrastructure.user_state_database import UserStateDatabase, favorites_db_path as favorites_db_path
 
 PREFIX = "favorite-route:"
+_COLUMNS = "id, scene_id, points, created_at, experiment_id, route_id, geometry_hash, updated_at"
 
 
-class RouteFavoriteRepository(FavoritePointRepository):
+def _record(row):
+    record = dict(row)
+    record["points"] = json.loads(record["points"])
+    if record.get("snapshot") is not None:
+        record["snapshot"] = json.loads(record["snapshot"])
+    return record
+
+
+def _encoded(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+class RouteFavoriteRepository(UserStateDatabase):
     def __init__(self, path):
         super().__init__(path)
-        with self._connection() as connection:
-            connection.execute("CREATE TABLE IF NOT EXISTS route_favorites "
-                               "(id TEXT PRIMARY KEY, scene_id TEXT NOT NULL, points TEXT NOT NULL, created_at TEXT NOT NULL)")
-            names = {row[1] for row in connection.execute("PRAGMA table_info(route_favorites)")}
-            for column in ("experiment_id", "route_id", "geometry_hash", "updated_at"):
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("CREATE TABLE IF NOT EXISTS route_favorites "
+                       "(id TEXT PRIMARY KEY, scene_id TEXT NOT NULL, points TEXT NOT NULL, created_at TEXT NOT NULL)")
+            names = {row[1] for row in db.execute("PRAGMA table_info(route_favorites)")}
+            for column in ("experiment_id", "route_id", "geometry_hash", "updated_at", "snapshot"):
                 if column not in names:
-                    connection.execute(f"ALTER TABLE route_favorites ADD COLUMN {column} TEXT")
-            connection.execute("CREATE INDEX IF NOT EXISTS route_favorites_scene ON route_favorites(scene_id)")
-            connection.execute("CREATE INDEX IF NOT EXISTS route_favorites_binding ON route_favorites(scene_id, experiment_id, route_id)")
+                    db.execute(f"ALTER TABLE route_favorites ADD COLUMN {column} TEXT")
+            db.execute("CREATE INDEX IF NOT EXISTS route_favorites_scene ON route_favorites(scene_id)")
+            db.execute("CREATE INDEX IF NOT EXISTS route_favorites_binding ON route_favorites(scene_id, experiment_id, route_id)")
 
     def list_for_scene(self, scene_id):
-        with self._connection() as connection:
-            rows = connection.execute("SELECT * FROM route_favorites WHERE scene_id=? ORDER BY created_at,id", (scene_id,)).fetchall()
-        return [{**dict(row), "points": json.loads(row["points"])} for row in rows]
+        with self._connection() as db:
+            rows = db.execute(f"SELECT {_COLUMNS} FROM route_favorites WHERE scene_id=? ORDER BY created_at,id", (scene_id,))
+            return [_record(row) for row in rows]
+
+    def detail(self, scene_id, favorite_id):
+        with self._connection() as db:
+            row = db.execute(f"SELECT {_COLUMNS}, snapshot FROM route_favorites WHERE scene_id=? AND id=?", (scene_id, favorite_id)).fetchone()
+            return _record(row) if row else None
 
     def find_binding(self, scene_id, experiment_id, route_id):
-        if not experiment_id or not route_id:
-            return None
-        with self._connection() as connection:
-            row = connection.execute(
-                "SELECT * FROM route_favorites WHERE scene_id=? AND experiment_id=? AND route_id=?",
-                (scene_id, experiment_id, route_id)).fetchone()
-        return None if row is None else {**dict(row), "points": json.loads(row["points"])}
+        with self._connection() as db:
+            row = db.execute(f"SELECT {_COLUMNS} FROM route_favorites WHERE scene_id=? AND experiment_id=? AND route_id=?",
+                             (scene_id, experiment_id, route_id)).fetchone()
+            return _record(row) if row else None
 
-    def create(self, scene_id, points, *, experiment_id=None, route_id=None, geometry_hash=None):
-        encoded = json.dumps(points, separators=(",", ":"))
+    def create(self, scene_id, points, *, experiment_id=None, route_id=None, geometry_hash=None, snapshot=None):
+        encoded = _encoded(points)
         now = self._now()
-        with self._connection() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            if experiment_id and route_id:
-                bound = connection.execute(
-                    "SELECT * FROM route_favorites WHERE scene_id=? AND experiment_id=? AND route_id=?",
-                    (scene_id, experiment_id, route_id)).fetchone()
-                if bound:
-                    connection.execute(
-                        "UPDATE route_favorites SET points=?, geometry_hash=?, updated_at=? WHERE id=?",
-                        (encoded, geometry_hash, now, bound["id"]))
-                    return {**dict(bound), "points": points, "geometry_hash": geometry_hash, "updated_at": now}
-            row = connection.execute("SELECT * FROM route_favorites WHERE scene_id=? AND points=?", (scene_id, encoded)).fetchone()
-            if row:
-                return {**dict(row), "points": json.loads(row["points"])}
-            result = dict(id=str(uuid.uuid4()), scene_id=scene_id, points=points, created_at=now,
-                          experiment_id=experiment_id, route_id=route_id, geometry_hash=geometry_hash, updated_at=now)
-            connection.execute(
-                "INSERT INTO route_favorites (id, scene_id, points, created_at, experiment_id, route_id, geometry_hash, updated_at) VALUES (?,?,?,?,?,?,?,?)",
-                (result["id"], scene_id, encoded, now, experiment_id, route_id, geometry_hash, now))
-        return result
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            bound = db.execute("SELECT id FROM route_favorites WHERE scene_id=? AND experiment_id=? AND route_id=?",
+                               (scene_id, experiment_id, route_id)).fetchone()
+            if bound is None:
+                # A geometry-only favorite can acquire its original binding when saved from a result.
+                bound = db.execute("SELECT id FROM route_favorites WHERE scene_id=? AND points=? AND (experiment_id IS NULL OR ? IS NULL)",
+                                   (scene_id, encoded, experiment_id)).fetchone()
+            if bound:
+                identity = bound["id"]
+                if experiment_id or snapshot is not None:
+                    db.execute("UPDATE route_favorites SET experiment_id=COALESCE(?, experiment_id), route_id=COALESCE(?, route_id), "
+                               "snapshot=COALESCE(?, CASE WHEN points=? THEN snapshot END), "
+                               "geometry_hash=COALESCE(?, CASE WHEN points=? THEN geometry_hash END), points=?, updated_at=? WHERE id=?",
+                               (experiment_id, route_id, _encoded(snapshot) if snapshot is not None else None, encoded,
+                                geometry_hash, encoded, encoded, now, identity))
+            else:
+                identity = str(uuid.uuid4())
+                db.execute(f"INSERT INTO route_favorites ({_COLUMNS}, snapshot) VALUES (?,?,?,?,?,?,?,?,?)",
+                           (identity, scene_id, encoded, now, experiment_id, route_id, geometry_hash, now,
+                            _encoded(snapshot) if snapshot is not None else None))
+            return _record(db.execute(f"SELECT {_COLUMNS} FROM route_favorites WHERE id=?", (identity,)).fetchone())
 
-    def sync_bound(self, scene_id, experiment_id, route_id, points, geometry_hash):
-        """Update one sourced favorite. An unbound favorite is left unchanged."""
-        encoded = json.dumps(points, separators=(",", ":"))
-        now = self._now()
-        with self._connection() as connection:
-            row = connection.execute(
-                "SELECT id FROM route_favorites WHERE scene_id=? AND experiment_id=? AND route_id=?",
-                (scene_id, experiment_id, route_id)).fetchone()
-            if row is None:
-                return None
-            connection.execute(
-                "UPDATE route_favorites SET points=?, geometry_hash=?, updated_at=? WHERE id=?",
-                (encoded, geometry_hash, now, row["id"]))
-            return row["id"]
+    def sync_bound(self, scene_id, experiment_id, route_id, points, geometry_hash, *, favorite_id, snapshot):
+        with self._connection() as db:
+            return db.execute("UPDATE route_favorites SET points=?, geometry_hash=?, snapshot=?, updated_at=? "
+                              "WHERE id=? AND scene_id=? AND experiment_id=? AND route_id=?",
+                              (_encoded(points), geometry_hash, _encoded(snapshot), self._now(),
+                               favorite_id, scene_id, experiment_id, route_id)).rowcount > 0
+
+    def restore_snapshot(self, record, snapshot):
+        with self._connection() as db:
+            db.execute("UPDATE route_favorites SET snapshot=? WHERE id=? AND scene_id=? AND snapshot IS NULL "
+                       "AND updated_at IS ? AND experiment_id IS ? AND route_id IS ? AND json(points)=json(?)",
+                       (_encoded(snapshot), record["id"], record["scene_id"], record["updated_at"], record["experiment_id"],
+                        record["route_id"], _encoded(record["points"])))
+        return self.detail(record["scene_id"], record["id"])
 
     def delete(self, scene_id, favorite_id):
-        with self._connection() as connection:
-            return connection.execute("DELETE FROM route_favorites WHERE scene_id=? AND id=?", (scene_id, favorite_id)).rowcount > 0
+        with self._connection() as db:
+            return db.execute("DELETE FROM route_favorites WHERE scene_id=? AND id=?", (scene_id, favorite_id)).rowcount > 0
 
     def delete_for_scene(self, scene_id):
-        with self._connection() as connection:
-            return connection.execute("DELETE FROM route_favorites WHERE scene_id=?", (scene_id,)).rowcount
+        with self._connection() as db:
+            return db.execute("DELETE FROM route_favorites WHERE scene_id=?", (scene_id,)).rowcount
 
 
 def scene_routing_frame(scene_id):

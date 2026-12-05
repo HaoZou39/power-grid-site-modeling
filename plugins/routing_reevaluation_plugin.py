@@ -13,20 +13,6 @@ from config.routing_task import RoutingRunConfig
 from plugins.schema import plugin_schema
 
 
-def _favorite_lines(scene_name: str, experiment_id: str | None, routes: list[dict]) -> dict[str, str]:
-    """Favorite line ids that belong to the routes in this review. Each route excludes only its own."""
-    if not experiment_id:
-        return {}
-    from backend.app.infrastructure.route_favorites import PREFIX, RouteFavoriteRepository, favorites_db_path
-    repository = RouteFavoriteRepository(favorites_db_path())
-    found = {}
-    for route in routes:
-        row = repository.find_binding(scene_name, experiment_id, route["id"])
-        if row is not None:
-            found[route["id"]] = PREFIX + row["id"]
-    return found
-
-
 class SubmittedPoint(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     x: float
@@ -64,6 +50,13 @@ class ReevaluateRoutesConfig(RoutingRunConfig):
 
 
 class ReevaluateRoutesPlugin:
+    def __init__(self, favorites=None):
+        self.favorites = favorites
+
+    def _favorite_repository(self):
+        from backend.app.infrastructure.route_favorites import RouteFavoriteRepository, favorites_db_path
+        return self.favorites or RouteFavoriteRepository(favorites_db_path())
+
     id = "routing.reevaluate_routes"
     version = "0.1.0"
 
@@ -79,6 +72,7 @@ class ReevaluateRoutesPlugin:
 
     def run(self, config, reporter):
         from dataclasses import asdict
+        from backend.app.infrastructure.route_favorites import PREFIX
         from experiments.launch_routing_run import evaluation_metadata, problem_from_snapshot
         from experiments.scene_lock import scene_write_lock
         from experiments.scene_version import same_frame_ids
@@ -105,7 +99,13 @@ class ReevaluateRoutesPlugin:
             reporter(0.12, "context", "正在准备选线评价上下文")
             own_lines = parsed.favorite_line_by_route
             if own_lines is None:  # Tasks queued before favorite ownership was frozen.
-                own_lines = _favorite_lines(task.scene_name, parsed.source_experiment_id, routes)
+                own_lines = {}
+                if parsed.source_experiment_id:
+                    repository = self._favorite_repository()
+                    for route in routes:
+                        row = repository.find_binding(task.scene_name, parsed.source_experiment_id, route["id"])
+                        if row:
+                            own_lines[route["id"]] = PREFIX + row["id"]
             if own_lines:
                 route_problems = [problem_from_snapshot(scene, task, metadata, line_records=[
                     line for line in task.existing_power_lines if line.id != own_lines.get(item["id"])]) for item in routes]
@@ -138,23 +138,25 @@ class ReevaluateRoutesPlugin:
             if parsed.expected_edit_revision is None:
                 raise ValueError("缺少工作区修订，评价结果未保存。")
             from experiments.routing_edited_store import EditedRoutesError, commit_route_reports, geometry_hash
-            from backend.app.infrastructure.route_favorites import RouteFavoriteRepository, favorites_db_path
+            from experiments.route_favorite_snapshot import favorite_snapshot
 
             def sync(reports):
-                repository = RouteFavoriteRepository(favorites_db_path())
+                repository = self._favorite_repository()
                 for route in reports:
                     if route["id"] not in own_lines:
                         continue
                     points = [{"lng": lng, "lat": lat} for point in route["points"] for lng, lat in [routing_frame.to_wgs84((point["x"], point["y"]))]]
                     digest = geometry_hash(route["points"])
-                    if repository.sync_bound(task.scene_name, parsed.source_experiment_id, route["id"], points, digest):
+                    if repository.sync_bound(task.scene_name, parsed.source_experiment_id, route["id"], points, digest,
+                                             favorite_id=own_lines[route["id"]].removeprefix(PREFIX),
+                                             snapshot=favorite_snapshot(route, evaluation, version)):
                         synced_favorites.append({"route_id": route["id"], "geometry_hash": digest})
 
             try:
                 persisted = commit_route_reports(
                     Path(os.environ.get("EXPERIMENT_OUTPUT_ROOT", "outputs")), parsed.source_experiment_id,
                     scene_name=task.scene_name, frame_id=parsed.expected_frame_id, scene_revision=parsed.expected_revision,
-                    evaluation=evaluation, routes=saved, expected_revision=parsed.expected_edit_revision, sync=sync)
+                    evaluation=evaluation, routes=saved, expected_revision=parsed.expected_edit_revision, sync=sync if own_lines else None)
             except EditedRoutesError as exc:
                 raise ValueError(str(exc)) from exc
             workspace_revision = persisted["workspace_revision"]

@@ -4,6 +4,7 @@ import os
 import sqlite3
 import uuid
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
@@ -24,6 +25,10 @@ class UserStateDatabase:
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
             with self._connection() as connection:
                 connection.execute("PRAGMA journal_mode = WAL")
+
+    @staticmethod
+    def _now() -> str:
+        return datetime.now(timezone.utc).isoformat()
 
     @contextmanager
     def _connection(self) -> Iterator[sqlite3.Connection]:

@@ -1,0 +1,103 @@
+import {useEffect, useState} from "react";
+import {getRouteFavorite} from "../api";
+import {type FavoriteSnapshot, type RouteFavorite, type RouteFavoriteDetail} from "./route_favorites";
+import {buildingClearanceText, formatFinite, maxTurnText, routingMetricValue, routingViolationLines, visibleSpanColumns} from "./routing_result";
+import {worstTowerRelief} from "./routing_hover";
+import {RoutingSpanTable} from "./routing_span_table";
+import type {useRouteFavorites} from "./use_route_favorites";
+
+function value(v: unknown, unit: string, digits = 2) {
+  const text = formatFinite(v, digits);
+  return text ? `${text} ${unit}` : "未记录";
+}
+
+function EngineeringReport({snapshot}: {snapshot: FavoriteSnapshot}) {
+  const {report, parameters} = snapshot;
+  const reasons = routingViolationLines(report, parameters);
+  const worst = worstTowerRelief(report);
+  const turn = maxTurnText(report);
+  const terrain = report.terrain_refinement;
+  const spans = report.spans ?? [];
+  return <section className="favorite-engineering" aria-label="收藏线路工程属性">
+    <strong>保存的工程评价 · {report.is_feasible ? "可行" : "不可行"}</strong>
+    {!report.is_feasible && <ul>{(reasons.length ? reasons : ["原报告未记录具体原因。"]).map(line => <li key={line}>{line}</li>)}</ul>}
+    <dl>
+      <dt>新增塔位</dt><dd>{report.points.length - 2} 基</dd>
+      <dt>线路长度</dt><dd>{value(report.objectives.length_3d_m, "m")}</dd>
+      <dt>跨越长度</dt><dd>{value(report.objectives.crossing_3d_m, "m")}</dd>
+      <dt>绕行系数 K</dt><dd>{formatFinite(routingMetricValue(report, "tortuosity_k"), 3) || "未记录"}</dd>
+      <dt>既有线路交叉</dt><dd>{value(routingMetricValue(report, "existing_line_crossing_count"), "次", 0)}</dd>
+      {report.existing_line_crossing_length_m != null && <><dt>既有线路影响带长度</dt><dd>{value(report.existing_line_crossing_length_m, "m")}</dd></>}
+      <dt>最近建筑净距</dt><dd>{typeof report.min_building_clearance_m === "number"
+        ? value(report.min_building_clearance_m, "m") : buildingClearanceText(report)}</dd>
+      {parameters.tower_radius_m != null && <><dt>塔基控制半径</dt><dd>{value(parameters.tower_radius_m, "m")}</dd></>}
+    </dl>
+    {turn && <p>{turn}</p>}
+    {worst && <p>{worst.partial ? "已评价塔位中最大高差" : "最大塔基高差"} {value(worst.rangeM, "m")}（第 {worst.number} 基塔）</p>}
+    {report.points.length > 2 && <details><summary>逐塔指标</summary><table>
+      <thead><tr><th>塔号</th><th>海拔 m</th><th>塔基高差 m</th><th>最大坡度 °</th><th>转角 °</th></tr></thead>
+      <tbody>{report.points.slice(1,-1).map((p,i) => <tr key={i}><td>{i+1}</td><td>{formatFinite(p.z,2)}</td>
+        <td>{formatFinite(report.tower_ranges_m?.[i],2)}</td><td>{formatFinite(report.tower_slopes_deg?.[i])}</td>
+        <td>{formatFinite(report.turns_deg?.[i])}</td></tr>)}</tbody></table></details>}
+    {terrain && <details><summary>塔基微调记录</summary><table>
+      <thead><tr><th>塔号</th><th>原高差 m</th><th>调整后高差 m</th><th>平移 m</th></tr></thead>
+      <tbody>{report.points.slice(1,-1).map((_,i) => <tr key={i}><td>{i+1}</td>
+        <td>{formatFinite(terrain.tower_ranges_before_m?.[i],2)}</td><td>{formatFinite(terrain.tower_ranges_after_m?.[i],2)}</td>
+        <td>{formatFinite(terrain.tower_displacements_m?.[i],2)}</td></tr>)}</tbody></table></details>}
+    {visibleSpanColumns(spans).length > 0 && <details><summary>逐档指标</summary><RoutingSpanTable spans={spans} /></details>}
+  </section>;
+}
+
+function RouteFavoriteDetails({item}: {item: RouteFavorite}) {
+  const [detail, setDetail] = useState<RouteFavoriteDetail | null>(null);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const abort = new AbortController();
+    setDetail(null); setError("");
+    void getRouteFavorite(item.scene_id, item.id, abort.signal)
+      .then(result => { if (!abort.signal.aborted) setDetail(result); })
+      .catch(reason => { if (!abort.signal.aborted) setError(reason instanceof Error ? reason.message : String(reason)); });
+    return () => abort.abort();
+  }, [item, attempt]);
+  return <>
+    {error ? <p role="alert">{error} <button type="button" onClick={() => setAttempt(attempt + 1)}>重新读取属性</button></p>
+      : !detail ? <p role="status">正在读取工程属性…</p>
+      : detail.snapshot ? <><EngineeringReport snapshot={detail.snapshot} />
+        <p className="hud-note">收藏更新时间 <time dateTime={detail.updated_at ?? detail.created_at}>{new Date(detail.updated_at ?? detail.created_at).toLocaleString("zh-CN")}</time></p></>
+      : <p>这条收藏只保存了坐标，未找到与塔位吻合的完整工程报告。</p>}
+    <details><summary>线路坐标</summary>{(detail?.points ?? item.points).map((p,i) =>
+      <p key={i}>{i + 1}：{p.lng.toFixed(7)}, {p.lat.toFixed(7)}</p>)}</details>
+  </>;
+}
+
+export function RouteFavoritesList({favorites, readOnly}: {favorites: ReturnType<typeof useRouteFavorites>; readOnly: boolean}) {
+  if (!favorites.favorites.length && !favorites.loading && !favorites.saving && !favorites.error) return null;
+  const locked = readOnly || favorites.saving;
+  return <section className="routing-favorites" aria-label="已收藏线路">
+    {favorites.loading && <p role="status">正在加载收藏线路…</p>}
+    {favorites.saving && <p role="status">正在保存收藏线路…</p>}
+    {favorites.error && <p role="alert">{favorites.error} <button type="button" onClick={favorites.retry}>重新加载</button></p>}
+    {favorites.favorites.map((item, index) => {
+      const open = favorites.selectedId === item.id;
+      const outside = favorites.local.find(line => line.id === `favorite-route:${item.id}`)?.outside;
+      return <article key={item.id}>
+        <button type="button" aria-expanded={open} onClick={() => favorites.select(open ? null : item.id)}>
+          收藏线路 {index + 1}{outside ? "（当前范围外）" : ""}
+        </button>
+        {open && <>
+          <p className="hud-note">已永久保存 · 作为既有输电线路参与后续计算</p>
+          <RouteFavoriteDetails item={item} />
+          <div className="hud-actions">
+            <button type="button" disabled={locked} onClick={() => favorites.confirmDelete
+              ? void favorites.remove(item.id) : favorites.setConfirmDelete(true)}>
+              {favorites.confirmDelete ? "确认取消" : "取消收藏"}
+            </button>
+            {favorites.confirmDelete && <button type="button" disabled={locked} onClick={() => favorites.setConfirmDelete(false)}>取消</button>}
+            <button type="button" onClick={() => favorites.select(null)}>收起</button>
+          </div>
+        </>}
+      </article>;
+    })}
+  </section>;
+}

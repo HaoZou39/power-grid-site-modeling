@@ -3,6 +3,26 @@ import type { RoutingSolution } from "./routing_result.js";
 
 export const FAVORITE_ROUTE_PREFIX = "favorite-route:";
 export type RouteFavorite = { id: string; scene_id: string; points: LngLat[]; created_at: string; experiment_id?: string | null; route_id?: string | null; geometry_hash?: string | null; updated_at?: string | null };
+export type FavoriteSnapshot = {
+  report: RoutingSolution;
+  parameters: Record<string, number | null>;
+  data_version: Record<string, string>;
+};
+export type RouteFavoriteDetail = RouteFavorite & {snapshot: FavoriteSnapshot | null};
+
+export function snapshotRoute(route: RoutingSolution, task?: Record<string, unknown> | null, version?: Record<string, unknown> | null): FavoriteSnapshot {
+  const {baseline_points: _original, terrain_variant: _variant, ...report} = route as RoutingSolution & {terrain_variant?: unknown};
+  const parameters: FavoriteSnapshot["parameters"] = {};
+  for (const key of ["tower_radius_m", "max_span_m", "max_turn_deg", "road_setback_m", "highway_setback_m",
+    "existing_line_crossing_buffer_m", "building_clearance_filter_m", "building_clearance_target_m"]) {
+    const value = task?.[key];
+    if (value === null || typeof value === "number") parameters[key] = value;
+  }
+  const data_version: FavoriteSnapshot["data_version"] = {};
+  for (const key of ["frame_id", "scene_revision"]) if (typeof version?.[key] === "string") data_version[key] = version[key];
+  return {report, parameters, data_version};
+}
+
 export function favoriteGeometry(route: RoutingSolution, frame: SiteFrame): LngLat[] {
   return route.points.map((point) => frame.localToLngLat(point));
 }

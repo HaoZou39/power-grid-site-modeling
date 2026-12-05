@@ -149,9 +149,12 @@ def commit_route_reports(output_root: Path, experiment_id: str, *, scene_name: s
         current = read_edited_routes(directory)
         pending = current.get("pending_favorite_sync") if current else None
         if current and pending and expected_revision + 1 == int(current["workspace_revision"]):
-            if set(pending) <= set(stored) and all(current["routes"].get(route_id, {}).get("geometry_hash") == row["geometry_hash"] for route_id, row in stored.items() if route_id in pending):
+            if set(pending) <= stored.keys() and all(
+                all(current["routes"][key].get(field) == stored[key].get(field) for field in ("geometry_hash", "evaluation_hash", "scene_revision"))
+                for key in pending
+            ):
                 if sync is not None:
-                    sync([stored[route_id]["report"] for route_id in pending])
+                    sync([current["routes"][key]["report"] for key in pending])
                 current["pending_favorite_sync"] = []
                 _write(directory, current)
                 return current
@@ -163,7 +166,7 @@ def commit_route_reports(output_root: Path, experiment_id: str, *, scene_name: s
         except Exception as exc:
             committed["pending_favorite_sync"] = list(stored)
             _write(directory, committed)
-            raise EditedRoutesError("评价已保存，但收藏几何同步失败。请重试。") from exc
+            raise EditedRoutesError("评价已保存，但收藏线路与工程属性同步失败。请重试。") from exc
         return committed
 
 

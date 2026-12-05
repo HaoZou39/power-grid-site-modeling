@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createRouteFavorite, deleteRouteFavorite, getRouteFavorites } from "../api";
 import type { SiteFrame } from "../map/site_frame";
 import type { RoutingSolution } from "./routing_result";
-import { favoriteGeometry, localFavorite, sameFavoriteGeometry } from "./route_favorites";
+import { favoriteGeometry, localFavorite, sameFavoriteGeometry, snapshotRoute } from "./route_favorites";
 import type { RouteFavorite } from "./route_favorites";
 
 export function useRouteFavorites(sceneId: string | undefined, frame: SiteFrame | null, experimentIdRef: { current: string | null } = { current: null }) {
@@ -44,11 +44,12 @@ export function useRouteFavorites(sceneId: string | undefined, frame: SiteFrame 
     catch (reason) { if (generation.current === token) setError(String(reason instanceof Error ? reason.message : reason)); }
     finally { if (generation.current === token) { writing.current = false; setSaving(false); } }
   }
-  async function save(route: RoutingSolution) {
+  async function save(route: RoutingSolution, task?: Record<string, unknown> | null, version?: Record<string, unknown> | null) {
     if (!frame || !sceneId || isFavorite(route)) return;
     const points = favoriteGeometry(route, frame), token = generation.current;
+    const snapshot = snapshotRoute(route, task, version);
     await write(async () => {
-      const saved = await createRouteFavorite(sceneId, points, experimentIdRef.current ? { experiment_id: experimentIdRef.current, route_id: route.id } : undefined);
+      const saved = await createRouteFavorite(sceneId, points, snapshot, experimentIdRef.current ? { experiment_id: experimentIdRef.current, route_id: route.id } : undefined);
       if (generation.current === token) {
         setRecords((items) => [...items.filter((item) => item.id !== saved.id), saved]); setConfirmDelete(false);
       }

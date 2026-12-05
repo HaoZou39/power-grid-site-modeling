@@ -59,7 +59,7 @@ def create_app(
         scene_regions=scene_regions, route_favorites=route_favorites,
         repository=create_job_repository(database_url),
         queue=create_task_queue(redis_url),
-        registry=registry if registry is not None else build_registry(),
+        registry=registry if registry is not None else build_registry(route_favorites),
     )
 
     stop = threading.Event()

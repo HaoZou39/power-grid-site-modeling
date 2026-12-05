@@ -8,14 +8,17 @@ import type { PoseObjectives } from "./map/decision_run";
 import type { RecordedSitePose } from "./map/site_edited_result";
 import type { SceneFrameInfo } from "./map/site_frame";
 import type { FavoritePointRecord } from "./map/favorite_points";
-import type { RouteFavorite } from "./routing/route_favorites";
+import type { FavoriteSnapshot, RouteFavorite, RouteFavoriteDetail } from "./routing/route_favorites";
 import type { LngLat } from "./map/site_frame";
 
 export function getRouteFavorites(sceneId: string): Promise<RouteFavorite[]> {
   return request(`/api/v1/scenes/${encodeURIComponent(sceneId)}/route-favorites`);
 }
-export function createRouteFavorite(sceneId: string, points: LngLat[], source?: { experiment_id: string; route_id: string; geometry_hash?: string }): Promise<RouteFavorite> {
-  return request(`/api/v1/scenes/${encodeURIComponent(sceneId)}/route-favorites`, { method: "POST", body: JSON.stringify({ points, ...source }) });
+export function getRouteFavorite(sceneId: string, id: string, signal?: AbortSignal): Promise<RouteFavoriteDetail> {
+  return request(`/api/v1/scenes/${encodeURIComponent(sceneId)}/route-favorites/${encodeURIComponent(id)}`, {signal});
+}
+export function createRouteFavorite(sceneId: string, points: LngLat[], snapshot: FavoriteSnapshot, source?: { experiment_id: string; route_id: string; geometry_hash?: string }): Promise<RouteFavorite> {
+  return request(`/api/v1/scenes/${encodeURIComponent(sceneId)}/route-favorites`, { method: "POST", body: JSON.stringify({ points, snapshot, ...source }) });
 }
 export function deleteRouteFavorite(sceneId: string, id: string): Promise<void> {
   return request(`/api/v1/scenes/${encodeURIComponent(sceneId)}/route-favorites/${encodeURIComponent(id)}`, { method: "DELETE" });

@@ -3,7 +3,6 @@ from __future__ import annotations
 import sqlite3
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 
 from backend.app.infrastructure.user_state_database import UserStateDatabase
@@ -59,10 +58,6 @@ class FavoritePointRepository(UserStateDatabase):
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )
-
-    @staticmethod
-    def _now() -> str:
-        return datetime.now(timezone.utc).isoformat()
 
     def list_for_scene(self, scene_id: str) -> list[FavoritePoint]:
         with self._connection() as connection:

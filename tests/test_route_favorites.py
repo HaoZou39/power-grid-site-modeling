@@ -124,3 +124,116 @@ def test_jobs_and_save_api_capture_server_favorites(tmp_path, monkeypatch):
     reviewed = app.state.job_service.get_job(review.json()["job_id"]).config
     assert reviewed["favorite_line_by_route"] == {"route": PREFIX + favorite["id"]}
     assert reviewed["existing_power_lines"] == frozen["existing_power_lines"]
+
+
+def test_snapshot_survives_restart_and_updates_with_its_towers(tmp_path, monkeypatch):
+    from dataclasses import asdict
+    from experiments.routing_reevaluation import evaluate_submitted_routes
+    from experiments.scene_store import SCENE_ARRAYS
+    from experiments.scene_version import scene_data_version
+    from test_routing_reevaluation import _route
+
+    task, scene = routing_task(tmp_path, monkeypatch)
+    for file in SCENE_ARRAYS:
+        (scene / file).touch(exist_ok=True)
+    root = tmp_path / "outputs"
+    source = root / "original"
+    source.mkdir(parents=True)
+    monkeypatch.setenv("EXPERIMENT_OUTPUT_ROOT", str(root))
+    db = tmp_path / "favorites.sqlite3"
+    app = create_app("sqlite://:memory:", "", experiment_root=root, favorite_db_path=db)
+    client = TestClient(app)
+    base = make_problem()
+    old = evaluate_submitted_routes(base, [_route(1, [(10, 8)])])[0][0]
+    version = scene_data_version(scene)
+    data = {"scene_name": scene.name, "data_version": version, "frame": asdict(base.frame), "routes": [old]}
+    (source / "routes.json").write_text(json.dumps(data))
+    (source / "run_summary.json").write_text(json.dumps({"scene_name": scene.name, "problem_type": "routing"}))
+    url = f"/api/v1/scenes/{scene.name}/route-favorites"
+    snapshot = {"report": old, "parameters": {"tower_radius_m": task.tower_radius_m}, "data_version": version}
+    body = {"points": points_for(base.frame, [[2, 8], [10, 8], [28, 8]]), "snapshot": snapshot,
+            "experiment_id": source.name, "route_id": old["id"]}
+    saved = client.post(url, json=body)
+    assert saved.status_code == 201, saved.text
+    detail_url = url + "/" + saved.json()["id"]
+    assert "snapshot" not in client.get(url).json()[0]
+    assert client.get(detail_url).json()["snapshot"] == snapshot
+    assert client.post(url, json={**body, "route_id": "other"}).status_code == 422
+    assert client.post(url, json={**body, "points": body["points"][::-1]}).status_code == 422
+    stale = {**snapshot, "report": {**old, "constraint_review_pending": True}}
+    assert client.post(url, json={**body, "snapshot": stale}).status_code == 422
+    assert client.get(detail_url).json()["snapshot"] == snapshot
+
+    next_route = _route(1, [(2, 30)])
+    queued = client.post("/api/v1/jobs", json={"plugin_id": "routing.reevaluate_routes", "config": {
+        **task.model_dump(mode="json"), "expected_revision": version["scene_revision"], "expected_frame_id": version["frame_id"],
+        "source_experiment_id": source.name, "expected_edit_revision": 0, "routes": [next_route]}})
+    assert queued.status_code == 202, queued.text
+    outcome = app.state.job_service.execute_job(queued.json()["job_id"])
+    assert outcome.status.value == "succeeded", outcome.error
+    evaluated = outcome.result["data"]["routes"][0]
+    assert not evaluated["is_feasible"] and evaluated["violation_details"]
+    reopened = TestClient(create_app("sqlite://:memory:", "", experiment_root=tmp_path / "empty", favorite_db_path=db))
+    record = reopened.get(detail_url).json()
+    assert record["snapshot"]["report"]["objectives"] == evaluated["objectives"]
+    assert record["snapshot"]["report"]["violation_details"] == evaluated["violation_details"]
+    assert record["snapshot"]["report"]["spans"] == evaluated["spans"]
+    assert record["snapshot"]["report"]["tower_ranges_m"] == evaluated["tower_ranges_m"]
+    assert record["points"] == points_for(base.frame, [[2, 8], [2, 30], [28, 8]])
+    assert record["snapshot"]["report"]["is_feasible"] is False
+    assert record["snapshot"]["data_version"] == version
+    assert len(reopened.get(url).json()) == 1
+
+    assert reopened.delete(detail_url).status_code == 204
+    replacement = client.post(url, json=body).json()
+    assert replacement["id"] != saved.json()["id"]
+    repo = app.state.route_favorite_repository
+    assert not repo.sync_bound(scene.name, source.name, old["id"], record["points"], record["geometry_hash"],
+                               favorite_id=saved.json()["id"], snapshot=record["snapshot"])
+    assert repo.detail(scene.name, replacement["id"])["snapshot"] == snapshot
+
+
+def test_legacy_database_recovers_only_matching_source_and_variant(tmp_path, monkeypatch):
+    import sqlite3
+    from dataclasses import asdict
+    from experiments.scene_store import SCENE_ARRAYS
+    from experiments.routing_reevaluation import evaluate_submitted_routes
+    from test_routing_reevaluation import _route
+
+    task, scene = routing_task(tmp_path, monkeypatch)
+    for file in SCENE_ARRAYS:
+        (scene / file).touch(exist_ok=True)
+    base = make_problem()
+    original, refined = [evaluate_submitted_routes(base, [_route(1, [xy])])[0][0] for xy in [(10,8), (14,10)]]
+    root = tmp_path / "outputs"
+    source = root / "case"
+    source.mkdir(parents=True)
+    (source / "run_summary.json").write_text(json.dumps({"scene_name": scene.name, "problem_type": "routing"}))
+    bundle = {"scene_name": scene.name, "frame": asdict(base.frame), "data_version": {"scene_revision":"old"}}
+    (source / "routes.json").write_text(json.dumps({**bundle, "routes":[original]}))
+    (source / "routes_all_pareto.json").write_text(json.dumps({**bundle, "routes":[{**original, "terrain_variant":refined}]}))
+    (source / "resolved_config.json").write_text(json.dumps(task.model_dump(mode="json")))
+    db = tmp_path / "old.sqlite3"
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE route_favorites (id TEXT PRIMARY KEY, scene_id TEXT, points TEXT, created_at TEXT, experiment_id TEXT, route_id TEXT)")
+        for key, xy, exp in [("match",(14,10),source.name), ("wrong",(14,11),source.name), ("incomplete",(10,8),source.name),
+                             ("missing",(14,10),"removed"), ("unbound",(14,10),None)]:
+            points = points_for(base.frame, [[2,8], xy, [28,8]])
+            conn.execute("INSERT INTO route_favorites VALUES (?,?,?,?,?,?)", (key, scene.name, json.dumps(points), "old", exp, original["id"] if exp else None))
+    url = f"/api/v1/scenes/{scene.name}/route-favorites"
+    client = TestClient(create_app(experiment_root=root, favorite_db_path=db))
+    assert len(client.get(url).json()) == 5
+    for key in ["wrong", "missing", "unbound"]:
+        assert client.get(url + "/" + key).json()["snapshot"] is None
+    recovered = client.get(url + "/match").json()["snapshot"]
+    assert recovered["report"] == refined and recovered["parameters"]["tower_radius_m"] == task.tower_radius_m
+    assert recovered["data_version"] == bundle["data_version"]
+    reopened = TestClient(create_app(experiment_root=tmp_path / "empty", favorite_db_path=db))
+    assert reopened.get(url + "/match").json()["snapshot"] == recovered
+
+    (source / "routes_all_pareto.json").write_text("{}")
+    (source / "routes.json").write_text(json.dumps({**bundle, "routes":[{**original, "is_feasible": True, "objectives": {}}]}))
+    incomplete = client.get(url + "/incomplete").json()
+    assert incomplete["snapshot"] is None and incomplete["points"] == points_for(base.frame, [[2,8], [10,8], [28,8]])
+    (source / "routes.json").write_text(json.dumps({**bundle, "routes": [original]}))
+    assert client.get(url + "/incomplete").json()["snapshot"]["report"] == original

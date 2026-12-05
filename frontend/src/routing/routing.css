@@ -157,3 +157,9 @@
 
 .cluster-review label.cluster-mask { display:flex; align-items:center; gap:6px; font-size:12px; }
 .cluster-mask input { width:15px; height:15px; margin:0; }
+
+.routing-favorites article { margin: 0 0 .75rem; }
+.favorite-engineering dl { display: grid; grid-template-columns: 1fr auto; gap: .25rem .75rem; }
+.favorite-engineering dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.favorite-engineering details { overflow-x: auto; }
+.favorite-engineering th, .favorite-engineering td { text-align: right; padding: .2rem .3rem; }

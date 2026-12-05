@@ -50,7 +50,7 @@ export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: Routing
         const route = state.selected!;
         const current = route.manual_edit_pending_evaluation || route.constraint_review_pending || route.evaluation_error
           ? (await state.ensureReviewed([route]))?.[0] : route;
-        if (current) await favorites.save(current);
+        if (current) await favorites.save(current, state.favoriteParameters, props.sceneVersion ?? state.bundle?.data_version);
       })()} favoriteSaving={favorites.saving}
       favoriteId={favorites.findFavorite(state.selected)?.id ?? null} onRemoveFavorite={(id) => void favorites.remove(id)} favoriteError={favorites.error} favoriteDisabled={state.busy || !favorites.ready || props.scene?.read_only === true || state.towerEditRouteId === state.selected.id}
       onAsk={props.onAsk} onClose={state.closeInspection} zIndex={props.zIndex} onBringToFront={props.onBringToFront} />}

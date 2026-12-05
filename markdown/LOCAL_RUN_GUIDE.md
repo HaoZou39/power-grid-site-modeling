@@ -186,7 +186,7 @@ The edit toolbar does not add or drag favorites. Favorites use
 `outputs/user-state/favorites.sqlite3` by default. `FAVORITES_DB_PATH` overrides
 the file; the default and relative environment paths resolve from the repository
 root. Keep this file when restarting or updating the service. Page reloads and
-API restarts retain favorites; separate machines have separate databases.
+API restarts retain favorites. Route favorites keep an independent copy of their engineering report in the same SQLite file. Its table gains a nullable column on startup. Keep the original experiment directories available when opening older geometry-only favorites for the first time so a matching report can be recovered. Separate machines have separate databases.
 After pulling code or configuration changes, update the declared dependencies
 and restart the API and frontend so the running code matches the configuration.
 

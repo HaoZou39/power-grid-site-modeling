@@ -4,10 +4,11 @@ import { useRoutingController } from "../src/routing/use_routing_controller";
 import { useSceneRegions } from "../src/map/scene_regions";
 import type { RoutingController, RoutingWorkspaceProps } from "../src/routing/use_routing_controller";
 import { SiteFrame } from "../src/map/site_frame";
-import type { RouteFavorite } from "../src/routing/route_favorites";
+import type { RouteFavoriteDetail } from "../src/routing/route_favorites";
 import type { RoutingSolution } from "../src/routing/routing_result";
 import type { ExperimentRecord, SceneRecord, StoredSceneRegion } from "../src/api";
 import defaults from "../../config/default_config.json";
+import { RouteFavoritesList } from "../src/routing/route_favorite_details";
 import { RoutingFavoriteAction } from "../src/routing/routing_favorite_action";
 import { RoutingAlgorithmControls } from "../src/routing/routing_algorithm_controls";
 
@@ -16,7 +17,7 @@ window.addEventListener("error", (event) => { output.textContent += `\nERROR: ${
 const frame = new SiteFrame(221000, 3046000, 1, -1, 32, 32, "EPSG:32651");
 const reviewVersion = { frame_id: "review-grid", scene_revision: "current" };
 const reviewFrame = { ...reviewVersion, crs: "EPSG:32651", transform: [1, 0, 221000, 0, -1, 3046000], width: 32, height: 32 };
-const database = new Map<string, RouteFavorite[]>();
+const database = new Map<string, RouteFavoriteDetail[]>();
 let failWrite = false, delayWrite: (() => void) | null = null, delayList: (() => void) | null = null;
 let delayedScene = "", posts = 0;
 let prepareStart: (() => Promise<void>) | undefined;
@@ -60,21 +61,22 @@ window.fetch = async (input, init) => {
     if (method !== "GET" && failWrite) return Response.json({ detail: { message: "模拟写入失败" } }, { status: 500 });
     if (method === "POST") {
       posts++;
-      const points = JSON.parse(String(init?.body)).points;
-      const saved = { id: `favorite-${posts}`, scene_id: scene, points, created_at: "2026-12-03" };
+      const {points, snapshot, ...source} = JSON.parse(String(init?.body));
+      const saved = { id: `favorite-${posts}`, scene_id: scene, points, snapshot, ...source, created_at: "2026-12-03" };
       database.set(scene, [...database.get(scene) ?? [], saved]);
       if (delayWrite) await new Promise<void>((resolve) => { delayWrite = resolve; });
       return Response.json(saved, { status: 201 });
     }
     if (method === "DELETE") { database.set(scene, (database.get(scene) ?? []).filter((item) => item.id !== id)); return new Response(null, { status: 204 }); }
-    return Response.json(database.get(scene) ?? []);
+    if (id) return Response.json(database.get(scene)?.find(item => item.id === id));
+    return Response.json((database.get(scene) ?? []).map(({snapshot, ...summary}) => summary));
   }
   if (url.endsWith("/plugins")) return Response.json({ items: [{ id: "routing.nsga2", config_schema: { properties: { algorithm: { default: defaults.routing } } } }] });
   return Response.json({ cuda: false, logical_cpus: 4, available_cpus: 4, cpu_quota: null, gpus: [] });
 };
 let controller: RoutingController;
 const noop = () => {};
-function Harness({ sceneId, blockStart }: { sceneId: string; blockStart?: boolean }) {
+function Harness({ sceneId, blockStart, readOnly = false }: { sceneId: string; blockStart?: boolean; readOnly?: boolean }) {
   const sceneRegions = useSceneRegions(sceneId, reviewVersion.frame_id, frame);
   controller = useRoutingController({ active: true, scene: { id: sceneId, title: sceneId, ready: true, frame: sceneId === "review" ? reviewFrame : null } as unknown as SceneRecord,
     sceneVersion: sceneId === "review" ? reviewVersion : undefined,
@@ -85,9 +87,14 @@ function Harness({ sceneId, blockStart }: { sceneId: string; blockStart?: boolea
   const favoriteId = favorites.findFavorite(route)?.id ?? null;
   return <div>{favorites.favorites.length}<RoutingFavoriteAction key={`${route.id}:${favoriteId}`} favoriteId={favoriteId}
     busy={!favorites.ready} saving={favorites.saving} onSave={() => void favorites.save(route)} onRemove={(id) => void favorites.remove(id)} />
+    <RouteFavoritesList favorites={favorites} readOnly={readOnly} />
     <RoutingAlgorithmControls edit={controller.edit} update={controller.update} inventory={controller.computeInventory} /></div>;
 }
-const route = { id: "candidate", points: [{ x: 2, y: 8 }, { x: 16, y: 12 }, { x: 28, y: 8 }] } as RoutingSolution;
+const route: RoutingSolution = { id: "candidate", is_feasible:false, is_pareto:false, violations:{forbidden_crossing_count:1},
+  points: [{x:2,y:8,z:1,role:"start"}, {x:16,y:12,z:2,role:"tower"}, {x:28,y:8,z:3,role:"end"}],
+  objectives:{tower_count:1,length_3d_m:27.375,crossing_3d_m:4.25}, existing_line_crossing_count:0,
+  violation_details:[{kind:"forbidden_crossing",span:2}], tower_ranges_m:[0.73], tower_slopes_deg:[4], turns_deg:[9],
+  spans:[{horizontal_m:14.56,length_3d_m:14.6,crossing_3d_m:2},{horizontal_m:12.65,length_3d_m:12.775,crossing_3d_m:2.25}] };
 const reviewArtifacts: Record<string, unknown> = {};
 let reviewPosts = 0;
 let restoredReport: RoutingSolution | undefined;
@@ -115,8 +122,17 @@ async function run() {
   await until(() => !!controller.routeFavorites.error);
   check(controller.routeFavorites.favorites.length === 1, "删除失败丢失已确认收藏");
   failWrite = false;
-  flushSync(() => root.render(<Harness key="refresh" sceneId="a" />));
+  flushSync(() => root.render(<Harness key="refresh" sceneId="a" readOnly />));
   await until(() => controller.routeFavorites.ready && controller.routeFavorites.favorites.length === 1);
+  const list = document.querySelector("[aria-label='已收藏线路']")!;
+  const saved = list.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+  check(!saved.disabled && saved.textContent === "收藏线路 1", "只读场景也应能展开收藏线路");
+  saved.click();
+  await until(() => !!document.querySelector("[aria-label='收藏线路工程属性']"));
+  const report = document.querySelector("[aria-label='收藏线路工程属性']")!;
+  check(["不可行","27.38 m","4.25 m","0 次","0.73 m","第2档","逐塔指标","逐档指标"].every(t => report.textContent?.includes(t)),
+    "刷新及清空后应能查看完整属性与不可行原因");
+  check([...list.querySelectorAll("button")].find(b => b.textContent === "取消收藏")?.disabled, "只读场景禁止删除收藏");
   delayedScene = "b";
   flushSync(() => root.render(<Harness key="refresh" sceneId="b" />));
   await until(() => !!delayList);

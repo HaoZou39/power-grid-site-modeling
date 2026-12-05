@@ -1136,7 +1136,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Favorite Detail */
+        get: operations["favorite_detail_api_v1_scenes__scene_id__route_favorites__favorite_id__get"];
         put?: never;
         post?: never;
         /** Delete Favorite */
@@ -1510,6 +1511,61 @@ export interface components {
             latitude: number;
             /** Bearing Deg */
             bearing_deg: number;
+        };
+        /** FavoriteRouteReport */
+        FavoriteRouteReport: {
+            /** Id */
+            id: string;
+            /** Number */
+            number?: number | null;
+            /** Is Feasible */
+            is_feasible: boolean;
+            /** Is Pareto */
+            is_pareto: boolean;
+            /** Objectives */
+            objectives: {
+                [key: string]: number | null;
+            };
+            /** Points */
+            points: components["schemas"]["SubmittedPoint"][];
+            /** Violations */
+            violations?: {
+                [key: string]: number | null;
+            };
+            /** Spans */
+            spans?: {
+                [key: string]: number | null;
+            }[];
+            /** Turns Deg */
+            turns_deg?: (number | null)[];
+            /** Tower Slopes Deg */
+            tower_slopes_deg?: (number | null)[];
+            /** Tower Ranges M */
+            tower_ranges_m?: (number | null)[] | null;
+            /** Max Turn Deg */
+            max_turn_deg?: number | null;
+            /** Max Turn Tower */
+            max_turn_tower?: number | null;
+            /** Min Building Clearance M */
+            min_building_clearance_m?: number | null;
+            /** Existing Line Crossing Length M */
+            existing_line_crossing_length_m?: number | null;
+            /** Existing Line Crossing Count */
+            existing_line_crossing_count?: number | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** FavoriteSnapshot */
+        FavoriteSnapshot: {
+            report: components["schemas"]["FavoriteRouteReport"];
+            /** Parameters */
+            parameters?: {
+                [key: string]: number | null;
+            };
+            /** Data Version */
+            data_version?: {
+                [key: string]: string | null;
+            };
         };
         /** FilterCandidate */
         FilterCandidate: {
@@ -2279,6 +2335,46 @@ export interface components {
             route_id?: string | null;
             /** Geometry Hash */
             geometry_hash?: string | null;
+            snapshot?: components["schemas"]["FavoriteSnapshot"] | null;
+        };
+        /** RouteFavoriteDetail */
+        RouteFavoriteDetail: {
+            /** Id */
+            id: string;
+            /** Scene Id */
+            scene_id: string;
+            /** Points */
+            points: components["schemas"]["GeographicPoint"][];
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string | null;
+            /** Experiment Id */
+            experiment_id: string | null;
+            /** Route Id */
+            route_id: string | null;
+            /** Geometry Hash */
+            geometry_hash: string | null;
+            snapshot: components["schemas"]["FavoriteSnapshot"] | null;
+        };
+        /** RouteFavoriteInfo */
+        RouteFavoriteInfo: {
+            /** Id */
+            id: string;
+            /** Scene Id */
+            scene_id: string;
+            /** Points */
+            points: components["schemas"]["GeographicPoint"][];
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string | null;
+            /** Experiment Id */
+            experiment_id: string | null;
+            /** Route Id */
+            route_id: string | null;
+            /** Geometry Hash */
+            geometry_hash: string | null;
         };
         /** RoutingEditDeleteRequest */
         RoutingEditDeleteRequest: {
@@ -2856,6 +2952,24 @@ export interface components {
                 number,
                 number
             ][];
+        };
+        /** SubmittedPoint */
+        SubmittedPoint: {
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+            /** Z */
+            z?: number | null;
+            /** Longitude Deg */
+            longitude_deg?: number | null;
+            /** Latitude Deg */
+            latitude_deg?: number | null;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "start" | "tower" | "end";
         };
         /** UpdateModelRequest */
         UpdateModelRequest: {
@@ -5452,7 +5566,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["RouteFavoriteInfo"][];
                 };
             };
             /** @description Validation Error */
@@ -5487,7 +5601,39 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["RouteFavoriteInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    favorite_detail_api_v1_scenes__scene_id__route_favorites__favorite_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scene_id: string;
+                favorite_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RouteFavoriteDetail"];
                 };
             };
             /** @description Validation Error */
