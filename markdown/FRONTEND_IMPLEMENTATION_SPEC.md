@@ -38,11 +38,10 @@
 
 当前前端已经具备以下基础：
 
-- `App.tsx`：应用外壳、健康状态，以及“问题与运行 / 实验结果”视图切换；
-- `problem_overview.tsx`：问题概览；`problem_snapshot.ts`：实验产物到 `ProblemSnapshot` 的适配；
-- `job_workspace.tsx`：插件列表、任务配置和提交；`run_monitor.tsx`：配置页的任务轮询；`run_status.ts`：状态文案；
-- `config_form.tsx`：按 JSON Schema 渲染中文分组配置表单；`config_check.ts`：提交前检查；
-- `experiment_browser.tsx`：实验目录；`result_explorer.tsx`：方案地图、详情和表格；`solution_record.ts`：方案 CSV 适配；
+- `App.tsx` 挂载决策地图并显示服务健康状态。
+- `map/map_workspace.tsx` 组合场景、任务、选址和选线操作。
+- `problem_snapshot.ts` 适配实验快照，`run_status.ts` 提供任务状态文案。
+- `config_check.ts` 处理配置校验，`solution_record.ts` 读取方案 CSV。
 - `api.ts`：前端请求和 API 类型；
 - `generated/api.ts`：由 OpenAPI 生成的类型文件，不手工维护。
 
@@ -364,18 +363,16 @@ Pareto 第 1、2、3 层可以任意组合，包括一层都不选。方案来�
 保持 `frontend/src/` 浅层目录，每个文件只表达一个用户功能或一个稳定技术职责：
 
 ```text
-App.tsx                 应用壳、导航、全局健康状态
-api.ts                  HTTP 请求和领域类型
-config_form.tsx         JSON Schema 配置表单
-job_workspace.tsx       插件选择、运行前检查、任务提交和轮询
-experiment_browser.tsx  实验列表、图件预览和结果详情
-problem_overview.tsx    数据、区域、目标和约束概览
-result_explorer.tsx     方案筛选、比较和联动展示
+App.tsx                     应用外壳与服务健康状态
+api.ts                      HTTP 请求和领域类型
+map/map_workspace.tsx       组合决策地图与任务操作
+map/site_results.tsx        选址结果表及筛选
+routing/routing_results.tsx 选线结果表及筛选
 styles.css              页面布局、颜色、状态和响应式样式
 generated/api.ts        OpenAPI 生成文件，只重新生成，不手改
 ```
 
-如果 `job_workspace.tsx` 或 `experiment_browser.tsx` 继续变大，应按用户功能拆出子模块，而不是把所有代码移动到一个泛化的 `utils` 文件。React 采用组合式功能组件即可，不要求为了“面向对象”而使用 class component；状态必须封装在所属功能模块中。
+按用户操作拆分模块。地图、选址结果和选线结果分别管理各自的交互状态，共享筛选与保存契约。
 
 建议的组件接口以领域对象为中心：
 
@@ -703,7 +700,7 @@ created_at, updated_at    UTC ISO 时间
 2. `markdown/CODE_MAP.md`；
 3. `markdown/V0_ARCHITECTURE.md`；
 4. 本文；
-5. `frontend/src/api.ts`、`frontend/src/App.tsx`、`frontend/src/job_workspace.tsx`、`frontend/src/experiment_browser.tsx`。
+5. `frontend/src/api.ts`、`frontend/src/App.tsx`、`frontend/src/map/map_workspace.tsx` 和对应的方案结果模块。
 
 执行规则：
 

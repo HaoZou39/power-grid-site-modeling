@@ -366,18 +366,12 @@ React decision map. It calls the API and does not run the optimizer.
 - `src/map/toolbar_commands.ts`: ribbon commands and which ones stay beside the map.
 - `src/map/map_toolbar.tsx`: File, Home, View, and Edit tabs, plus the map-side tools.
 - `src/map/map_workspace.tsx`: assemble the map, ribbon, and sidebar.
-- `src/problem_overview.tsx`: problem overview page. It is not mounted.
 - `src/problem_snapshot.ts`: adapt an experiment manifest into a problem snapshot.
 - `src/problem_snapshot.test.mjs`: snapshot checks.
-- `src/job_workspace.tsx`: plugin form. It is not mounted.
-- `src/config_form.tsx`: schema-driven form.
 - `src/config_check.ts`: client-side form checks.
 - `src/config_check.test.mjs`: form-check tests.
-- `src/run_monitor.tsx`: job polling for the unmounted form.
 - `src/run_status.ts`: status and failure text.
 - `src/run_status.test.mjs`: status text checks.
-- `src/experiment_browser.tsx`: experiment list. It is not mounted.
-- `src/result_explorer.tsx`: one experiment's maps and tables. It is not mounted.
 - `src/solution_record.ts`: read solution CSV columns.
 - `src/solution_record.test.mjs`: CSV reader checks.
 

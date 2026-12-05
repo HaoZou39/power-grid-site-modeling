@@ -171,11 +171,7 @@ flowchart LR
 
 Agent 可以读取场景、实验和报告，但不直接修改算法参数、提交 Job 或写地图；确认后的具体写入仍由前端和后端既有接口完成。
 
-前端内部继续按功能模块组织：`App.tsx` 是应用外壳，导航为“问题与运行 / 实验结果”。
-`problem_overview.tsx` 展示问题概览，`problem_snapshot.ts` 把实验产物适配成只读快照。
-`job_workspace.tsx` 负责任务提交，`run_monitor.tsx` 单独轮询任务状态，`experiment_browser.tsx` 和 `result_explorer.tsx` 负责只读实验结果，
-`config_form.tsx` 负责 JSON Schema 配置表单。详细文件地图见
-`markdown/CODE_MAP.md`。
+前端由 `App.tsx` 加载服务健康状态与决策地图。地图工作区提交任务并读取状态，选址和选线的结果面板分别处理对应的方案。`problem_snapshot.ts`、`run_status.ts` 和 `solution_record.ts` 提供实验快照、任务状态和 CSV 适配。详细文件地图见 `markdown/CODE_MAP.md`。
 
 API 层不读取算法代码，Worker 不处理 HTTP，插件不读取数据库。跨层数据通过明确的 Python 类型和 JSON schema 传输。
 
