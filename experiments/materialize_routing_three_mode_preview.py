@@ -15,7 +15,7 @@ import numpy as np
 from algorithms.routing.three_mode import build_filtered_portfolio
 from config.project_config import load_default_config
 from experiments.routing_geometry_report import route_geometry_fields
-from experiments.routing_table_metrics import original_routing_raster
+from experiments.routing_table_metrics import fill_tower_terrain, original_routing_raster
 from experiments.routing_three_mode_output import write_three_mode_documents
 from modeling.routing.geometry import turn_angles
 
@@ -65,6 +65,8 @@ def main() -> None:
     frame = published["frame"]
     dem = original_routing_raster(SOURCE, published["scene_name"], published["data_version"], None, "dem_1m.npy", frame)
     geometries = [_route(route_id, degree_objectives[index], lines[index], frame, dem) for index, route_id in enumerate(route_ids)]
+    radius = json.loads((SOURCE / "resolved_config.json").read_text(encoding="utf-8"))["tower_radius_m"]
+    fill_tower_terrain(geometries, radius, lambda: dem)
     by_id = {item["id"]: item for item in geometries}
     published_ids = portfolio["filtered_route_ids"]
     if TARGET.exists():

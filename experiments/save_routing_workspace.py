@@ -24,7 +24,7 @@ from experiments.launch_routing_run import evaluation_metadata, problem_from_sna
 from experiments.protected_farmland import MASK_NAME as FARMLAND_MASK, META_NAME as FARMLAND_METADATA
 from experiments.building_cluster_zones import bind_building_clusters
 from experiments.power_line_catalog import bind_task, snapshot_for_task
-from experiments.routing_table_metrics import fill_missing_clearances
+from experiments.routing_table_metrics import fill_missing_clearances, fill_tower_terrain
 from experiments.routing_output import json_safe
 from experiments.routing_geometry_report import route_geometry_fields
 from experiments.routing_reevaluation import EVALUATION_FIELDS as _EVALUATION_FIELDS, evaluate_submitted_routes
@@ -460,6 +460,8 @@ def _publish(output_root, name, task, frame, routes, metadata, summary, start, e
         display = {"shared_power_layer": shared["layer"]} if shared else {}
         grid = asdict(frame)
         records = [{**route, **route_geometry_fields(grid, route["points"])} for route in routes]
+        fill_tower_terrain(records, task.tower_radius_m, lambda: np.load(
+            scene_directory(scenes_root(), task.scene_name) / "dem_1m.npy", mmap_mode="r", allow_pickle=False))
         write_routing_case(temporary, json_safe(records), json_safe({**task.model_dump(), **display, "experiment_name": name,
             "start_local": start, "end_local": end}), json_safe(grid), json_safe(metadata), json_safe(summary))
         temporary.rename(output_root / experiment_id)

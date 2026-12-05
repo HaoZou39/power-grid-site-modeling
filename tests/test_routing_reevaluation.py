@@ -51,6 +51,7 @@ def test_reports_match_the_exact_evaluator_including_infeasible_geometry():
         assert report["violations"] == expected.violations
         assert report["spans"] == expected.spans
         assert report["tower_slopes_deg"] == [float(value) for value in expected.tower_slopes_deg]
+        assert report["tower_ranges_m"] == [0.0] * len(towers)
         assert report["tortuosity_status"] in {"ok", "invalid"}
     assert reports[0]["is_feasible"] is True
     assert reports[1]["is_feasible"] is False and reports[1]["violations"]["span_excess_m"] > 0

@@ -323,7 +323,7 @@ API 层不读取算法代码，Worker 不处理 HTTP，插件不读取数据库�
 
 `experiments/launch_routing_run.py` 在场景锁内保存独立输入快照，之后只读计算；输入哈希及数据版本保存在 metadata。`routes.json` 保存有序线路和报告，`run_summary.json` 的 `problem_type=routing` 区分站址。`experiments/output_writer.py` 的 `staged_experiment` 由两类实验共同使用，发布失败恢复原目录；发布前进度回调是取消检查点。净空未校核。
 
-后端按线路 id 和有序点位归档几何。发布集、完整 Pareto 集、筛选变体、重评报告与另存案例中，每条线路记录自己的水平绕行系数 `tortuosity_k` 和 `tortuosity_status`。每个接入点和中间塔点一并保存局部米坐标 `x/y`、角色 `role`、WGS84 十进制度 `longitude_deg/latitude_deg` 和 DEM 地面海拔 `z`（米）。经纬度取自该方案自己的仿射网格。高程按建模文档的 DEM 像元中心双线性采样，无数据记为 null。K 用本条折线各档水平长度之和除以首末点水平直线距离，两端重合记为 null 和 invalid。结束编辑后的后端重评以提交的几何重新生成这些值。筛选快照中的点位和排序指标与归档线路同步；可读取原版本 DEM 时在后端取样，独立历史快照沿用已有高程。
+后端按线路 id 和有序点位归档几何。发布集、完整 Pareto 集、筛选变体、重评报告与另存案例中，每条线路记录自己的水平绕行系数 `tortuosity_k` 和 `tortuosity_status`。每个接入点和中间塔点一并保存局部米坐标 `x/y`、角色 `role`、WGS84 十进制度 `longitude_deg/latitude_deg` 和 DEM 地面海拔 `z`（米）。经纬度取自该方案自己的仿射网格。高程按建模文档的 DEM 像元中心双线性采样，无数据记为 null。K 用本条折线各档水平长度之和除以首末点水平直线距离，两端重合记为 null 和 invalid。按相同点序跳过两端接入点，线路报告保存当前塔基高差 `tower_ranges_m` 和最大坡度 `tower_slopes_deg`，每基一项，缺值记为 null。结束编辑后，后端按提交的点位和当前塔基半径重新计算。打开旧结果时可用原版本 DEM 和原任务半径补齐塔基地形，微调前后的记录独立保留。筛选快照中的点位和排序指标与归档线路同步；可读取原版本 DEM 时在后端取样，独立历史快照沿用已有高程。
 
 ## 筛选案例接口
 

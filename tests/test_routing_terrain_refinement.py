@@ -61,7 +61,7 @@ def test_outer_ring_finds_flat_tower_footprint_beyond_near_ring():
     np.testing.assert_array_equal(wide.towers, route.towers + [0, 18])
     checked = evaluator.evaluate(wide, report=True)
     assert checked.is_feasible and checked.tower_slopes_deg[0] == 0
-    assert report["tower_ranges_after_m"] == [0]
+    assert checked.tower_ranges_m == report["tower_ranges_after_m"] == [0]
 
 
 @pytest.mark.parametrize("dtype", [np.float16, np.float32])

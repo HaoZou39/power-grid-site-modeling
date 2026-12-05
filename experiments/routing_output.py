@@ -45,7 +45,7 @@ def write_routing_json(path: Path, value) -> None:
 
 def build_route_report(problem: RoutingProblem, result: RoutingResult, index: int, evaluator: RouteEvaluator) -> dict:
     route, saved = result.routes[index], result.evaluations[index]
-    evaluation = evaluator.evaluate(route, report=saved.is_feasible)
+    evaluation = evaluator.evaluate(route, report=True)
     if evaluation.is_feasible != saved.is_feasible or not np.allclose(evaluation.objectives, saved.objectives, rtol=1e-10, atol=1e-8):
         raise RuntimeError("routing output disagrees with search validation")
     return evaluated_route_report(problem, route, evaluation, f"route-{index + 1:06d}", is_pareto=True, saved=saved)
@@ -67,7 +67,7 @@ def evaluated_route_report(problem, route, evaluation, route_id, *, is_pareto, s
         **route_geometry_fields(asdict(problem.frame), [
             {"x": x, "y": y, "z": z} for (x, y), z in zip(points, evaluation.elevations, strict=True)]),
         "spans": evaluation.spans, **turn_report(points),
-        "tower_slopes_deg": evaluation.tower_slopes_deg})
+        "tower_slopes_deg": evaluation.tower_slopes_deg, "tower_ranges_m": evaluation.tower_ranges_m})
 
 
 def write_routing_outputs(directory: Path, problem: RoutingProblem, result: RoutingResult,

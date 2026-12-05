@@ -117,6 +117,7 @@ class RouteEvaluation:
     elevations: np.ndarray
     spans: list[dict[str, float]]
     tower_slopes_deg: list[float]
+    tower_ranges_m: list[float] | None = None
 
     def compact(self):
         return RouteEvaluation(self.objectives, self.violations, self.violation, np.empty(0), [], [])

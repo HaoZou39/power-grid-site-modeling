@@ -16,7 +16,7 @@ import { routingToolbarCommands } from "../../.tmp-routing/routing/routing_toolb
 import { routingEscapeAction, routingRectangle, routingRegionKind, routingSketchPending, routingStroke } from "../../.tmp-routing/routing/routing_interaction.js";
 import { validateRoutingPolygon } from "../../.tmp-routing/routing/routing_polygon.js";
 import { routingCompareColor, routingComparison } from "../../.tmp-routing/routing/routing_compare.js";
-import { nearestRoutingSpan, routingHoverText, routingPointAt } from "../../.tmp-routing/routing/routing_hover.js";
+import { nearestRoutingSpan, routingHoverText, routingPointAt, towerEngineeringDetails, towerReadings } from "../../.tmp-routing/routing/routing_hover.js";
 import { routingAttachment, routingContext, routingMessages } from "../../.tmp-routing/agent/routing_context.js";
 import { defaultRoutingPreference, readRoutingPreference, writeRoutingPreference } from "../../.tmp-routing/agent/routing_preference.js";
 import { toolbarCommands } from "../../.tmp-routing/map/toolbar_commands.js";
@@ -370,7 +370,7 @@ const distinctTortuosity = unsortedRoutes.map((route, index) => ({
 }));
 assert.deepEqual(routingComparison(distinctTortuosity, distinctTortuosity.map(({ id }) => id)).map(({ values }) => values[0]),
   [0, 1, .5], "the first comparison axis uses tortuosity, independently of turn angles");
-const assistantContext = routingContext({ sceneName: "test", edit, selected: solution, resultStale: true,
+const assistantContext = routingContext({ sceneName: "test", edit, selected: { ...solution, tower_ranges_m: [0.25] }, resultStale: true,
   jobStatus: "succeeded", regionVisibility: { no_tower: false, no_cross: true } });
 assert.equal(assistantContext.no_tower_count, 1);
 assert.equal(assistantContext.no_cross_count, 1);
@@ -381,6 +381,8 @@ assert.equal(assistantContext.selected_route.result_stale, true);
 const pendingContext = routingContext({ sceneName: "test", edit, selected: { ...solution, manual_edit_pending_evaluation: true }, resultStale: false,
   jobStatus: null, regionVisibility: { no_tower: true, no_cross: true } });
 assert.equal(pendingContext.selected_route.metrics_pending, true);
+assert.deepEqual(pendingContext.selected_route.tower_ranges_m, []);
+assert.deepEqual(assistantContext.selected_route.tower_ranges_m, [0.25]);
 assert.equal(pendingContext.selected_route.is_feasible, null);
 assert.equal(pendingContext.selected_route.objectives.length_3d_m, null);
 assert.equal(pendingContext.selected_route.objectives.tower_count, solution.objectives.tower_count);
@@ -737,7 +739,7 @@ assert.match(resultsSource, /cameraCommand: \{ kind: "overview" \}/);
 const detailSource = readFileSync(new URL("./routing_detail_card.tsx", import.meta.url), "utf8");
 const routingCss = readFileSync(new URL("./routing.css", import.meta.url), "utf8");
 assert.equal(detailSource.includes("routing-detail-card"), true);
-assert.match(routingCss, /\.routing-detail-card \.hud-actions \+ \.hud-actions \{ margin-top: 8px; \}/);
+assert.ok(detailSource.includes('aria-label="塔基地形"') && detailSource.includes("<summary>更多指标</summary>"));
 assert.match(routingCss, /\.routing-detail-card details \{ margin-top: 14px;/);
 const globalCss = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
 assert.match(globalCss, /\.hud-actions \{ display: flex; flex-wrap: wrap; gap: 8px; \}/);
@@ -865,7 +867,7 @@ assert.deepEqual(focusedTowers.map((feature) => feature.properties.route_id), ["
 const hoverRoute = { ...solution, spans: [
   { horizontal_m: 12, length_3d_m: 12.5, crossing_3d_m: 1 },
   { horizontal_m: 12, length_3d_m: 13, crossing_3d_m: 2 },
-], turns_deg: [8], tower_slopes_deg: [3] };
+], turns_deg: [8], tower_slopes_deg: [3], tower_ranges_m: [0.25] };
 const hoverState = { ...state, routes: [hoverRoute], routeNumbers: { [solution.id]: 4 }, resultStale: true };
 const project = (point) => point;
 assert.equal(nearestRoutingSpan(hoverRoute, { x: 7, y: 9 }, project), 0);
@@ -881,7 +883,13 @@ const crossingHover = routingHoverText({ kind: "route", route_id: solution.id },
   ...hoverState, routes: [{ ...hoverRoute, existing_line_crossing_length_m: 4.5, existing_line_crossing_count: 1 }],
 }, frame, 1);
 assert.match(crossingHover, /既有线路影响带 4\.5 m · 既有线路平面交叉 1 次/);
-assert.match(routingHoverText(towerFeature.properties, hoverState, frame), /塔位 1[\s\S]*地面海拔 1\.00 m[\s\S]*水平转角 8.0°[\s\S]*塔基最大坡度 3.0°/);
+const towerHover = routingHoverText(towerFeature.properties, hoverState, frame);
+assert.match(towerHover, /塔位 1[\s\S]*地面海拔 1\.00 m[\s\S]*塔基高差 0\.25 m · 最大坡度 3\.0°/);
+assert.doesNotMatch(towerHover, /转角|逐档|距建筑/);
+assert.deepEqual(towerEngineeringDetails(hoverRoute, 0), ["水平转角 8.0°"]);
+const flat = towerReadings({ ...hoverRoute, tower_ranges_m: [0], tower_slopes_deg: [0] }, 1, frame);
+assert.deepEqual([flat.relief, flat.slope], ["0.00 m", "0.0°"]);
+assert.equal(towerReadings(hoverRoute, 0, frame), null);
 const locatedRoute = { ...hoverRoute, points: hoverRoute.points.map((p, i) => ({ ...p, longitude_deg: 120 + i / 100,
   latitude_deg: 27 + i / 10, z: i === 0 ? 0 : -3.25 })) };
 const towerText = route => routingHoverText(towerFeature.properties, { ...hoverState, routes: [route] }, frame);
@@ -892,6 +900,8 @@ assert.equal(movedTowerRoute.points[1].longitude_deg, undefined);
 assert.equal(movedTowerRoute.points[1].latitude_deg, undefined);
 assert.equal(movedTowerRoute.points[0], locatedRoute.points[0]);
 assert.match(towerText(movedTowerRoute), /地面海拔 待重新评价/);
+assert.deepEqual([towerReadings(movedTowerRoute, 1, frame).relief, towerReadings(movedTowerRoute, 1, frame).slope], [null, null]);
+assert.deepEqual(towerEngineeringDetails(movedTowerRoute, 0), []);
 assert.ok(towerText(movedTowerRoute).includes(frame.localToLngLat({ x: 10, y: 12 }).lng.toFixed(7)));
 assert.equal(addTower(movedTowerRoute, { x: 15, y: 12 }).points.filter(p => p.z === null).length, 2);
 assert.match(towerText({ ...locatedRoute, points: locatedRoute.points.map(p => ({ ...p, z: null })) }), /地面海拔 无高程数据/);
@@ -1190,15 +1200,18 @@ assert.equal(parsedSparse.routes[0].spans[1].horizontal_m, 0);
 assert.equal(parsedSparse.routes[0].spans[0].length_3d_m, null);
 assert.deepEqual(parsedSparse.routes[1].spans, []);
 assert.deepEqual(parsedSparse.routes[0].turns_deg, [0, null]);
+const badRanges = structuredClone(sparse);
+badRanges.routes[0].tower_ranges_m = [];
+assert.throws(() => parseRoutingResult(badRanges, "scene", info), /逐档或塔基/);
 sparse.routes[0].spans[0].length_3d_m = "缺失";
 assert.throws(() => parseRoutingResult(JSON.stringify(sparse), "scene", info), /逐档或塔基/);
-const bareHover = { ...hoverRoute, spans: [{ horizontal_m: 165.4, length_3d_m: null, crossing_3d_m: null }], turns_deg: [0], tower_slopes_deg: [null] };
+const bareHover = { ...hoverRoute, spans: [{ horizontal_m: 165.4, length_3d_m: null, crossing_3d_m: null }], turns_deg: [0], tower_slopes_deg: [null], tower_ranges_m: undefined };
 const bareText = routingHoverText({ kind: "route", route_id: solution.id }, { ...hoverState, routes: [bareHover] }, frame, 0);
 assert.equal(bareText.split("\n").find((line) => line.startsWith("第 1 档")), "第 1 档：水平长度 165.4 m");
 assert.doesNotMatch(bareText, /无数据|缺失/);
 const bareTower = routingHoverText(towerFeature.properties, { ...hoverState, routes: [bareHover] }, frame);
-assert.match(bareTower, /水平转角 0.0°/);
-assert.doesNotMatch(bareTower, /无数据|缺失|坡度/);
+assert.match(bareTower, /塔基高差 — · 最大坡度 —/);
+assert.deepEqual(towerEngineeringDetails(bareHover, 0), ["水平转角 0.0°"]);
 
 const screenEdit = edit.copy({ buildingClearanceMode: "filter", buildingClearance: "10" });
 const screenTask = screenEdit.task("test", "screen", frame);

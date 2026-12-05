@@ -157,9 +157,22 @@ def slope_degrees(dem: np.ndarray) -> np.ndarray:
 
 
 def footprint_slope(dem: np.ndarray, rows: np.ndarray, cols: np.ndarray) -> float:
-    if not len(rows):
+    if not len(rows) or min(dem.shape) < 2:
         return float("nan")
     top, bottom = max(0, int(rows.min()) - 1), min(dem.shape[0], int(rows.max()) + 2)
     left, right = max(0, int(cols.min()) - 1), min(dem.shape[1], int(cols.max()) + 2)
     slope = slope_degrees(dem[top:bottom, left:right])
     return float(np.max(slope[rows - top, cols - left]))
+
+
+def footprint_terrain(dem, point, radius, *, cells=None) -> tuple[float, float]:
+    """Elevation range (m) and maximum slope (degrees) over the entire tower disk."""
+    x, y = point
+    height, width = dem.shape
+    if not (radius <= x <= width - radius and radius <= y <= height - radius):
+        return math.nan, math.nan
+    rows, cols = circle_cells(point, radius, dem.shape) if cells is None else cells
+    elevations = dem[rows, cols]
+    if not np.isfinite(elevations).all():
+        return math.nan, math.nan
+    return float(elevations.max()) - float(elevations.min()), footprint_slope(dem, rows, cols)

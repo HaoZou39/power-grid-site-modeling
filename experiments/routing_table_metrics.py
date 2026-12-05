@@ -1,6 +1,7 @@
 """Restore routing reports using the geometry and scene version of the original result."""
 
 import math
+from functools import cache
 from pathlib import Path
 from typing import Callable
 
@@ -11,8 +12,43 @@ from experiments.scene_lock import scene_write_lock
 from experiments.scene_version import scene_data_version
 from experiments.routing_geometry_report import route_geometry_fields
 from modeling.routing.building_clearance import BuildingIndex
+from modeling.routing.geometry import footprint_terrain
 
 METRIC = "min_building_clearance_m"
+
+
+def _needs_tower_terrain(route, *, refresh=False):
+    if route.get("manual_edit_pending_evaluation") or route.get("constraint_review_pending"):
+        return False
+    count = len(route["points"]) - 2
+    return refresh or any(not isinstance(route.get(key), list) or len(route[key]) != count
+                          for key in ("tower_ranges_m", "tower_slopes_deg"))
+
+
+def fill_tower_terrain(routes, radius, load_dem, *, refresh=False):
+    """Restore current per-tower readings from a matching DEM, sampling shared locations once."""
+    missing = [r for r in routes if _needs_tower_terrain(r, refresh=refresh)]
+    changed = False
+    for route in missing:
+        if len(route["points"]) == 2:
+            route.update(tower_ranges_m=[], tower_slopes_deg=[])
+            changed = True
+    with_towers = [r for r in missing if len(r["points"]) > 2]
+    if not with_towers or not isinstance(radius, (int, float)) or not math.isfinite(radius) or radius <= 0:
+        return changed
+    dem = load_dem()
+    if dem is None:
+        return changed
+
+    @cache
+    def terrain(x, y):
+        values = footprint_terrain(dem, (x, y), radius)
+        return tuple(v if math.isfinite(v) else None for v in values)
+
+    for route in with_towers:
+        values = [terrain(p["x"], p["y"]) for p in route["points"][1:-1]]
+        route["tower_ranges_m"], route["tower_slopes_deg"] = map(list, zip(*values))
+    return True
 
 
 def fill_missing_clearances(routes, radius, load_landuse: Callable[[], np.ndarray | None]) -> bool:
@@ -94,6 +130,9 @@ def bind_filter_geometry(snapshot, directory):
         raise ValueError("筛选快照缺少有效的线路坐标网格。")
     dem = original_routing_raster(directory, snapshot["scene_name"], snapshot["scene_version"],
                                   snapshot["source_experiment_id"], "dem_1m.npy", frame)
+    task = snapshot["context"].get("task") or {}
+    fill_tower_terrain([item["data"] for item in snapshot["candidates"]], task.get("tower_radius_m"),
+                       lambda: dem, refresh=True)
     for item in snapshot["candidates"]:
         route = item["data"]
         route.update(route_geometry_fields(frame, route.get("points"), dem=dem))
@@ -119,7 +158,8 @@ def routing_table_artifact(path: Path) -> dict | None:
         "tortuosity_k" not in route or "tortuosity_status" not in route
         or any(not point_fields <= point.keys() for point in route["points"]))]
     needs_clearance = any(METRIC not in route and not route.get("manual_edit_pending_evaluation") for route in routes)
-    if not incomplete and not needs_clearance:
+    needs_terrain = any(_needs_tower_terrain(route) for route in routes)
+    if not incomplete and not needs_clearance and not needs_terrain:
         return None
     task = context.get("task")
     config = directory / "resolved_config.json"
@@ -134,6 +174,7 @@ def routing_table_artifact(path: Path) -> dict | None:
     if source_id is None and summary.is_file():
         source_id = read_scene_json(summary).get("evaluation_source_experiment_id")
 
+    @cache
     def raster(filename):
         return original_routing_raster(directory, name, version, source_id, filename, frame)
 
@@ -143,7 +184,8 @@ def routing_table_artifact(path: Path) -> dict | None:
         missing = any(p.get("z") is None for p in route["points"]) and not route.get("manual_edit_pending_evaluation")
         route.update(route_geometry_fields(frame, route["points"], dem=dem if missing else None))
     restored = fill_missing_clearances(routes, radius, lambda: raster("landuse_1m.npy")) if needs_clearance else False
-    if not incomplete and not restored:
+    terrain = fill_tower_terrain(routes, radius, lambda: raster("dem_1m.npy")) if needs_terrain else False
+    if not incomplete and not restored and not terrain:
         return None
     for item in candidates:
         if "tortuosity_k" in item["data"]:

@@ -26,6 +26,7 @@ export type RoutingSolution = {
   max_turn_tower?: number | null;
   turns_deg: (number | null)[];
   tower_slopes_deg: (number | null)[];
+  tower_ranges_m?: (number | null)[];
   min_building_clearance_m?: number | null;
   building_clearance?: {
     target_m: number; capped_tower_gaps_m: number[]; nearest_tower: number | null;
@@ -214,7 +215,9 @@ export function parseRoutingResult(text: string | RoutingBundle, sceneName: stri
       throw new Error("既有线路交叉位置无效。");
     }
     if (route.spans.some((span) => !span || !optionalFinite(span.horizontal_m) || !optionalFinite(span.length_3d_m) || !optionalFinite(span.crossing_3d_m))
-      || !route.turns_deg.every(optionalFinite) || !route.tower_slopes_deg.every(optionalFinite)) {
+      || !route.turns_deg.every(optionalFinite) || !route.tower_slopes_deg.every(optionalFinite)
+      || (route.tower_ranges_m !== undefined && (!Array.isArray(route.tower_ranges_m) || route.tower_ranges_m.length !== route.points.length - 2
+        || !route.tower_ranges_m.every(value => value === null || (Number.isFinite(value) && value >= 0))))) {
       throw new Error("线路逐档或塔基报告无效。");
     }
   }

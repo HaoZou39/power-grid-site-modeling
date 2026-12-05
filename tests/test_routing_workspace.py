@@ -304,18 +304,21 @@ def test_tower_geometry_uses_the_original_dem_in_legacy_and_filtered_cases(routi
     old = source / "scene_snapshot"
     old.mkdir()
     dem = np.full((32, 32), -3.25)
+    dem[7:9, 9], dem[7:9, 10] = -4.25, -2.25
     dem[20, 20] = np.nan
     np.save(old / "dem_1m.npy", dem)
     metadata = json.loads((scene / "data_metadata.json").read_text())
     (scene / "data_metadata.json").write_text(json.dumps({**metadata, "scene_revision": "changed"}))
     url = f"/api/v1/experiments/{source.name}/artifacts/routes.json"
-    assert client.get(url, params={"routing_table": True}).json()["routes"][0]["points"][1]["z"] is None
+    unavailable = client.get(url, params={"routing_table": True}).json()["routes"][0]
+    assert unavailable["points"][1]["z"] is None and "tower_ranges_m" not in unavailable
     (old / "data_metadata.json").write_text(json.dumps({**metadata, "scene_id": scene.name, "data_version": version}))
     legacy = client.get(url, params={"routing_table": True}).json()["routes"][0]
     assert legacy["points"][1]["z"] == -3.25 and legacy["tortuosity_k"] == 1
+    assert legacy["tower_ranges_m"] == [2.0]
     assert artifact.read_bytes() == archived
 
-    moved = {**route, "id": "r2", "number": 2, "points": [route["points"][0],
+    moved = {**route, "id": "r2", "number": 2, "tower_ranges_m": [123], "points": [route["points"][0],
         {**route["points"][1], "x": 20.5, "y": 20.5, "z": 110, "longitude_deg": 0}, route["points"][-1]]}
     candidates = [{"id": row["id"], "original_number": n, "data": row, "geometry": {"points": []},
                    "metrics": {"tower_count": 1, "tortuosity_k": 99}} for n, row in enumerate([route, moved], 1)]
@@ -330,7 +333,9 @@ def test_tower_geometry_uses_the_original_dem_in_legacy_and_filtered_cases(routi
     candidates = json.loads((case / "filter_snapshot.json").read_text())["candidates"]
     for row, candidate in zip(rows, candidates, strict=True):
         assert row["points"] == candidate["geometry"]["points"] == candidate["data"]["points"]
+        assert row["tower_ranges_m"] == candidate["data"]["tower_ranges_m"]
         assert row["tortuosity_k"] == candidate["metrics"]["tortuosity_k"] == candidate["data"]["tortuosity_k"]
+    assert rows[0]["tower_ranges_m"] == [2.0] and rows[1]["tower_ranges_m"] == [None]
     assert rows[0]["points"][1]["z"] == -3.25 and rows[1]["points"][1]["z"] is None
     assert rows[1]["points"][1]["longitude_deg"] != rows[0]["points"][1]["longitude_deg"]
     assert rows[1]["tortuosity_k"] > rows[0]["tortuosity_k"] == 1
@@ -372,6 +377,7 @@ def test_fast_save_reuses_filtered_evaluations(routing_workspace, monkeypatch):
     assert saved["routes"][0]["objectives"]["length_3d_m"] == 12345.6
     assert saved["routes"][0]["tortuosity_k"] == 1.0
     assert saved["routes"][0]["min_building_clearance_m"] is None
+    assert all(route["tower_ranges_m"] == [0.0] for route in saved["routes"])
     tower = saved["routes"][0]["points"][1]
     assert (tower["x"], tower["y"], tower["z"], tower["role"]) == (10, 8, 4.0, "tower")
     lng, lat = RoutingFrame(**saved["frame"]).to_wgs84([10, 8])
