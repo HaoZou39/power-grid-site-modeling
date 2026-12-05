@@ -139,6 +139,24 @@ def test_feasible_zone_blocks_outside_and_keeps_an_interior_exclusion() -> None:
     assert np.array_equal(without[1], empty[1])
 
 
+def test_one_scene_preparation_preserves_building_costs_and_access_rules():
+    from experiments.site_context import _site_constraints
+
+    landuse = np.tile([0, 1, 2, 3, 4, 5], (6, 1)).astype(np.uint8)
+    farmland = np.zeros_like(landuse, dtype=bool)
+    farmland[2, 1] = True
+    form = {"field_policy": "costly", "field_cost": .375, "mountain_policy": "blocked",
+            "feasible_zones": [[(0, 0), (6, 0), (6, 4), (0, 4)]],
+            "exclusion_zones": [[(0, 0), (1, 0), (1, 1), (0, 1)]]}
+    constraints = _site_constraints(form, {"arrays": {"landuse": landuse}, "farmland": farmland})
+    assert constraints.building_soft[3, 1] == .375
+    assert constraints.building_soft[2, 1] == constraints.access_hard[2, 1] == 1
+    assert constraints.building_hard[0, 0] and not constraints.access_hard[0, 0]
+    assert constraints.building_hard[3, 3] and not constraints.access_hard[3, 3]
+    assert constraints.building_hard[3, 4] and constraints.access_hard[3, 4]
+    assert constraints.building_hard[-1].all() and constraints.access_hard[-1].all()
+
+
 def test_compose_does_not_rewrite_scene_landuse(tmp_path: Path) -> None:
     landuse = np.zeros((4, 4), dtype=np.int32)
     landuse[1, 1] = 1

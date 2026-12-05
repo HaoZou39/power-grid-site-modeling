@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import torch
+import pytest
 
 from modeling.demand_model import compute_demand_distance_loss
 from modeling.dem_model import compute_dem_soft_loss
@@ -8,6 +9,24 @@ from modeling.masks import compute_soft_footprint
 from modeling.obstacle_model import compute_obstacle_soft_loss
 from modeling.pose import decode_raw_pose
 from modeling.road_model import compute_road_distance_loss
+
+
+def test_obstacle_validation_finds_values_outside_the_footprint_with_bounded_memory(model_device, monkeypatch):
+    obstacle = torch.zeros((1, 1, 128, 128), device=model_device)
+    grid = torch.zeros((1, 2, 2, 2), device=model_device)
+    weights = torch.ones((1, 2, 2), device=model_device)
+    isfinite = torch.isfinite
+
+    def bounded_isfinite(tensor):
+        assert tensor.numel() < obstacle.numel(), "allocated a scene-sized finite mask"
+        return isfinite(tensor)
+
+    monkeypatch.setattr(torch, "isfinite", bounded_isfinite)
+    assert compute_obstacle_soft_loss(obstacle, grid, weights).item() == 0
+    for bad in (float("nan"), float("inf"), -float("inf")):
+        obstacle[0, 0, 0, 0] = bad
+        with pytest.raises(ValueError, match="NaN or Inf"):
+            compute_obstacle_soft_loss(obstacle, grid, weights)
 
 
 def test_soft_objectives_stay_on_device_and_backpropagate(model_device: torch.device) -> None:

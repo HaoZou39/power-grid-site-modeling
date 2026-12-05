@@ -315,7 +315,7 @@ def test_site_report_reuses_one_bounded_field_for_the_same_scene_and_constraints
     assert first["haul_path"] and second["haul_path"]
     assert info.maxsize == 1
     assert info.misses == 1
-    assert info.hits == 1
+    assert info.hits == 0  # The second report reused the shared validated field before this disk cache.
 
 
 def test_site_report_cache_invalidates_on_constraint_or_scene_file_change(tmp_path) -> None:
@@ -520,7 +520,7 @@ def test_changed_constraints_do_not_reuse_the_previous_field(tmp_path, monkeypat
     _same_route(weighted, query_route(weighted_field, (6.5, 6.5)))
 
 
-def test_empty_registry_reads_the_disk_cache(tmp_path, monkeypatch) -> None:
+def test_report_disk_hit_supplies_the_field_for_the_first_pose_edit(tmp_path, monkeypatch) -> None:
     _write_scene(tmp_path)
     clear_site_report_cache()
     form = _constraint_form()
@@ -537,9 +537,16 @@ def test_empty_registry_reads_the_disk_cache(tmp_path, monkeypatch) -> None:
     report = build_site_report(tmp_path, 6.5, 6.5, 0.0, 2.0, 2.0, constraint_form=form)
     assert calls == [1]
     _same_route(report, query_route(field, (6.5, 6.5)))
-    assert compatible_haul_field(haul_memory_identity(
+    loaded = compatible_haul_field(haul_memory_identity(
         tmp_path, form, None, 1.0, uses_landuse=True, diagonal=True,
-    )) is None
+    ))
+    assert loaded is not None
+
+    def unexpected_load(*args, **kwargs):
+        pytest.fail("the first pose edit tried to load the validated field again")
+
+    monkeypatch.setattr("experiments.haul_field_cache.get_or_build_haul_field", unexpected_load)
+    assert _publish_field(tmp_path, form) is loaded
 
 
 def test_reuse_keeps_only_the_latest_validated_field(tmp_path) -> None:

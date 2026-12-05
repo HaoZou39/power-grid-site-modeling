@@ -31,6 +31,17 @@ class LandusePolicy:
     costly: tuple[tuple[int, float], ...] = ()
 
 
+@dataclass(frozen=True)
+class SiteConstraints:
+    building_hard: np.ndarray
+    building_soft: np.ndarray
+    access_hard: np.ndarray
+    connector_blocked: np.ndarray | None
+    max_elevation_m: float | None
+    exclusion_zones: tuple[tuple[tuple[float, float], ...], ...]
+    feasible_zones: tuple[tuple[tuple[float, float], ...], ...]
+
+
 def default_policy() -> LandusePolicy:
     return LandusePolicy()
 
@@ -121,13 +132,16 @@ def compose_constraint_masks(
 
     chosen = policy or default_policy()
     hard = compose_hard_mask(landuse, polygons, chosen, feasible).astype(np.float32)
-    soft = hard.copy()
-    for class_id, cost in chosen.costly:
+    return hard, soft_cost_mask(landuse, hard, chosen)
+
+
+def soft_cost_mask(landuse: np.ndarray, hard: np.ndarray, policy: LandusePolicy) -> np.ndarray:
+    """Attach the configured costs to buildable cells in the final hard mask."""
+    soft = hard.astype(np.float32, copy=True)
+    for class_id, cost in policy.costly:
         _check_cost(cost)
-        soft[landuse == class_id] = np.float32(cost)
-    if chosen.costly:
-        soft = np.maximum(soft, hard)
-    return hard, soft
+        soft[(landuse == class_id) & (hard == 0)] = np.float32(cost)
+    return soft
 
 
 def rasterize_exclusions(

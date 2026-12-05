@@ -20,6 +20,7 @@ from experiments.haul_field_cache import (
     compatible_haul_field,
     get_or_build_haul_field,
     haul_memory_identity,
+    remember_compatible_haul_field,
     scene_source_signature,
 )
 from modeling.access_path import DEFAULT_ACCESS_SLOPE_LIMIT_DEG, access_warning
@@ -225,21 +226,26 @@ def _cached_site_report_field(
     _version: str,
 ) -> HaulFieldCacheResult:
     directory = Path(directory_name)
-    dem, walkable, segments, connector_blocked, segment_kinds, signature = _report_inputs(
-        directory, None if not constraints_json else json.loads(constraints_json))
-    return get_or_build_haul_field(
+    form = json.loads(constraints_json) if constraints_json else None
+    dem, walkable, segments, connector_blocked, segment_kinds, signature = _report_inputs(directory, form)
+    result = get_or_build_haul_field(
         directory,
         dem,
         walkable,
         segments,
         origin,
-        None if not constraints_json else json.loads(constraints_json),
+        form,
         uses_landuse=bool(constraints_json),
         access_elevation_weight=access_elevation_weight,
         connector_blocked=connector_blocked,
         segment_kinds=segment_kinds,
         source_signature=signature,
     )
+    if form is not None:
+        identity = haul_memory_identity(directory, form, origin, access_elevation_weight,
+                                       uses_landuse=True, diagonal=True, source_signature=signature)
+        remember_compatible_haul_field(identity, result.field)
+    return result
 
 
 def _report_inputs(directory, constraint_form, obstacle_mask=None):

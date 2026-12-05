@@ -350,6 +350,18 @@ def test_dijkstra_prefers_the_lower_cost_gate_with_or_without_diagonal_steps() -
     assert float(diag_values[0, 0]) < float(ortho_values[0, 0])
 
 
+@pytest.mark.parametrize("diagonal", [False, True])
+def test_equal_cost_gates_keep_row_major_settlement_and_the_first_predecessor(diagonal):
+    dem = np.zeros((9, 9), dtype=np.float32)
+    segments = np.array([[0.5, 0.5, 8.5, 0.5], [0.5, 8.5, 8.5, 8.5]])
+    field = build_haul_field(dem, np.ones_like(dem, dtype=bool), segments, diagonal=diagonal)
+    cells = sorted(((r, c) for r in range(1, 8) for c in range(9)),
+                   key=lambda cell: (min(cell[0], 8 - cell[0]), *cell))
+    np.testing.assert_array_equal(field.access_order, [row * 9 + col for row, col in cells])
+    route = query_route(field, (4.5, 4.5))
+    assert route["points"] == [(4.5, row + 0.5) for row in range(5)]
+
+
 def test_closed_diagonal_keeps_the_existing_cache_key(tmp_path) -> None:
     from experiments.haul_field_cache import _cache_key
 

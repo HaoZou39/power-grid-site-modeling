@@ -13,6 +13,14 @@ import numpy as np
 import torch
 
 
+def raster_is_finite(raster: torch.Tensor) -> torch.Tensor:
+    """Both extrema propagate NaN, so validation needs only two values on the device."""
+    if raster.is_floating_point() and raster.numel():
+        extrema = torch.stack(torch.aminmax(raster.detach()))
+        return torch.isfinite(extrema).all()
+    return torch.isfinite(raster).all()
+
+
 def compute_soft_footprint(
     pose_batch: torch.Tensor,
     rect_w_m: float,

@@ -385,17 +385,14 @@ def pose_records(
     pose = np.concatenate(poses)
     objectives = {name: np.concatenate([part[name] for part in objective_parts]) for name in objective_parts[0]}
     hard = {name: np.concatenate([part[name] for part in hard_parts]) for name in hard_parts[0]}
-    walkable, connector_blocked = _access_walkable(problem)
-    haul, blocked = haul_objectives(
-        problem.dem,
-        walkable,
-        problem.road_segments,
-        origin,
-        pose[:, :2],
-        field=field,
-        connector_blocked=connector_blocked,
-        segment_kinds=problem.road_segment_kinds,
-    )
+    if field is None:
+        walkable, connector_blocked = _access_walkable(problem)
+        haul, blocked = haul_objectives(problem.dem, walkable, problem.road_segments, origin, pose[:, :2],
+                                        connector_blocked=connector_blocked, segment_kinds=problem.road_segment_kinds)
+    else:
+        from modeling.haul_field import query_exact
+
+        haul, blocked = query_exact(field, pose[:, :2])
     return [
         _solution_record(index, None if raw is None else raw[index], pose[index], objectives, hard, haul[index], bool(blocked[index]))
         for index in range(len(pose))

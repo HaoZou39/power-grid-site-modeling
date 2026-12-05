@@ -10,7 +10,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from .masks import TensorHardFootprint
+from .masks import TensorHardFootprint, raster_is_finite
 
 
 def compute_obstacle_tensor_violation(obstacle_mask: torch.Tensor, footprint: TensorHardFootprint) -> torch.Tensor:
@@ -28,7 +28,7 @@ def compute_obstacle_soft_loss(
         raise ValueError(f"obstacle_mask must have shape [1, 1, H, W], got {tuple(obstacle_mask.shape)}")
     if not (obstacle_mask.device == grid.device == soft_mask.device):
         raise ValueError("obstacle_mask, grid, and soft_mask must be on the same device")
-    if not torch.isfinite(obstacle_mask).all() or not torch.isfinite(grid).all() or not torch.isfinite(soft_mask).all():
+    if not raster_is_finite(obstacle_mask) or not torch.isfinite(grid).all() or not torch.isfinite(soft_mask).all():
         raise ValueError("obstacle soft loss inputs contain NaN or Inf")
     b = grid.shape[0]
     patch = F.grid_sample(

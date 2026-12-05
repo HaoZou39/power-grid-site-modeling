@@ -182,24 +182,13 @@ _CONSTRAINT_KEYS = (
 @lru_cache(maxsize=4)
 def _scored_scene(constraints_json: str, device_name: str) -> tuple[Any, Any]:
     from config.project_config import resolve_guided_search_device
+    from experiments.site_context import prepare_pose_evaluation
 
     form = json.loads(constraints_json)
-    started = perf_counter()
-    problem, metadata = constrained_problem(form, resolve_guided_search_device(device_name), load_default_config().modeling)
-    problem_seconds = perf_counter() - started
-    field = _shared_haul_field(
-        problem,
-        metadata,
-        form,
-        float(form.get("access_elevation_weight", 1.0)),
+    return prepare_pose_evaluation(
+        form, resolve_guided_search_device(device_name), load_default_config().modeling,
+        float(form["access_elevation_weight"]),
     )
-    _LOGGER.info(
-        "pose_objectives scene_build problem_s=%.3f field_s=%.3f scene=%s",
-        problem_seconds,
-        perf_counter() - started - problem_seconds,
-        Path(metadata["scene_dir"]).name,
-    )
-    return problem, field
 
 
 def _publish_search(
