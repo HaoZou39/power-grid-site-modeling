@@ -176,6 +176,63 @@ def test_edited_artifact_identifies_each_reports_evaluation_context(tmp_path):
     assert path.read_bytes() == archived
 
 
+def test_edit_number_comes_from_original_catalog_not_published_subset(tmp_path, monkeypatch):
+    from experiments.routing_edited_store import EditedRoutesError, commit_route_reports, delete_route
+
+    case = tmp_path / "auto"
+    case.mkdir()
+    (case / "run_summary.json").write_text(json.dumps({"scene_name": "routing-test"}))
+    (case / "routing_portfolio_manifest.json").write_text('{"status":"complete"}')
+    complete = {"routes": [{"id": "first"}, {"id": "second"}, {"id": "last"}],
+                "screened_routes": [{"id": "extra", "number": 4}, {"id": "last", "number": 3}]}
+    catalog = case / "routes_all_pareto.json"
+    catalog.write_text(json.dumps(complete))
+    (case / "routes.json").write_text('{"routes":[{"id":"last"}]}')
+    reads = []
+    read_text = Path.read_text
+
+    def track_read(path, *args, **kwargs):
+        if path == catalog:
+            reads.append(path)
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", track_read)
+    args = dict(scene_name="routing-test", frame_id="grid", scene_revision="scene", evaluation={})
+    reports = [_route(3, [], "last"), _route(4, [(10, 8)], "extra")]
+    stored = commit_route_reports(tmp_path, case.name, **args, routes=reports, expected_revision=0)
+    assert stored["routes"]["last"]["report"]["points"] == reports[0]["points"]
+    delete_route(tmp_path, case.name, scene_name="routing-test", frame_id="grid", route_id="first", expected_revision=1)
+    with pytest.raises(EditedRoutesError, match="线路编号"):
+        commit_route_reports(tmp_path, case.name, **args, routes=[_route(1, [], "last")], expected_revision=2)
+    stored = commit_route_reports(tmp_path, case.name, **args, routes=reports, expected_revision=2)
+    assert stored["deleted_route_ids"] == ["first"]
+    assert stored["routes"]["extra"]["report"]["number"] == 4
+    assert reads == [catalog]
+    assert json.loads(catalog.read_bytes()) == complete
+
+
+def test_edit_number_in_legacy_case_and_filtered_snapshot(tmp_path):
+    from experiments.routing_edited_store import EditedRoutesError, commit_route_reports
+
+    case = tmp_path / "case"
+    case.mkdir()
+    (case / "run_summary.json").write_text(json.dumps({"scene_name": "routing-test"}))
+    path = case / "routes.json"
+    path.write_text('{"routes":[{"id":"first"},{"id":"last"}]}')
+    args = dict(scene_name="routing-test", frame_id="grid", scene_revision="scene", evaluation={})
+
+    def submit(number, revision):
+        return commit_route_reports(tmp_path, case.name, **args, routes=[_route(number, [], "last")], expected_revision=revision)
+
+    assert submit(2, 0)["workspace_revision"] == 1
+    path.write_text('{"routes":[{"id":"first","number":5},{"id":"last","number":27}]}')
+    assert submit(27, 1)["workspace_revision"] == 2
+    (case / "filter_snapshot.json").write_text('{"candidates":[{"id":"last","original_number":43,"data":{"id":"last"}}]}')
+    assert submit(43, 2)["workspace_revision"] == 3
+    with pytest.raises(EditedRoutesError, match="线路编号"):
+        submit(27, 3)
+
+
 def test_cancelled_batch_does_not_return_a_partial_result(tmp_path, monkeypatch):
     from plugins.routing_reevaluation_plugin import ReevaluateRoutesPlugin
 

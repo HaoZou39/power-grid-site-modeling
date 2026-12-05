@@ -109,7 +109,10 @@ def test_run_roundtrip_and_independent_input_snapshot(tmp_path, monkeypatch):
     assert summary["three_mode_counts"]["all_pareto"] == manifest["all_pareto_count"]
     assert summary["three_mode_counts"]["tortuosity_eligible"] >= summary["three_mode_counts"]["filtered"]
     published = {route["id"]: route for route in routes["routes"]}
-    for route in pareto["routes"]:
+    for number, route in enumerate(pareto["routes"], 1):
+        assert route["number"] == number
+        if "terrain_variant" in route:
+            assert route["terrain_variant"]["number"] == number
         if route["id"] in published:
             assert {key: route[key] for key in published[route["id"]]} == published[route["id"]]
     assert all(group["representative_route_id"] in manifest["filtered_route_ids"] for group in groups["groups"])

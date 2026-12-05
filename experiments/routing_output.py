@@ -75,6 +75,7 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
                           form: dict, metadata: dict, elapsed_s: float, *, timings: dict | None = None, reporter=None) -> dict:
     write_started = time.perf_counter()
     published = result.published_indices
+    numbers = {index: number for number, index in enumerate(result.pareto_indices, 1)}
 
     def solution_record(index):
         evaluation = result.evaluations[index]
@@ -94,6 +95,7 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
             if reporter is not None and written % form["algorithm"]["evaluation_batch_size"] == 0:
                 reporter(.9 + .08 * written / len(published), "report", f"正在逐批写出完整线路报告 {written}/{len(published)}")
             reports[index] = build_route_report(problem, result, index, evaluator)
+            reports[index]["number"] = numbers[index]
             if written:
                 stream.write(',\n')
             json.dump(reports[index], stream, ensure_ascii=False, allow_nan=False)

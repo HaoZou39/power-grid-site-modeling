@@ -8,7 +8,7 @@ import { addTower, moveTower, restoreInitialGeometry } from "../../.tmp-routing/
 import { ROUTING_CORRIDOR_COLOR, routingFeatures, syncRoutingLayer } from "../../.tmp-routing/routing/routing_layer.js";
 import { activateSiteFrame, siteFrame, siteFrameFromInfo } from "../../.tmp-routing/map/site_frame.js";
 import { SolutionGeneration } from "../../.tmp-routing/map/solution_generation.js";
-import { readRoutingExperiment } from "../../.tmp-routing/routing/routing_experiment.js";
+import { overlayEditedRoutes, readRoutingExperiment } from "../../.tmp-routing/routing/routing_experiment.js";
 import { routingCsv, routingJson } from "../../.tmp-routing/routing/routing_export.js";
 import { markConstraintReview, refreshConstraintStatus, reportGeometryId, routeGeometryKey, withPareto } from "../../.tmp-routing/routing/routing_review.js";
 import { exportFilterResult } from "../../.tmp-routing/results/filter_export.js";
@@ -468,7 +468,7 @@ const scene = { id: "test", frame: info };
 const texts = { "/routes": JSON.stringify(bundle), "/config": JSON.stringify(task) };
 const loaded = await readRoutingExperiment(record, scene, async (url) => texts[url]);
 assert.deepEqual(loaded.edit.defaults(schema).task("test", "run", frame), task);
-assert.deepEqual(loaded.bundle, { ...bundle, edited: false, routes: bundle.routes.map((route) => ({ ...route, baseline_points: route.points.map((point) => ({ ...point })) })) });
+assert.deepEqual(loaded.bundle, { ...bundle, edited: false, routes: bundle.routes.map((route, index) => ({ ...route, number: index + 1, baseline_points: route.points.map((point) => ({ ...point })) })) });
 const filterSnapshot = {
   schema_version: 1, problem_type: "routing", scene_name: "test", source_experiment_id: "removed-source",
   scene_version: { scene_revision: "old-revision" }, captured_at: "2026-11-19T00:00:00Z", scope: { display_mode: "all" },
@@ -1272,6 +1272,17 @@ const terrainRow = routingModeContent(terrainPortfolio, "filtered", terrainOptio
 const originalRow = routingModeContent(terrainPortfolio, "all", terrainOptions).allRoutes.find(row => row.id === terrainRow.id);
 assert.equal(terrainRow.objectives.length_3d_m - originalRow.objectives.length_3d_m, 2);
 assert.equal(originalRow.terrain_variant, undefined);
+const unnumberedInput = JSON.parse(previewText);
+const unnumbered = unnumberedInput.routes.map(({ number, ...row }) => row);
+const legacyRows = parseRoutingResult({ ...unnumberedInput, routes: unnumbered }, "scene", info).routes;
+const afterDeletion = overlayEditedRoutes(legacyRows, { deleted_route_ids: [legacyRows[0].id], routes: {} });
+assert.equal(routingRouteNumbers(afterDeletion)[legacyRows[1].id], 2, "重新打开删过线路的旧实验时保留原编号");
+const editedTerrain = { ...terrainRow, points: [terrainRow.points[0], terrainRow.points.at(-1)] };
+delete editedTerrain.terrain_refinement;
+const reopenedEdit = (report) => overlayEditedRoutes([terrainRow], { deleted_route_ids: [], routes: { [terrainRow.id]: { report } } })[0];
+assert.equal(reopenedEdit(editedTerrain).terrain_refinement, undefined, "人工删塔后不能把原塔位的微调报告套到新几何");
+assert.deepEqual(reopenedEdit({ ...terrainRow, terrain_refinement: undefined }).terrain_refinement, terrainRow.terrain_refinement,
+  "只重评工程约束时，保留同一几何的生成微调信息");
 assert.equal(routingFileRoutes(terrainPortfolio, []).find(row => row.id === terrainRow.id).objectives.length_3d_m, terrainRow.objectives.length_3d_m);
 assert.throws(() => parseRoutingPortfolio(JSON.stringify(terrainManifest), previewText, groupsText, null, "scene", info), /微调产物不完整/);
 const numbers = routingRouteNumbers(portfolio.routes);

@@ -1,5 +1,6 @@
 import type { SceneFrameInfo } from "../map/site_frame.js";
 import { RoutingEdit } from "./routing_edit.js";
+import { routeGeometryKey } from "./routing_review.js";
 import { parseRoutingResult } from "./routing_result.js";
 import type { RoutingBundle, RoutingSolution } from "./routing_result.js";
 import { readFilterSnapshot } from "../results/filter_snapshot.js";
@@ -30,7 +31,10 @@ export function overlayEditedRoute(route: RoutingSolution, edited: { deleted_rou
   if (edited?.deleted_route_ids.includes(route.id)) return null;
   const baseline = (route.baseline_points ?? route.points).map((point) => ({ ...point }));
   const report = edited?.routes[route.id]?.report;
-  const current = report ? { ...route, ...report, number: route.number, is_pareto: false, pareto_origin: "historical" as const } : route;
+  const terrain = report && route.terrain_refinement && routeGeometryKey(route) === routeGeometryKey(report)
+    ? route.terrain_refinement : undefined;
+  const current = report ? { ...report, terrain_refinement: report.terrain_refinement ?? terrain,
+    number: route.number, is_pareto: false, pareto_origin: "historical" as const } : route;
   return { ...current, baseline_points: baseline };
 }
 

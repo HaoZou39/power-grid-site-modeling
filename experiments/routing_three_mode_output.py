@@ -22,6 +22,7 @@ from algorithms.routing.three_mode import (
 )
 from config.project_config import load_default_config
 from algorithms.routing.types import RoutingResult
+from experiments.case_artifacts import number_routing_routes
 from experiments.routing_output import build_route_report, evaluated_route_report, write_routing_json
 from modeling.routing.building_clearance import reference_gaps
 from modeling.routing.context import RoutingProblem
@@ -46,6 +47,7 @@ def _revision(repository: Path) -> str | None:
 
 def write_three_mode_documents(directory: Path, header: dict, geometries: list[dict], portfolio: dict,
                                provenance: dict, *, experiment_id: str, screened: list[dict] | None = None) -> None:
+    geometries = number_routing_routes(geometries)
     identities = [item["id"] for item in geometries]
     if len(identities) != len(set(identities)):
         raise RuntimeError("full Pareto route ids are not unique")
@@ -65,6 +67,8 @@ def write_three_mode_documents(directory: Path, header: dict, geometries: list[d
     if set(filtered) != representatives or any(route_id not in by_id for route_id in filtered):
         raise RuntimeError("filtered routes are not saved A5 representatives")
     for geometry, value in zip(catalog, portfolio["tortuosity_k"], strict=True):
+        if "terrain_variant" in geometry:
+            geometry["terrain_variant"]["number"] = geometry["number"]
         if screened is not None:
             geometry = geometry["terrain_variant"]
         geometry["tortuosity_k"] = value

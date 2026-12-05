@@ -6,8 +6,10 @@ import hashlib
 import json
 import os
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 
+from experiments.case_artifacts import number_routing_routes
 from experiments.experiment_identity import ExperimentEditError as EditedRoutesError, experiment_directory
 from experiments.scene_lock import file_lock
 
@@ -41,18 +43,37 @@ def evaluation_digest(evaluation: dict) -> str:
 
 
 def _candidate_numbers(directory: Path) -> dict[str, int]:
+    path = directory / "filter_snapshot.json"
+    if not path.is_file():
+        manifest = directory / "routing_portfolio_manifest.json"
+        complete = manifest.is_file() and json.loads(manifest.read_text(encoding="utf-8")).get("status") == "complete"
+        path = directory / ("routes_all_pareto.json" if complete else "routes.json")
+    if not path.is_file():
+        raise EditedRoutesError("实验的线路目录缺失。")
+    stat = path.stat()
+    return _catalog_numbers(path, (stat.st_ino, stat.st_mtime_ns, stat.st_size))
+
+
+@lru_cache(maxsize=16)
+def _catalog_numbers(path: Path, stamp: tuple[int, int, int]) -> dict[str, int]:
+    """Keep only the id/number pairs from each immutable version of the source file."""
+    document = json.loads(path.read_text(encoding="utf-8"))
     numbers: dict[str, int] = {}
-    for name in ("routes.json", "routes_all_pareto.json", "filter_snapshot.json"):
-        path = directory / name
-        if not path.is_file():
-            continue
-        document = json.loads(path.read_text(encoding="utf-8"))
-        rows = document.get("candidates") if name == "filter_snapshot.json" else [*(document.get("routes") or []), *(document.get("screened_routes") or [])]
-        for row in rows or []:
-            route = row.get("data") if name == "filter_snapshot.json" and isinstance(row, dict) else row
-            number = row.get("original_number") if name == "filter_snapshot.json" and isinstance(row, dict) else route.get("number") if isinstance(route, dict) else None
-            if isinstance(route, dict) and isinstance(route.get("id"), str) and isinstance(number, int) and route["id"] not in numbers:
-                numbers[route["id"]] = number
+    try:
+        if path.name == "filter_snapshot.json":
+            catalogs = [[{"id": item["data"]["id"], "number": item["original_number"]} for item in document["candidates"]]]
+        else:
+            catalogs = [document["routes"], document.get("screened_routes", [])]
+        for catalog in catalogs:
+            for route in number_routing_routes(catalog):
+                route_id, number = route["id"], route["number"]
+                if not isinstance(route_id, str) or not route_id or numbers.get(route_id, number) != number:
+                    raise ValueError("线路身份与显示编号不一致。")
+                numbers[route_id] = number
+        if len(set(numbers.values())) != len(numbers):
+            raise ValueError("线路显示编号重复。")
+    except (ValueError, KeyError, TypeError) as exc:
+        raise EditedRoutesError(f"实验线路目录无效：{exc}") from exc
     if not numbers:
         raise EditedRoutesError("实验没有可编辑的线路。")
     return numbers

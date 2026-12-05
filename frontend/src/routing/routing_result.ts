@@ -152,17 +152,16 @@ export function parseRoutingResult(text: string | RoutingBundle, sceneName: stri
   if (!sameSceneGrid(result.frame, frame)) throw new Error("历史结果的网格已变化，不能套用当前场景坐标。");
   const ids = new Set<string>();
   const numbers = new Set<number>();
-  for (const route of result.routes) {
+  for (const [index, route] of result.routes.entries()) {
     if (!route || typeof route.id !== "string" || !route.id || ids.has(route.id)
       || (typeof route.is_feasible !== "boolean" && !(route.is_feasible === null && route.manual_edit_pending_evaluation === true))
       || typeof route.is_pareto !== "boolean"
       || !Array.isArray(route.points) || route.points.length < 2
       || route.points.some((point) => !point || !Number.isFinite(point.x) || !Number.isFinite(point.y))) throw new Error("线路接点数据无效。");
     ids.add(route.id);
-    if (route.number !== undefined) {
-      if (!Number.isSafeInteger(route.number) || route.number < 1 || numbers.has(route.number)) throw new Error("线路显示编号无效或重复。");
-      numbers.add(route.number);
-    }
+    if (route.number === undefined) route.number = index + 1;
+    if (!Number.isSafeInteger(route.number) || route.number < 1 || numbers.has(route.number)) throw new Error("线路显示编号无效或重复。");
+    numbers.add(route.number);
     if (route.is_feasible && !route.manual_edit_pending_evaluation && ["tower_count", "length_3d_m", "crossing_3d_m"].some(
       (key) => !Number.isFinite(route.objectives?.[key as keyof RoutingObjectives]))) throw new Error("可行线路的目标值无效。");
     if (route.is_feasible && !route.manual_edit_pending_evaluation && "bend_sum_rad" in route.objectives && !Number.isFinite(route.objectives.bend_sum_rad)) throw new Error("可行线路的目标值无效。");
