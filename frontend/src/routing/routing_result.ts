@@ -374,11 +374,14 @@ function detailNumbers(details: readonly RoutingViolationDetail[], key: "tower" 
 export function routingViolationLines(route: RoutingSolution, task?: Record<string, unknown> | null): string[] {
   if (routeMetricsPending(route) || route.is_feasible !== false) return [];
   const details = route.violation_details;
-  if (Array.isArray(details) && details.length > 0) return formatViolationDetails(details);
+  if (Array.isArray(details) && details.length > 0) {
+    const lines = formatViolationDetails(details, (route.points?.length ?? 0) - 1);
+    if (lines.length) return lines;
+  }
   return legacyViolationLines(route, task);
 }
 
-function formatViolationDetails(details: readonly RoutingViolationDetail[]): string[] {
+function formatViolationDetails(details: readonly RoutingViolationDetail[], spanCount: number): string[] {
   const grouped = new Map<RoutingViolationDetail["kind"], RoutingViolationDetail[]>();
   for (const item of details) {
     const rows = grouped.get(item.kind) ?? [];
@@ -389,7 +392,14 @@ function formatViolationDetails(details: readonly RoutingViolationDetail[]): str
   const blocked = detailNumbers(grouped.get("blocked") ?? [], "tower");
   if (blocked.length) lines.push(`禁止落塔：第${blocked.join("、")}基塔的塔基与不可建区域冲突。`);
   const crossings = detailNumbers(grouped.get("forbidden_crossing") ?? [], "span");
-  if (crossings.length) lines.push(`禁止跨越：第${crossings.join("、")}档与禁止跨越区冲突。`);
+  if (crossings.length === 1 && crossings[0] >= 1 && crossings[0] <= spanCount) {
+    const span = crossings[0];
+    const from = span === 1 ? "起点" : `${span - 1}号塔`;
+    const to = span === spanCount ? "终点" : `${span}号塔`;
+    lines.push(`第${span}档（${from}到${to}）的线路触及禁跨区。`);
+  } else if (crossings.length) {
+    lines.push(`第${crossings.join("、")}档线路触及禁跨区。`);
+  }
   for (const item of [...(grouped.get("span_excess") ?? [])].sort((left, right) => (left.span ?? 0) - (right.span ?? 0))) {
     lines.push(`档距超限：第${item.span}档档距${formatMeasure(item.length_m ?? 0)} m，超过上限${formatMeasure(item.limit_m ?? 0)} m。`);
   }

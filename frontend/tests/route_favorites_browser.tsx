@@ -31,12 +31,14 @@ window.fetch = async (input, init) => {
     const payload = JSON.parse(String(init?.body));
     if (payload.plugin_id === "routing.reevaluate_routes") {
       reviewPosts++;
+      if (restoredReport) return Response.json({ job_id: "restored-route", config: payload.config, status: "queued" }, { status: 202 });
       return Response.json({ job_id: "lost-review", config: payload.config, status: "queued" }, { status: 202 });
     }
     submitted.push(payload.config);
     submittedJob = { job_id: "workflow-job", plugin_id: payload.plugin_id, config: payload.config, status: "queued", progress: 0 };
     return Response.json(submittedJob, { status: 202 });
   }
+  if (url.endsWith("/jobs/restored-route")) return Response.json({ job_id: "restored-route", status: "succeeded", result: { data: { data_version: reviewVersion, routes: [restoredReport] } } });
   if (url.endsWith("/jobs/lost-review")) return Response.json({ detail: "job not found" }, { status: 404 });
   if (url.includes("/jobs/workflow-job")) return Response.json(submittedJob);
   const match = /scenes\/([^/]+)\/route-favorites(?:\/(.*))?$/.exec(url);
@@ -75,6 +77,7 @@ function Harness({ sceneId, blockStart }: { sceneId: string; blockStart?: boolea
 const route = { id: "candidate", points: [{ x: 2, y: 8 }, { x: 16, y: 12 }, { x: 28, y: 8 }] } as RoutingSolution;
 const reviewArtifacts: Record<string, unknown> = {};
 let reviewPosts = 0;
+let restoredReport: RoutingSolution | undefined;
 const root = createRoot(document.querySelector("#root")!);
 function check(value: unknown, message: string) { if (!value) throw new Error(message); }
 async function until(condition: () => boolean) {
@@ -182,9 +185,11 @@ async function run() {
     objectives: { tower_count: 1, length_3d_m: 30, crossing_3d_m: 0 }, spans: [], turns_deg: [], tower_slopes_deg: [] }));
   reviewArtifacts["routes.json"] = { schema_version: 1, problem_type: "routing", scene_name: "review", frame: reviewFrame, data_version: reviewVersion, routes };
   reviewArtifacts["resolved_config.json"] = task;
+  const movedRoute = { ...routes[1], is_feasible: false, points: routes[1].points.map((p, j) => j === 1 ? { ...p, x: p.x + 1 } : p),
+    violation_details: [{ kind: "forbidden_crossing", span: 2 }] };
   reviewArtifacts["routes_edited.json"] = { schema_version: 1, experiment_id: "review-case", ...reviewVersion, workspace_revision: 2,
     evaluation: task, evaluation_hash: "new", deleted_route_ids: [], routes: Object.fromEntries(routes.map((report, i) =>
-      [report.id, { report, scene_revision: "current", evaluation_hash: i ? "new" : "old" }])) };
+      [report.id, { report: i ? movedRoute : report, scene_revision: "current", evaluation_hash: i ? "new" : "old" }])) };
   await controller.loadHistory({ id: "review-case", summary: { is_case: true },
     artifacts: Object.keys(reviewArtifacts).map(name => ({ name, url: "/review-fixture/" + name })) } as ExperimentRecord);
   await until(() => controller.catalog.length === 2 && !controller.sharedPower.blocked && !controller.clusters.blocked);
@@ -199,7 +204,16 @@ async function run() {
   check(joined!.every(ok => !ok), "任务丢失须结束所有等待中的操作");
   const retry = await controller.reviewRoutes([older]);
   check(!retry && Number(reviewPosts) === 2, "任务丢失后应能重新提交评价");
-  output.textContent = "PASS: favorites, lookup by review context, interrupted review and retry";
+  await until(() => !controller.reviewJobId && !controller.reviewing);
+  flushSync(() => controller.selectRoute(latest.id));
+  check(controller.selected?.is_feasible === false && controller.selected.points[1].x === movedRoute.points[1].x, "应从移塔后的不可行线路恢复");
+  restoredReport = { ...latest, points: latest.baseline_points!, is_feasible: true, violation_details: [] };
+  await controller.restoreSelected();
+  await until(() => !controller.reviewJobId && !controller.reviewing);
+  check(controller.selected?.is_feasible === true && !controller.selected.manual_edit_pending_evaluation && controller.selected.points[1].x === routes[1].points[1].x,
+    "恢复初始塔位后应显示本次重评的可行结果");
+  check(controller.catalog.find(r => r.id === older.id)?.constraint_review_pending, "恢复一条线路应保留其他线路的待评状态");
+  output.textContent = "PASS: favorites, lookup by review context, interrupted review, retry, and restore of an infeasible route";
   output.setAttribute("data-result", "PASS");
 }
 void run().catch((error) => { output.textContent = output.textContent + String(error.stack ?? error) + JSON.stringify({ ready: controller?.routeFavorites.ready, error: controller?.routeFavorites.error, records: controller?.routeFavorites.favorites, posts }); output.setAttribute("data-result", "FAIL"); });

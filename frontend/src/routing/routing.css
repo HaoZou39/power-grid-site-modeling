@@ -113,6 +113,8 @@
 .routing-detail-card .drawer-close:disabled { opacity: .45; cursor: not-allowed; }
 .routing-detail-card .hud-actions + .hud-actions { margin-top: 8px; }
 .routing-detail-card .hud-evaluation { margin: 8px 0; }
+.routing-infeasibility ul, .routing-infeasibility p { margin: 4px 0 0; color:var(--ink-strong); font-weight:400; line-height:1.6; }
+.routing-infeasibility ul { padding-inline-start:1.35em; }
 .routing-detail-card .routing-inspection-text + .hud-kicker { margin-top: 12px; }
 .routing-detail-card details { margin-top: 14px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent); }
 .routing-detail-card details table { width: 100%; }

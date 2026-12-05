@@ -689,7 +689,7 @@ Run `tests/test_shared_power_lines.py` for ZIP validation, version conflicts, au
 
 ## Route favorites
 
-`tests/test_route_favorites.py` protects API persistence, duplicate creation, scene isolation, invalid geometry, read-only scenes, snapshot replacement after deletion, and equality with manually drawn existing-line evaluation. Route favorites never enter candidate collections; clearing candidates retains their independent state. Browser regression coverage lives in `frontend/tests/route_favorites_browser.tsx`, including the original detail-card action: save, two-step removal, cancel, failed removal retention, and restoring the save action without opening a separate popup.
+`tests/test_route_favorites.py` protects API persistence, duplicate creation, scene isolation, invalid geometry, read-only scenes, snapshot replacement after deletion, and equality with manually drawn existing-line evaluation. Route favorites never enter candidate collections; clearing candidates retains their independent state. Browser regression coverage lives in `frontend/tests/route_favorites_browser.tsx`, including the original detail-card action: save, two-step removal, cancel, failed removal retention, and restoring the save action without opening a separate popup. The same controller test restores a moved tower on an infeasible route, checks that the returned report clears the pending state for the original geometry, and verifies that other routes keep their review status.
 
 The route favorites browser fixture reopens reports from two evaluation contexts, checks that an interrupted review releases all waiting actions, and submits a retry. The saved workspace fixture keeps the corridor and filters captured at the click while updating reviewed metrics.
 

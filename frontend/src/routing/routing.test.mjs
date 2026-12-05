@@ -1138,7 +1138,7 @@ const violationRoute = { ...solution, is_feasible: false, violations: {
 ] };
 assert.deepEqual(routingViolationLines(violationRoute), [
   "禁止落塔：第5、8基塔的塔基与不可建区域冲突。",
-  "禁止跨越：第3、7档与禁止跨越区冲突。",
+  "第3、7档线路触及禁跨区。",
   "档距超限：第3档档距450 m，超过上限400 m。",
   "转角超限：第5基塔转角95.6°，超过上限90°。",
   "塔基重叠：第4基塔与第5基塔、第6基塔与第8基塔的塔基重叠。",
@@ -1146,6 +1146,13 @@ assert.deepEqual(routingViolationLines(violationRoute), [
   "高程无效：起点、第2基塔高程数据缺失或无效。",
   "无效几何：第3、4档长度为0。",
 ]);
+const threeSpans = ["start", "tower", "tower", "end"].map((role, x) => ({ x, y: 0, role }));
+for (const [span, endpoints] of [[1, "起点到1号塔"], [2, "1号塔到2号塔"], [3, "2号塔到终点"]]) {
+  const single = { ...violationRoute, points: threeSpans, violation_details: [{ kind: "forbidden_crossing", span }] };
+  assert.deepEqual(routingViolationLines(single), [`第${span}档（${endpoints}）的线路触及禁跨区。`]);
+}
+const directCrossing = { ...violationRoute, points: [threeSpans[0], threeSpans[3]], violation_details: [{ kind: "forbidden_crossing", span: 1 }] };
+assert.deepEqual(routingViolationLines(directCrossing), ["第1档（起点到终点）的线路触及禁跨区。"]);
 assert.equal(routingViolationLines(violationRoute).some((line) => line.includes("累计") || line.includes("存在")), false);
 assert.equal(routingViolationSummary(violationRoute).startsWith("禁止落塔："), true);
 assert.deepEqual(routingViolationLines({ ...violationRoute, manual_edit_pending_evaluation: true }), []);
@@ -1154,7 +1161,9 @@ assert.deepEqual(routingViolationLines({ ...violationRoute, evaluation_error: "�
 assert.deepEqual(routingViolationLines({ ...solution, is_feasible: true, violation_details: [] }), []);
 const legacyRoute = { ...solution, is_feasible: false, violations: { blocked_tower_count: 2, span_excess_m: 12.5 },
   spans: [{ horizontal_m: 450, length_3d_m: 450, crossing_3d_m: 0 }], turns_deg: [95.6] };
-const legacyLines = routingViolationLines(legacyRoute, { max_span_m: 400, max_turn_deg: 90 });
+const legacyLimits = { max_span_m: 400, max_turn_deg: 90 };
+const legacyLines = routingViolationLines(legacyRoute, legacyLimits);
+assert.deepEqual(routingViolationLines({ ...legacyRoute, violation_details: [{ kind: "blocked" }] }, legacyLimits), legacyLines);
 assert.equal(legacyLines.some((line) => line.includes("第1档水平档距")), true);
 assert.equal(legacyLines.some((line) => line.includes("累计超出")), false);
 assert.equal(legacyLines.some((line) => line.includes("存在 2 处违反禁止落塔")), true);

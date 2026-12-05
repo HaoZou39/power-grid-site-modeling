@@ -365,6 +365,8 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   }, [towerEditRouteId]);
   const replaceRoute = useCallback((route: RoutingBundle["routes"][number]) => {
     const replaceIn = (rows: RoutingBundle["routes"]) => rows.map((item) => item.id === route.id ? route : item);
+    // Restoring starts a review in this event, before React renders the new geometry.
+    routesRef.current = replaceIn(routesRef.current);
     if (!activePortfolio) setBundle((current) => current ? { ...current, routes: replaceIn(current.routes) } : current);
     else setPortfolio((current) => {
       if (!current) return current;

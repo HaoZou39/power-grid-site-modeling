@@ -1,7 +1,7 @@
 import type { SchemeProjection, SchemeScreenRect } from "../map/scheme_panel_geometry";
 import { SchemeConnector } from "../map/scheme_connector";
 import type { WorkspaceBounds } from "../map/scheme_connector";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import type { RefObject } from "react";
 import type { SchemePanelPlacement } from "../map/use_scheme_panel";
 import type { SiteFrame } from "../map/site_frame";
@@ -26,6 +26,7 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
   zIndex: number; onBringToFront: () => void;
 }) {
   const panelRef = useRef<HTMLElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const currentProjection = projection?.target.schemeId === route.id ? projection : null;
   const anchor = currentProjection?.anchor ?? null;
   const panel = useSchemePanel(panelRef, {
@@ -40,6 +41,11 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
   const maxTurn = maxTurnText(route);
   const number = state.routeNumbers?.[route.id];
   const pending = routeMetricsPending(route);
+  const infeasible = !pending && route.is_feasible === false;
+  const violationLines = routingViolationLines(route, task);
+  useEffect(() => {
+    if (infeasible && contentRef.current) contentRef.current.scrollTop = 0;
+  }, [infeasible, selectionKey]);
   const spanSource = pending
     ? route.spans.map((span) => ({ horizontal_m: span.horizontal_m, length_3d_m: null, crossing_3d_m: null }))
     : route.spans;
@@ -55,7 +61,13 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
     <div className="scheme-card-head panel-drag-handle" {...panel.dragHandleProps}>
       <strong>{number ? `线路 ${number}` : "线路详情"}{tower && ` · 塔位 ${tower.number}`}</strong><button type="button" className="drawer-close" disabled={towerEdit} onClick={onClose}>关闭</button>
     </div>
-    <div className="scheme-card-content">
+    <div className="scheme-card-content" ref={contentRef}>
+      {infeasible && <section className="hud-evaluation error routing-infeasibility" aria-label="线路不可行原因">
+        <strong>{state.resultStale ? "上次评价判定线路不可行" : "线路不可行"}</strong>
+        {violationLines.length > 0
+          ? <ul>{violationLines.map((line, index) => <li key={index}>{line}</li>)}</ul>
+          : <p>这份评价报告没有记录具体原因。</p>}
+      </section>}
       {tower ? <>
         <dl className="tower-terrain" aria-label="塔基地形">
           <div><dt>地面海拔</dt><dd>{tower.elevation ?? "—"}{pending && tower.elevation && <small>上次评价</small>}</dd></div>
@@ -64,7 +76,6 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
         </dl>
         <p className="tower-coordinates"><span>经度 {tower.longitude}</span><span>纬度 {tower.latitude}</span></p>
         {!pending && (!tower.elevation || !tower.relief || !tower.slope) && <p className="hud-note">— 表示暂无地形数据。</p>}
-        {!pending && route.is_feasible === false && <p className="hud-evaluation">本线路不可行。</p>}
         {state.resultStale && !pending && <p className="hud-evaluation">当前显示上次配置的结果。</p>}
         <details key={`${route.id}-${tower.number}`}><summary>更多指标</summary>
           <p className="hud-note">塔基高差是塔基范围内最高与最低地面的高程差，越小越平坦。</p>
@@ -82,10 +93,6 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
       {!towerEdit && route.manual_edit_pending_evaluation && !route.constraint_review_pending && !route.evaluation_error &&
         <p className="hud-evaluation">工程指标待重新评价。 <button type="button" disabled={busy} onClick={onRetry}>重新评价本线路</button></p>}
       {outsideFilter && <p className="hud-evaluation">已超出当前筛选条件</p>}
-      {!routeMetricsPending(route) && route.is_feasible === false && <div>
-        <p className="hud-kicker">工程约束违反原因</p>
-        {routingViolationLines(route, task).map((line, index) => <p key={`${index}:${line}`} className="routing-inspection-text">{line}</p>)}
-      </div>}
       <div className="hud-actions">
         <RoutingFavoriteAction key={`${route.id}:${favoriteId ?? ""}`} favoriteId={favoriteId} busy={favoriteDisabled}
           saving={favoriteSaving} onSave={onFavorite} onRemove={onRemoveFavorite} />
