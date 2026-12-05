@@ -2649,3 +2649,11 @@ IGD+ 五 seed 中位数如下，越小越好；每列使用自己的共同经验
 - **目的与入口** 合并本地 `7bffc63` 与远端 `2fbc175`，保留数据入口更名、选线隐藏随机种子并使用默认值、CPU/GPU 控件前移，以及远端完整候选快照和走廊筛选更新。
 - **验证与输出** 前端 `build`、`test:routing`、`git diff --check` 通过；只解决助手说明和实验记录冲突，无正式算法产物，无需清理过期文件。
 - **相关提交与状态** 本条记录所在合并提交；状态 **有效**。
+
+## 2026-12-05 选址框选与重评记录验收
+
+- **目的与入口** 验证优化提交后收起工作栏、框选方案琥珀色高亮、结果面板的重评范围，以及同步单点评价和异步选定方案重评的持久化。入口为 `tests/test_scene_compute.py`、前端 `test:problem-snapshot`、`test:routing`、`build` 和 `frontend/tests/site_review_browser.mjs`。
+- **配置与输出** torch311 CPU 隔离场景，两个站址分别走坐标变更和带新禁区的选定重评。Edge 隔离夹具使用本机 Vite 5199。正式结果记录为来源实验内的 `site_poses_edited.json`。验收使用临时目录，无正式算法产物。
+- **结果** 浏览器恢复已保存结果，显示正确的待重评数量，框选只高亮和提交选定站址。后端从 artifact 接口读回两条完整记录及各自评价上下文，旧版本请求被拒绝，原始方案表保持原样。前端两组回归与生产构建通过。扩展后端回归 63 项通过，现有选线路线报告对 Pareto 标记的断言失败；Windows 无符号链接权限的目录清理用例被排除。
+- **临时文件** `.tmp-pytest-site-review`、`.tmp-site-review-edge`、`frontend/.tmp-site-review-openapi.json` 和 `frontend/.tmp-site-review-generated.ts` 仅为本轮测试或 OpenAPI 生成中间文件，验收后清除。
+- **相关提交与状态** 本条记录所在提交。状态 **有效**。

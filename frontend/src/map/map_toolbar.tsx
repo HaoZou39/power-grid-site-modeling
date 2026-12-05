@@ -57,7 +57,9 @@ export function MapToolbar({
   poseAddDisabledReason,
   routing,
   filteredResults,
+  siteBoxSelection,
 }: {
+  siteBoxSelection?: { active: boolean; disabled: boolean; onToggle: () => void };
   filteredResults?: FilterFileActions;
   routing?: RoutingToolbar;
   poseAddDisabled?: boolean;
@@ -139,6 +141,11 @@ export function MapToolbar({
     onToggleTheme,
     poseAddDisabled,
     poseAddDisabledReason,
+  });
+  if (siteBoxSelection && !routing) baseCommands.push({
+    id: "site-box-selection", group: "编辑", label: siteBoxSelection.active ? "取消框选" : "框选方案",
+    active: siteBoxSelection.active, disabled: siteBoxSelection.disabled && !siteBoxSelection.active,
+    quick: false, run: siteBoxSelection.onToggle,
   });
   const commands = routing ? routingToolbarCommands(baseCommands, routing) : baseCommands;
   return (
@@ -242,7 +249,7 @@ function EditRibbon({
   onLanduseClass: (value: LanduseEditClass) => void;
 }) {
   const byId = (id: string) => commands.find((command) => command.id === id);
-  const loose = ["erase", "origin", "pose-add", "adjust"];
+  const loose = ["erase", "origin", "pose-add", "adjust", "site-box-selection"];
   const classDisabled = (id: LanduseEditClass) => byId(`landuse-${id}`)?.disabled ?? false;
   const clearDisabled = byId("landuse-clear-class")?.disabled ?? false;
   const pan = byId("pan");

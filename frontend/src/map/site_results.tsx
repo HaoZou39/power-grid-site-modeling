@@ -31,6 +31,7 @@ export function SiteResults({
   comparedIds,
   onToggleCompare,
   onSelect,
+  review,
   sourceKey,
   onRetainedChange, caseContext, restoredSnapshot, onFilterSourceChange,
 }: {
@@ -48,6 +49,11 @@ export function SiteResults({
   comparedIds: readonly string[];
   onToggleCompare: (id: string) => void;
   onSelect: (id: string) => void;
+  review?: {
+    boxed: ReadonlySet<string>; pending: number; failed: number; selecting: boolean; busy: boolean; disabled: boolean;
+    onBox: () => void; onClearBox: () => void; onReviewBox: () => void; onReviewPending: () => void; onRetryFailed: () => void;
+    status?: string; onCancel?: () => void;
+  };
   sourceKey: string;
   onRetainedChange: (ids: string[]) => void;
 }) {
@@ -146,7 +152,6 @@ export function SiteResults({
     if (stage && displaySort?.key === stage.key) setDisplaySort(null);
   }
   function clearRanking() { ranking.clear(); setDisplaySort(null); }
-  const firstLayer = poses.filter((pose) => !pose.manual && (pose.paretoLayer ?? 1) === 1).length;
   const extraLayers = poses.filter((pose) => !pose.manual && (pose.paretoLayer ?? 1) > 1).length;
   const manual = poses.filter((pose) => pose.manual).length;
   const panelRef = useRef<HTMLElement>(null);
@@ -168,11 +173,27 @@ export function SiteResults({
     aria-label="选址方案"
   >
     <div className="site-results-head panel-drag-handle" title="拖动选址列表" {...panel.dragHandleProps}>
-      <h2>选址方案 · {firstLayer} 个可行 Pareto 站址</h2>
+      <h2>选址方案 · {poses.length} 个站址</h2>
       <RankingMapOptions mode={mapMode} onChange={setMapMode} />
       <button type="button" className="agent-min" aria-label="关闭选址方案" title="关闭"
         onClick={onClose}>×</button>
     </div>
+    {review && <div className="site-review-actions" aria-label="方案重评">
+      <button type="button" aria-pressed={review.selecting} disabled={review.disabled && !review.selecting}
+        onClick={review.onBox}>{review.selecting ? "取消框选" : "框选方案"}</button>
+      {review.boxed.size > 0 && <>
+        <button type="button" disabled={review.disabled} onClick={review.onReviewBox}>重评所选方案（{review.boxed.size}）</button>
+        <button type="button" onClick={review.onClearBox}>清除框选</button>
+      </>}
+      {review.pending > 0 && <button type="button" disabled={review.disabled} onClick={review.onReviewPending}>
+        重评全部待评方案（{review.pending}）
+      </button>}
+      {review.failed > 0 && <button type="button" disabled={review.disabled} onClick={review.onRetryFailed}>
+        重试失败方案（{review.failed}）
+      </button>}
+      {review.busy && <span role="status">{review.status || "正在重评方案…"}</span>}
+      {review.onCancel && <button type="button" onClick={review.onCancel}>取消重评</button>}
+    </div>}
     <div className="site-results-body"><div className="site-results-meta">
       <p>地图随筛选实时更新；筛除项在列表中置灰。</p>
       {(extraLayers > 0 || manual > 0) && <p>
@@ -200,7 +221,7 @@ export function SiteResults({
       <tbody>
         {displayRows.map(({ item: choice, sourceIndex, state, filteredAt }) => <tr key={choice.id}
           className={state === "filtered" ? "ranking-filtered" : state === "unavailable" ? "ranking-unavailable" : undefined}
-          aria-selected={choice.id === selectedId} onClick={() => onSelect(choice.id)}>
+          aria-selected={choice.id === selectedId} data-boxed={review?.boxed.has(choice.id) || undefined} onClick={() => onSelect(choice.id)}>
           <td onClick={(event) => event.stopPropagation()}>
             <input type="checkbox" aria-label={`对比方案 ${sourceIndex + 1}`} checked={comparedIds.includes(choice.id)} onChange={() => onToggleCompare(choice.id)} />
           </td>

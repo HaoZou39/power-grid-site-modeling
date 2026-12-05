@@ -5,6 +5,7 @@ import { adaptProblemSnapshot, selectProblemArtifacts } from "./problem_snapshot
 import type { ProblemSnapshot } from "./problem_snapshot";
 import type { SearchConfig, SiteReportBody } from "./map/site_edit";
 import type { PoseObjectives } from "./map/decision_run";
+import type { RecordedSitePose } from "./map/site_edited_result";
 import type { SceneFrameInfo } from "./map/site_frame";
 import type { FavoritePointRecord } from "./map/favorite_points";
 import type { RouteFavorite } from "./routing/route_favorites";
@@ -535,7 +536,10 @@ export const fetchSiteReport = (
 /** Same columns as the search's solution table, for poses placed outside the search. */
 export const fetchPoseObjectives = (
   sceneId: string,
-  body: Omit<SearchConfig, "scene_name"> & { poses: { x: number; y: number; theta: number }[] },
+  body: Omit<SearchConfig, "scene_name"> & {
+    poses: (Omit<RecordedSitePose, "id"> & { id?: string })[];
+    source_experiment_id?: string; expected_revision?: string;
+  },
   signal?: AbortSignal,
 ) => request<{ items: PoseObjectives[] }>(`/api/v1/scenes/${encodeURIComponent(sceneId)}/pose-objectives`, {
   method: "POST",

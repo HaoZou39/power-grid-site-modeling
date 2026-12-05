@@ -1323,21 +1323,41 @@ export interface components {
              * @default 30
              */
             highway_setback_m?: number;
+            /** Max Elevation M */
+            max_elevation_m?: number | null;
             /** Origin X */
             origin_x?: number | null;
             /** Origin Y */
             origin_y?: number | null;
             /** Poses */
-            poses: components["schemas"]["PoseRequest"][];
+            poses: components["schemas"]["RecordedPoseRequest"][];
+            /** Source Experiment Id */
+            source_experiment_id?: string | null;
+            /** Expected Revision */
+            expected_revision?: string | null;
         };
-        /** PoseRequest */
-        PoseRequest: {
+        /** RecordedPoseRequest */
+        RecordedPoseRequest: {
             /** X */
             x: number;
             /** Y */
             y: number;
             /** Theta */
             theta: number;
+            /** Id */
+            id?: string | null;
+            /**
+             * Manual
+             * @default false
+             */
+            manual?: boolean;
+            /**
+             * Pareto Layer
+             * @default 1
+             */
+            pareto_layer?: number;
+            /** Derived From */
+            derived_from?: string | null;
         };
         /**
          * PreferenceDefaults

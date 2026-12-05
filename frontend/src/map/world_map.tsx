@@ -102,6 +102,7 @@ export function WorldMap({
   captureRef,
   routing = null,
   rectSelecting = false,
+  rectSelectingSites = false,
   onRectSelect,
   onRectSelectCancel,
   buildPreviewRing = null,
@@ -163,14 +164,17 @@ export function WorldMap({
   onSelectFavorite: (favoriteId: string) => void;
   captureRef?: MutableRefObject<WorldMapCapture | null>;
   routing?: RoutingMapState | null;
-  /** When true, a drag on the map reports two WGS84 corners to build a scene from. */
+  /** A drag reports two WGS84 corners for scene creation or site selection. */
   rectSelecting?: boolean;
+  rectSelectingSites?: boolean;
   onRectSelect?: (a: { lng: number; lat: number }, b: { lng: number; lat: number }) => void;
   onRectSelectCancel?: () => void;
   /** Closed WGS84 ring of a scene square that has not been built yet. */
   buildPreviewRing?: readonly [number, number][] | null;
   buildPreviewFocusToken?: number;
 }) {
+  const rectSelectingRef = useRef(rectSelecting);
+  rectSelectingRef.current = rectSelecting;
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const lastCorridorCommand = useRef<RoutingCorridorView["cameraCommand"]>(undefined);
@@ -468,6 +472,7 @@ export function WorldMap({
       popup.setLngLat(event.lngLat).setText(target.kind === "origin" ? "点击删除进货原点" : target.kind === "favorite" ? "点击删除收藏点" : target.kind === "pose" ? "点击删除优化方案" : target.kind === "landuse" ? "点击删除土地类型图斑" : target.kind === "routing-route" ? "点击删除整条线路" : target.kind === "routing-favorite-line" ? "点击取消收藏" : target.kind === "routing-existing-line" ? "点击删除整条既有线路" : "点击删除").addTo(map);
     };
     const onClick = (event: maplibregl.MapMouseEvent) => {
+      if (rectSelectingRef.current) return;
       const inspectPower = (props: Record<string, unknown>) => {
         powerPopup.current?.remove();
         powerPopup.current = showPowerDetails(map, event.lngLat, props);
@@ -1274,8 +1279,10 @@ export function WorldMap({
   return (
     <div className="map-viewport-shell">
       <div ref={containerRef} className="map-viewport" />
-      {rectSelecting && !rectBox && <div className="map-rect-hint">按住左键拖出场景范围，Esc 取消</div>}
-      {rectBox && <div className="map-rect-select" style={rectBox} />}
+      {rectSelecting && !rectBox && <div className="map-rect-hint">
+        {rectSelectingSites ? "按住左键框选站址，Esc 取消" : "按住左键拖出场景范围，Esc 取消"}
+      </div>}
+      {rectBox && <div className={`map-rect-select${rectSelectingSites ? " site-box" : ""}`} style={rectBox} />}
     </div>
   );
 }

@@ -9,6 +9,7 @@ import type { ParetoLayer } from "./solution_diversity.js";
 import { siteExperimentName } from "../experiment_name.js";
 import { contextFromMetadata, requireSolutionContext } from "./solution_context.js";
 import type { SceneFrameInfo } from "./site_frame.js";
+import type { SiteEditedResult } from "./site_edited_result.js";
 
 export type SitePose = { x: number; y: number; theta: number };
 
@@ -322,7 +323,13 @@ export class GuidedDecisionRun {
     const context = contextFromMetadata(sceneId, JSON.parse(metadata));
     requireSolutionContext(context, sceneId, frame);
     const pool = await this.readSolutions(experiment.artifacts, includeLayers);
-    return isCurrent() ? { context, pool } : null;
+    const edited = await this.readEdits(experiment.artifacts);
+    return isCurrent() ? { context, pool, edited } : null;
+  }
+
+  async readEdits(files: readonly ResultArtifact[]): Promise<SiteEditedResult | null> {
+    const url = files.find(item => item.name === "site_poses_edited.json")?.url;
+    return url ? JSON.parse(await this.catalog.fetchArtifactText(url)) as SiteEditedResult : null;
   }
 
   async loadPareto(experimentId: string, includeLayers = false): Promise<ParetoChoice[]> {

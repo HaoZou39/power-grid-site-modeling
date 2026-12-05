@@ -19,6 +19,7 @@ const rankedFootprintColors = ["match", ["get", "rank"], ...RECOMMEND_COLORS.fla
 const layeredFootprintColors = ["match", ["get", "pareto_layer"], 2, PARETO_LAYER_COLORS[1], 3, PARETO_LAYER_COLORS[2]];
 // Compared footprints stay visible even where an ordinary selected footprint overlaps them.
 const footprintOrder = ["case",
+  ["has", "boxed"], 4,
   ["all", ["==", ["get", "selected"], true], ["has", "compare_color"]], 3,
   ["has", "compare_color"], 2,
   ["==", ["get", "selected"], true], 1,
@@ -28,17 +29,17 @@ const footprintLayers: (FillLayerSpecification | LineLayerSpecification)[] = [
     id: "footprint-fill", type: "fill", source: "footprints",
     layout: { "fill-sort-key": footprintOrder as never },
     paint: {
-      "fill-color": ["coalesce", ["get", "compare_color"], ["case", ["==", ["get", "manual"], true], MANUAL_POSE_COLOR, [...rankedFootprintColors, [...layeredFootprintColors, ["case", ["==", ["get", "selected"], true], "#39f3ff", "#d7fff8"]]]]] as never,
-      "fill-opacity": ["case", ["has", "compare_color"], 0.65, [">", ["get", "rank"], 0], 0.85, ["==", ["get", "selected"], true], 0.55, ["get", "dimmed"], 0.06, 0.22],
+      "fill-color": ["case", ["has", "boxed"], "#ffbe55", ["coalesce", ["get", "compare_color"], ["case", ["==", ["get", "manual"], true], MANUAL_POSE_COLOR, [...rankedFootprintColors, [...layeredFootprintColors, ["case", ["==", ["get", "selected"], true], "#39f3ff", "#d7fff8"]]]]]] as never,
+      "fill-opacity": ["case", ["has", "boxed"], 0.62, ["has", "compare_color"], 0.65, [">", ["get", "rank"], 0], 0.85, ["==", ["get", "selected"], true], 0.55, ["get", "dimmed"], 0.06, 0.22],
     },
   },
   {
     id: "footprint-line", type: "line", source: "footprints",
     layout: { "line-sort-key": footprintOrder as never },
     paint: {
-      "line-color": ["coalesce", ["get", "compare_color"], ["case", ["==", ["get", "selected"], true], "#ffffff", ["==", ["get", "manual"], true], MANUAL_POSE_COLOR, [...layeredFootprintColors, PARETO_LAYER_COLORS[0]]]] as never,
-      "line-width": ["case", ["==", ["get", "selected"], true], 4, ["has", "compare_color"], 3, [">", ["get", "rank"], 0], 3, 1.5],
-      "line-opacity": ["case", ["get", "dimmed"], 0.3, 1],
+      "line-color": ["case", ["has", "boxed"], "#ffe1a1", ["coalesce", ["get", "compare_color"], ["case", ["==", ["get", "selected"], true], "#ffffff", ["==", ["get", "manual"], true], MANUAL_POSE_COLOR, [...layeredFootprintColors, PARETO_LAYER_COLORS[0]]]]] as never,
+      "line-width": ["case", ["==", ["get", "selected"], true], 4, ["has", "boxed"], 3, ["has", "compare_color"], 3, [">", ["get", "rank"], 0], 3, 1.5],
+      "line-opacity": ["case", ["has", "boxed"], 1, ["get", "dimmed"], 0.3, 1],
     },
   },
 ];

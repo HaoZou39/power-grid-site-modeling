@@ -32,6 +32,8 @@ const context = {
   powerFeatureAt: () => null,
   powerPopup: { current: null },
   routingRef: { current: null },
+  rectSelectingRef: { current: false },
+  towerDragLock: new WeakMap(),
   handlers: { current: {
     onSelectFavorite: (id) => selected.push(id),
     onCreatePose: (point) => created.push(point),
@@ -56,6 +58,10 @@ const run = (name, event) => vm.runInNewContext(handlers.get(name), context)(eve
 context.finishAdjustment = () => run("finishAdjustment");
 run("onMouseDown", mouse(100, 120));
 assert.equal(context.gesture.current.dragging, false);
+context.rectSelectingRef.current = true;
+run("onClick", mouse(100, 120));
+assert.deepEqual(selected, [], "rectangle selection does not open a feature underneath");
+context.rectSelectingRef.current = false;
 run("onClick", mouse(100, 120));
 assert.deepEqual(selected, ["saved-favorite"]);
 assert.equal(context.gesture.current.dragging, false);

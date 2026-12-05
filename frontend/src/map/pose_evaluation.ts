@@ -108,8 +108,13 @@ export function autoPendingPoses<P extends { evaluatedFor?: string }>(
   inFlight: ReadonlySet<string>,
   failed: ReadonlyMap<string, string>,
   freshnessOf: (pose: P) => PoseFreshness,
+  requestKeyOf: (pose: P) => string = keyOf,
 ): P[] {
-  return pendingPoses(poses, keyOf, inFlight, failed).filter((pose) => !isAwaitingReview(freshnessOf(pose)));
+  return poses.filter((pose) => {
+    const requestKey = requestKeyOf(pose);
+    return pose.evaluatedFor !== keyOf(pose) && !inFlight.has(requestKey) && !failed.has(requestKey)
+      && !isAwaitingReview(freshnessOf(pose));
+  });
 }
 
 export function zoneStalePoses<P>(poses: readonly P[], freshnessOf: (pose: P) => PoseFreshness): P[] {

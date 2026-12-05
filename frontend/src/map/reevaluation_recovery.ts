@@ -14,6 +14,8 @@ export type PendingReevaluation = {
   inputs: SearchConfig & EvaluationInputs; poses: ParetoChoice[];
   diversityLevel: ParetoLayer; selectedId: string | null;
   generation: number; recovered?: boolean;
+  requestedIds?: string[];
+  experimentId?: string | null;
 };
 
 function requireSupportedInputs(inputs: PendingReevaluation["inputs"]): void {
@@ -74,6 +76,10 @@ export function mergeReevaluation(
   }
   if (!Array.isArray(result?.items)) throw new Error("重评结果缺少方案评价。");
   const metrics = new Map(result.items.map(item => [item.id, item.metrics]));
+  if (pending.requestedIds && (metrics.size !== result.items.length
+    || metrics.size !== pending.requestedIds.length || pending.requestedIds.some(id => !metrics.has(id)))) {
+    throw new Error("重评结果与本次提交的方案不一致。");
+  }
   const merged = source.map(pose => metrics.has(pose.id) ? measuredChoice(pose, metrics.get(pose.id)!, keyOf(pose)) : pose);
   const shown = new Set(current.poses.map(pose => pose.id));
   return {pool: merged, edit: current.withPoses(merged.filter(pose =>
