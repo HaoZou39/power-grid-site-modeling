@@ -18,11 +18,10 @@ export const RECOMMEND_COLORS = [
 const rankedFootprintColors = ["match", ["get", "rank"], ...RECOMMEND_COLORS.flatMap((color, index) => [index + 1, color])];
 const layeredFootprintColors = ["match", ["get", "pareto_layer"], 2, PARETO_LAYER_COLORS[1], 3, PARETO_LAYER_COLORS[2]];
 // Compared footprints stay visible even where an ordinary selected footprint overlaps them.
-const reviewFailed: ExpressionSpecification = ["==", ["get", "review_status"], "failed"];
-const reviewPending: ExpressionSpecification = ["==", ["get", "review_status"], "pending"];
+const needsReview: ExpressionSpecification = ["has", "review_status"];
 const footprintOrder = ["case",
   ["has", "boxed"], 5,
-  reviewFailed, 4,
+  needsReview, 4,
   ["all", ["==", ["get", "selected"], true], ["has", "compare_color"]], 3,
   ["has", "compare_color"], 2,
   ["==", ["get", "selected"], true], 1,
@@ -32,16 +31,16 @@ const footprintLayers: (FillLayerSpecification | LineLayerSpecification)[] = [
     id: "footprint-fill", type: "fill", source: "footprints",
     layout: { "fill-sort-key": footprintOrder as never },
     paint: {
-      "fill-color": ["case", reviewFailed, "#df528b", reviewPending, "#9a8bd1", ["coalesce", ["get", "compare_color"], ["case", ["==", ["get", "manual"], true], MANUAL_POSE_COLOR, [...rankedFootprintColors, [...layeredFootprintColors, ["case", ["==", ["get", "selected"], true], "#39f3ff", "#d7fff8"]]]]]] as never,
-      "fill-opacity": ["case", reviewFailed, 0.60, reviewPending, 0.48, ["has", "compare_color"], 0.65, [">", ["get", "rank"], 0], 0.85, ["==", ["get", "selected"], true], 0.55, ["get", "dimmed"], 0.06, 0.22],
+      "fill-color": ["case", needsReview, "#df528b", ["coalesce", ["get", "compare_color"], ["case", ["==", ["get", "manual"], true], MANUAL_POSE_COLOR, [...rankedFootprintColors, [...layeredFootprintColors, ["case", ["==", ["get", "selected"], true], "#39f3ff", "#d7fff8"]]]]]] as never,
+      "fill-opacity": ["case", needsReview, 0.60, ["has", "compare_color"], 0.65, [">", ["get", "rank"], 0], 0.85, ["==", ["get", "selected"], true], 0.55, ["get", "dimmed"], 0.06, 0.22],
     },
   },
   {
     id: "footprint-line", type: "line", source: "footprints",
     layout: { "line-sort-key": footprintOrder as never },
     paint: {
-      "line-color": ["case", reviewFailed, "#ff9bc3", ["any", reviewPending, ["has", "boxed"]], "#d6caff", ["coalesce", ["get", "compare_color"], ["case", ["==", ["get", "selected"], true], "#ffffff", ["==", ["get", "manual"], true], MANUAL_POSE_COLOR, [...layeredFootprintColors, PARETO_LAYER_COLORS[0]]]]] as never,
-      "line-width": ["case", ["==", ["get", "selected"], true], 4, ["has", "boxed"], 4, reviewFailed, 3, ["has", "compare_color"], 3, [">", ["get", "rank"], 0], 3, 1.5],
+      "line-color": ["case", ["any", needsReview, ["has", "boxed"]], "#ff9bc3", ["coalesce", ["get", "compare_color"], ["case", ["==", ["get", "selected"], true], "#ffffff", ["==", ["get", "manual"], true], MANUAL_POSE_COLOR, [...layeredFootprintColors, PARETO_LAYER_COLORS[0]]]]] as never,
+      "line-width": ["case", ["==", ["get", "selected"], true], 4, ["has", "boxed"], 4, needsReview, 3, ["has", "compare_color"], 3, [">", ["get", "rank"], 0], 3, 1.5],
       "line-opacity": ["case", ["any", ["has", "boxed"], ["has", "review_status"]], 1, ["get", "dimmed"], 0.3, 1],
     },
   },
