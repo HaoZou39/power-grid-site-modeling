@@ -382,7 +382,10 @@ pre { overflow: auto; padding: 14px; background: #f4f8f9; border-radius: 10px; f
 .map-app[data-theme="light"] .landuse-menu button:hover:not(:disabled),
 .map-app[data-theme="light"] .landuse-menu button.active { color: #10263a; }
 .map-app[data-theme="light"] .landuse-menu button.active { background: rgb(25 124 141 / 18%); }
-.map-quick { position: absolute; z-index: 3; top: calc(var(--map-chrome-bottom) + 12px); right: 18px; display: grid; gap: 6px; max-width: calc(100% - 36px); max-height: calc(100% - var(--map-chrome-bottom) - 28px); overflow-y: auto; overscroll-behavior: contain; }
+.map-shortcuts { display: contents; }
+.map-quick-settings { left: 18px; right: auto; }
+.map-quick-navigation { right: 18px; }
+.map-quick { position: absolute; z-index: 3; top: calc(var(--map-chrome-bottom) + 12px); display: grid; gap: 6px; max-width: calc(100% - 36px); max-height: calc(100% - var(--map-chrome-bottom) - 28px); overflow-y: auto; overscroll-behavior: contain; }
 .map-quick button { justify-content: center; }
 .map-quick button[aria-expanded="true"] { text-decoration: underline; text-underline-offset: 4px; }
 .map-quick button:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
@@ -532,7 +535,10 @@ pre { overflow: auto; padding: 14px; background: #f4f8f9; border-radius: 10px; f
 .site-results tr[aria-selected="true"] { background: color-mix(in srgb, var(--ok) 28%, transparent); }
 @media (max-width: 800px) { .site-results { right: 10px; bottom: 10px; width: calc(100% - 20px); max-height: 32vh; } }
 .hud-panel { left: 18px; bottom: 18px; display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
-@media (min-width: 901px) { .hud-panel:not(.minimized) { width: var(--work-panel-width, 340px); } }
+@media (min-width: 901px) {
+  .hud-panel, .map-app.panel-minimized .recommend-legend { top: var(--work-panel-top, calc(var(--map-chrome-bottom) + 12px)); }
+  .hud-panel:not(.minimized) { width: var(--work-panel-width, 340px); }
+}
 .hud-panel .work-panel-resizer { position: absolute; z-index: 2; top: 0; right: 0; bottom: 0; width: 14px; height: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; cursor: ew-resize; touch-action: none; }
 .work-panel-resizer::after { content: ""; position: absolute; right: 5px; top: 50%; width: 3px; height: 42px; border-radius: 3px; background: var(--muted); transform: translateY(-50%); }
 .hud-panel .work-panel-resizer:hover::after, .hud-panel .work-panel-resizer:focus-visible::after { background: var(--ok); }
@@ -724,7 +730,13 @@ pre { overflow: auto; padding: 14px; background: #f4f8f9; border-radius: 10px; f
 .history-row span { color: var(--muted); font-size: 12px; }
 .drawer-close { margin-bottom: 12px; }
 @media (max-width: 520px) { .landuse-layer-grid { grid-template-columns: 1fr; } }
-@media (max-width: 900px) { .grid, .workspace-grid, .problem-facts, .layer-list, .map-legend, .solution-compare { grid-template-columns: 1fr; } .topbar { align-items: flex-start; flex-direction: column; } .experiment-layout { grid-template-columns: 1fr; } .artifact-grid { grid-template-columns: 1fr; } .hud-panel, .hud-candidate, .history-drawer { position: static; width: auto; max-height: 70vh; overflow-y: auto; } .map-app { overflow-x: hidden; overflow-y: auto; } .map-viewport { position: relative; height: 68vh; } .hud-top { position: relative; top: 0; left: 0; right: 0; padding: 16px 16px 0; } .map-toolbar, .map-quick, .map-toast, .scheme-card, .update-dialog, .agent-settings-dialog, .compare-panel, .layer-panel { position: static; max-width: none; width: auto; max-height: none; margin: 12px 16px; transform: none; } .scheme-card, .compare-panel { width: calc(100% - 32px); min-width: 0; height: auto; min-height: 0; overflow: visible; } .scheme-card-content, .compare-panel-body { overflow: visible; } .compare-chart { flex: none; height: 230px; min-height: 220px; } .panel-resize { display: none; } .hud-dock { position: static; transform: none; padding: 12px; } .hud-drawer { position: static; left: auto; right: auto; bottom: auto; } }
+@media (max-width: 900px) { .grid, .workspace-grid, .problem-facts, .layer-list, .map-legend, .solution-compare { grid-template-columns: 1fr; } .topbar { align-items: flex-start; flex-direction: column; } .experiment-layout { grid-template-columns: 1fr; } .artifact-grid { grid-template-columns: 1fr; } .hud-panel, .hud-candidate, .history-drawer { position: static; width: auto; max-height: 70vh; overflow-y: auto; } .map-app { overflow-x: hidden; overflow-y: auto; } .map-viewport { position: relative; height: 68vh; } .hud-top { position: relative; top: 0; left: 0; right: 0; padding: 16px 16px 0; } .map-toolbar, .map-shortcuts, .map-toast, .scheme-card, .update-dialog, .agent-settings-dialog, .compare-panel, .layer-panel { position: static; max-width: none; width: auto; max-height: none; margin: 12px 16px; transform: none; } .scheme-card, .compare-panel { width: calc(100% - 32px); min-width: 0; height: auto; min-height: 0; overflow: visible; } .scheme-card-content, .compare-panel-body { overflow: visible; } .compare-chart { flex: none; height: 230px; min-height: 220px; } .panel-resize { display: none; } .hud-dock { position: static; transform: none; padding: 12px; } .hud-drawer { position: static; left: auto; right: auto; bottom: auto; } }
+@media (max-width: 900px) {
+  .map-shortcuts { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .map-quick { position: static; max-width: none; max-height: none; overflow: visible; }
+  .map-quick-settings { flex: none; }
+  .map-quick-navigation { justify-content: flex-end; }
+}
 @media (max-width: 900px) { .map-viewport-shell { position: relative; height: 68vh; } .map-viewport { position: absolute; inset: 0; height: 100%; } }
 @media (max-width: 900px) { .hud-panel { margin: 0 16px 12px; overflow: hidden; } .site-results { position: static; width: auto; max-height: 52dvh; margin: 0 16px 12px; } }
 @media (max-width: 900px) { .hud-panel .work-panel-resizer { display: none; } }

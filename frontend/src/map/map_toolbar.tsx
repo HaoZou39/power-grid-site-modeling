@@ -211,23 +211,27 @@ export function MapToolbar({
           ) : null}
         </div>
       </div>
-      <div className="map-quick" role="group" aria-label="地图快捷工具">
-        <button type="button" ref={controlsButtonRef} aria-expanded={controlsOpen}
-          aria-controls={routing ? "routing-controls-body" : "site-controls-body"} onClick={onToggleControls}>优化参数设置</button>
-        {commands.filter((command) => command.quick).map((command) => (
-          <ToolbarButton key={command.id} command={command} />
-        ))}
-        <button
-          type="button"
-          className={resultsAvailable && resultsOpen ? "active" : ""}
-          disabled={!resultsAvailable}
-          aria-pressed={Boolean(resultsAvailable && resultsOpen)}
-          aria-label="方案展示"
-          title={resultsAvailable ? "显示或隐藏当前方案" : "当前没有方案结果"}
-          onClick={onToggleResults}
-        >
-          方案展示
-        </button>
+      <div className="map-shortcuts" role="group" aria-label="地图快捷工具">
+        <div className="map-quick map-quick-settings">
+          <button type="button" ref={controlsButtonRef} aria-expanded={controlsOpen}
+            aria-controls={routing ? "routing-controls-body" : "site-controls-body"} onClick={onToggleControls}>优化参数设置</button>
+        </div>
+        <div className="map-quick map-quick-navigation">
+          {commands.filter((command) => command.quick).map((command) => (
+            <ToolbarButton key={command.id} command={command} />
+          ))}
+          <button
+            type="button"
+            className={resultsAvailable && resultsOpen ? "active" : ""}
+            disabled={!resultsAvailable}
+            aria-pressed={Boolean(resultsAvailable && resultsOpen)}
+            aria-label="方案展示"
+            title={resultsAvailable ? "显示或隐藏当前方案" : "当前没有方案结果"}
+            onClick={onToggleResults}
+          >
+            方案展示
+          </button>
+        </div>
       </div>
     </>
   );

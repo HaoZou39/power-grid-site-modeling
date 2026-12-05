@@ -370,6 +370,7 @@ export function MapWorkspace({ health }: { health: string }) {
   const [routingResultsOpen, setRoutingResultsOpen] = useState(false);
   const [routingControlsOpen, setRoutingControlsOpen] = useState(true);
   const controlsButton = useRef<HTMLButtonElement>(null);
+  const [workPanelTop, setWorkPanelTop] = useState(0);
   const [resultsTopInset, setResultsTopInset] = useState(0);
   const [seenRoutingLoad, setSeenRoutingLoad] = useState(0);
   const [askPose, setAskPose] = useState<AskPose | null>(null);
@@ -3283,22 +3284,26 @@ export function MapWorkspace({ health }: { health: string }) {
     const root = workspaceRef.current;
     const title = root?.querySelector(".hud-top");
     const toolbar = root?.querySelector(".map-toolbar");
-    const dock = root?.querySelector(".map-quick");
-    if (!root || !title || !toolbar || !dock) return;
+    const settings = root?.querySelector(".map-quick-settings");
+    const navigation = root?.querySelector(".map-quick-navigation");
+    if (!root || !title || !toolbar || !settings || !navigation) return;
     const measure = () => {
       const rootTop = root.getBoundingClientRect().top;
       const titleHeight = title.getBoundingClientRect().bottom - rootTop;
       root.style.setProperty("--hud-title-height", `${titleHeight}px`);
       const chromeBottom = toolbar.getBoundingClientRect().bottom - rootTop;
       root.style.setProperty("--map-chrome-bottom", `${chromeBottom}px`);
-      setResultsTopInset(getComputedStyle(dock).position === "absolute"
-        ? Math.ceil(dock.getBoundingClientRect().bottom - rootTop) + 12 : 0);
+      const floating = getComputedStyle(navigation).position === "absolute";
+      const below = (tools: Element) => floating ? Math.ceil(tools.getBoundingClientRect().bottom - rootTop) + 12 : 0;
+      setWorkPanelTop(below(settings));
+      setResultsTopInset(below(navigation));
     };
     measure();
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     observer?.observe(title);
     observer?.observe(toolbar);
-    observer?.observe(dock);
+    observer?.observe(settings);
+    observer?.observe(navigation);
     window.addEventListener("resize", measure);
     return () => {
       observer?.disconnect();
@@ -3471,7 +3476,8 @@ export function MapWorkspace({ health }: { health: string }) {
   } : null;
   return (
     <div ref={workspaceRef} className={controlsOpen ? "map-app" : "map-app panel-minimized"} data-theme={theme}
-      style={{ "--work-panel-width": `${workPanelWidth}px`, "--results-top-inset": `${resultsTopInset}px` } as CSSProperties}>
+      style={{ "--work-panel-width": `${workPanelWidth}px`, "--work-panel-top": workPanelTop ? `${workPanelTop}px` : undefined,
+        "--results-top-inset": `${resultsTopInset}px` } as CSSProperties}>
       {sceneFrame ? <WorldMap
         key={scene?.id ?? "loading"}
         frame={sceneFrame}
@@ -4260,6 +4266,7 @@ export function MapWorkspace({ health }: { health: string }) {
           includeDemand={edit.includeDemand}
           hasOrigin={origin !== null}
           panelMinimized={panelMinimized}
+          workPanelTop={workPanelTop}
           workPanelWidth={workPanelWidth}
           zIndex={floatingPanelZIndex(panelOrder, "compare")}
           onBringToFront={() => bringToFront("compare")}
@@ -4530,6 +4537,7 @@ function ComparePanel({
   includeDemand,
   hasOrigin,
   panelMinimized,
+  workPanelTop,
   workPanelWidth,
   zIndex,
   onBringToFront,
@@ -4540,6 +4548,7 @@ function ComparePanel({
   includeDemand: boolean;
   hasOrigin: boolean;
   panelMinimized: boolean;
+  workPanelTop: number;
   workPanelWidth: number;
   zIndex: number;
   onBringToFront: () => void;
@@ -4549,7 +4558,7 @@ function ComparePanel({
   const panel = useDraggablePanel(panelRef, {
     defaultSize: { width: 680, height: 400 },
     minSize: { width: 420, height: 260 },
-    topInset: 148,
+    topInset: panelMinimized ? Math.max(148, workPanelTop) : 148,
     positionKey: panelMinimized ? "work-panel-minimized" : `work-panel-open:${workPanelWidth}`,
     initialPosition: (bounds, size) => ({
       x: panelMinimized ? 18 : workPanelWidth + 40,

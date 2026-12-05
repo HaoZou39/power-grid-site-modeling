@@ -92,11 +92,20 @@ async function moveSelectedSite() {
   document.querySelector<HTMLButtonElement>(".scheme-card form button[type=submit]")!.click();
 }
 function settingsShortcut(mode: "site" | "routing") {
-  const quick = document.querySelector<HTMLElement>(".map-app > .map-quick")!;
-  check(quick, "both modes should float shortcuts over the map, outside the ribbon");
+  const quick = document.querySelector<HTMLElement>('[role="group"][aria-label="地图快捷工具"]')!;
+  check(quick && !quick.closest(".map-toolbar"), "shortcuts sit outside the ribbon");
   const settings = quick.querySelector<HTMLButtonElement>(`[aria-controls="${mode}-controls-body"]`)!;
   const locate = [...quick.querySelectorAll("button")].find(el => el.textContent === (mode === "site" ? "定位选址区" : "定位选线区"))!;
-  check(settings?.textContent === "优化参数设置" && locate, "settings and location are in the same dock");
+  check(settings?.textContent === "优化参数设置" && locate, "settings and location are available");
+  const box = settings.getBoundingClientRect();
+  const area = document.querySelector(".map-app")!.getBoundingClientRect();
+  const middle = area.left + area.width / 2;
+  check(box.right < middle && locate.getBoundingClientRect().left > middle, "settings belong on the left and location on the right");
+  const panel = document.getElementById(`${mode}-controls-body`)!.closest("aside")!;
+  if (panel.getClientRects().length) {
+    const panelBox = panel.getBoundingClientRect();
+    check(Math.abs(panelBox.left - box.left) < 1 && panelBox.top > box.bottom, "the open panel sits below its left shortcut");
+  }
   for (const control of [settings, locate]) {
     check(getComputedStyle(control).backgroundColor === "rgba(0, 0, 0, 0)", "settings and location must remain transparent");
   }
