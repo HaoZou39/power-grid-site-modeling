@@ -220,6 +220,22 @@ def _fast_body(body):
             "fast_save_source_experiment_id": "original-run", "poses": poses}
 
 
+@pytest.mark.parametrize("fast", [False, True])
+def test_explicit_scene_revision_is_checked_for_both_save_paths(workspace, fast):
+    client, root, scene, body = workspace
+    _auto_source(root, scene, body)
+    payload = _fast_body(body) if fast else body
+
+    stale = client.post("/api/v1/experiments", json={**payload, "expected_revision": "outdated"})
+    assert stale.status_code == 422, stale.text
+    assert "场景版本" in stale.text
+    assert not list(root.glob("saved-*"))
+
+    revision = _scene_version(scene)["scene_revision"]
+    current = client.post("/api/v1/experiments", json={**payload, "expected_revision": revision})
+    assert current.status_code == 201, current.text
+
+
 def _watch_evaluation(monkeypatch, block_scene=False):
     import algorithms.common.pareto as pareto_module
 

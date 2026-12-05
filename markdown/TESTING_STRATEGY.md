@@ -6,6 +6,10 @@ Run pytest and Python experiment commands in the Conda environment `torch311`. T
 
 ## Pytest responsibilities
 
+For a full regression, run `pytest -q tests` and `pytest -q masking_pipeline/tests` as separate invocations. The default collection mode loads a module named `test_admin_boundaries` in each suite. The two-GPU routing regression reads the prepared `scenes/cangnan-utm-v2` arrays.
+
+`tests/test_save_workspace.py` exercises ordinary and fast scenario saves with optional scene revisions. `tests/test_scene_compute.py` covers the stricter revision and pose-ID requirements when a review writes back to its source experiment. The route favorites browser fixture checks that draft publication completes before job submission and that a publication conflict blocks it.
+
 1. Landuse class mapping to obstacles and metadata.
 2. Continuous 1 m poses, safe margins, partition bounds and footprints.
 3. CPU and CUDA soft-objective forward/backward with finite gradients.

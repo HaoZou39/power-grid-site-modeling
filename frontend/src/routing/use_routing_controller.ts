@@ -51,7 +51,7 @@ export interface RoutingWorkspaceProps {
   sceneVersion?: { frame_id?: string | null; scene_revision?: string } | null;
 }
 
-export function useRoutingController({ active, scene, sceneRevision, sceneVersion, frame, onLayer, onBusy, onBeginPick, onRegionErased, landuseBlocked, landuseStartBlocked = landuseBlocked, beforeStart, externalBusy }: RoutingWorkspaceProps) {
+export function useRoutingController({ active, scene, sceneRevision, sceneVersion, frame, onLayer, onBusy, onBeginPick, onRegionErased, landuseBlocked, landuseStartBlocked: landusePublishBlocked = false, beforeStart, externalBusy }: RoutingWorkspaceProps) {
   const [storedEdit, setEdit] = useState(new RoutingEdit());
   const experimentIdRef = useRef<string | null>(null);
   const routeFavorites = useRouteFavorites(scene?.id, frame, experimentIdRef);
@@ -114,6 +114,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   const [displayMode, setDisplayMode] = useState<RoutingDisplayMode>(DEFAULT_ROUTING_MODE);
   const [paretoPage, setParetoPage] = useState(0);
   const [routeQuery, setRouteQuery] = useState("");
+  const landuseStartBlocked = landusePublishBlocked || (landuseBlocked && !beforeStart);
   const sourceReady = active && !clusters.blocked && !sharedPower.blocked && routeFavorites.ready && !routeFavorites.saving;
   const liveTask = useMemo(() => {
     if (!sourceReady || !scene || !frame) return null;
@@ -615,7 +616,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     if (scene.read_only) return "当前场景为只读，不能启动选线。";
     if (busy || submitting.current !== null || resultRead === "loading") return "正在处理其他任务，请稍后再开始选线。";
     if (!routeFavorites.ready || routeFavorites.saving) return "请等待收藏线路加载或保存完成后再开始选线。";
-    if (landuseStartBlocked || (landuseBlocked && !beforeStart)) return "请先处理土地类型修改，再开始选线。";
+    if (landuseStartBlocked) return "请先处理土地类型修改，再开始选线。";
     if (clusters.blocked) return clusters.error || (clusters.data?.needs_review ? "请先重新核对楼群禁跨区。" : "请等候楼群禁跨区状态刷新。");
     if (sharedPower.blocked) return sharedPower.error || "正在读取既有电力线，请稍候。";
     return routingRunCheck(edit.algorithm, computeInventory);
@@ -907,7 +908,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     });
   }
 
-  return { routeFavorites, edit, sharedPower, clusters, beginClusterReview: () => { beginPick(null); onBeginPick(); setAddingTowerRouteId(null); setTowerEditRouteId(null); }, computeInventory, pick, draft, busy, endpointsLocked, jobId, job, error: [jobId && !missing ? error || pollError : error, reviewJobId && !reviewMissing ? reviewPollError : ""].filter(Boolean).join(" "), notice, history,
+  return { routeFavorites, edit, landuseStartBlocked, sharedPower, clusters, beginClusterReview: () => { beginPick(null); onBeginPick(); setAddingTowerRouteId(null); setTowerEditRouteId(null); }, computeInventory, pick, draft, busy, endpointsLocked, jobId, job, error: [jobId && !missing ? error || pollError : error, reviewJobId && !reviewMissing ? reviewPollError : ""].filter(Boolean).join(" "), notice, history,
     bundle, resultTask, resultSummary, resultStale, loadedExperimentId, resultRead, filterSnapshot, saveCount, fileRoutes, regionVisibility, setRegionVisibility, front, catalog, routeNumbers, selected, selectedId, compared, portfolio, displayMode, setDisplayMode: changeDisplayMode, paretoPage, setParetoPage, routeQuery, setRouteQuery: (value: string) => { setRouteQuery(value); setParetoPage(0); }, update, beginPick, removeRegion, removeExistingLine, undoRegionErase,
     toggleCompared, clearCompared: () => setCompared([]), selectRoute, deselectRoute, inspection, inspectionToken,
     closeInspection: () => { if (towerEditRouteId) return; setInspection(null); }, resultLoad, layer, start, submitRouting, startBlockedReason, cancel, refreshHistory, loadHistory, clearRoutes, clearRoutesDisabled,

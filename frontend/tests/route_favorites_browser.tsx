@@ -60,12 +60,12 @@ window.fetch = async (input, init) => {
 };
 let controller: RoutingController;
 const noop = () => {};
-function Harness({ sceneId }: { sceneId: string }) {
+function Harness({ sceneId, blockStart }: { sceneId: string; blockStart?: boolean }) {
   controller = useRoutingController({ active: true, scene: { id: sceneId, title: sceneId, ready: true, frame: sceneId === "review" ? reviewFrame : null } as unknown as SceneRecord,
     sceneVersion: sceneId === "review" ? reviewVersion : undefined,
     scenes: [], frame, onLayer: noop, onBusy: noop, onBeginPick: noop, onRegionErased: noop,
     onSceneChange: noop, onFocus: noop, onDisplayedRoutesChange: noop, onCorridorViewChange: noop,
-    externalBusy: false, landuseBlocked: Boolean(prepareStart), beforeStart: prepareStart } satisfies RoutingWorkspaceProps);
+    externalBusy: false, landuseBlocked: Boolean(prepareStart), landuseStartBlocked: blockStart, beforeStart: prepareStart } satisfies RoutingWorkspaceProps);
   const favorites = controller.routeFavorites;
   const favoriteId = favorites.findFavorite(route)?.id ?? null;
   return <div>{favorites.favorites.length}<RoutingFavoriteAction key={`${route.id}:${favoriteId}`} favoriteId={favoriteId}
@@ -157,6 +157,11 @@ async function run() {
   flushSync(() => controller.update(controller.edit.picked("start", { x: 2, y: 8 }, frame).picked("end", { x: 28, y: 8 }, frame)
     .copy({ values: { max_span_m: "30", tower_radius_m: "1", max_turn_deg: "90", road_setback_m: "0", highway_setback_m: "0" }, existingLineBuffer: "0" }).algorithmParameter("devices", ["cpu"])));
   await until(() => !controller.clusters.blocked && !controller.sharedPower.blocked && !controller.busy);
+  flushSync(() => root.render(<Harness key="start" sceneId="start" blockStart />));
+  await controller.start();
+  await until(() => controller.error.includes("处理土地类型修改"));
+  check(submitted.length === 0, "土地发布被阻止时不得提交选线");
+  flushSync(() => root.render(<Harness key="start" sceneId="start" />));
   await controller.start();
   await until(() => controller.error.includes("模拟土地保存失败"));
   check(submitted.length === 0, "土地保存失败不得提交选线");

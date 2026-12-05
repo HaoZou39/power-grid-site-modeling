@@ -15,6 +15,7 @@ from experiments.haul_field_cache import scene_source_signature
 from experiments.launch_site_run import evaluate_form_poses
 from experiments.case_artifacts import write_site_case
 from experiments.scene_store import ensure_scene_readable, scene_directory, scenes_root
+from experiments.scene_version import require_scene_revision, scene_data_version
 
 
 def save_workspace(
@@ -29,8 +30,8 @@ def save_workspace(
     ensure_scene_readable(scene)
     signature = scene_source_signature(scene, uses_landuse=True)
     metadata = json.loads((scene / "data_metadata.json").read_text(encoding="utf-8"))
-    from experiments.scene_version import scene_data_version
     metadata["data_version"] = scene_data_version(scene, metadata)
+    require_scene_revision(metadata["data_version"], form.get("expected_revision"))
     # Hidden poses may still have old display metrics. Evaluate the captured set together.
     evaluate_started = perf_counter()
     measured = evaluate_form_poses(form, [(p["x"], p["y"], p["theta"]) for p in poses])

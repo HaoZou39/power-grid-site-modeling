@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 
 from config.project_config import ModelingConfig
+from experiments.scene_version import require_scene_revision
 from experiments.constraint_mask import (
     ROAD, LandusePolicy, SiteConstraints, access_policy, compose_hard_mask, parse_max_elevation,
     polygons_from_form, policy_from_form, rasterize_exclusions, soft_cost_mask,
@@ -55,9 +56,7 @@ def _form_snapshot(form: dict[str, Any]) -> dict:
     from experiments.scene_store import DEFAULT_SCENE, read_scene_snapshot
     name = str(form.get("scene_name") or DEFAULT_SCENE)
     snapshot = read_scene_snapshot(name, writable=True)
-    expected = form.get("expected_revision")
-    if expected and snapshot["metadata"]["data_version"]["scene_revision"] != expected:
-        raise ValueError("场景版本已变化，请刷新后重新计算。")
+    require_scene_revision(snapshot["metadata"]["data_version"], form.get("expected_revision"))
     return snapshot
 
 

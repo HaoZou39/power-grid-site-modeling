@@ -4,6 +4,125 @@
  */
 
 export interface paths {
+    "/api/v1/power-line-datasets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Datasets */
+        get: operations["list_datasets_api_v1_power_line_datasets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/power-line-datasets/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Dataset */
+        post: operations["preview_dataset_api_v1_power_line_datasets_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/power-line-datasets/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm Dataset */
+        post: operations["confirm_dataset_api_v1_power_line_datasets_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scenes/{scene_id}/power-lines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Scene Lines */
+        get: operations["scene_lines_api_v1_scenes__scene_id__power_lines_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scenes/{scene_id}/building-clusters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Cluster State */
+        get: operations["cluster_state_api_v1_scenes__scene_id__building_clusters_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scenes/{scene_id}/building-clusters/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cluster Preview */
+        post: operations["cluster_preview_api_v1_scenes__scene_id__building_clusters_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scenes/{scene_id}/building-clusters/selection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Cluster Selection */
+        put: operations["cluster_selection_api_v1_scenes__scene_id__building_clusters_selection_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/scenes": {
         parameters: {
             query?: never;
@@ -38,7 +157,11 @@ export interface paths {
         delete: operations["delete_scene_api_v1_scenes__scene_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Rename Scene Title
+         * @description 只改 scene.json 的显示名。目录名仍是场景 id。
+         */
+        patch: operations["rename_scene_title_api_v1_scenes__scene_id__patch"];
         trace?: never;
     };
     "/api/v1/scenes/{scene_id}/landuse-overlay/{layer}": {
@@ -110,6 +233,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/scenes/{scene_id}/cad-files/{cad_id}/replace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Replace Scene Cad */
+        post: operations["replace_scene_cad_api_v1_scenes__scene_id__cad_files__cad_id__replace_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scenes/{scene_id}/cad-files/{cad_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Scene Cad File */
+        delete: operations["delete_scene_cad_file_api_v1_scenes__scene_id__cad_files__cad_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/scenes/{scene_id}/cad-files/{cad_id}/inspect": {
         parameters: {
             query?: never;
@@ -121,6 +278,40 @@ export interface paths {
         put?: never;
         /** Inspect Scene Cad */
         post: operations["inspect_scene_cad_api_v1_scenes__scene_id__cad_files__cad_id__inspect_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scenes/{scene_id}/cad-files/{cad_id}/feasible-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Scene Cad Feasible */
+        post: operations["preview_scene_cad_feasible_api_v1_scenes__scene_id__cad_files__cad_id__feasible_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scenes/{scene_id}/cad-files/feasible-confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm Scene Cad Feasible */
+        post: operations["confirm_scene_cad_feasible_api_v1_scenes__scene_id__cad_files_feasible_confirm_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -521,6 +712,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/compute-inventory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Compute Inventory */
+        get: operations["compute_inventory_api_v1_compute_inventory_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/filter-cases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save Filter Snapshot */
+        post: operations["save_filter_snapshot_api_v1_filter_cases_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/experiments": {
         parameters: {
             query?: never;
@@ -533,6 +758,40 @@ export interface paths {
         put?: never;
         /** Save Experiment */
         post: operations["save_experiment_api_v1_experiments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/routing/resolve-parameters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve Routing Parameters */
+        post: operations["resolve_routing_parameters_api_v1_routing_resolve_parameters_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/routing-experiments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save Routing Experiment */
+        post: operations["save_routing_experiment_api_v1_routing_experiments_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -552,6 +811,23 @@ export interface paths {
         post?: never;
         /** Delete Experiment */
         delete: operations["delete_experiment_api_v1_experiments__experiment_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/experiments/{experiment_id}/routing-edits/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete Routing Edit */
+        post: operations["delete_routing_edit_api_v1_experiments__experiment_id__routing_edits_delete_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -817,6 +1093,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/scenes/{scene_id}/route-favorites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Favorites */
+        get: operations["list_favorites_api_v1_scenes__scene_id__route_favorites_get"];
+        put?: never;
+        /** Create Favorite */
+        post: operations["create_favorite_api_v1_scenes__scene_id__route_favorites_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scenes/{scene_id}/route-favorites/{favorite_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Favorite */
+        delete: operations["delete_favorite_api_v1_scenes__scene_id__route_favorites__favorite_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -842,6 +1153,25 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** Body_preview_dataset_api_v1_power_line_datasets_preview_post */
+        Body_preview_dataset_api_v1_power_line_datasets_preview_post: {
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+            /** Scene Id */
+            scene_id: string;
+            /**
+             * Name
+             * @default
+             */
+            name?: string;
+            /** Dataset Id */
+            dataset_id?: string | null;
+            /** Reach M */
+            reach_m: number;
+        };
         /** Body_preview_scene_import_api_v1_scenes__scene_id__data_import_preview_post */
         Body_preview_scene_import_api_v1_scenes__scene_id__data_import_preview_post: {
             /** Farmland */
@@ -854,6 +1184,14 @@ export interface components {
              */
             provider?: string;
         };
+        /** Body_replace_scene_cad_api_v1_scenes__scene_id__cad_files__cad_id__replace_post */
+        Body_replace_scene_cad_api_v1_scenes__scene_id__cad_files__cad_id__replace_post: {
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+        };
         /** Body_upload_scene_cad_api_v1_scenes__scene_id__cad_files_post */
         Body_upload_scene_cad_api_v1_scenes__scene_id__cad_files_post: {
             /**
@@ -861,6 +1199,11 @@ export interface components {
              * Format: binary
              */
             file: string;
+        };
+        /** CadFeasiblePreviewRequest */
+        CadFeasiblePreviewRequest: {
+            /** Source Crs */
+            source_crs: string;
         };
         /** CadFileResponse */
         CadFileResponse: {
@@ -877,6 +1220,11 @@ export interface components {
              * @default false
              */
             active?: boolean;
+            /**
+             * Reused
+             * @default false
+             */
+            reused?: boolean;
         };
         /** CadPreviewRequest */
         CadPreviewRequest: {
@@ -922,6 +1270,11 @@ export interface components {
             /** Candidates */
             candidates: components["schemas"]["Candidate"][];
         };
+        /** Confirmation */
+        Confirmation: {
+            /** Token */
+            token: string;
+        };
         /** ConnectionPoint */
         ConnectionPoint: {
             /** 经度 */
@@ -965,6 +1318,8 @@ export interface components {
              * @default 30
              */
             highway_setback_m?: number;
+            /** Max Elevation M */
+            max_elevation_m?: number | null;
         };
         /** DemLayerState */
         DemLayerState: {
@@ -1065,6 +1420,106 @@ export interface components {
             /** Bearing Deg */
             bearing_deg: number;
         };
+        /** FilterCandidate */
+        FilterCandidate: {
+            /** Id */
+            id: string;
+            /** Original Number */
+            original_number: number;
+            /** Metrics */
+            metrics: {
+                [key: string]: number | null;
+            };
+            /** Geometry */
+            geometry: {
+                [key: string]: unknown;
+            };
+            /** Data */
+            data: {
+                [key: string]: unknown;
+            };
+        };
+        /** FilterScope */
+        FilterScope: {
+            /** Candidate Ids */
+            candidate_ids: string[];
+            /** Retained Ids */
+            retained_ids: string[];
+            /** Stages */
+            stages: components["schemas"]["FilterStage"][];
+            display_sort: components["schemas"]["FilterSort"] | null;
+        };
+        /** FilterSnapshot */
+        FilterSnapshot: {
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: 1;
+            /**
+             * Problem Type
+             * @enum {string}
+             */
+            problem_type: "site" | "routing";
+            /** Scene Name */
+            scene_name: string;
+            /** Source Experiment Id */
+            source_experiment_id: string | null;
+            /** Scene Version */
+            scene_version: {
+                [key: string]: unknown;
+            };
+            /**
+             * Captured At
+             * Format: date-time
+             */
+            captured_at: string;
+            /** Scope */
+            scope: {
+                [key: string]: unknown;
+            };
+            /** Context */
+            context: {
+                [key: string]: unknown;
+            };
+            /** Candidates */
+            candidates: components["schemas"]["FilterCandidate"][];
+            /** Retained Ids */
+            retained_ids: string[];
+            /** Stages */
+            stages: components["schemas"]["FilterStage"][];
+            display_sort: components["schemas"]["FilterSort"] | null;
+            /** Ranking Scopes */
+            ranking_scopes?: {
+                [key: string]: components["schemas"]["FilterScope"];
+            } | null;
+        };
+        /** FilterSort */
+        FilterSort: {
+            /** Key */
+            key: string;
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "ascending" | "descending" | "original";
+        };
+        /** FilterStage */
+        FilterStage: {
+            /** Key */
+            key: string;
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "ascending" | "descending" | "original";
+            /** Lower */
+            lower: number;
+            /** Upper */
+            upper: number;
+            /** Retained Count */
+            retained_count: number;
+        };
         /** Forget */
         Forget: {
             /**
@@ -1074,6 +1529,13 @@ export interface components {
             kind: "forget";
             /** Memory Id */
             memory_id: string;
+        };
+        /** GeographicPoint */
+        GeographicPoint: {
+            /** Lng */
+            lng: number;
+            /** Lat */
+            lat: number;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1141,7 +1603,7 @@ export interface components {
             /** Class Id */
             class_id?: (1 | 2 | 3 | 5) | null;
             /** Operation */
-            operation?: "water_to_other" | "class_to_other" | null;
+            operation?: ("water_to_other" | "class_to_other") | null;
             /** Target Class Id */
             target_class_id?: (1 | 2 | 3 | 5) | null;
             /** Points */
@@ -1219,6 +1681,222 @@ export interface components {
             scene_name: string;
             /** Ops */
             ops: (components["schemas"]["Remember"] | components["schemas"]["Revise"] | components["schemas"]["Forget"])[];
+        };
+        /** PilotContextualQLearningConfig */
+        PilotContextualQLearningConfig: {
+            /** Exploration */
+            exploration: number;
+            /** Ridge */
+            ridge: number;
+            /** Prior Value */
+            prior_value: number;
+            /** History Decay */
+            history_decay: number;
+            /** Discount */
+            discount: number;
+            /** Shorten Limit */
+            shorten_limit: number;
+            /** Merge Pair Limit */
+            merge_pair_limit: number;
+        };
+        /** PilotCoreConfig */
+        PilotCoreConfig: {
+            /** Global Fraction */
+            global_fraction: number;
+            /** Global Min New */
+            global_min_new: number;
+            /** Stagnation Limit */
+            stagnation_limit: number;
+            /** Bispace Samples */
+            bispace_samples: number;
+            /** Corridor Separation Factor */
+            corridor_separation_factor: number;
+            /** Local Search Interval */
+            local_search_interval: number;
+            /** Local Fraction */
+            local_fraction: number;
+            /** Local Min Elites */
+            local_min_elites: number;
+            /** Sparse Fraction */
+            sparse_fraction: number;
+            /** Sparse Min Elites */
+            sparse_min_elites: number;
+            /** Local Include Rest */
+            local_include_rest: boolean;
+            /** Shorten Margin */
+            shorten_margin: number;
+            /** Smooth Max Points */
+            smooth_max_points: number;
+            /** Smooth Previous Fraction */
+            smooth_previous_fraction: number;
+            /** Smooth Next Fraction */
+            smooth_next_fraction: number;
+            /** Smooth Clearance Bias */
+            smooth_clearance_bias: number;
+            /** Vns Exhaustive Min Tries */
+            vns_exhaustive_min_tries: number;
+            /** Vns Fast Min Tries */
+            vns_fast_min_tries: number;
+            /** Vns Fast Try Factor */
+            vns_fast_try_factor: number;
+            /** Vns Fast Points */
+            vns_fast_points: number;
+            /** Vns Exhaustive Sigma */
+            vns_exhaustive_sigma: number;
+            /** Vns Fast Sigma */
+            vns_fast_sigma: number;
+            /** Vns Clearance Bias */
+            vns_clearance_bias: number;
+            /** Mutation Probability */
+            mutation_probability: number;
+            /** Mutation Tries */
+            mutation_tries: number;
+            /** Mutation Min Fraction */
+            mutation_min_fraction: number;
+            /** Mutation Clearance Bias */
+            mutation_clearance_bias: number;
+            /** Crossover Probability */
+            crossover_probability: number;
+            /** Crossover Max Pairs */
+            crossover_max_pairs: number;
+            /** Parent Retries */
+            parent_retries: number;
+            /** Fill Attempt Factor */
+            fill_attempt_factor: number;
+            /** Fill Min Attempts */
+            fill_min_attempts: number;
+            /** Astar Scales */
+            astar_scales: number[];
+            /** Reference Max Step */
+            reference_max_step: number;
+            /** Radius Base */
+            radius_base: number;
+            /** Radius Clearance Factor */
+            radius_clearance_factor: number;
+            /** Radius Min */
+            radius_min: number;
+            /** Radius Max */
+            radius_max: number;
+            /** Radius Empty */
+            radius_empty: number;
+            /** Projection Min Radius */
+            projection_min_radius: number;
+            /** Sanitize Radius */
+            sanitize_radius: number;
+            /** Resample Radius */
+            resample_radius: number;
+            /** Cv Tolerance */
+            cv_tolerance: number;
+            /** Dominance Tolerance */
+            dominance_tolerance: number;
+            /** Weak Tolerance */
+            weak_tolerance: number;
+            /** Crowding Tolerance */
+            crowding_tolerance: number;
+        };
+        /** PilotLookaheadConfig */
+        PilotLookaheadConfig: {
+            /** History Decay */
+            history_decay: number;
+            /** Discount */
+            discount: number;
+            /** Exploration */
+            exploration: number;
+            /** Horizon */
+            horizon: number;
+            /** Micro Samples */
+            micro_samples: number;
+            /** Observation Limit */
+            observation_limit: number;
+            /** Front Limit */
+            front_limit: number;
+            /** Incubation Limit */
+            incubation_limit: number;
+            /** Shorten Limit */
+            shorten_limit: number;
+            /** Core Gap */
+            core_gap: number;
+            /** Qualified Gap */
+            qualified_gap: number;
+            /** Incubation Gap */
+            incubation_gap: number;
+            /** Weight Low */
+            weight_low: number;
+            /** Weight High */
+            weight_high: number;
+        };
+        /** PilotQLearningConfig */
+        PilotQLearningConfig: {
+            /** Discount */
+            discount: number;
+            /** Refinement Weight */
+            refinement_weight: number;
+            /** Min Learning Rate */
+            min_learning_rate: number;
+            /** Replay Learning Rate */
+            replay_learning_rate: number;
+            /** Replay Sweeps */
+            replay_sweeps: number;
+            /** Replay Capacity */
+            replay_capacity: number;
+            /** Variation Exploration */
+            variation_exploration: number;
+            /** Refinement Exploration */
+            refinement_exploration: number;
+            /** Observation Limit */
+            observation_limit: number;
+            /** Front Limit */
+            front_limit: number;
+            /** Incubation Limit */
+            incubation_limit: number;
+            /** Shorten Limit */
+            shorten_limit: number;
+            /** Incubation Gap */
+            incubation_gap: number;
+            /** Qualified Gap */
+            qualified_gap: number;
+            /** Weight Low */
+            weight_low: number;
+            /** Weight High */
+            weight_high: number;
+        };
+        /** PilotRoutingConfig */
+        PilotRoutingConfig: {
+            core: components["schemas"]["PilotCoreConfig"];
+            /** Enabled Mechanisms */
+            enabled_mechanisms: string[];
+            /**
+             * Initialization Mode
+             * @enum {string}
+             */
+            initialization_mode: "legacy" | "pruned" | "balanced" | "bounded" | "hybrid";
+            /** Initialization Budget Factor */
+            initialization_budget_factor: number;
+            /** Local Budget Factor */
+            local_budget_factor: number;
+            /** Global Budget Factor */
+            global_budget_factor: number;
+            /** Rrt Goal Bias */
+            rrt_goal_bias: number;
+            /** Rrt Min Step Ratio */
+            rrt_min_step_ratio: number;
+            /** Rrt Iterations Per Span */
+            rrt_iterations_per_span: number;
+            /** Rrt Seed Min */
+            rrt_seed_min: number;
+            /** Rrt Seed Max */
+            rrt_seed_max: number;
+            /** Rrt Population Divisor */
+            rrt_population_divisor: number;
+            /** Rrt Attempt Factor */
+            rrt_attempt_factor: number;
+            /** Rrt Min Attempts */
+            rrt_min_attempts: number;
+            /** Rrt Free Sample Attempts */
+            rrt_free_sample_attempts: number;
+            lookahead?: components["schemas"]["PilotLookaheadConfig"] | null;
+            q_learning?: components["schemas"]["PilotQLearningConfig"] | null;
+            contextual_q_learning?: components["schemas"]["PilotContextualQLearningConfig"] | null;
         };
         /** PluginCatalogResponse */
         PluginCatalogResponse: {
@@ -1336,12 +2014,12 @@ export interface components {
             origin_x?: number | null;
             /** Origin Y */
             origin_y?: number | null;
+            /** Expected Revision */
+            expected_revision?: string | null;
             /** Poses */
             poses: components["schemas"]["RecordedPoseRequest"][];
             /** Source Experiment Id */
             source_experiment_id?: string | null;
-            /** Expected Revision */
-            expected_revision?: string | null;
         };
         /** PoseRequest */
         PoseRequest: {
@@ -1351,6 +2029,23 @@ export interface components {
             y: number;
             /** Theta */
             theta: number;
+        };
+        /**
+         * PreferenceDefaults
+         * @description Importance the user set before any choice: 0 (ignore) to 5, one per objective; missing keys count as 1.
+         */
+        PreferenceDefaults: {
+            /** Weights */
+            weights: {
+                [key: string]: number;
+            };
+        };
+        /** Preview */
+        Preview: {
+            /** Gap M */
+            gap_m?: number | null;
+            /** Min Coverage */
+            min_coverage?: number | null;
         };
         /** RecordedPoseRequest */
         RecordedPoseRequest: {
@@ -1375,16 +2070,6 @@ export interface components {
             /** Derived From */
             derived_from?: string | null;
             original?: components["schemas"]["PoseRequest"] | null;
-        };
-        /**
-         * PreferenceDefaults
-         * @description Importance the user set before any choice: 0 (ignore) to 5, one per objective; missing keys count as 1.
-         */
-        PreferenceDefaults: {
-            /** Weights */
-            weights: {
-                [key: string]: number;
-            };
         };
         /** Region */
         Region: {
@@ -1445,6 +2130,304 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** RouteFavoriteCreate */
+        RouteFavoriteCreate: {
+            /** Points */
+            points: components["schemas"]["GeographicPoint"][];
+            /** Experiment Id */
+            experiment_id?: string | null;
+            /** Route Id */
+            route_id?: string | null;
+            /** Geometry Hash */
+            geometry_hash?: string | null;
+        };
+        /** RoutingEditDeleteRequest */
+        RoutingEditDeleteRequest: {
+            /** Route Id */
+            route_id: string;
+            /** Expected Edit Revision */
+            expected_edit_revision: number;
+            /** Scene Name */
+            scene_name: string;
+            /** Frame Id */
+            frame_id: string;
+        };
+        /** RoutingFlowMatchingConfig */
+        RoutingFlowMatchingConfig: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "off" | "auto" | "on";
+            /** Min Length M */
+            min_length_m: number;
+            /** N Targets */
+            n_targets: number;
+            /** Num Samples */
+            num_samples: number;
+            /** Ode Steps */
+            ode_steps: number;
+            /** Steer Start Step */
+            steer_start_step: number;
+            /** Polish Steps */
+            polish_steps: number;
+            /** Projection Radius M */
+            projection_radius_m: number;
+        };
+        /** RoutingParameters */
+        RoutingParameters: {
+            /**
+             * Algorithm Name
+             * @default routing_nsga2
+             */
+            algorithm_name?: string;
+            /**
+             * Search Strategy
+             * @default pilot_reference
+             * @enum {string}
+             */
+            search_strategy?: "standard" | "pilot_reference";
+            /**
+             * @default {
+             *       "core": {
+             *         "astar_scales": [
+             *           1,
+             *           2,
+             *           3
+             *         ],
+             *         "bispace_samples": 16,
+             *         "corridor_separation_factor": 0.25,
+             *         "crossover_max_pairs": 4,
+             *         "crossover_probability": 0.8,
+             *         "crowding_tolerance": 1e-12,
+             *         "cv_tolerance": 1e-8,
+             *         "dominance_tolerance": 1e-10,
+             *         "fill_attempt_factor": 20,
+             *         "fill_min_attempts": 200,
+             *         "global_fraction": 0.15,
+             *         "global_min_new": 2,
+             *         "local_fraction": 0.2,
+             *         "local_include_rest": false,
+             *         "local_min_elites": 4,
+             *         "local_search_interval": 3,
+             *         "mutation_clearance_bias": 0.35,
+             *         "mutation_min_fraction": 0.25,
+             *         "mutation_probability": 0.3,
+             *         "mutation_tries": 12,
+             *         "parent_retries": 4,
+             *         "projection_min_radius": 3,
+             *         "radius_base": 2,
+             *         "radius_clearance_factor": 0.9,
+             *         "radius_empty": 6,
+             *         "radius_max": 14,
+             *         "radius_min": 3,
+             *         "reference_max_step": 40,
+             *         "resample_radius": 4,
+             *         "sanitize_radius": 6,
+             *         "shorten_margin": 1,
+             *         "smooth_clearance_bias": 0.25,
+             *         "smooth_max_points": 3,
+             *         "smooth_next_fraction": 0.25,
+             *         "smooth_previous_fraction": 0.75,
+             *         "sparse_fraction": 0.25,
+             *         "sparse_min_elites": 2,
+             *         "stagnation_limit": 20,
+             *         "vns_clearance_bias": 0.45,
+             *         "vns_exhaustive_min_tries": 4,
+             *         "vns_exhaustive_sigma": 0.26,
+             *         "vns_fast_min_tries": 3,
+             *         "vns_fast_points": 2,
+             *         "vns_fast_sigma": 0.2,
+             *         "vns_fast_try_factor": 0.6,
+             *         "weak_tolerance": 0.000001
+             *       },
+             *       "enabled_mechanisms": [
+             *         "astar",
+             *         "rrt",
+             *         "nearby_crossover",
+             *         "distinct_parents",
+             *         "path_mutation",
+             *         "shorten",
+             *         "preserve_shortens",
+             *         "smooth",
+             *         "elite_local_search",
+             *         "preserve_vns",
+             *         "corridor_bispace",
+             *         "global_injection",
+             *         "population_dedup"
+             *       ],
+             *       "initialization_mode": "hybrid",
+             *       "initialization_budget_factor": 16,
+             *       "local_budget_factor": 12,
+             *       "global_budget_factor": 1,
+             *       "rrt_goal_bias": 0.28,
+             *       "rrt_min_step_ratio": 0.35,
+             *       "rrt_iterations_per_span": 120,
+             *       "rrt_seed_min": 10,
+             *       "rrt_seed_max": 18,
+             *       "rrt_population_divisor": 4,
+             *       "rrt_attempt_factor": 5,
+             *       "rrt_min_attempts": 32,
+             *       "rrt_free_sample_attempts": 200,
+             *       "lookahead": {
+             *         "core_gap": 0.12,
+             *         "discount": 0.8,
+             *         "exploration": 0.3,
+             *         "front_limit": 160,
+             *         "history_decay": 0.75,
+             *         "horizon": 3,
+             *         "incubation_gap": 0.35,
+             *         "incubation_limit": 32,
+             *         "micro_samples": 8,
+             *         "observation_limit": 192,
+             *         "qualified_gap": 0.25,
+             *         "shorten_limit": 8,
+             *         "weight_high": 1.35,
+             *         "weight_low": 0.65
+             *       },
+             *       "q_learning": {
+             *         "discount": 0.8,
+             *         "front_limit": 160,
+             *         "incubation_gap": 0.35,
+             *         "incubation_limit": 32,
+             *         "min_learning_rate": 0.2,
+             *         "observation_limit": 192,
+             *         "qualified_gap": 0.25,
+             *         "refinement_exploration": 0.3,
+             *         "refinement_weight": 0.35,
+             *         "replay_capacity": 3072,
+             *         "replay_learning_rate": 0.15,
+             *         "replay_sweeps": 3,
+             *         "shorten_limit": 8,
+             *         "variation_exploration": 0.15,
+             *         "weight_high": 1.35,
+             *         "weight_low": 0.65
+             *       },
+             *       "contextual_q_learning": {
+             *         "discount": 0.5,
+             *         "exploration": 0.25,
+             *         "history_decay": 0.9,
+             *         "merge_pair_limit": 2,
+             *         "prior_value": 0.35,
+             *         "ridge": 1,
+             *         "shorten_limit": 8
+             *       }
+             *     }
+             */
+            pilot?: components["schemas"]["PilotRoutingConfig"];
+            /**
+             * Evolution Backend
+             * @default tensor
+             * @enum {string}
+             */
+            evolution_backend?: "numpy" | "tensor";
+            /**
+             * Evaluation Backend
+             * @default tensor
+             * @enum {string}
+             */
+            evaluation_backend?: "reference" | "compiled_cpu" | "tensor";
+            /**
+             * Devices
+             * @default [
+             *       "cuda:0"
+             *     ]
+             */
+            devices?: string[];
+            /**
+             * Cpu Threads
+             * @default 16
+             */
+            cpu_threads?: number;
+            /**
+             * Evaluation Batch Size
+             * @default 256
+             */
+            evaluation_batch_size?: number;
+            /**
+             * Gpu Memory Budget Mib
+             * @default 12288
+             */
+            gpu_memory_budget_mib?: number;
+            /**
+             * Context Cache Mib
+             * @default 1536
+             */
+            context_cache_mib?: number;
+            /**
+             * Seed
+             * @default 123
+             */
+            seed?: number;
+            /**
+             * Popsize
+             * @default 1536
+             */
+            popsize?: number;
+            /**
+             * Max Generations
+             * @default 24
+             */
+            max_generations?: number;
+            /**
+             * Max Evaluations
+             * @default 32768
+             */
+            max_evaluations?: number;
+            /**
+             * Reference Count
+             * @default 6
+             */
+            reference_count?: number;
+            /**
+             * Mutation Scale
+             * @default 0.4
+             */
+            mutation_scale?: number;
+            /**
+             * Expansion Interval
+             * @default 4
+             */
+            expansion_interval?: number;
+            /**
+             * Expansion Step
+             * @default 1
+             */
+            expansion_step?: number;
+            /**
+             * Repair Attempts
+             * @default 32
+             */
+            repair_attempts?: number;
+            /**
+             * Navigation Step M
+             * @default 20
+             */
+            navigation_step_m?: number;
+            /**
+             * Front Merge Distance M
+             * @default 10
+             */
+            front_merge_distance_m?: number;
+            /**
+             * Existing Line Crossing Buffer M
+             * @default 10
+             */
+            existing_line_crossing_buffer_m?: number;
+            /**
+             * @default {
+             *       "mode": "off",
+             *       "min_length_m": 7000,
+             *       "n_targets": 64,
+             *       "num_samples": 2,
+             *       "ode_steps": 8,
+             *       "steer_start_step": 4,
+             *       "polish_steps": 2,
+             *       "projection_radius_m": 30
+             *     }
+             */
+            flow_matching?: components["schemas"]["RoutingFlowMatchingConfig"];
+        };
         /** RoutingSearchState */
         RoutingSearchState: {
             start: components["schemas"]["ConnectionPoint"] | null;
@@ -1498,10 +2481,14 @@ export interface components {
              * @default 30
              */
             highway_setback_m?: number;
+            /** Max Elevation M */
+            max_elevation_m?: number | null;
             /** Origin X */
             origin_x?: number | null;
             /** Origin Y */
             origin_y?: number | null;
+            /** Expected Revision */
+            expected_revision?: string | null;
             /** Poses */
             poses: components["schemas"]["SavedPoseRequest"][];
             /** Name */
@@ -1510,6 +2497,42 @@ export interface components {
             scene_name: string;
             /** Source Experiment Id */
             source_experiment_id?: string | null;
+            /** Fast Save Source Experiment Id */
+            fast_save_source_experiment_id?: string | null;
+        };
+        /** SaveFilterCaseRequest */
+        SaveFilterCaseRequest: {
+            /** Name */
+            name: string;
+            snapshot: components["schemas"]["FilterSnapshot"];
+        };
+        /** SaveRoutingExperimentRequest */
+        SaveRoutingExperimentRequest: {
+            /** Edited Towers */
+            edited_towers?: {
+                [key: string]: [
+                    number,
+                    number
+                ][];
+            };
+            /** Retained Route Ids */
+            retained_route_ids?: string[] | null;
+            /** Name */
+            name: string;
+            /** Source Experiment Id */
+            source_experiment_id: string;
+            /** Task */
+            task: {
+                [key: string]: unknown;
+            };
+            /** Routes */
+            routes?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Evaluation Job Id */
+            evaluation_job_id?: string | null;
+            /** Evaluation Job Ids */
+            evaluation_job_ids?: string[];
         };
         /** SavedPoseRequest */
         SavedPoseRequest: {
@@ -1567,6 +2590,20 @@ export interface components {
              */
             computing?: boolean;
         };
+        /** SceneTitleRequest */
+        SceneTitleRequest: {
+            /** Title */
+            title: string;
+        };
+        /** Selection */
+        Selection: {
+            /** Generation */
+            generation: string;
+            /** Expected Revision */
+            expected_revision: string | null;
+            /** Ids */
+            ids: string[];
+        };
         /** SiteReportRequest */
         SiteReportRequest: {
             /** X */
@@ -1622,6 +2659,8 @@ export interface components {
              * @default 30
              */
             highway_setback_m?: number;
+            /** Max Elevation M */
+            max_elevation_m?: number | null;
         };
         /** SiteSize */
         SiteSize: {
@@ -1750,6 +2789,226 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_datasets_api_v1_power_line_datasets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    preview_dataset_api_v1_power_line_datasets_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_preview_dataset_api_v1_power_line_datasets_preview_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_dataset_api_v1_power_line_datasets_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Confirmation"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scene_lines_api_v1_scenes__scene_id__power_lines_get: {
+        parameters: {
+            query: {
+                reach_m: number;
+            };
+            header?: never;
+            path: {
+                scene_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cluster_state_api_v1_scenes__scene_id__building_clusters_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scene_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cluster_preview_api_v1_scenes__scene_id__building_clusters_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scene_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Preview"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cluster_selection_api_v1_scenes__scene_id__building_clusters_selection_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scene_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Selection"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_scenes_api_v1_scenes_get: {
         parameters: {
             query?: never;
@@ -1789,6 +3048,43 @@ export interface operations {
                 content: {
                     "application/json": {
                         [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_scene_title_api_v1_scenes__scene_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scene_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SceneTitleRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
                     };
                 };
             };
@@ -1965,6 +3261,72 @@ export interface operations {
             };
         };
     };
+    replace_scene_cad_api_v1_scenes__scene_id__cad_files__cad_id__replace_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scene_id: string;
+                cad_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_replace_scene_cad_api_v1_scenes__scene_id__cad_files__cad_id__replace_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CadFileResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_scene_cad_file_api_v1_scenes__scene_id__cad_files__cad_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scene_id: string;
+                cad_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     inspect_scene_cad_api_v1_scenes__scene_id__cad_files__cad_id__inspect_post: {
         parameters: {
             query?: never;
@@ -1976,6 +3338,81 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_scene_cad_feasible_api_v1_scenes__scene_id__cad_files__cad_id__feasible_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scene_id: string;
+                cad_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CadFeasiblePreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_scene_cad_feasible_api_v1_scenes__scene_id__cad_files_feasible_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scene_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FarmlandConfirmRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -2867,9 +4304,68 @@ export interface operations {
             };
         };
     };
-    list_experiments_api_v1_experiments_get: {
+    compute_inventory_api_v1_compute_inventory_get: {
         parameters: {
             query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    save_filter_snapshot_api_v1_filter_cases_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveFilterCaseRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_experiments_api_v1_experiments_get: {
+        parameters: {
+            query?: {
+                cases_only?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -2885,6 +4381,15 @@ export interface operations {
                     "application/json": components["schemas"]["ExperimentResponse"][];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     save_experiment_api_v1_experiments_post: {
@@ -2897,6 +4402,74 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SaveExperimentRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_routing_parameters_api_v1_routing_resolve_parameters_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoutingParameters"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutingParameters"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_routing_experiment_api_v1_routing_experiments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveRoutingExperimentRequest"];
             };
         };
         responses: {
@@ -2963,6 +4536,43 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_routing_edit_api_v1_experiments__experiment_id__routing_edits_delete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                experiment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoutingEditDeleteRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -3565,6 +5175,102 @@ export interface operations {
         };
     };
     delete_favorite_api_v1_scenes__scene_id__favorites__favorite_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scene_id: string;
+                favorite_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_favorites_api_v1_scenes__scene_id__route_favorites_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scene_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_favorite_api_v1_scenes__scene_id__route_favorites_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scene_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RouteFavoriteCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_favorite_api_v1_scenes__scene_id__route_favorites__favorite_id__delete: {
         parameters: {
             query?: never;
             header?: never;

@@ -31,6 +31,11 @@ def scene_data_version(directory: Path, metadata: dict | None = None) -> dict:
     return {"frame_id": identity, "scene_revision": revision}
 
 
+def require_scene_revision(version: dict, expected_revision: str | None) -> None:
+    if expected_revision and version["scene_revision"] != expected_revision:
+        raise ValueError("场景版本已变化，请刷新后重新计算。")
+
+
 def write_scene_revision(directory: Path, metadata: dict | None = None) -> dict:
     metadata = dict(_metadata(directory) if metadata is None else metadata)
     metadata["scene_revision"] = uuid4().hex
