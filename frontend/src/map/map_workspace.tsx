@@ -942,6 +942,11 @@ export function MapWorkspace({ health }: { health: string }) {
   const sitePendingCount = landuseState.dirty ? retainedSitePoses.length : staleRetained.length;
   const hasSiteReviewCandidates = sitePendingCount > 0 || failedSiteIds.size > 0;
 
+  function reviewAllPendingSitePoses() {
+    void reevaluateStaleSolutions(landuseState.dirty ? undefined : staleRetained.map(({ id }) => id),
+      { closeDialogOnSuccess: true });
+  }
+
   function toggleSiteBox() {
     if (siteBoxSelecting) { setSiteBoxSelecting(false); return; }
     if (!hasSiteReviewCandidates || siteReviewDisabled) return;
@@ -4076,8 +4081,7 @@ export function MapWorkspace({ health }: { health: string }) {
           {boxedIds.size > 0 && <p>已选 {boxedIds.size} 个方案</p>}
           <div className="site-review-actions">
             {sitePendingCount > 0 && <button type="button" disabled={siteReviewDisabled}
-              onClick={() => void reevaluateStaleSolutions(landuseState.dirty ? undefined : staleRetained.map(({ id }) => id),
-                { closeDialogOnSuccess: true })}>
+              onClick={reviewAllPendingSitePoses}>
               重评全部待评方案（{sitePendingCount}）
             </button>}
             <button type="button" aria-pressed={siteBoxSelecting}
@@ -4201,6 +4205,8 @@ export function MapWorkspace({ health }: { health: string }) {
             disabled={job.status === "cancelling"} onClick={() => void cancelSiteOptimization()}>
             {job.status === "cancelling" ? "正在取消优化…" : "取消优化"}
           </button>}
+          {sitePendingCount > 0 && <button type="button" onClick={reviewAllPendingSitePoses}
+            disabled={siteReviewDisabled}>重新评价旧方案</button>}
           <button type="button" onClick={clearDisplayedSolutionsFromUi} disabled={running || retainedCount === 0}>清空方案</button>
         </div>
         {coordinateProblem && <p role="alert">{coordinateProblem} 已停止显示方案，请重新导入正确场景的结果。</p>}
