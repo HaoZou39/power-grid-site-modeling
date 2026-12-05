@@ -137,6 +137,8 @@ async function run() {
   }
   check(highlighted, "boxed site has the live map highlight property");
   const selected = button("重评所选方案");
+  const boxAction = () => document.querySelector(".site-review-dialog button[aria-pressed]")?.textContent?.trim();
+  check(boxAction() === "清除框选", "the box action becomes clear after a selection");
   check(selected && !selected.disabled, "submit button identifies the selected range");
   selected!.click();
   await wait(450);
@@ -185,6 +187,7 @@ async function run() {
   }}});
   for (let i = 0; i < 35 && button("重评所选方案"); i++) await wait();
   check(!button("重评所选方案"), "successful scoped review clears the active selection");
+  check(boxAction() === "框选重评方案", "the box action returns to start after a successful review");
   const unboxed = await source.getData();
   check(unboxed.type === "FeatureCollection" && unboxed.features.every(feature => !feature.properties?.boxed),
     "successful scoped review removes the highlight from the map");

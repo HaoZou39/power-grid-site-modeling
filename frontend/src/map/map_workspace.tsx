@@ -4078,12 +4078,14 @@ export function MapWorkspace({ health }: { health: string }) {
                 { closeDialogOnSuccess: true })}>
               重评全部待评方案（{sitePendingCount}）
             </button>}
-            <button type="button" aria-pressed={siteBoxSelecting} disabled={siteReviewDisabled && !siteBoxSelecting}
-              onClick={toggleSiteBox}>{siteBoxSelecting ? "取消框选" : "框选重评方案"}</button>
+            <button type="button" aria-pressed={siteBoxSelecting}
+              disabled={siteReviewDisabled && !siteBoxSelecting && !boxedIds.size}
+              onClick={siteBoxSelecting || !boxedIds.size ? toggleSiteBox : () => setBoxedSiteIds([])}>
+              {siteBoxSelecting ? "取消框选" : boxedIds.size > 0 ? "清除框选" : "框选重评方案"}
+            </button>
             {boxedIds.size > 0 && <>
               <button type="button" disabled={siteReviewDisabled}
                 onClick={() => void reevaluateStaleSolutions([...boxedIds], { clearBoxOnSuccess: true })}>重评所选方案</button>
-              <button type="button" onClick={() => setBoxedSiteIds([])}>清除框选</button>
             </>}
             {siteReviewJob && siteReviewJob.status !== "cancelling" && <button type="button" onClick={() => {
               void cancelJob(siteReviewJob.job_id).then(record => { jobRef.current = record; setJob(record); })
