@@ -19,6 +19,7 @@ export class BuildingFootprint {
     readonly paretoLayer: number = 1,
     readonly manual: boolean = false,
     readonly comparisonColor: string | null = null,
+    readonly reviewStatus?: "pending" | "failed",
   ) {}
 
   corners(): LocalPoint[] {
@@ -27,7 +28,7 @@ export class BuildingFootprint {
 
   toFeature(project: (point: LocalPoint) => number[]): {
     type: "Feature";
-    properties: { id: string; selected: boolean; rank: number; pareto_layer: number; manual: boolean; compare_color?: string };
+    properties: { id: string; selected: boolean; rank: number; pareto_layer: number; manual: boolean; compare_color?: string; review_status?: string };
     geometry: { type: "Polygon"; coordinates: number[][][] };
   } | null {
     if (!this.drawable()) return null;
@@ -36,7 +37,8 @@ export class BuildingFootprint {
     return {
       type: "Feature",
       properties: { id: this.id, selected: this.selected, rank: this.rank, pareto_layer: this.paretoLayer, manual: this.manual,
-        ...(this.comparisonColor ? { compare_color: this.comparisonColor } : {}) },
+        ...(this.comparisonColor ? { compare_color: this.comparisonColor } : {}),
+        ...(this.reviewStatus ? { review_status: this.reviewStatus } : {}) },
       geometry: { type: "Polygon", coordinates: [ring] },
     };
   }
@@ -48,8 +50,9 @@ export class BuildingFootprint {
     recommended: readonly string[] = [],
     retainedIds: ReadonlySet<string> | null = null,
     compared: readonly string[] = [],
+    reviewStatuses: ReadonlyMap<string, "pending" | "failed"> = new Map(),
   ): BuildingFootprint[] {
-    return choices.flatMap((choice, index) => retainedIds && !retainedIds.has(choice.id) ? [] : [new BuildingFootprint(
+    return choices.flatMap((choice, index) => retainedIds && !retainedIds.has(choice.id) && !reviewStatuses.has(choice.id) ? [] : [new BuildingFootprint(
       choice.id,
       { x: choice.x, y: choice.y },
       choice.theta,
@@ -60,6 +63,7 @@ export class BuildingFootprint {
       choice.paretoLayer ?? 1,
       choice.manual ?? false,
       compared.includes(choice.id) ? siteCompareColor(compared.indexOf(choice.id)) : null,
+      reviewStatuses.get(choice.id),
     )]);
   }
 

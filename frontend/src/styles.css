@@ -500,6 +500,11 @@ pre { overflow: auto; padding: 14px; background: #f4f8f9; border-radius: 10px; f
 .site-results-head { display: flex; align-items: flex-start; gap: 8px; flex: 0 0 auto; }
 .site-results-head h2 { flex: 1; min-width: 0; margin: 0; }
 .site-results-meta { flex: 0 0 auto; }
+.site-review-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 8px; }
+.site-results .site-review-link { align-self: flex-start; margin: 5px 0 8px; padding: 4px 10px;
+  border: 1px solid var(--line); border-radius: 999px; background: transparent; font-size: 12px; }
+.site-review-actions button, .scheme-card .hud-evaluation button { border: 1px solid var(--line); border-radius: 999px; background: transparent; color: inherit; padding: 4px 10px; font: inherit; }
+.site-review-actions button:hover:enabled, .scheme-card .hud-evaluation button:hover:enabled { border-color: var(--accent); }
 .site-results-body { flex: 1; min-height: 0; overflow: auto; }
 .site-results .agent-min { flex: none; width: 28px; height: 28px; padding: 0; }
 .site-results .panel-resize { width: 18px; height: 18px; padding: 0; border: 0; border-radius: 0; background: linear-gradient(135deg, transparent 50%, var(--ok) 50%); cursor: nwse-resize; }

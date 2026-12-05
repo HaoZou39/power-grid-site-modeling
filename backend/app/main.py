@@ -107,9 +107,11 @@ def create_app(
     def active_experiment_names() -> set[str]:
         names: set[str] = set()
         for record in service.repository.list_active_jobs():
-            name = record.config.get("experiment_name") if isinstance(record.config, dict) else None
-            if isinstance(name, str) and name:
-                names.add(name)
+            if isinstance(record.config, dict):
+                for field in ("experiment_name", "source_experiment_id"):
+                    name = record.config.get(field)
+                    if isinstance(name, str) and name:
+                        names.add(name)
         return names
 
     set_active_experiment_provider(active_experiment_names)

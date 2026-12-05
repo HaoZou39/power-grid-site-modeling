@@ -26,6 +26,7 @@ from experiments.power_line_catalog import SourceChanged
 from experiments.building_cluster_zones import SelectionChanged
 from backend.app.api.map_images import bounded_png, study_domain_png
 from backend.app.domain.plugins import PluginError
+from backend.app.domain.site_pose import PoseRequest, RecordedPoseRequest
 from backend.app.software_update import UpdateRejected, begin_update, read_status
 from backend.app.infrastructure.experiment_catalog import (
     ExperimentCatalog,
@@ -233,14 +234,8 @@ class SiteReportRequest(BaseModel):
         return self
 
 
-class PoseRequest(BaseModel):
-    x: float
-    y: float
-    theta: float
-
-
-class PoseObjectivesRequest(BaseModel):
-    """The search payload of the current edit plus decoded poses in 1 m local meters."""
+class _SiteEvaluationForm(BaseModel):
+    """Site dimensions and constraints used to evaluate the current poses."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -259,7 +254,7 @@ class PoseObjectivesRequest(BaseModel):
     max_elevation_m: float | None = None
     origin_x: float | None = None
     origin_y: float | None = None
-    poses: list[PoseRequest] = Field(min_length=1, max_length=200)
+    expected_revision: str | None = Field(default=None, min_length=1)
 
     @field_validator("max_elevation_m", mode="before")
     @classmethod
@@ -267,6 +262,19 @@ class PoseObjectivesRequest(BaseModel):
         from experiments.constraint_mask import parse_max_elevation
 
         return parse_max_elevation(value)
+
+
+class PoseObjectivesRequest(_SiteEvaluationForm):
+    """The search payload of the current edit plus decoded poses in 1 m local meters."""
+
+    poses: list[RecordedPoseRequest] = Field(min_length=1, max_length=200)
+    source_experiment_id: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def _check_recording(self) -> "PoseObjectivesRequest":
+        if self.source_experiment_id and (not self.expected_revision or any(not pose.id for pose in self.poses)):
+            raise ValueError("保存评价需要场景版本和方案编号。")
+        return self
 
 
 class ConstructionFeasibilityRequest(BaseModel):
@@ -300,13 +308,13 @@ class SavedPoseRequest(PoseRequest):
     derived_from: str | None = None
 
 
-class SaveExperimentRequest(PoseObjectivesRequest):
+class SaveExperimentRequest(_SiteEvaluationForm):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    poses: list[SavedPoseRequest] = Field(min_length=1)
     name: str = Field(min_length=1, max_length=120)
     scene_name: str = Field(min_length=1)
     source_experiment_id: str | None = None
     fast_save_source_experiment_id: str | None = None
-    poses: list[SavedPoseRequest] = Field(min_length=1)
 
     @model_validator(mode="after")
     def validate_snapshot(self) -> "SaveExperimentRequest":
@@ -1023,16 +1031,33 @@ def router() -> APIRouter:
     @api.post("/scenes/{scene_id}/pose-objectives")
     async def scene_pose_objectives(scene_id: str, payload: PoseObjectivesRequest, request: Request) -> dict[str, Any]:
         from experiments.launch_site_run import evaluate_form_poses
+        from experiments.scene_version import scene_data_version
+        from experiments.site_edited_store import commit_site_evaluation
 
-        form = {**payload.model_dump(exclude={"poses"}), "scene_name": scene_id}
+        form = {**payload.model_dump(exclude={"poses", "source_experiment_id", "expected_revision"}), "scene_name": scene_id}
         poses = [(pose.x, pose.y, pose.theta) for pose in payload.poses]
+
+        def evaluate():
+            if not payload.source_experiment_id:
+                return evaluate_form_poses(form, poses)
+            version = scene_data_version(_scene_directory(scene_id))
+            if version["scene_revision"] != payload.expected_revision:
+                raise ValueError("场景版本已变化，请刷新后重新评价。")
+            records = evaluate_form_poses(form, poses)
+            items = [{"id": pose.id, "pose": pose.model_dump(), "metrics": metrics}
+                     for pose, metrics in zip(payload.poses, records, strict=True)]
+            commit_site_evaluation(experiments(request).root, payload.source_experiment_id, form, version, items)
+            return records
+
         try:
-            records = await asyncio.to_thread(_compute_scene, request, scene_id, evaluate_form_poses, form, poses)
+            records = await asyncio.to_thread(_compute_scene, request, scene_id, evaluate)
         except (FileNotFoundError, ValueError) as exc:
             raise HTTPException(
                 status_code=422,
                 detail={"code": "pose_objectives_rejected", "message": str(exc)},
             ) from exc
+        except OSError as exc:
+            raise HTTPException(500, detail={"code": "pose_objectives_io_error", "message": "无法读取场景或保存选址评价。"}) from exc
         finally:
             try:
                 release_cuda_cache()
@@ -1244,7 +1269,8 @@ def router() -> APIRouter:
         return FileResponse(
             path,
             media_type=media_type_for(path),
-            headers={"X-Artifact-Kind": artifact.kind},
+            headers={"X-Artifact-Kind": artifact.kind,
+                     **({"Cache-Control": "no-store"} if artifact.name == "site_poses_edited.json" else {})},
         )
 
     @api.post("/jobs", status_code=status.HTTP_202_ACCEPTED, response_model=JobResponse)

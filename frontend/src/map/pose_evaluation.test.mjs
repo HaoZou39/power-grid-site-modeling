@@ -1,6 +1,7 @@
 import {solutionContext} from "../../.tmp-problem-snapshot/map/solution_context.js";
 import assert from 'node:assert/strict';
 import { HISTORY_EVALUATION, acceptImportedPoses, autoPendingPoses, batches, evaluationKey, pendingPoses, poseFreshness, stalePoses, zoneStalePoses } from '../../.tmp-problem-snapshot/map/pose_evaluation.js';
+import { evaluationRequestKey, siteReviewStatuses } from '../../.tmp-problem-snapshot/map/pose_evaluation.js';
 import { STALE, choiceStatus, compareChart, manualChoice, measuredChoice, presentChoice, restoreChoice, schemeCard, unmeasured } from '../../.tmp-problem-snapshot/map/decision_run.js';
 import { exportSolutionsJson } from '../../.tmp-problem-snapshot/map/solution_export.js';
 import { SiteEdit } from '../../.tmp-problem-snapshot/map/site_edit.js';
@@ -73,6 +74,16 @@ const hidden = { ...stored, id: 'hidden', paretoLayer: 3 };
 assert.equal(freshness(hidden, zoneConfig), 'zone-stale');
 assert.equal(zoneStalePoses([stored, hidden], (pose) => freshness(pose, zoneConfig)).length, 2);
 const movedPose = { ...stored, x: stored.x + 5 };
+const heldKey = evaluationKey('scene', zoneConfig, stored);
+const afterZone = pose => poseFreshness(pose.evaluatedFor, 'scene', zoneConfig, pose, heldKey);
+const zonedKey = pose => evaluationKey('scene', zoneConfig, pose);
+assert.equal(afterZone({...stored, evaluatedFor:undefined}), 'zone-stale');
+assert.deepEqual(autoPendingPoses([hidden, movedPose], zonedKey, new Set(), new Map(), afterZone), [movedPose]);
+const errors = new Set([evaluationRequestKey('case-a', movedPose.id, zonedKey(movedPose))]);
+const statuses = source => siteReviewStatuses([hidden, movedPose], afterZone,
+  pose => errors.has(evaluationRequestKey(source, pose.id, zonedKey(pose))));
+assert.deepEqual([...statuses('case-a')], [[hidden.id, 'pending'], [movedPose.id, 'failed']]);
+assert.deepEqual([...statuses('case-b')], [[hidden.id, 'pending']]);
 assert.equal(freshness(movedPose, config), 'pending');
 assert.equal(autoPendingPoses([movedPose], (pose) => evaluationKey('scene', config, pose), new Set(), new Map(), (pose) => freshness(pose, config)).length, 1);
 const shown = presentChoice(stored, 'zone-stale');

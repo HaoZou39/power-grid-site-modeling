@@ -23,7 +23,6 @@ export function RoutingControls({ state, scene, landuseBlocked, landuseStartBloc
   const shownJob = reviewJobId ? reviewJob : job;
   const shownJobId = reviewJobId ?? jobId;
   const reviewingLines = shownJob?.plugin_id === "routing.reevaluate_routes";
-  const needsReview = constraintsPending || catalog.some((route) => route.manual_edit_pending_evaluation || route.evaluation_error);
   const [minimized, setMinimized] = useState(false);
   const elapsed = shownJob ? jobElapsedSeconds(shownJob) : null;
   return <aside className={`hud-panel routing-controls${minimized ? " minimized" : ""}`} aria-label="选线配置">
@@ -112,8 +111,8 @@ export function RoutingControls({ state, scene, landuseBlocked, landuseStartBloc
       </fieldset>
       <div className="routing-actions">
         <button type="button" className="primary" onClick={() => void start()} disabled={busy || !scene?.ready || scene?.read_only === true || landuseStartBlocked || state.sharedPower.blocked || state.clusters.blocked || !state.routeFavorites.ready || state.routeFavorites.saving}>开始选线</button>
-        {needsReview && <button type="button" onClick={() => void reviewRoutes(catalog)} disabled={busy || sketchPending || Boolean(towerEditRouteId) || !scene?.ready || scene?.read_only === true || landuseBlocked || state.sharedPower.blocked || state.clusters.blocked || !state.routeFavorites.ready || state.routeFavorites.saving}>重新评价旧方案</button>}
-        {needsReview && sketchPending && <p className="hud-note" role="status">请先完成或取消当前绘制</p>}
+        {constraintsPending && <button type="button" onClick={() => void reviewRoutes(catalog)} disabled={busy || sketchPending || Boolean(towerEditRouteId) || !scene?.ready || scene?.read_only === true || landuseBlocked || state.sharedPower.blocked || state.clusters.blocked || !state.routeFavorites.ready || state.routeFavorites.saving}>重新评价旧方案</button>}
+        {constraintsPending && sketchPending && <p className="hud-note" role="status">请先完成或取消当前绘制</p>}
         <button type="button" onClick={clearRoutes} disabled={clearRoutesDisabled}>清空方案</button>
         {busy && shownJobId && <button type="button" disabled={shownJob?.status === "cancelling"} onClick={cancel}>
           {shownJob?.status === "cancelling" ? "等待取消完成…" : reviewingLines ? "取消评价" : "取消选线"}</button>}

@@ -1,20 +1,20 @@
-"""Explicit whole-workspace evaluation; no search and no partial publication."""
+"""Evaluate and publish a set of existing site poses without running a search."""
+import os
+from pathlib import Path
 from typing import Any
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import ConfigDict, Field, model_validator
 
 from backend.app.domain.plugins import PluginResult, PluginSpec
+from backend.app.domain.site_pose import RecordedPoseRequest
 from plugins.site_plugin import SiteDecisionConfig, _DEFAULTS
 from plugins.schema import plugin_schema
 
 
-class EvaluationPose(BaseModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+class EvaluationPose(RecordedPoseRequest):
+    model_config = ConfigDict(extra="forbid")
     id: str = Field(min_length=1)
-    x: float
-    y: float
-    theta: float
 
 
 class ReevaluateConfig(SiteDecisionConfig):
@@ -24,6 +24,7 @@ class ReevaluateConfig(SiteDecisionConfig):
     include_demand: bool = _DEFAULTS.guided_search.include_demand
     diagonal_access: bool = _DEFAULTS.guided_search.diagonal_access
     expected_revision: str = Field(min_length=1)
+    source_experiment_id: str | None = None
     poses: list[EvaluationPose] = Field(min_length=1)
 
     @model_validator(mode="after")
@@ -53,7 +54,7 @@ class ReevaluatePosesPlugin:
         from algorithms.guided_search.search import pose_records
 
         parsed = ReevaluateConfig.model_validate(config)
-        form = parsed.model_dump(exclude={"poses"})
+        form = parsed.model_dump(exclude={"poses", "source_experiment_id"})
         defaults = load_default_config()
         device = resolve_guided_search_device(defaults.modeling.device)
         modeling = replace(defaults.modeling, rect_w_m=parsed.rect_w_m, rect_h_m=parsed.rect_h_m, device=str(device))
@@ -69,6 +70,12 @@ class ReevaluatePosesPlugin:
                                    np.asarray([(p.x, p.y, p.theta) for p in group]), field=field)
             items.extend({"id": pose.id, "pose": pose.model_dump(), "metrics": metrics}
                          for pose, metrics in zip(group, records, strict=True))
-        reporter(1, "publishing", "评价完成，正在发布整轮结果")
+        reporter(0.97, "publishing", "评价完成，正在保存本轮结果")
+        if parsed.source_experiment_id:
+            from experiments.site_edited_store import commit_site_evaluation
+
+            commit_site_evaluation(Path(os.environ.get("EXPERIMENT_OUTPUT_ROOT", "outputs")),
+                                   parsed.source_experiment_id, form, metadata["data_version"], items)
         return PluginResult("succeeded", {"pose_count": len(items)},
-                            {"items": items, "data_version": metadata["data_version"], "coordinate_context": metadata["coordinate_context"]})
+                            {"items": items, "data_version": metadata["data_version"], "coordinate_context": metadata["coordinate_context"],
+                             "edit_committed": bool(parsed.source_experiment_id)})

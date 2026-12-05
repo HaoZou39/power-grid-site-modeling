@@ -25,6 +25,9 @@ const mapWorkspaceSource = readFileSync(new URL("./map_workspace.tsx", import.me
   assert.equal(cleared.every((feature) => !("compare_color" in feature.properties)), true);
   const retained = BuildingFootprint.layer(choices, { widthM: 10, heightM: 10 }, 2, [], new Set([choices[0].id]), order);
   assert.equal(retained.length, 1, "Comparison colors must not add filtered schemes back to the map");
+  const attention = BuildingFootprint.layer(choices, { widthM: 10, heightM: 10 }, 2, [], new Set([choices[0].id]), [],
+    new Map([[choices[1].id, "failed"], [choices[3].id, "pending"]]));
+  assert.deepEqual(attention.filter(item => item.reviewStatus).map(item => item.reviewStatus), ["failed", "pending"]);
   const overlaySource = readFileSync(new URL("./site_overlay.tsx", import.meta.url), "utf8");
   const compiled = ts.transpileModule(overlaySource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const exported = {};
@@ -39,8 +42,13 @@ const mapWorkspaceSource = readFileSync(new URL("./map_workspace.tsx", import.me
   });
   for (const [id, property] of [["footprint-fill", "fill-color"], ["footprint-line", "line-color"]]) {
     const color = layers.get(id).paint[property];
-    assert.equal(color[0], "coalesce");
-    assert.equal(color[1][1], "compare_color", "Comparison color must override ordinary selection, rank and layer colors");
+    assert.equal(color[0], "case");
+    assert.equal(color.at(-1)[0], "coalesce");
+    assert.equal(color.at(-1)[1][1], "compare_color", "Comparison color must override ordinary selection, rank and layer colors");
+    assert.equal(JSON.stringify(color[1]), '["has","review_status"]');
+    if (property === "fill-color") {
+      assert.equal(color[2], "#df528b");
+    }
   }
 }
 {
@@ -924,11 +932,12 @@ const optimizeBody = mapWorkspaceSource.slice(optimizeStart, mapWorkspaceSource.
 assert.equal(optimizeBody.includes("fetchPoseObjectives"), false);
 assert.equal(optimizeBody.includes("reevaluateStaleSolutions"), false);
 assert.equal(mapWorkspaceSource.includes("autoPendingPoses("), true);
-assert.equal(mapWorkspaceSource.includes("重新评价旧方案"), true);
+assert.equal(mapWorkspaceSource.includes("重试全部失败评价"), false);
+assert.equal(mapWorkspaceSource.includes("重试本方案"), true);
 const effectStart = mapWorkspaceSource.indexOf("const pending = autoPendingPoses(");
 const effectBody = mapWorkspaceSource.slice(effectStart, mapWorkspaceSource.indexOf("function retrySelectedEvaluation(", effectStart));
 assert.equal(effectBody.includes("fetchPoseObjectives"), true);
-assert.equal(effectBody.includes("poseFreshness"), true);
+assert.equal(effectBody.includes("freshnessOf"), true);
 assert.equal(mapWorkspaceSource.includes("当前禁区或可行域已变化，本方案目标值尚未按新约束评价。"), true);
 const importStart = mapWorkspaceSource.indexOf("async function importHistory(");
 const importBody = mapWorkspaceSource.slice(importStart, mapWorkspaceSource.indexOf("async function saveCurrentExperiment(", importStart));

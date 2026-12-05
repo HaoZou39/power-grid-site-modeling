@@ -79,7 +79,8 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
       </>}
       {route.evaluation_error && <p className="hud-evaluation error">重新评价失败：{route.evaluation_error} {!towerEdit && <button type="button" onClick={onRetry}>重试</button>}</p>}
       {!towerEdit && route.constraint_review_pending && <p className="hud-evaluation">当前工程约束已修改，本线路指标待重新评价。 <button type="button" onClick={onReview}>重新评价旧方案</button></p>}
-      {!towerEdit && route.manual_edit_pending_evaluation && !route.constraint_review_pending && !route.evaluation_error && <p className="hud-evaluation">工程指标待重新评价。</p>}
+      {!towerEdit && route.manual_edit_pending_evaluation && !route.constraint_review_pending && !route.evaluation_error &&
+        <p className="hud-evaluation">工程指标待重新评价。 <button type="button" disabled={busy} onClick={onRetry}>重新评价本线路</button></p>}
       {outsideFilter && <p className="hud-evaluation">已超出当前筛选条件</p>}
       {!routeMetricsPending(route) && route.is_feasible === false && <div>
         <p className="hud-kicker">工程约束违反原因</p>

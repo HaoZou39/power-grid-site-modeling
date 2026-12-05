@@ -8,24 +8,11 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
+from experiments.experiment_identity import ExperimentEditError as EditedRoutesError, experiment_directory
 from experiments.scene_lock import file_lock
 
 SCHEMA_VERSION = 1
 EDITED_NAME = "routes_edited.json"
-
-
-class EditedRoutesError(ValueError):
-    """A manual-route file is missing, stale, or not a valid experiment record."""
-
-
-def experiment_directory(output_root: Path, experiment_id: str) -> Path:
-    if not isinstance(experiment_id, str) or not experiment_id or experiment_id in {".", ".."} or "/" in experiment_id or "\\" in experiment_id:
-        raise EditedRoutesError("实验编号无效。")
-    root = Path(output_root).expanduser().resolve()
-    directory = (root / experiment_id).resolve()
-    if directory.parent != root or not (directory / "run_summary.json").is_file():
-        raise EditedRoutesError("实验不存在。")
-    return directory
 
 
 def read_edited_routes(directory: Path) -> dict | None:

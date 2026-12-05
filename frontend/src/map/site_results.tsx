@@ -2,7 +2,7 @@ import { useFilterCaseSource, type FilterCaseSource } from "../results/use_filte
 import { captureFilterSnapshot, type FilterCaseContext, type FilterSnapshot } from "../results/filter_snapshot.js";
 import type { RankingStage } from "../results/ranking_pipeline.js";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { comparedFields, presentChoice, UNMEASURED, type ParetoChoice } from "./decision_run.js";
+import { comparedFields, presentChoice, unmeasured, type ParetoChoice } from "./decision_run.js";
 import type { PoseFreshness } from "./pose_evaluation.js";
 import { siteObjectiveValue, type SiteSortKey } from "./site_solution_sort.js";
 import { useDraggablePanel } from "./use_draggable_panel.js";
@@ -31,6 +31,7 @@ export function SiteResults({
   comparedIds,
   onToggleCompare,
   onSelect,
+  review,
   sourceKey,
   onRetainedChange, caseContext, restoredSnapshot, onFilterSourceChange,
 }: {
@@ -48,6 +49,9 @@ export function SiteResults({
   comparedIds: readonly string[];
   onToggleCompare: (id: string) => void;
   onSelect: (id: string) => void;
+  review?: {
+    pending: number; busy: boolean; onOpen: () => void;
+  };
   sourceKey: string;
   onRetainedChange: (ids: string[]) => void;
 }) {
@@ -63,14 +67,7 @@ export function SiteResults({
       const state = freshness(pose);
       const presented = presentChoice(pose, state);
       if (state !== "pending") return presented;
-      return {
-        ...presented,
-        demSoft: UNMEASURED,
-        offroadHaul: UNMEASURED,
-        haulRise: UNMEASURED,
-        roadHaul: UNMEASURED,
-        demandDistance: UNMEASURED,
-      };
+      return unmeasured(presented);
     }),
     [poses, freshness],
   );
@@ -94,7 +91,7 @@ export function SiteResults({
     if (!columns.some(({ key }) => key === activeMetric) && columns[0]) setActiveMetric(columns[0].key);
   }, [rankingSourceKey]);
   const captureFilter = caseContext ? () => {
-    if (displayRows.some(({ item }) => !item.rawMetrics || freshness(item) !== "current")) {
+    if (poses.some(pose => !pose.rawMetrics || freshness(pose) !== "current")) {
       throw new Error("全部候选需有完整精度的有效指标。请等待重算完成；旧页面数据请重新导入来源案例后再保存。");
     }
     return captureFilterSnapshot({ ...caseContext, scope: { ...caseContext.scope, save_all_candidates: true, map_mode: mapMode } },
@@ -146,7 +143,6 @@ export function SiteResults({
     if (stage && displaySort?.key === stage.key) setDisplaySort(null);
   }
   function clearRanking() { ranking.clear(); setDisplaySort(null); }
-  const firstLayer = poses.filter((pose) => !pose.manual && (pose.paretoLayer ?? 1) === 1).length;
   const extraLayers = poses.filter((pose) => !pose.manual && (pose.paretoLayer ?? 1) > 1).length;
   const manual = poses.filter((pose) => pose.manual).length;
   const panelRef = useRef<HTMLElement>(null);
@@ -168,11 +164,14 @@ export function SiteResults({
     aria-label="选址方案"
   >
     <div className="site-results-head panel-drag-handle" title="拖动选址列表" {...panel.dragHandleProps}>
-      <h2>选址方案 · {firstLayer} 个可行 Pareto 站址</h2>
+      <h2>选址方案 · {poses.length} 个站址</h2>
       <RankingMapOptions mode={mapMode} onChange={setMapMode} />
       <button type="button" className="agent-min" aria-label="关闭选址方案" title="关闭"
         onClick={onClose}>×</button>
     </div>
+    {review && (review.pending > 0 || review.busy) && <button type="button" className="site-review-link" onClick={review.onOpen}>
+      {review.busy ? "方案重评进行中" : `${review.pending} 个方案待重评`}
+    </button>}
     <div className="site-results-body"><div className="site-results-meta">
       <p>地图随筛选实时更新；筛除项在列表中置灰。</p>
       {(extraLayers > 0 || manual > 0) && <p>
