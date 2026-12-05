@@ -205,9 +205,9 @@ def test_concurrent_scene_edits_keep_both_additions(scene_clients):
     with ThreadPoolExecutor(2) as pool:
         futures = [pool.submit(edit, client, frame, kind, add=[region(kind)])
                    for client, kind in zip(clients, ("exclusion", "feasible"), strict=True)]
-        for client, kind, result in zip(clients, ("exclusion", "feasible"), futures, strict=True):
-            response = result.result(timeout=10)
-            if response.status_code == 409:
-                response = edit(client, frame, kind, add=[region(kind)])
-            assert response.status_code == 200, response.text
+        responses = [future.result(timeout=10) for future in futures]
+    for client, kind, response in zip(clients, ("exclusion", "feasible"), responses, strict=True):
+        if response.status_code == 409:
+            response = edit(client, frame, kind, add=[region(kind)])
+        assert response.status_code == 200, response.text
     assert {r["kind"] for r in clients[0].get(URL).json()} == {"exclusion", "feasible"}

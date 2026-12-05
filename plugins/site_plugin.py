@@ -511,6 +511,7 @@ class BuildScenePlugin(_SitePlugin):
                 "bundle_dir": built["bundle_dir"],
                 "scene_dir": built["scene_dir"],
                 "elapsed_s": built["elapsed_s"],
+                "stage_timings_s": built["stage_timings_s"],
                 "stage": "ready",
             },
         )

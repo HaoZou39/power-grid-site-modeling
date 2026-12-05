@@ -239,6 +239,7 @@ def _products(config, output_dir, on_step, *, reference_frame):
 
 
 def test_job_reaches_ready_and_publishes_only_that_scene(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MASKING_BUILD_ACCELERATION", "1")
     request = _request()
     calls: list[dict] = []
 
@@ -266,6 +267,10 @@ def test_job_reaches_ready_and_publishes_only_that_scene(tmp_path: Path, monkeyp
     assert final.status.value == "succeeded"
     assert final.stage == "ready"
     assert final.result["data"]["scene_id"] == request.site_id
+    assert set(final.result["data"]["stage_timings_s"]) == {
+        "download", "osm", "dem", "segment", "downsample", "export", "verify_bundle", "rebuild_scene",
+    }
+    assert all(call["diagnostics"] is False for call in calls)
     assert calls[0]["radius_km"] == request.download_radius_km
     assert calls[0]["lat"] == 27.501662
     assert calls[0]["target_height"] == 4
@@ -282,6 +287,28 @@ def test_job_reaches_ready_and_publishes_only_that_scene(tmp_path: Path, monkeyp
     assert built["ready"] is True
     assert built["source_site_id"] == request.source_site_id
     assert not (tmp_path / "scenes" / ".locks").name in {item["id"] for item in listed}
+
+
+def test_cancel_build_keeps_published_scene(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    scene_root = tmp_path / "scenes"
+    monkeypatch.setenv("SCENE_ROOT", str(scene_root))
+    config = {"lat": 27.501662, "lon": 120.194639, "side_length_m": 4}
+    request = validate_build_config(config)
+    existing = scene_root / request.site_id / "dem_1m.npy"
+    existing.parent.mkdir(parents=True)
+    existing.write_bytes(b"previous-scene")
+    calls = []
+
+    def pipeline(**kwargs):
+        calls.append(kwargs["step"])
+        job = repository.list_active_jobs()[0]
+        repository.cancel_job(job.id)
+
+    service, repository = _service(tmp_path, monkeypatch, pipeline, _products)
+    final = service.execute_job(service.create_job("site.build_scene", config).id)
+    assert final.status.value == "cancelled"
+    assert calls == ["download"]
+    assert existing.read_bytes() == b"previous-scene"
 
 
 def test_coordinate_rebuild_preserves_saved_display_title(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

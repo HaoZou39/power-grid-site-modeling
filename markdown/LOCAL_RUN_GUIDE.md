@@ -682,6 +682,22 @@ that cache. `MASKING_DEVICE=auto` uses CUDA when the installed PyTorch can see
 a GPU, and CPU otherwise. `MASKING_DEVICE=cpu` forces CPU. `MASKING_DEVICE=cuda`
 fails when CUDA is absent.
 
+Web builds publish the validated scene and its map layers before any optional
+offline diagnostic images are generated. To generate those images afterwards,
+use the source bundle directory printed by the build and its original build
+parameters with `python -m masking_pipeline.run --step previews`. The
+`--output-dir` value is the parent of `bundle/`, and `--radius-km` is the
+download radius reported by the job. `MASKING_BUILD_ACCELERATION=0` restores
+the full segmentation accumulators and inline diagnostics for a web build.
+The build result includes `stage_timings_s` for direct comparisons.
+
+An alternate versioned XYZ source can opt into cross-scene tile reuse with
+`MASKING_IMAGERY_URL_TEMPLATE`, `MASKING_IMAGERY_VERSION` and
+`MASKING_TILE_CACHE_ROOT`. Set the cache directory only for imagery the team
+can retain across scenes. Default World Imagery uses the existing per-scene
+GeoTIFF reuse. Update the version when the imagery changes. The cache directory
+contains replaceable tile responses and can be cleared between builds.
+
 Start the API with the research environment (`torch311` or another env that
 has the `environment.yml` packages, including `rasterio`, `transformers`, and
 `torch`). The slim `backend/requirements.txt` install can serve the API but

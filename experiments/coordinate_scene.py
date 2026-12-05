@@ -293,53 +293,35 @@ def build_scene_from_coordinates(
         target_grid = request.target_grid
         check_dem_grid_coverage(paths.dem_source, target_grid)
         site_paths = build_site_paths(request.source_site_id, output_root=str(output_root))
+        accelerate = os.environ.get("MASKING_BUILD_ACCELERATION", "1") != "0"
+        timings: dict[str, float] = {}
+        pipeline_inputs = {
+            "lat": request.lat, "lon": request.lon, "radius_km": request.download_radius_km,
+            "zoom": request.zoom, "target_height": request.target_height, "target_width": request.target_width,
+            "output_root": str(output_root), "site_name": request.site_name, "model": paths.model,
+            "hf_endpoint": paths.hf_endpoint, "osm_pbf": str(paths.osm_pbf), "dem_source": str(paths.dem_source),
+            "road_buffer_m": request.road_buffer_m, "resume": True, "diagnostics": not accelerate,
+            "rolling_accumulator": accelerate, "enable_tile_cache": accelerate,
+        }
         for step, progress, message in (
             ("download", 0.15, "正在下载卫星影像"),
             ("osm", 0.28, "正在提取 OSM 道路"),
             ("dem", 0.4, "正在裁剪 DEM"),
             ("segment", 0.55, "正在分割用地"),
             ("downsample", 0.68, "正在把用地下采样到目标网格"),
+            ("export", 0.74, "正在校验四份数据"),
         ):
-            reporter(progress, "generating_data", f"{message}（已用时 {elapsed():.0f} 秒）")
-            run_pipeline(
-                lat=request.lat,
-                lon=request.lon,
-                radius_km=request.download_radius_km,
-                zoom=request.zoom,
-                target_height=request.target_height,
-                target_width=request.target_width,
-                output_root=str(output_root),
-                site_name=request.site_name,
-                model=paths.model,
-                hf_endpoint=paths.hf_endpoint,
-                step=step,
-                osm_pbf=str(paths.osm_pbf),
-                dem_source=str(paths.dem_source),
-                road_buffer_m=request.road_buffer_m,
-                resume=True,
-                render_fullres=True,
-            )
+            stage = "validating_data" if step == "export" else "generating_data"
+            reporter(progress, stage, f"{message}（已用时 {elapsed():.0f} 秒）")
+            phase_start = time.perf_counter()
+            result = run_pipeline(**pipeline_inputs, step=step, render_fullres=not accelerate and step != "export")
+            timings[step] = round(time.perf_counter() - phase_start, 3)
+            for name, duration in (result or {}).get("segmentation_timings_s", {}).items():
+                timings[f"segment_{name}"] = round(duration, 3)
 
-        reporter(0.74, "validating_data", f"正在校验四份数据（已用时 {elapsed():.0f} 秒）")
-        run_pipeline(
-            lat=request.lat,
-            lon=request.lon,
-            radius_km=request.download_radius_km,
-            zoom=request.zoom,
-            target_height=request.target_height,
-            target_width=request.target_width,
-            output_root=str(output_root),
-            site_name=request.site_name,
-            model=paths.model,
-            hf_endpoint=paths.hf_endpoint,
-            step="export",
-            osm_pbf=str(paths.osm_pbf),
-            dem_source=str(paths.dem_source),
-            road_buffer_m=request.road_buffer_m,
-            resume=True,
-            render_fullres=False,
-        )
+        phase_start = time.perf_counter()
         bundle_paths = inspect_published_bundle(Path(site_paths["site_dir"]), request)
+        timings["verify_bundle"] = round(time.perf_counter() - phase_start, 3)
 
         reporter(0.82, "rebuilding_scene", f"正在重建场景 {request.site_id}（已用时 {elapsed():.0f} 秒）")
 
@@ -349,6 +331,7 @@ def build_scene_from_coordinates(
         record_path = scene_directory(scene_root, target_name) / "scene.json"
         record = _read_json(record_path) if record_path.is_file() else {}
         title = record.get("title") or request.title
+        phase_start = time.perf_counter()
         scene_dir = prepare_scene_from_sources(
             target_name,
             {
@@ -364,6 +347,7 @@ def build_scene_from_coordinates(
             progress_stage="rebuilding_scene",
             reference_frame=target_grid,
         )
+        timings["rebuild_scene"] = round(time.perf_counter() - phase_start, 3)
         from experiments.scene_store import scene_rebuild_notice
 
         message = f"场景已就绪（用时 {elapsed():.0f} 秒）"
@@ -380,6 +364,7 @@ def build_scene_from_coordinates(
             "bundle_dir": str(Path(site_paths["bundle_dir"])),
             "scene_dir": str(scene_dir),
             "elapsed_s": elapsed(),
+            "stage_timings_s": timings,
             "message": message,
             "protected_farmland_notice": farmland_notice or "",
             "radius_km": request.radius_km,

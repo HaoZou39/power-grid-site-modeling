@@ -37,6 +37,8 @@ import numpy as np
 import requests
 from PIL import Image
 
+from tile_cache import WORLD_IMAGERY_URL, TileCache
+
 try:
     import rasterio
     from rasterio.transform import from_origin
@@ -62,6 +64,7 @@ class TileDownloadResult:
     iy: int
     ok: bool
     error: Optional[str] = None
+    cached: bool = False
 
 
 @dataclass
@@ -89,6 +92,7 @@ class OutputMetadata:
     tiles_succeeded: int = 0
     failed_tiles: Optional[List[Dict]] = None
     coverage_complete: bool = True
+    tiles_from_cache: int = 0
 
 
 def enforce_tile_coverage(requested: int, succeeded: int, failed: List[Dict], allow_incomplete: bool) -> None:
@@ -176,7 +180,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--url-template",
         type=str,
-        default="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        default=WORLD_IMAGERY_URL,
         help="XYZ URL template. Must contain {z}, {x}, {y}.",
     )
     parser.add_argument("--output-dir", type=str, default="outputs_geotiff_GY_0409", help="Output directory.")
@@ -209,16 +213,34 @@ def download_one_tile(
     ix: int,
     iy: int,
     timeout: float,
+    cache: TileCache | None = None,
 ) -> Tuple[TileDownloadResult, Optional[np.ndarray]]:
     url = url_template.format(z=z, x=x, y=y)
     try:
+        if cache is not None:
+            path = cache.path(z, x, y)
+            try:
+                return TileDownloadResult(ix=ix, iy=iy, ok=True, cached=True), _decode_tile(path.read_bytes())
+            except (FileNotFoundError, ValueError):
+                pass
         r = session.get(url, timeout=timeout)
         r.raise_for_status()
-        img = Image.open(BytesIO(r.content)).convert("RGB")
-        arr = np.asarray(img, dtype=np.uint8)
+        arr = _decode_tile(r.content)
+        if cache is not None:
+            cache.store(path, r.content)
         return TileDownloadResult(ix=ix, iy=iy, ok=True), arr
     except Exception as e:
         return TileDownloadResult(ix=ix, iy=iy, ok=False, error=str(e)), None
+
+
+def _decode_tile(content: bytes) -> np.ndarray:
+    try:
+        with Image.open(BytesIO(content)) as image:
+            if image.size != (TILE_SIZE, TILE_SIZE):
+                raise ValueError(f"Unexpected satellite tile dimensions: {image.size}")
+            return np.asarray(image.convert("RGB"), dtype=np.uint8)
+    except OSError as exc:
+        raise ValueError("Satellite tile cannot be decoded") from exc
 
 
 
@@ -291,7 +313,7 @@ def download_satellite_geotiff(
     zoom: int = 18,
     output_dir: str = "outputs",
     provider: str = "esri_world_imagery",
-    url_template: str = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+    url_template: str = WORLD_IMAGERY_URL,
     max_workers: int = 8,
     timeout: float = 20.0,
     crop_to_request: bool = True,
@@ -299,6 +321,7 @@ def download_satellite_geotiff(
     save_preview: bool = True,
     overwrite: bool = True,
     allow_incomplete: bool = False,
+    tile_cache: TileCache | None = None,
 ) -> OutputMetadata:
     """Download XYZ satellite tiles around (center_lat, center_lon) and save GeoTIFF."""
     if not HAS_RASTERIO:
@@ -342,11 +365,11 @@ def download_satellite_geotiff(
             tasks.append((x_min + ix, y_min + iy, ix, iy))
 
     ok = 0
+    cached = 0
     failed: List[Dict] = []
-    session = make_session()
-    with ThreadPoolExecutor(max_workers=max_workers) as ex:
+    with make_session() as session, ThreadPoolExecutor(max_workers=max_workers) as ex:
         futures = {
-            ex.submit(download_one_tile, session, url_template, zoom, x, y, ix, iy, timeout): (x, y, ix, iy)
+            ex.submit(download_one_tile, session, url_template, zoom, x, y, ix, iy, timeout, tile_cache): (x, y, ix, iy)
             for (x, y, ix, iy) in tasks
         }
         for i, fut in enumerate(as_completed(futures), start=1):
@@ -357,6 +380,7 @@ def download_satellite_geotiff(
                 c0 = result.ix * TILE_SIZE
                 mosaic[r0:r0 + TILE_SIZE, c0:c0 + TILE_SIZE] = arr
                 ok += 1
+                cached += int(result.cached)
             else:
                 failed.append({"z": zoom, "x": int(x), "y": int(y), "error": result.error})
             if i % 50 == 0 or i == len(tasks):
@@ -433,6 +457,7 @@ def download_satellite_geotiff(
         tiles_succeeded=ok,
         failed_tiles=failed,
         coverage_complete=not failed,
+        tiles_from_cache=cached,
     )
     with open(json_path, "w", encoding="utf-8") as f:
         json.dump(asdict(meta), f, ensure_ascii=False, indent=2)

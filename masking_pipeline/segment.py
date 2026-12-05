@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import argparse
 import os
-import tempfile
+from time import perf_counter
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, Optional, Tuple
@@ -26,6 +26,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import Patch
 from PIL import Image
+
+from semantic_fusion import fuse_semantic_windows
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_DIR = os.path.join(SCRIPT_DIR, "log")
@@ -386,28 +388,6 @@ def build_mask2former_semantic_logits(outputs, target_size: Tuple[int, int]) -> 
     return torch.einsum("bqc, bqhw -> bchw", masks_classes, masks_probs)
 
 
-def finalize_semantic_prediction(logit_sum, weight_sum, chunk_rows: int = 128) -> np.ndarray:
-    h, w, _ = logit_sum.shape
-    pred = np.zeros((h, w), dtype=np.uint8)
-
-    for y0 in range(0, h, chunk_rows):
-        y1 = min(y0 + chunk_rows, h)
-        logits_chunk = np.asarray(logit_sum[y0:y1], dtype=np.float32)
-        weights_chunk = np.maximum(np.asarray(weight_sum[y0:y1], dtype=np.float32), 1e-6)
-        pred[y0:y1] = np.argmax(logits_chunk / weights_chunk[..., None], axis=-1).astype(np.uint8)
-
-    return pred
-
-
-def count_uncovered_pixels(weight_sum, chunk_rows: int = 512) -> int:
-    h = weight_sum.shape[0]
-    uncovered = 0
-    for y0 in range(0, h, chunk_rows):
-        y1 = min(y0 + chunk_rows, h)
-        uncovered += int(np.sum(np.asarray(weight_sum[y0:y1]) <= 0))
-    return uncovered
-
-
 @torch.no_grad()
 def segment_image_mask2former(
     processor,
@@ -418,80 +398,38 @@ def segment_image_mask2former(
     device: str,
     num_classes: int,
     batch_size: int = 4,
+    *,
+    rolling: bool = True,
 ) -> np.ndarray:
     if batch_size < 1:
         raise ValueError(f"batch_size must be >= 1, got {batch_size}")
-    img_arr = np.array(img_pil)
-    h, w = img_arr.shape[:2]
-    ys = build_window_starts(h, patch_size, stride)
-    xs = build_window_starts(w, patch_size, stride)
-    windows = [(y0, x0) for y0 in ys for x0 in xs]
+    img_arr = np.asarray(img_pil)
+    height, width = img_arr.shape[:2]
+    ys = build_window_starts(height, patch_size, stride)
+    xs = build_window_starts(width, patch_size, stride)
+    windows = [(y, x) for y in ys for x in xs]
 
-    use_memmap = (h * w * num_classes * np.dtype(np.float32).itemsize) > 1_500_000_000
-    full_weight = make_weight_map(patch_size)
-
-    with tempfile.TemporaryDirectory(prefix="mask2former_acc_", dir=OUTPUT_DIR if os.path.isdir(OUTPUT_DIR) else None) as tmp_dir:
-        if use_memmap:
-            print("[INFO] Using disk-backed accumulators for large-image logits fusion...")
-            logit_sum = np.memmap(
-                os.path.join(tmp_dir, "logit_sum.dat"),
-                dtype=np.float32,
-                mode="w+",
-                shape=(h, w, num_classes),
-            )
-            weight_sum = np.memmap(
-                os.path.join(tmp_dir, "weight_sum.dat"),
-                dtype=np.float32,
-                mode="w+",
-                shape=(h, w),
-            )
-            logit_sum[:] = 0.0
-            weight_sum[:] = 0.0
-        else:
-            logit_sum = np.zeros((h, w, num_classes), dtype=np.float32)
-            weight_sum = np.zeros((h, w), dtype=np.float32)
-
+    def predict_windows():
         for start in range(0, len(windows), batch_size):
             group = windows[start:start + batch_size]
             patches = []
-            for y0, x0 in group:
-                y1, x1 = min(y0 + patch_size, h), min(x0 + patch_size, w)
-                ph, pw = y1 - y0, x1 - x0
-                patch = img_arr[y0:y1, x0:x1]
+            for y, x in group:
+                patch = img_arr[y:y + patch_size, x:x + patch_size]
+                ph, pw = patch.shape[:2]
                 if ph < patch_size or pw < patch_size:
-                    patch = np.pad(
-                        patch,
-                        ((0, patch_size - ph), (0, patch_size - pw), (0, 0)),
-                        mode="edge",
-                    )
+                    patch = np.pad(patch, ((0, patch_size - ph), (0, patch_size - pw), (0, 0)), mode="edge")
                 patches.append(patch)
-
             inputs = processor(images=patches, return_tensors="pt")
-            inputs = {k: v.to(device) for k, v in inputs.items()}
-            outputs = model(**inputs)
+            outputs = model(**{name: tensor.to(device) for name, tensor in inputs.items()})
             logits = build_mask2former_semantic_logits(outputs, target_size=(patch_size, patch_size))
             logits = logits.permute(0, 2, 3, 1).detach().cpu().numpy()
             if logits.shape[-1] != num_classes:
-                raise RuntimeError(
-                    f"Mask2Former class mismatch: expected {num_classes}, got {logits.shape[-1]}"
-                )
+                raise RuntimeError(f"Mask2Former class mismatch: expected {num_classes}, got {logits.shape[-1]}")
+            for (y, x), score in zip(group, logits, strict=True):
+                yield y, x, score
 
-            for index, (y0, x0) in enumerate(group):
-                y1, x1 = min(y0 + patch_size, h), min(x0 + patch_size, w)
-                ph, pw = y1 - y0, x1 - x0
-                weight = full_weight[:ph, :pw]
-                weight_sum[y0:y1, x0:x1] += weight
-                logit_sum[y0:y1, x0:x1] += logits[index, :ph, :pw] * weight[..., None]
-
-        uncovered = count_uncovered_pixels(weight_sum)
-        if uncovered > 0:
-            raise RuntimeError(f"Sliding window bug: {uncovered} pixels never covered")
-
-        pred = finalize_semantic_prediction(logit_sum, weight_sum)
-        del logit_sum
-        del weight_sum
-
-    return pred
+    return fuse_semantic_windows(predict_windows(), height, width, num_classes, make_weight_map(patch_size),
+                                 rolling=rolling, scratch_dir=OUTPUT_DIR)
 
 
 def build_cost_map(route_mask: np.ndarray, route_costs: Dict[int, float]) -> np.ndarray:
@@ -499,6 +437,17 @@ def build_cost_map(route_mask: np.ndarray, route_costs: Dict[int, float]) -> np.
     for cls_id, cls_cost in route_costs.items():
         cost[route_mask == cls_id] = float(cls_cost)
     return cost
+
+
+def _render_diagnostics(img, geo, fine, coarse, paths, overlay_alpha):
+    if img.size != (fine.shape[1], fine.shape[0]):
+        img = img.resize((fine.shape[1], fine.shape[0]), Image.BILINEAR)
+    rgb = np.asarray(img)
+    save_visualization(rgb, fine, OEM_CLASSES, "OpenEarthMap fine classes", paths["fine_vis"], overlay_alpha=overlay_alpha)
+    save_visualization(rgb, coarse, ROUTE_CLASSES, "Routing coarse classes", paths["coarse_vis"], overlay_alpha=overlay_alpha)
+    if geo is not None:
+        for kind, mask in (("fine", fine), ("coarse", coarse)):
+            save_mask_geotiff(mask, paths[f"{kind}_npy"].removesuffix(".npy") + ".tif", geo)
 
 
 def run_segmentation(
@@ -514,7 +463,10 @@ def run_segmentation(
     save_costmap: bool = False,
     vis_only: bool = False,
     infer_batch_size: int = 4,
-) -> Dict[str, str]:
+    *,
+    diagnostics: bool = True,
+    rolling: bool = True,
+) -> dict:
     """
     Segment a satellite GeoTIFF/PNG into fine + coarse routing masks and PNGs.
 
@@ -535,8 +487,7 @@ def run_segmentation(
     os.makedirs(out_dir, exist_ok=True)
 
     img, geo = open_image_with_optional_geo(image)
-    img_arr = np.array(img)
-    h0, w0 = img_arr.shape[:2]
+    w0, h0 = img.size
     base = os.path.splitext(os.path.basename(image))[0]
     fine_npy_path = os.path.join(out_dir, f"{base}_openearthmap_fine_mask.npy")
     coarse_npy_path = os.path.join(out_dir, f"{base}_routing_coarse_mask.npy")
@@ -557,21 +508,7 @@ def run_segmentation(
             )
         fine_mask = np.load(fine_npy_path)
         coarse_mask = np.load(coarse_npy_path)
-        mh, mw = fine_mask.shape[:2]
-        if img_arr.shape[0] != mh or img_arr.shape[1] != mw:
-            img_arr = np.array(
-                Image.fromarray(img_arr).resize((mw, mh), Image.BILINEAR)
-            )
-        save_visualization(
-            img_arr, fine_mask, OEM_CLASSES, "OpenEarthMap fine classes",
-            fine_vis_path, overlay_alpha=overlay_alpha,
-        )
-        save_visualization(
-            img_arr, coarse_mask, ROUTE_CLASSES, "Routing coarse classes",
-            coarse_vis_path, overlay_alpha=overlay_alpha,
-        )
-        print(f"Saved fine visualization: {fine_vis_path}")
-        print(f"Saved coarse visualization: {coarse_vis_path}")
+        _render_diagnostics(img, geo, fine_mask, coarse_mask, result_paths, overlay_alpha)
         return result_paths
 
     device = resolve_inference_device()
@@ -602,8 +539,7 @@ def run_segmentation(
     else:
         log_lines.append("resized_to: disabled")
 
-    img_arr = np.array(img)
-
+    phase_started = perf_counter()
     print("[INFO] Loading remote-sensing model...")
     processor, model_obj = load_mask2former_remote(device, model)
     num_classes = infer_mask2former_num_classes(model_obj)
@@ -614,6 +550,8 @@ def run_segmentation(
             f"Configured class map expects {len(OEM_CLASSES)} OpenEarthMap classes, but model reports {num_classes}"
         )
 
+    timings = {"model_load": perf_counter() - phase_started}
+    phase_started = perf_counter()
     print("[INFO] Running sliding-window inference...")
     fine_mask = segment_image_mask2former(
         processor,
@@ -624,7 +562,10 @@ def run_segmentation(
         device,
         num_classes=num_classes,
         batch_size=infer_batch_size,
+        rolling=rolling,
     )
+    timings["inference_and_fusion"] = perf_counter() - phase_started
+    phase_started = perf_counter()
 
     coarse_mask = remap_mask(fine_mask, OEM_TO_ROUTE, default=0)
     if smooth_kernel and smooth_kernel > 1:
@@ -635,40 +576,25 @@ def run_segmentation(
             device=device,
         )
 
-    log_path = os.path.join(LOG_DIR, "segment_landcover_routing.log")
-    save_visualization(
-        img_arr,
-        fine_mask,
-        OEM_CLASSES,
-        "OpenEarthMap fine classes",
-        fine_vis_path,
-        overlay_alpha=overlay_alpha,
-    )
-    save_visualization(
-        img_arr,
-        coarse_mask,
-        ROUTE_CLASSES,
-        "Routing coarse classes",
-        coarse_vis_path,
-        overlay_alpha=overlay_alpha,
-    )
+    timings["remap_and_smooth"] = perf_counter() - phase_started
+    phase_started = perf_counter()
     np.save(fine_npy_path, fine_mask)
     np.save(coarse_npy_path, coarse_mask)
+    timings["mask_write"] = perf_counter() - phase_started
 
-    log_lines.append(f"saved_fine_vis: {fine_vis_path}")
-    log_lines.append(f"saved_coarse_vis: {coarse_vis_path}")
-    log_lines.append(f"saved_fine_mask: {fine_npy_path}")
-    log_lines.append(f"saved_coarse_mask: {coarse_npy_path}")
-
-    fine_unique, fine_counts = np.unique(fine_mask, return_counts=True)
-    for u, c in zip(fine_unique.tolist(), fine_counts.tolist()):
-        name = OEM_CLASSES.get(int(u), ("unknown", "#888888"))[0]
-        log_lines.append(f"fine class {u} ({name}): {c} px ({100.0 * c / fine_mask.size:.2f}%)")
-
-    coarse_unique, coarse_counts = np.unique(coarse_mask, return_counts=True)
-    for u, c in zip(coarse_unique.tolist(), coarse_counts.tolist()):
-        name = ROUTE_CLASSES.get(int(u), ("unknown", "#888888"))[0]
-        log_lines.append(f"coarse class {u} ({name}): {c} px ({100.0 * c / coarse_mask.size:.2f}%)")
+    log_lines.extend([f"saved_fine_mask: {fine_npy_path}", f"saved_coarse_mask: {coarse_npy_path}"])
+    if diagnostics:
+        phase_started = perf_counter()
+        _render_diagnostics(img, original_geo, fine_mask, coarse_mask, result_paths, overlay_alpha)
+        for mask, label, labels in ((fine_mask, "fine", OEM_CLASSES), (coarse_mask, "coarse", ROUTE_CLASSES)):
+            classes, counts = np.unique(mask, return_counts=True)
+            for value, count in zip(classes.tolist(), counts.tolist(), strict=True):
+                name = labels.get(value, ("unknown", "#000000"))[0]
+                log_lines.append(f"{label} class {value} ({name}): {count} px ({100.0 * count / mask.size:.2f}%)")
+        timings["diagnostics"] = perf_counter() - phase_started
+    else:
+        result_paths.pop("fine_vis")
+        result_paths.pop("coarse_vis")
 
     if save_costmap:
         cost_map = build_cost_map(coarse_mask, DEFAULT_ROUTE_COSTS)
@@ -686,26 +612,14 @@ def run_segmentation(
             save_mask_geotiff(cost_map.astype(np.float32), cost_tif_path, original_geo)
             log_lines.append(f"saved_cost_tif: {cost_tif_path}")
 
-    if original_geo is not None:
-        fine_tif_path = os.path.join(out_dir, f"{base}_openearthmap_fine_mask.tif")
-        coarse_tif_path = os.path.join(out_dir, f"{base}_routing_coarse_mask.tif")
-        save_mask_geotiff(fine_mask.astype(np.uint8), fine_tif_path, original_geo)
-        save_mask_geotiff(coarse_mask.astype(np.uint8), coarse_tif_path, original_geo)
-        log_lines.append(f"saved_fine_tif: {fine_tif_path}")
-        log_lines.append(f"saved_coarse_tif: {coarse_tif_path}")
-
+    log_lines.extend(f"{phase}_s: {elapsed:.3f}" for phase, elapsed in timings.items())
+    log_path = os.path.join(LOG_DIR, "segment_landcover_routing.log")
     with open(log_path, "w", encoding="utf-8") as f:
         f.write("\n".join(log_lines))
 
-    print(f"Saved fine visualization: {fine_vis_path}")
-    print(f"Saved coarse visualization: {coarse_vis_path}")
+    result_paths["segmentation_timings_s"] = timings
     print(f"Saved fine mask: {fine_npy_path}")
     print(f"Saved coarse mask: {coarse_npy_path}")
-    print("Fine classes:", {OEM_CLASSES.get(int(u), ("?", "#000000"))[0]: int(c) for u, c in zip(fine_unique, fine_counts)})
-    print(
-        "Coarse classes:",
-        {ROUTE_CLASSES.get(int(u), ("?", "#000000"))[0]: int(c) for u, c in zip(coarse_unique, coarse_counts)},
-    )
     return result_paths
 
 

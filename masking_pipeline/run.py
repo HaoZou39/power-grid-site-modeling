@@ -37,6 +37,7 @@ try:
     from osm import OSM_EXTRACTION_VERSION, extract_osm_roads
     from render import build_palette, mask_to_rgb, save_legend_png
     from segment import run_segmentation
+    from tile_cache import imagery_source
     from visualize import draw_alignment
 except ImportError:
     from .bundle import export_bundle, load_manifest, record_stage, stage_is_reusable, write_landuse_csv
@@ -55,6 +56,7 @@ except ImportError:
     from .osm import OSM_EXTRACTION_VERSION, extract_osm_roads
     from .render import build_palette, mask_to_rgb, save_legend_png
     from .segment import run_segmentation
+    from .tile_cache import imagery_source
     from .visualize import draw_alignment
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -203,6 +205,23 @@ def _adopt_satellite(paths: dict, source: str, preview: Optional[str], note: str
         )
 
 
+def _render_pipeline_previews(paths: dict, render_fullres: bool) -> None:
+    import numpy as np
+    import rasterio
+    from PIL import Image
+
+    satellite = paths["cache_satellite"]
+    with rasterio.open(satellite) as source:
+        rgb = np.moveaxis(source.read((1, 2, 3)), 0, -1)
+    Image.fromarray(rgb).save(paths["satellite_preview"])
+    del rgb
+    run_segmentation(image=satellite, output_dir=paths["cache_dir"], vis_only=True)
+    if render_fullres:
+        render_fullres_class_map(paths["cache_coarse"], paths["cache_dir"])
+    draw_alignment(satellite, paths["cache_landuse_csv"], paths["cache_osm"], paths["cache_dem"],
+                   paths["alignment_preview"])
+
+
 def run_pipeline(
     lat: float,
     lon: float,
@@ -226,6 +245,9 @@ def run_pipeline(
     allow_incomplete_tiles: bool = False,
     keep_intermediates: bool = False,
     infer_batch_size: int = 4,
+    diagnostics: bool = True,
+    rolling_accumulator: bool = True,
+    enable_tile_cache: bool = True,
 ) -> dict:
     if step == "bundle":
         step = "export"
@@ -245,6 +267,9 @@ def run_pipeline(
     paths = build_site_paths(site_id, site_dir=site_dir)
     os.makedirs(paths["cache_dir"], exist_ok=True)
     os.makedirs(paths["previews_dir"], exist_ok=True)
+    if step == "previews":
+        _render_pipeline_previews(paths, render_fullres)
+        return {"site_id": site_id, "previews_dir": paths["previews_dir"]}
     osm_pbf = os.path.abspath(osm_pbf or DEFAULT_OSM_PBF)
     dem_source = os.path.abspath(dem_source or DEFAULT_DEM)
     run_every = step == "all"
@@ -275,6 +300,7 @@ def run_pipeline(
     print(f"  road_buffer: {params['road_buffer_m']} m in the satellite CRS")
     print("=" * 60)
 
+    imagery = imagery_source(enable_cache=enable_tile_cache)
     download_params = {
         "site_id": site_id,
         "lat": params["lat"],
@@ -282,8 +308,10 @@ def run_pipeline(
         "radius_km": params["radius_km"],
         "zoom": params["zoom"],
         "crop": True,
-        "provider": "esri_world_imagery",
+        "provider": imagery.provider,
     }
+    if imagery.identity:
+        download_params["imagery_source"] = imagery.identity
     tif_path = paths["cache_satellite"]
 
     if run_every or step == "download":
@@ -292,7 +320,7 @@ def run_pipeline(
             reused.append("download")
         else:
             adopted = None
-            for candidate in _legacy_satellite_candidates(stem):
+            for candidate in _legacy_satellite_candidates(stem) if not imagery.identity else ():
                 if os.path.isfile(candidate) and _satellite_matches(candidate, params["lat"], params["lon"], params["radius_km"]):
                     adopted = candidate
                     break
@@ -317,9 +345,12 @@ def run_pipeline(
                         zoom=params["zoom"],
                         output_dir=paths["cache_dir"],
                         crop_to_request=True,
-                        save_preview=True,
+                        provider=imagery.provider,
+                        url_template=imagery.url_template,
+                        save_preview=diagnostics,
                         overwrite=overwrite,
                         allow_incomplete=allow_incomplete_tiles,
+                        tile_cache=imagery.cache,
                     )
                     if os.path.abspath(meta.output_geotiff) != os.path.abspath(tif_path):
                         shutil.copy2(meta.output_geotiff, tif_path)
@@ -340,7 +371,7 @@ def run_pipeline(
             )
     else:
         results["geotiff"] = tif_path
-        if os.path.isfile(paths["cache_satellite_preview"]) and not os.path.isfile(paths["satellite_preview"]):
+        if diagnostics and os.path.isfile(paths["cache_satellite_preview"]) and not os.path.isfile(paths["satellite_preview"]):
             shutil.copy2(paths["cache_satellite_preview"], paths["satellite_preview"])
 
     if run_every or step == "osm":
@@ -415,10 +446,12 @@ def run_pipeline(
                     model=model,
                     hf_endpoint=hf_endpoint,
                     infer_batch_size=infer_batch_size,
+                    diagnostics=diagnostics,
+                    rolling=rolling_accumulator,
                 )
                 if os.path.abspath(seg["coarse_npy"]) != os.path.abspath(paths["cache_coarse"]):
                     shutil.copy2(seg["coarse_npy"], paths["cache_coarse"])
-                if render_fullres:
+                if render_fullres and diagnostics:
                     render_fullres_class_map(paths["cache_coarse"], paths["cache_dir"])
                 record_stage(site_dir, "segment", segment_params, [paths["cache_coarse"]])
                 return seg
@@ -475,13 +508,9 @@ def run_pipeline(
                 dem_summary = json.load(handle)
 
         def _export():
-            draw_alignment(
-                tif_path,
-                paths["cache_landuse_csv"],
-                paths["cache_osm"],
-                paths["cache_dem"],
-                paths["alignment_preview"],
-            )
+            if diagnostics:
+                draw_alignment(tif_path, paths["cache_landuse_csv"], paths["cache_osm"], paths["cache_dem"],
+                               paths["alignment_preview"])
             exported = export_bundle(
                 site_dir,
                 tif_path,
@@ -499,6 +528,8 @@ def run_pipeline(
                     "road_buffer_m": params["road_buffer_m"],
                     "max_outside_m": max_outside_m,
                     "model": model,
+                    "imagery_provider": imagery.provider,
+                    "imagery_source": imagery.identity,
                     "osm_pbf": osm_pbf,
                     "dem_source": dem_source,
                     "step": step,
@@ -510,7 +541,8 @@ def run_pipeline(
                 site_paths=paths,
                 pipeline_started_at=started_at,
             )
-            exported["alignment_check"] = paths["alignment_preview"]
+            if diagnostics:
+                exported["alignment_check"] = paths["alignment_preview"]
             if exported["overall_status"] != "passed":
                 raise RuntimeError("Bundle QA failed. See " + exported["qa_report"])
             if not keep_intermediates and os.path.isdir(paths["staging_dir"]):
@@ -552,7 +584,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--hf-endpoint", type=str, default="https://hf-mirror.com")
     parser.add_argument(
         "--step",
-        choices=["all", "download", "segment", "downsample", "osm", "dem", "export", "bundle"],
+        choices=["all", "download", "segment", "downsample", "osm", "dem", "export", "bundle", "previews"],
         default="all",
     )
     parser.add_argument("--osm-pbf", type=str, default=DEFAULT_OSM_PBF)

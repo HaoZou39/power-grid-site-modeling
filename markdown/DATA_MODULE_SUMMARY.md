@@ -458,7 +458,11 @@ demand_metadata: dict
 
 Worker 优先用 `osmium-tool` 从区域 PBF 提取与节点搜索窗口相交的完整道路。节点窗口包含道路缓冲和边界外相邻节点的检索范围，局部提取只缩小送给内置读取器的输入。经纬度舍入、道路分类、节点断口和精确裁剪继续由内置读取器及裁剪函数处理。找不到工具或设置 `MASKING_OSM_BACKEND=full` 时直接读区域 PBF。道路缓存记录源文件、影像覆盖、裁剪参数和提取版本。旧的完整扫描产物可以复用，旧的窄范围预裁剪产物在下次构建时更新。
 
-分割权重不放进仓库。Docker worker 默认安装 CPU 版 PyTorch；要用 GPU，换成 CUDA wheel 并把 `MASKING_DEVICE` 设为 `cuda` 或 `auto`。区域数据用 `deploy/compose.masking.yaml` 只读挂载，不复制进镜像。
+坐标建场景在任务结果中记录 `stage_timings_s` 各阶段耗时。网页任务生成四份正式数据、QA 报告及地图图层后即可发布。大型影像的分割窗口按原批次和顺序评价，对后续窗口无法触及的像素行完成分类并释放其分数与权重累积空间。离线诊断图使用 `masking_pipeline.run --step previews` 从保留的影像、分割掩膜和对齐数据生成。命令行的完整构建仍输出诊断图。设置 `MASKING_BUILD_ACCELERATION=0` 可对照原分割累积与网页诊断图生成流程。
+
+瓦片缓存只用于配置了 `MASKING_IMAGERY_URL_TEMPLATE`、`MASKING_IMAGERY_VERSION` 和 `MASKING_TILE_CACHE_ROOT` 的可缓存影像源。按来源、版本和瓦片坐标存储通过解码和尺寸核对的原响应。默认在线影像源不写跨场景瓦片缓存。同场景现有 GeoTIFF 的复用仍遵守影像来源、范围和覆盖检查。
+
+分割权重不放进仓库。Docker Worker 默认安装 CPU 版 PyTorch。使用 GPU 时换成 CUDA wheel 并把 `MASKING_DEVICE` 设为 `cuda` 或 `auto`。区域数据用 `deploy/compose.masking.yaml` 只读挂载。
 
 预置旧场景封存后，通过坐标流水线重新生成覆盖标称尺寸的独立 UTM 场景；旧场景不能原地重建成不同坐标。优化插件的目标顺序、约束和结果字段不变。
 
