@@ -130,7 +130,8 @@ def test_job_admission_reserves_queued_scene_and_checks_revision(tmp_path, monke
     assert service.create_job("site.reevaluate_poses", config)
 
 
-def test_site_pose_changes_and_subset_review_persist_to_source_result(tmp_path, monkeypatch):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_site_pose_changes_and_subset_review_persist_to_source_result(tmp_path, monkeypatch, legacy):
     from contextlib import closing
     from fastapi.testclient import TestClient
     from backend.app.main import create_app
@@ -142,7 +143,10 @@ def test_site_pose_changes_and_subset_review_persist_to_source_result(tmp_path, 
     version = read_scene_snapshot("sample")["metadata"]["data_version"]
     directory = tmp_path / "outputs" / "source"
     directory.mkdir(parents=True)
-    (directory / "run_summary.json").write_text('{"scene_name":"sample","algorithm":"guided_search"}', encoding="utf-8")
+    summary = '{"is_case":true}' if legacy else '{"scene_name":"sample","algorithm":"guided_search"}'
+    (directory / "run_summary.json").write_text(summary, encoding="utf-8")
+    if legacy:
+        (directory / "site_form_snapshot.json").write_text('{"scene_name":"sample"}', encoding="utf-8")
     original = "solution_id,x,y,theta\na,0.75,1,0\nb,2.25,1,0\n"
     (directory / "solutions.csv").write_text(original, encoding="utf-8")
     app = create_app("sqlite://:memory:", "", experiment_root=directory.parent)
@@ -153,15 +157,17 @@ def test_site_pose_changes_and_subset_review_persist_to_source_result(tmp_path, 
         "source_experiment_id": "source", "expected_revision": version["scene_revision"],
     }
     with closing(TestClient(app)) as client:
+        origin = {"x": 0.75, "y": 1, "theta": 0}
+        manual = {"id": "manual-1", "manual": True, **origin, "original": origin}
         response = client.post("/api/v1/scenes/sample/pose-objectives", json={
-            **form, "poses": [{"id": "a", "x": 1.5, "y": 1.5, "theta": 0}],
+            **form, "poses": [{"id": "a", "x": 1.5, "y": 1.5, "theta": 0}, manual],
         })
         assert response.status_code == 200, response.text
-        auto_metrics = response.json()["items"][0]
+        auto_metrics, original_metrics = response.json()["items"]
         request = client.post("/api/v1/jobs", json={"plugin_id": "site.reevaluate_poses", "config": {
             **form, "scene_name": "sample", "experiment_name": "reevaluation",
             "exclusion_zones": [{"points": [[1.5, 0], [3, 0], [3, 2], [1.5, 2]]}],
-            "poses": [{"id": "b", "x": 2.5, "y": 1.5, "theta": 0}],
+            "poses": [{"id": "b", "x": 2.5, "y": 1.5, "theta": 0}, {**manual, "x": 2.5}],
         }})
         assert request.status_code == 202, request.text
         job = app.state.job_service.execute_job(request.json()["job_id"])
@@ -177,10 +183,17 @@ def test_site_pose_changes_and_subset_review_persist_to_source_result(tmp_path, 
         assert records["a"]["form"]["exclusion_zones"] == []
         assert records["b"]["metrics"]["is_feasible"] is False
         assert records["b"]["data_version"] == version
+        assert records["manual-1"]["pose"]["original"] == origin
+        assert records["manual-1"]["pose"]["x"] == 2.5
+        assert records["manual-1"]["original_metrics"] == original_metrics
         rejected = client.post("/api/v1/scenes/sample/pose-objectives", json={
             **form, "expected_revision": "outdated", "poses": [{"id": "a", "x": 1.75, "y": 1, "theta": 0}],
         })
         assert rejected.status_code == 422
+        if legacy:
+            (directory / "site_form_snapshot.json").write_text('{"scene_name":"other"}', encoding="utf-8")
+            wrong_scene = client.post("/api/v1/scenes/sample/pose-objectives", json={**form, "poses": [manual]})
+            assert wrong_scene.status_code == 422
         assert client.get(artifact["url"]).json()["records"] == records
     assert (directory / "solutions.csv").read_text(encoding="utf-8") == original
 

@@ -282,7 +282,7 @@ single-solution removal from the diversity cache, selection and reference cleanu
 stale report rejection, and refusal during optimization or objective evaluation.
 These checks run in `npm run test:problem-snapshot`. `frontend/src/map/site_size.test.mjs` checks that a pending station size does not resize, reevaluate, save, or export solutions already on the map, and that the displayed size changes only when a new search result is installed.
 
-The site review persistence test in `tests/test_scene_compute.py` evaluates a moved pose and a separate subset on an isolated scene, then reads the source experiment's saved record through the API. The browser fixture `frontend/tests/site_review_browser.mjs` takes a Chromium executable and a Vite URL. It checks reload, the pending count, rectangle selection, map highlighting, and the selected-pose submission.
+The site review persistence test in `tests/test_scene_compute.py` evaluates a moved pose and a separate subset on an isolated scene, then reads the source experiment's saved record through the API. The browser fixture `frontend/tests/site_review_browser.mjs` takes a Chromium executable and a Vite URL. It checks that another case’s pending job does not replace the open result, that moving one site after a zone edit submits only that site, and that counts, map highlights, selection, retries and export eligibility agree. The API tests cover legacy named cases, scene mismatch rejection and persistence of a manual site’s original pose and metrics.
 
 Coordinate checks use independent pyproj controls for northern and southern UTM
 scenes, a zone boundary, and the legacy Web Mercator frame. Browser acceptance

@@ -7,6 +7,7 @@ import {SiteEdit} from "../../.tmp-problem-snapshot/map/site_edit.js";
 import * as evaluation from "../../.tmp-problem-snapshot/map/pose_evaluation.js";
 import {mergeReevaluation} from "../../.tmp-problem-snapshot/map/reevaluation_recovery.js";
 import {mergeSiteEdits, recordedSitePose} from "../../.tmp-problem-snapshot/map/site_edited_result.js";
+import {manualChoice, restoreChoice} from "../../.tmp-problem-snapshot/map/decision_run.js";
 const text = readFileSync(new URL("./map_workspace.tsx", import.meta.url), "utf8");
 const tree = ts.createSourceFile("workspace.tsx", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 let submit, finish, layerEffect;
@@ -38,7 +39,7 @@ const context = {...evaluation, requireSolutionContext, sceneRef:{current:{id:"s
   createTrackedJob:async request=>{requests.push(request);return {job_id:"job"};},setNotice() {},
   setRecoveryJobId() {},window:{localStorage:{setItem:(key,value)=>storage.set(key,value)}}};
 const score = runInNewContext(compile(submit)+"\nscoreWaiting",context);
-await score("scene", undefined, {closeDialogOnSuccess:true});
+await score("scene", ["a","b"], {closeDialogOnSuccess:true});
 assert.equal(requests.length,1);
 assert.equal(requests[0].plugin_id,"site.reevaluate_poses");
 assert.equal(requests[0].config.expected_revision,"v2");
@@ -66,6 +67,18 @@ assert.equal(reopened[0].x,201);
 assert.equal(Number(reopened[0].demSoft),7);
 assert.equal(reopened[1],b);
 assert.equal(evaluation.poseFreshness(reopened[0].evaluatedFor,"scene",{...inputs,...layerVersion},reopened[0]),"current");
+
+const created = manualChoice("manual-1", {x:200, y:200}, 0);
+const moved = recordedSitePose({...created, x:205, theta:1});
+const row = {...saved.records.a, pose:moved, original_metrics:{...saved.records.a.metrics, dem_soft:2}};
+const [restoredManual] = mergeSiteEdits([], {...saved, records:{"manual-1":row}}, "scene", "grid", layerVersion);
+assert.equal(restoredManual.x,205);
+assert.deepEqual(restoredManual.original,created.original);
+assert.equal(restoreChoice(restoredManual).rawMetrics.demSoft,2);
+assert.equal(restoreChoice(restoredManual).x,200);
+const [legacyManual] = mergeSiteEdits([], {...saved, records:{"manual-1":{...row,
+  original_metrics:undefined, pose:{...moved, original:undefined}}}}, "scene", "grid", layerVersion);
+assert.equal(legacyManual.original.x,205);
 
 for(const mode of ["success","success-without-close","version","generation","pose","incomplete","cancel","failure"]){
   const state = {edit:edit.withPoses([a]),notices:[],removed:0,closed:0,boxed:["a","b","other"]};

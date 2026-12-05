@@ -27,8 +27,23 @@ export function isAwaitingReview(freshness: PoseFreshness): boolean {
   return freshness === "zone-stale" || freshness === "history-stale" || freshness === "revision-stale";
 }
 
+export function siteReviewStatuses<P extends { id: string }>(
+  poses: readonly P[], freshness: (pose: P) => PoseFreshness, failed: (pose: P) => boolean,
+): Map<string, "pending" | "failed"> {
+  const statuses = new Map<string, "pending" | "failed">();
+  for (const pose of poses) {
+    if (failed(pose)) statuses.set(pose.id, "failed");
+    else if (isAwaitingReview(freshness(pose))) statuses.set(pose.id, "pending");
+  }
+  return statuses;
+}
+
 export function evaluationKey(sceneId: string, config: EvaluationInputs, pose: { x: number; y: number; theta: number }): string {
   return JSON.stringify(evaluationParts(sceneId, config, pose));
+}
+
+export function evaluationRequestKey(experimentId: string | null | undefined, poseId: string, key: string): string {
+  return JSON.stringify([experimentId ?? null, poseId, key]);
 }
 
 /** Show a loaded case's saved metrics. Later zone, revision, or pose edits still follow poseFreshness. */
@@ -54,7 +69,12 @@ export function poseFreshness(
   sceneId: string,
   config: EvaluationInputs,
   pose: { x: number; y: number; theta: number; original?: { x: number; y: number; theta: number } },
+  heldForZoneReview?: string,
 ): PoseFreshness {
+  // A zone edit also pauses unmeasured poses, but only for the inputs present at that edit.
+  if (heldForZoneReview && heldForZoneReview !== evaluatedFor && heldForZoneReview === evaluationKey(sceneId, config, pose)) {
+    return "zone-stale";
+  }
   if (evaluatedFor === HISTORY_EVALUATION) {
     const origin = pose.original;
     const moved = origin !== undefined && (

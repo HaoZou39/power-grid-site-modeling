@@ -10,7 +10,7 @@ import { CoordinateDialog } from "./coordinate_dialog";
 import { CoordinateInputs } from "./coordinate_inputs";
 import { coordinatePosition, originCoordinatePosition } from "./pose_coordinates";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ApiRequestError, cancelJob, createJob, deleteExperiment, deleteProtectedFarmland, deleteScene, fetchArtifactText, fetchConstructionFeasibilityOverlay, fetchPoseObjectives, fetchSiteReport, getAdminBoundaries, getExperiments, getJob, getLanduseEdits, getPlugins, getRoadSegments, getSceneLayerInfo, getScenes, pickLandusePatch, renameScene, replaceLanduseEdits } from "../api";
+import { ApiRequestError, cancelJob, createJob, deleteExperiment, deleteProtectedFarmland, deleteScene, fetchArtifactText, fetchConstructionFeasibilityOverlay, fetchPoseObjectives, fetchSiteReport, getAdminBoundaries, getExperiment, getExperiments, getJob, getLanduseEdits, getPlugins, getRoadSegments, getSceneLayerInfo, getScenes, pickLandusePatch, renameScene, replaceLanduseEdits } from "../api";
 import type { AdminBoundaryCollection, ExperimentRecord, JobRecord, RoadSegment, SceneLayerInfo, SceneRecord, SiteReport } from "../api";
 import { mapJobStatusLine, submittedExperimentId } from "../run_status";
 import { completionAlert } from "./completion_alert_browser";
@@ -52,7 +52,7 @@ import {
   widthAzimuthDeg,
 } from "./decision_run";
 import type { ParetoChoice, SiteResultSummary, SiteRunKind, StatusRow } from "./decision_run";
-import { HISTORY_EVALUATION, acceptImportedPoses, autoPendingPoses, batches, evaluationKey, isAwaitingReview, poseFreshness, stalePoses } from "./pose_evaluation";
+import { HISTORY_EVALUATION, acceptImportedPoses, autoPendingPoses, batches, evaluationKey, evaluationRequestKey, isAwaitingReview, poseFreshness, siteReviewStatuses } from "./pose_evaluation";
 import { SiteEdit, defaultMaxElevationDraft, elevationLimitNote, elevationSliderEnds, rectangleCorners } from "./site_edit";
 import type { ImportedSiteForm, RegionKind, SiteRegion } from "./site_edit";
 import { siteReportFailureNotice } from "./site_report_feedback";
@@ -285,7 +285,7 @@ export function MapWorkspace({ health }: { health: string }) {
   const [boxedSiteIds, setBoxedSiteIds] = useState<string[]>([]);
   const [siteReviewOpen, setSiteReviewOpen] = useState(false);
   const previousSiteZones = useRef<{ scope: string; zones: string } | null>(null);
-  const [zoneReview, setZoneReview] = useState<{ scope: string; ids: ReadonlySet<string> } | null>(null);
+  const [zoneReview, setZoneReview] = useState<{ scope: string; keys: ReadonlyMap<string, string> } | null>(null);
   const [buildPreviewRing, setBuildPreviewRing] = useState<readonly [number, number][] | null>(null);
   const [buildPreviewFocus, setBuildPreviewFocus] = useState(0);
   const [sceneExportOpen, setSceneExportOpen] = useState(false);
@@ -539,44 +539,36 @@ export function MapWorkspace({ health }: { health: string }) {
     try { requireSolutionContext(edit.solutionContext, edit.sceneName, scene?.frame ?? undefined); return ""; }
     catch (reason) { return reason instanceof Error ? reason.message : String(reason); }
   }, [edit, scene?.frame]);
-  const keyOf = (pose: ParetoChoice, current = edit) => evaluationKey(
-    scene?.id ?? current.sceneName, { ...current.searchConfig(), ...dataVersion }, pose,
-  );
+  const evaluationInputs = useMemo(() => ({ ...edit.searchConfig(), ...dataVersion }), [edit, dataVersion]);
+  const keyOf = (pose: ParetoChoice) => evaluationKey(scene?.id ?? edit.sceneName, evaluationInputs, pose);
   const zoneScope = JSON.stringify([scene?.id, loadedCaseId]);
-  const { exclusion_zones, feasible_zones } = edit.searchConfig();
+  const { exclusion_zones, feasible_zones } = evaluationInputs;
   const zoneSignature = JSON.stringify([exclusion_zones, feasible_zones]);
   const zonesChanging = previousSiteZones.current?.scope === zoneScope && previousSiteZones.current.zones !== zoneSignature;
   const freshnessOf = (pose: ParetoChoice, current = edit) => publicationBlocked ? "revision-stale" as const
-    : zoneReview?.scope === zoneScope && zoneReview.ids.has(pose.id) && pose.evaluatedFor !== keyOf(pose, current)
-      ? "zone-stale" as const : poseFreshness(
-    pose.evaluatedFor, scene?.id ?? current.sceneName, { ...current.searchConfig(), ...dataVersion }, pose,
+    : poseFreshness(
+    pose.evaluatedFor, scene?.id ?? current.sceneName, current === edit ? evaluationInputs : { ...current.searchConfig(), ...dataVersion }, pose,
+    zoneReview?.scope === zoneScope ? zoneReview.keys.get(pose.id) : undefined,
   );
   const retainedSitePoses = mergeDisplayedChoices(diversityPool.current, edit.poses);
   useLayoutEffect(() => {
     previousSiteZones.current = { scope: zoneScope, zones: zoneSignature };
     if (zonesChanging && retainedSitePoses.length) {
-      setZoneReview({ scope: zoneScope, ids: new Set(retainedSitePoses.map(({ id }) => id)) });
+      setZoneReview({ scope: zoneScope, keys: new Map(retainedSitePoses.map(pose => [pose.id, keyOf(pose)])) });
       setBoxedSiteIds([]);
       setSiteReviewOpen(true);
-    } else if (zoneReview?.scope === zoneScope && zoneReview.ids.size) {
-      const ids = new Set(retainedSitePoses.filter(pose =>
-        zoneReview.ids.has(pose.id) && pose.evaluatedFor !== keyOf(pose)).map(({ id }) => id));
-      if (ids.size !== zoneReview.ids.size) setZoneReview(ids.size ? { scope: zoneScope, ids } : null);
     }
-  }, [zoneScope, zoneSignature, zonesChanging, retainedSitePoses, zoneReview]);
-  const staleRetained = stalePoses(
-    retainedSitePoses,
-    (pose) => freshnessOf(pose),
-  );
+  }, [zoneScope, zoneSignature, zonesChanging, retainedSitePoses]);
   const selectedKey = selected ? keyOf(selected) : "";
-  const requestKey = (pose: ParetoChoice) => JSON.stringify([pose.id, keyOf(pose)]);
-  const failedSiteIds = new Set(retainedSitePoses.filter(pose => evaluationFailed.current.has(requestKey(pose))).map(pose => pose.id));
+  const requestKey = (pose: ParetoChoice) => evaluationRequestKey(loadedCaseId, pose.id, keyOf(pose));
+  const siteReviewColors = siteReviewStatuses(retainedSitePoses, freshnessOf, pose => evaluationFailed.current.has(requestKey(pose)));
+  const failedSiteIds = [...siteReviewColors].filter(([, status]) => status === "failed").map(([id]) => id);
   const boxedIds = useMemo(() => {
     const visible = new Set(edit.poses.map(pose => pose.id));
     return new Set(boxedSiteIds.filter(id => visible.has(id)));
   }, [boxedSiteIds, edit.poses]);
   const elevationProblem = edit.elevationProblem();
-  const selectedFailed = !!selected && failedSiteIds.has(selected.id);
+  const selectedFailed = !!selected && siteReviewColors.get(selected.id) === "failed";
   const evaluationError = elevationProblem ?? (selectedFailed
     ? "重新评价失败。请重试。" : "");
   const selectedFreshness = selected ? freshnessOf(selected) : "current";
@@ -615,6 +607,7 @@ export function MapWorkspace({ health }: { health: string }) {
     ))));
     void (async () => {
       for (const { poses, keys, requestKeys } of requests) {
+        let submittedKeys: string[] = [];
         try {
           const latest = evaluationSnapshot.current;
           if (publicationPending.current || !solutionGeneration.current.isCurrent(requestedGeneration)
@@ -627,6 +620,7 @@ export function MapWorkspace({ health }: { health: string }) {
             return current && evaluationKey(requestedScene, liveInputs, current) === keys[index] ? [{ pose, index }] : [];
           });
           if (!currentPoses.length) continue;
+          submittedKeys = currentPoses.map(({ index }) => requestKeys[index]);
           const { items } = await fetchPoseObjectives(requestedScene, {
             ...config, poses: currentPoses.map(({ pose }) => recordedSitePose(pose)),
             ...(loadedCaseId ? { source_experiment_id: loadedCaseId, expected_revision: inputs.scene_revision } : {}),
@@ -647,7 +641,7 @@ export function MapWorkspace({ health }: { health: string }) {
         } catch (reason) {
           const message = reason instanceof Error ? reason.message : "请求失败";
           if (solutionGeneration.current.isCurrent(requestedGeneration))
-            requestKeys.forEach(key => evaluationFailed.current.set(key, message));
+            submittedKeys.forEach(key => evaluationFailed.current.set(key, message));
         } finally {
           requestKeys.forEach(key => evaluationInFlight.current.delete(key));
           setEvaluationRevision((value) => value + 1);
@@ -660,7 +654,7 @@ export function MapWorkspace({ health }: { health: string }) {
     void reevaluateStaleSolutions([pose.id]);
   }
 
-  async function scoreWaiting(sceneId: string, requestedIds?: readonly string[],
+  async function scoreWaiting(sceneId: string, requestedIds: readonly string[],
     onSuccess: Pick<PendingReevaluation, "clearBoxOnSuccess" | "closeDialogOnSuccess"> = {},
   ): Promise<"ok" | "failed" | "empty"> {
     setLanduseAwaitingReview(false);
@@ -668,9 +662,8 @@ export function MapWorkspace({ health }: { health: string }) {
     if (current.elevationProblem()) return "failed";
     const inputs = { ...current.searchConfig(), ...evaluationSnapshot.current.dataVersion };
     const retained = mergeDisplayedChoices(diversityPool.current, current.poses);
-    const requested = requestedIds && new Set(requestedIds);
-    const waiting = retained.filter(pose => requested ? requested.has(pose.id)
-      : isAwaitingReview(poseFreshness(pose.evaluatedFor, sceneId, inputs, pose)));
+    const requested = new Set(requestedIds);
+    const waiting = retained.filter(pose => requested.has(pose.id));
     if (waiting.length === 0) return "empty";
     const { scene_name: _scene, ...config } = current.searchConfig();
     requireSolutionContext(current.solutionContext, sceneId, sceneRef.current?.frame ?? undefined);
@@ -683,22 +676,36 @@ export function MapWorkspace({ health }: { health: string }) {
       poses: waiting.map(recordedSitePose),
     }});
     const context = requireSolutionContext(current.solutionContext, sceneId, sceneRef.current?.frame ?? undefined);
-    const pending: PendingReevaluation = {format: 2, jobId: record.job_id, sceneId, context, inputs, poses: mergeDisplayedChoices(diversityPool.current, current.poses),
+    const pending: PendingReevaluation = {format: 2, jobId: record.job_id, sceneId, context, inputs, poses: retained,
       diversityLevel, selectedId: current.selectedPoseId, generation,
       requestedIds: waiting.map(pose => pose.id), experimentId: loadedCaseId, ...onSuccess};
     pendingReevaluation.current = pending;
     setRecoveryJobId(record.job_id);
-    window.localStorage.setItem("site-pending-reevaluation", JSON.stringify(pending));
+    try {
+      window.localStorage.setItem("site-pending-reevaluation", JSON.stringify(pending));
+    } catch (reason) {
+      if (!(reason instanceof DOMException && reason.name === "QuotaExceededError")) throw reason;
+      window.localStorage.removeItem("site-pending-reevaluation");
+      setNotice(`已提交 ${waiting.length} 个方案重评。浏览器存储空间不足，请保留此页面查看结果。`);
+      return "ok";
+    }
     setNotice(`已提交 ${waiting.length} 个方案重评，可查看进度或取消。`);
     return "ok";
   }
 
-  async function resumeReevaluation(expectedNavigation = workspaceGeneration.current, isCancelled = () => false) {
+  async function resumeReevaluation(expectedNavigation = workspaceGeneration.current, isCancelled = () => false,
+    openResult?: { sceneId: string; experimentId: string } | null) {
     const raw = window.localStorage.getItem("site-pending-reevaluation");
     if (!raw) return;
     const parsed = JSON.parse(raw);
     setRecoveryJobId(typeof parsed.jobId === "string" ? parsed.jobId : "");
     const pending = readReevaluation(raw);
+    if (openResult && pending.experimentId !== undefined &&
+      (openResult.sceneId !== pending.sceneId || openResult.experimentId !== pending.experimentId)) {
+      recoveryBlocking.current = false;
+      setRecoveryAvailable(true);
+      return;
+    }
     const available = await getScenes();
     if (isCancelled()) return;
     setScenes(available);
@@ -720,6 +727,8 @@ export function MapWorkspace({ health }: { health: string }) {
     setEdit(restored);
     setSiteResultsOpen(restored.poses.length > 0);
     setLoadedCaseId(pending.experimentId ?? null);
+    if (pending.experimentId) sessionStorage.setItem("site-open-result", JSON.stringify({sceneId: pending.sceneId, experimentId: pending.experimentId}));
+    else sessionStorage.removeItem("site-open-result");
     diversityPool.current = pending.poses;
     setDiversityLevel(pending.diversityLevel);
     setRectW(String(restored.widthM)); setRectH(String(restored.heightM));
@@ -737,7 +746,7 @@ export function MapWorkspace({ health }: { health: string }) {
     let timer = 0;
     const navigation = workspaceGeneration.current;
     const recover = async () => {
-      try { await resumeReevaluation(navigation, () => disposed); }
+      try { await resumeReevaluation(navigation, () => disposed, siteResultToRestore.current); }
       catch (reason) {
         if (disposed) return;
         const transient = reason instanceof TypeError || (reason instanceof ApiRequestError && reason.status >= 500);
@@ -758,15 +767,15 @@ export function MapWorkspace({ health }: { health: string }) {
     if (!pending || !job || job.job_id !== pending.jobId || JobFollowUp.isActive(job.status)) return;
     if (job.status === "succeeded" && (!layerInfo || layerInfo.scene_id !== scene?.id)) return;
     if (job.status !== "succeeded") {
-      if (job.status === "failed") {
+      if (job.status === "failed" && pending.generation === solutionGeneration.current.capture()) {
         const targets = new Set(pending.requestedIds ?? []);
         const message = typeof job.error?.message === "string" ? job.error.message : "重评失败，请重试。";
         for (const pose of pending.poses) if (targets.has(pose.id)) {
           const key = evaluationKey(pending.sceneId, pending.inputs, pose);
-          evaluationFailed.current.set(JSON.stringify([pose.id, key]), message);
+          evaluationFailed.current.set(evaluationRequestKey(pending.experimentId, pose.id, key), message);
         }
       }
-      setNotice(job.status === "cancelled" ? "已取消重评。" : "重评失败，可从结果面板重试。");
+      setNotice(job.status === "cancelled" ? "已取消重评。" : "重评失败，可在方案详情中重试。");
       pendingReevaluation.current = null;
       setRecoveryAvailable(true);
       return;
@@ -777,11 +786,11 @@ export function MapWorkspace({ health }: { health: string }) {
       diversityPool.current = updated.pool;
       editRef.current = updated.edit;
       setEdit(updated.edit);
+      const reviewed = new Set(pending.requestedIds);
       for (const pose of updated.pool) {
-        if (pending.requestedIds?.includes(pose.id)) evaluationFailed.current.delete(requestKey(pose));
+        if (reviewed.has(pose.id)) evaluationFailed.current.delete(requestKey(pose));
       }
       if (pending.clearBoxOnSuccess) {
-        const reviewed = new Set(pending.requestedIds);
         setBoxedSiteIds(ids => ids.filter(id => !reviewed.has(id)));
       }
       if (pending.closeDialogOnSuccess) closeSiteReview();
@@ -797,7 +806,7 @@ export function MapWorkspace({ health }: { health: string }) {
     setNotice(pending.experimentId ? "重评完成，已保存到实验记录。" : "方案重评完成。");
   }, [job, layerInfo, scene?.id]);
 
-  async function reevaluateStaleSolutions(requestedIds?: readonly string[],
+  async function reevaluateStaleSolutions(requestedIds: readonly string[],
     onSuccess?: Pick<PendingReevaluation, "clearBoxOnSuccess" | "closeDialogOnSuccess">,
   ) {
     if (publicationPending.current) { setNotice("场景版本尚未确认，请等待或重试刷新。"); return; }
@@ -929,9 +938,6 @@ export function MapWorkspace({ health }: { health: string }) {
     return [{ id, rank: rank + 1, name: `方案 ${index + 1}` }];
   });
   const recommendedKey = JSON.stringify(recommended.map((item) => item.id));
-  const siteReviewColors = new Map<string, "pending" | "failed">();
-  staleRetained.forEach(({ id }) => siteReviewColors.set(id, "pending"));
-  failedSiteIds.forEach(id => siteReviewColors.set(id, "failed"));
   const reviewColorKey = JSON.stringify([...siteReviewColors]);
   const mapFootprints = useMemo(() => problemType === "site" && !coordinateProblem
     ? BuildingFootprint.layer(edit.poses, { widthM: edit.widthM, heightM: edit.heightM }, edit.selectedIndex,
@@ -939,11 +945,11 @@ export function MapWorkspace({ health }: { health: string }) {
     : [], [problemType, coordinateProblem, edit.poses, edit.widthM, edit.heightM, edit.selectedPoseId, recommendedKey, retainedSiteIds, comparedIds, boxedIds, reviewColorKey]);
   const running = jobStarting || (job !== null && JobFollowUp.isActive(job.status));
   const siteReviewJob = job?.plugin_id === "site.reevaluate_poses" && JobFollowUp.isActive(job.status) ? job : null;
-  const sitePendingCount = landuseState.dirty ? retainedSitePoses.length : staleRetained.length;
-  const hasSiteReviewCandidates = sitePendingCount > 0 || failedSiteIds.size > 0;
+  const sitePendingCount = landuseState.dirty ? retainedSitePoses.length : siteReviewColors.size;
+  const hasSiteReviewCandidates = sitePendingCount > 0;
 
   function reviewAllPendingSitePoses() {
-    void reevaluateStaleSolutions(landuseState.dirty ? undefined : staleRetained.map(({ id }) => id),
+    void reevaluateStaleSolutions(landuseState.dirty ? retainedSitePoses.map(({ id }) => id) : [...siteReviewColors.keys()],
       { closeDialogOnSuccess: true });
   }
 
@@ -1900,9 +1906,8 @@ export function MapWorkspace({ health }: { health: string }) {
     const workspace = workspaceGeneration.current;
     const generation = solutionGeneration.current.advance();
     try {
-      const experiments = restoring ? await getExperiments() : history ?? await getExperiments(true);
-      const experiment = experiments.find((item) => item.id === experimentId);
-      const filterSnapshot = experiment ? await readFilterSnapshot(experiment, fetchArtifactText) : null;
+      const experiment = await getExperiment(experimentId);
+      const filterSnapshot = await readFilterSnapshot(experiment, fetchArtifactText);
       const historyScene = filterSnapshot?.scene_name ?? await importedSceneName(experiment);
       const sceneError = siteImportSceneError(
         historyScene,
@@ -1941,12 +1946,12 @@ export function MapWorkspace({ health }: { health: string }) {
       requireSolutionContext(context, sceneRef.current?.id ?? "", sceneRef.current?.frame ?? undefined);
       const loaded = filterSnapshot
         ? filterSnapshot.candidates.map((item) => restoreFilterChoice(item.data as Record<string, unknown>))
-        : await run.current.loadPareto(experimentId, true);
+        : await run.current.readSolutions(experiment.artifacts, true);
       const size = filterSnapshot ? { widthM: Number(filterSnapshot.context.widthM), heightM: Number(filterSnapshot.context.heightM) }
         : await importedBuildingSize(experiment);
       if (!solutionGeneration.current.isCurrent(generation)) return;
       const form = filterSnapshot ? filterSnapshot.context.form as ImportedSiteForm : await importedSiteForm(experiment);
-      const edited = experiment ? await run.current.readEdits(experiment.artifacts) : null;
+      const edited = await run.current.readEdits(experiment.artifacts);
       if (!solutionGeneration.current.isCurrent(generation)) return;
       const current = editRef.current;
       const sized = size ? current.withBuilding(size.widthM, size.heightM) : current;
@@ -1976,6 +1981,7 @@ export function MapWorkspace({ health }: { health: string }) {
       setRecommendedIds([]);
       setSchemeCardOpen(schemeCardShouldOpen("automatic", choices.length > 0));
       setLoadedCaseId(experimentId);
+      evaluationFailed.current.clear();
       previousSiteZones.current = null;
       setZoneReview(null);
       setSiteReviewOpen(false);
@@ -2688,6 +2694,7 @@ export function MapWorkspace({ health }: { health: string }) {
     setRecommendedIds([]);
     setSchemeCardOpen(schemeCardShouldOpen("automatic", choices.length > 0));
     setLoadedCaseId(experimentId);
+    evaluationFailed.current.clear();
     previousSiteZones.current = null;
     setZoneReview(null);
     setSiteReviewOpen(false);
@@ -3580,7 +3587,7 @@ export function MapWorkspace({ health }: { health: string }) {
             }).map(({ id }) => id);
             setBoxedSiteIds(ids);
             setSiteBoxSelecting(false);
-          setSiteReviewOpen(true);
+            setSiteReviewOpen(true);
             if (!ids.length) setNotice("框内没有可见的站址方案。");
             return;
           }
@@ -4064,7 +4071,7 @@ export function MapWorkspace({ health }: { health: string }) {
         selectedId={edit.selectedPoseId}
         hasOrigin={origin !== null}
         includeDemand={edit.includeDemand}
-        freshness={(pose) => failedSiteIds.has(pose.id) ? "pending" : freshnessOf(pose)}
+        freshness={(pose) => siteReviewColors.get(pose.id) === "failed" ? "pending" : freshnessOf(pose)}
         comparedIds={comparedIds}
         onToggleCompare={toggleSiteComparison}
         onSelect={selectPoseFromList}
@@ -4284,8 +4291,8 @@ export function MapWorkspace({ health }: { health: string }) {
           onAzimuthBlur={resetAzimuth}
           onRestore={restoreOriginal}
           onRetry={() => retrySelectedEvaluation(selected)}
-          failedCount={failedSiteIds.size}
-          onRetryAll={() => void reevaluateStaleSolutions([...failedSiteIds])}
+          failedCount={failedSiteIds.length}
+          onRetryAll={() => void reevaluateStaleSolutions(failedSiteIds)}
           staleMessage={selectedFreshness === "history-stale"
             ? "这是导入的历史结果，目标值尚未按当前约束评价。"
             : selectedFreshness === "revision-stale"
@@ -4366,6 +4373,8 @@ async function importedBuildingSize(experiment: ExperimentRecord | undefined): P
 }
 
 async function importedSceneName(experiment: ExperimentRecord | undefined): Promise<string | null> {
+  const recorded = experiment?.summary?.scene_name;
+  if (typeof recorded === "string" && recorded) return recorded;
   for (const name of ["site_form_snapshot.json", "resolved_config.json"]) {
     const url = experiment?.artifacts.find((item) => item.name === name)?.url;
     if (!url) continue;

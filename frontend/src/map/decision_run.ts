@@ -341,7 +341,7 @@ export class GuidedDecisionRun {
     return this.readSolutions(experiment.artifacts, includeLayers);
   }
 
-  private async readSolutions(files: readonly ResultArtifact[], includeLayers: boolean): Promise<ParetoChoice[]> {
+  async readSolutions(files: readonly ResultArtifact[], includeLayers: boolean): Promise<ParetoChoice[]> {
     const workspaceUrl = files.find((item) => item.name === "workspace_solutions.json")?.url;
     if (workspaceUrl) {
       const saved = JSON.parse(await this.catalog.fetchArtifactText(workspaceUrl)) as {
@@ -874,7 +874,8 @@ export function manualChoice(id: string, center: LocalPoint, theta: number): Par
     roadHaul: UNMEASURED, offroadHaul: UNMEASURED, haulRise: UNMEASURED,
     obstacleHardCount: UNMEASURED, feasible: UNMEASURED,
   };
-  return { id, ...center, theta, original: { ...center, theta }, baseline, ...baseline, manual: true };
+  const original = { x: center.x, y: center.y, theta };
+  return { id, ...original, original, baseline, ...baseline, manual: true };
 }
 
 /**

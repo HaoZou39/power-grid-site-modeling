@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.app.domain.experiments import ArtifactRecord, ExperimentRecord
+from experiments.experiment_identity import ExperimentEditError, experiment_directory, site_scene_name
 
 
 class ExperimentNotFound(FileNotFoundError):
@@ -69,33 +70,29 @@ class ExperimentCatalog:
 
     def resolve_artifact(self, experiment_id: str, artifact_id: str) -> tuple[Path, ArtifactRecord]:
         """Resolve an allow-listed artifact without leaving the output root."""
-        experiment = self.get_experiment(experiment_id)
+        directory = self._completed_directory(experiment_id)
+        experiment = self._read_experiment(directory)
         artifact = next((item for item in experiment.artifacts if item.id == artifact_id), None)
         if artifact is None:
             raise ExperimentNotFound(f"{experiment_id}/{artifact_id}")
-        path = self._experiment_path(experiment_id) / artifact.id
+        path = directory / artifact.id
         if not path.is_file():
             raise ExperimentNotFound(f"{experiment_id}/{artifact_id}")
         return path, artifact
 
-    def _experiment_path(self, experiment_id: str) -> Path:
-        if not experiment_id or experiment_id.startswith(".") or "/" in experiment_id or "\\" in experiment_id:
-            raise ExperimentNotFound(experiment_id)
-        candidate = (self.root / experiment_id).resolve()
-        if candidate.parent != self.root:
-            raise ExperimentNotFound(experiment_id)
-        return candidate
-
     def _completed_directory(self, experiment_id: str) -> Path:
-        path = self._experiment_path(experiment_id)
-        if not path.is_dir() or not (path / "run_summary.json").is_file():
-            raise ExperimentNotFound(experiment_id)
-        return path
+        try:
+            return experiment_directory(self.root, experiment_id)
+        except ExperimentEditError as exc:
+            raise ExperimentNotFound(experiment_id) from exc
 
     def _read_experiment(self, path: Path) -> ExperimentRecord:
         raw_summary = self._read_json(path / "run_summary.json")
         summary = self._public_summary(raw_summary)
-        self._fill_site_case_scene(path, raw_summary, summary)
+        if raw_summary.get("result_origin") != "auto":
+            scene = site_scene_name(path, raw_summary)
+            if scene:
+                summary["scene_name"] = scene
         self._note_manual_routes(path, summary)
         algorithm = self._algorithm_name(path, summary)
         artifacts = [
@@ -142,39 +139,6 @@ class ExperimentCatalog:
             edited = True
         if edited:
             summary["has_manual_routes"] = True
-
-    @staticmethod
-    def _fill_site_case_scene(path: Path, raw: dict[str, Any], public: dict[str, Any]) -> None:
-        """Older site cases may omit scene_name. Use only an explicit top-level id from the saved config, without rewriting the directory."""
-
-        if isinstance(public.get("scene_name"), str) and public["scene_name"]:
-            return
-        if raw.get("problem_type") == "routing" or raw.get("algorithm") == "routing_workspace":
-            return
-        if raw.get("result_origin") == "auto":
-            return
-        if raw.get("is_case") is not True and not (path / "workspace_solutions.json").is_file():
-            return
-        for name in ("site_form_snapshot.json", "resolved_config.json"):
-            found = ExperimentCatalog._scene_name_in_file(path / name)
-            if found:
-                public["scene_name"] = found
-                return
-
-    @staticmethod
-    def _scene_name_in_file(path: Path) -> str | None:
-        if not path.is_file():
-            return None
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
-        if not isinstance(payload, dict):
-            return None
-        scene_name = payload.get("scene_name")
-        if isinstance(scene_name, str) and scene_name:
-            return scene_name
-        return None
 
     @staticmethod
     def _algorithm_name(path: Path, summary: dict[str, Any]) -> str:

@@ -26,6 +26,7 @@ from experiments.power_line_catalog import SourceChanged
 from experiments.building_cluster_zones import SelectionChanged
 from backend.app.api.map_images import bounded_png, study_domain_png
 from backend.app.domain.plugins import PluginError
+from backend.app.domain.site_pose import PoseRequest, RecordedPoseRequest
 from backend.app.software_update import UpdateRejected, begin_update, read_status
 from backend.app.infrastructure.experiment_catalog import (
     ExperimentCatalog,
@@ -231,20 +232,6 @@ class SiteReportRequest(BaseModel):
         if any(value is not None for value in values) and not all(value is not None for value in values):
             raise ValueError("site-report constraint fields must be supplied together")
         return self
-
-
-class PoseRequest(BaseModel):
-    x: float
-    y: float
-    theta: float
-
-
-class RecordedPoseRequest(PoseRequest):
-    model_config = ConfigDict(allow_inf_nan=False)
-    id: str | None = Field(default=None, min_length=1)
-    manual: bool = False
-    pareto_layer: int = Field(default=1, ge=1, le=3)
-    derived_from: str | None = None
 
 
 class RoutingEditDeleteRequest(BaseModel):

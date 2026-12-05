@@ -4,22 +4,17 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import ConfigDict, Field, model_validator
 
 from backend.app.domain.plugins import PluginResult, PluginSpec
+from backend.app.domain.site_pose import RecordedPoseRequest
 from plugins.site_plugin import SiteDecisionConfig, _DEFAULTS
 from plugins.schema import plugin_schema
 
 
-class EvaluationPose(BaseModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+class EvaluationPose(RecordedPoseRequest):
+    model_config = ConfigDict(extra="forbid")
     id: str = Field(min_length=1)
-    x: float
-    y: float
-    theta: float
-    manual: bool = False
-    pareto_layer: int = Field(default=1, ge=1, le=3)
-    derived_from: str | None = None
 
 
 class ReevaluateConfig(SiteDecisionConfig):

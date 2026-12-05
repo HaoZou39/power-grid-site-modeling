@@ -4,11 +4,30 @@ import json
 import os
 from pathlib import Path
 
-from experiments.routing_edited_store import experiment_directory
+from experiments.experiment_identity import experiment_directory, site_scene_name
 from experiments.scene_lock import file_lock
 
 
 SITE_EDITED_NAME = "site_poses_edited.json"
+
+
+def _with_original_pose(item: dict, previous: dict) -> dict:
+    pose = item["pose"]
+    if not (pose.get("manual") or pose.get("derived_from")):
+        return item
+    prior_pose = previous.get("pose", {})
+    original = pose.get("original") or prior_pose.get("original") or {
+        axis: prior_pose.get(axis, pose[axis]) for axis in ("x", "y", "theta")
+    }
+    record = {**item, "pose": {**pose, "original": original}}
+    # Only evaluator output at the original pose can serve as its baseline.
+    if prior_pose.get("original") == original and previous.get("original_metrics") is not None:
+        record["original_metrics"] = previous["original_metrics"]
+    elif all(prior_pose.get(axis) == value for axis, value in original.items()):
+        record["original_metrics"] = previous["metrics"]
+    elif all(pose[axis] == value for axis, value in original.items()):
+        record["original_metrics"] = item["metrics"]
+    return record
 
 
 def commit_site_evaluation(
@@ -20,7 +39,7 @@ def commit_site_evaluation(
     )):
         raise ValueError("实验没有选址方案记录。")
     summary = json.loads((directory / "run_summary.json").read_text(encoding="utf-8"))
-    if summary.get("problem_type") == "routing" or summary.get("scene_name") != form["scene_name"]:
+    if site_scene_name(directory, summary) != form["scene_name"]:
         raise ValueError("实验不属于当前选址场景。")
     metadata_path = directory / "data_metadata.json"
     if metadata_path.is_file():
@@ -40,7 +59,9 @@ def commit_site_evaluation(
         if len({item["id"] for item in items}) != len(items) or any(not item["id"] for item in items):
             raise ValueError("方案编号为空或重复。")
         saved["form"] = form
-        saved["records"].update({item["id"]: {**item, "form": form, "data_version": version} for item in items})
+        for item in items:
+            record = _with_original_pose(item, saved["records"].get(item["id"], {}))
+            saved["records"][item["id"]] = {**record, "form": form, "data_version": version}
         temporary = path.with_suffix(".tmp")
         try:
             temporary.write_text(json.dumps(saved, ensure_ascii=False, allow_nan=False), encoding="utf-8")

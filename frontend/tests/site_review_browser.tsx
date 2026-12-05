@@ -20,8 +20,10 @@ const a = { id:"a", x:780, y:850, theta:0, manual:false, pareto_layer:1 };
 const b = { ...a, id:"b", x:1080, y:920 };
 const artifacts = ["data_metadata.json", "workspace_solutions.json", "site_form_snapshot.json", "site_poses_edited.json", "resolved_config.json"]
   .map(name => ({ name, url: "/fixtures/" + name }));
+const experiment = {id:"source", name:"source", algorithm:"workspace_snapshot", summary:{scene_name:"sample"}, artifacts};
 let job: Record<string, unknown> | null = null;
 let jobNumber = 0;
+const autoRequests: {poses: {id: string}[]; exclusion_zones: unknown[]; source_experiment_id: string}[] = [];
 let request: {config: {poses: {id: string}[]; source_experiment_id: string}} | null = null;
 let map: maplibre.Map;
 const listen = maplibre.Map.prototype.on;
@@ -46,7 +48,8 @@ window.fetch = async (input, init) => {
   let data: unknown;
   if (url.hostname.includes("arcgisonline.com")) return new Response("", {status:404});
   if (path === "/api/v1/scenes") data = [scene];
-  else if (path === "/api/v1/experiments") data = [{id:"source", name:"source", algorithm:"workspace_snapshot", summary:{scene_name:"sample"}, artifacts}];
+  else if (path === "/api/v1/experiments") data = [experiment];
+  else if (path === "/api/v1/experiments/source") data = experiment;
   else if (path === "/api/v1/plugins") data = {items:[{id:"site.guided_search", config_schema:{properties:
     Object.fromEntries(Object.entries(form).map(([name, value]) => [name, {default:value}]))}}]};
   else if (path.endsWith("/map-layers")) data = {scene_id:"sample", data_version:version, dem:{available:false}, landuse:{available:false}, roads:{available:false}, protected_farmland:{available:false}};
@@ -57,6 +60,10 @@ window.fetch = async (input, init) => {
   else if (path.endsWith("/site_poses_edited.json")) data = {format:1, scene_name:"sample", frame_id:"grid", form, records:{
     a:{pose:a,form,metrics,data_version:version},
   }};
+  else if (path.endsWith("/pose-objectives")) {
+    autoRequests.push(JSON.parse(String(init?.body)));
+    return Response.json({detail:"Failed to fetch"}, {status:503});
+  }
   else if (path === "/api/v1/jobs" && init?.method === "POST") {
     request = JSON.parse(String(init.body));
     job = {job_id:`job-${++jobNumber}`, plugin_id:"site.reevaluate_poses", status:"queued", config:request!.config,
@@ -69,6 +76,9 @@ window.fetch = async (input, init) => {
   return Response.json(data);
 };
 sessionStorage.setItem("site-open-result", JSON.stringify({sceneId:"sample", experimentId:"source"}));
+localStorage.setItem("site-pending-reevaluation", JSON.stringify({format:2, jobId:"older-job", sceneId:"sample",
+  experimentId:"older-case", context:{scene_id:"sample", frame_id:"grid", frame:grid},
+  inputs:{...form, ...version}, poses:[a,b], diversityLevel:1, generation:1}));
 createRoot(document.getElementById("root")!).render(<MapWorkspace health="ok" />);
 const wait = (ms = 80) => new Promise(resolve => setTimeout(resolve, ms));
 function check(condition: unknown, message: string) { if (!condition) throw new Error(message); }
@@ -108,6 +118,22 @@ async function run() {
   }
   check(button("重评全部待评方案（2）"), "committing a zone opens the dialog and marks all candidates pending");
   check(reviewToggle.getAttribute("aria-pressed") === "true", "automatic opening also highlights the entry");
+  check(autoRequests.length === 0, "drawing the zone does not start evaluation");
+  document.querySelector<HTMLButtonElement>(".site-results tbody tr td:nth-child(2) button")!.click();
+  await wait();
+  const longitude = document.querySelector<HTMLInputElement>(".scheme-card form input")!;
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  setValue.call(longitude, String(Number(longitude.value) + 0.00001));
+  longitude.dispatchEvent(new Event("input", {bubbles:true}));
+  await wait();
+  document.querySelector<HTMLButtonElement>(".scheme-card form button[type=submit]")!.click();
+  for (let i = 0; i < 30 && !autoRequests.length; i++) await wait();
+  check(autoRequests.length === 1 && autoRequests[0].poses.length === 1 && autoRequests[0].poses[0].id === "a"
+    && autoRequests[0].source_experiment_id === "source" && autoRequests[0].exclusion_zones.length === 1,
+    "moving a pending site evaluates only that site with the new zone and correct source");
+  check(button("重评全部待评方案（2）"), "the failed move and the untouched pending site both count");
+  map.stop();
+  map.jumpTo({center:frame.localToLngLat({x:900,y:900}),zoom:16});
   button("文件")!.click();
   await wait();
   for (const action of ["导出 CSV", "导出 PNG", "另存当前实验"]) {

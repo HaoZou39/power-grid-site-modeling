@@ -1336,6 +1336,15 @@ export interface components {
             /** Expected Revision */
             expected_revision?: string | null;
         };
+        /** PoseRequest */
+        PoseRequest: {
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+            /** Theta */
+            theta: number;
+        };
         /** RecordedPoseRequest */
         RecordedPoseRequest: {
             /** X */
@@ -1358,6 +1367,7 @@ export interface components {
             pareto_layer?: number;
             /** Derived From */
             derived_from?: string | null;
+            original?: components["schemas"]["PoseRequest"] | null;
         };
         /**
          * PreferenceDefaults

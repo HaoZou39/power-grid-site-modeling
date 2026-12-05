@@ -2709,3 +2709,11 @@ IGD+ 五 seed 中位数如下，越小越好；每列使用自己的共同经验
 
 - **入口与结果** `test:problem-snapshot` 和隔离 Edge 的 `frontend/tests/site_review_browser.mjs` 通过。验证 CSV、PNG 与另存共用评价完整性校验，并在评价完成后生成 CSV。首次浏览器运行因真实下载超时，夹具改为捕获导出 Blob 后复测通过。无正式算法产物。
 - **相关提交与状态** 本条记录所在提交，状态 **有效**。
+
+## 2026-12-05 选址重评的状态隔离与案例回读验收
+
+- **目的** 验证公共约束变化后仍能单点评价，失败项计数和重开工作区的归属一致，旧案例与手动站址在真实结果记录中可正确回读。
+- **前端入口** `frontend` 的生产构建、`test:problem-snapshot`、`test:routing` 通过。本机 Vite 与隔离 Edge 运行 `frontend/tests/site_review_browser.mjs` 和 `frontend/tests/saved_workspace_browser.mjs` 通过，覆盖带新禁区的单站址请求、跨案例恢复、框选、失败重试、另存与导出校验。
+- **后端入口与配置** torch311 下运行 `tests/test_scene_compute.py`、`tests/test_v0_experiments.py`、`tests/test_filter_cases.py`、`tests/test_agent_analysis.py`、`tests/test_routing_reevaluation.py` 和 `tests/test_auto_result_retention.py`。选址使用隔离 CPU 场景，检查即时与后台评价写入的位姿、原始指标、场景归属与拒绝错场景后的文件内容。
+- **结果与输出** 56 项通过，2 项在相同环境的 GitHub 基线 `75be5ae` 上也失败。选线测试对第三条线路的 Pareto 标记期望为真，实际为假。自动清理测试在准备目录符号链接时缺少 Windows 权限。验收使用临时目录，无正式算法产物。
+- **相关提交与状态** 本条记录所在提交，状态 **有效**。
