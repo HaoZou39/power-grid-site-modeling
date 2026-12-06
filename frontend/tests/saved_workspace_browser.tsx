@@ -53,6 +53,10 @@ async function click(selector: string) {
   const element = document.querySelector<HTMLButtonElement>(selector);
   check(element, `missing ${selector}`); flushSync(() => element!.click()); await wait();
 }
+async function openCorridor(number: number) {
+  await click(`.corridor-group-card:has([aria-label="显示走廊 ${number}"]) .corridor-group-button`);
+  check(document.querySelector(".routing-results-head h2")?.textContent?.includes(`走廊 ${number} ·`), `open corridor ${number}`);
+}
 async function run() {
   await wait();
   check(document.querySelectorAll("tbody tr").length === 2, "restore focused corridor");
@@ -86,7 +90,7 @@ async function run() {
   check(overviewRect.right - cardsRect.right < 80, "overview has no oversized blank area beside cards");
   check(overviewRect.width <= 560 && Math.abs(overviewRect.right - window.innerWidth) < 2, `imported case overview stays compact and right aligned: ${JSON.stringify(overviewRect.toJSON())} viewport=${window.innerWidth}`);
   check(overviewRect.bottom <= window.innerHeight && overviewRect.bottom > window.innerHeight - 24, "switching views docks the full overview above the bottom edge");
-  await click('.corridor-group-button:nth-child(2)');
+  await openCorridor(2);
   await click('thead th:nth-child(4) button');
   const upper = document.querySelector<HTMLInputElement>('.ranking-range-header input[aria-label$="区间上界"]')!;
   check(upper, "tower range");
@@ -122,7 +126,7 @@ async function run() {
   check(document.querySelectorAll("tbody tr.ranking-filtered").length === 1, "reopen last filter");
   await click('[aria-label="返回走廊列表"]');
   check(Math.abs(document.querySelector(".routing-results")!.getBoundingClientRect().width - overviewRect.width) < 2, "reopening does not inflate overview width");
-  await click('.corridor-group-button:first-child');
+  await openCorridor(1);
   check(document.querySelectorAll("tbody tr.ranking-filtered").length === 1, "other corridor filter survived reopen");
   const legacy = structuredClone(initial);
   delete legacy.ranking_scopes;

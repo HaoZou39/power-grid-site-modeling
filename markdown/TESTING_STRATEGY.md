@@ -689,7 +689,7 @@ Run `tests/test_shared_power_lines.py` for ZIP validation, version conflicts, au
 
 ## Saved workspace and PNG selection
 
-`tests/test_filter_cases.py` validates complete candidate archives, independent corridor partitions, exact retained counts and ordering, and empty retained sets. `frontend/tests/saved_workspace_browser.tsx` exercises restore, corridor-specific filtering, CSV status columns, legacy snapshot migration, PNG layer choices and corridor colors, and right docking after manual movement and view changes. With Vite running, use `node tests/saved_workspace_browser.mjs "<Chromium executable>" http://127.0.0.1:<port>` from `frontend/`.
+`tests/test_filter_cases.py` validates complete candidate archives, independent corridor partitions, exact retained counts and ordering, and empty retained sets. `frontend/tests/saved_workspace_browser.tsx` exercises restore, corridor-specific filtering, CSV status columns, legacy snapshot migration, PNG layer choices and corridor colors, and right docking after manual movement and view changes. The fixture selects each corridor by number and checks the active heading before applying or verifying its filters. With Vite running, use `node tests/saved_workspace_browser.mjs "<Chromium executable>" http://127.0.0.1:<port>` from `frontend/`.
 
 ## Route favorites
 
