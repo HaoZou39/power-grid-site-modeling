@@ -4426,6 +4426,9 @@ function SchemeCard({
           <span>{pendingCount} 个方案待重评。</span>
           <button type="button" onClick={onReviewAll} disabled={!canReevaluate}>重评全部待评方案（{pendingCount}）</button>
         </div>}
+        {(evaluationState === "error" || evaluationState === "stale" || pendingCount > 0) && <p className="hud-evaluation">
+          如有未恢复的重评记录，重评时会恢复提交时的方案快照，之后对方案的修改将被覆盖。
+        </p>}
         {reviewJob && <p role="status">{mapJobStatusLine(reviewJob, false)}
           {reviewJob.status !== "cancelling" && <button type="button" onClick={onCancelReview}>取消重评</button>}
         </p>}

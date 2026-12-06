@@ -85,9 +85,10 @@ const report = {coordinate_context:ownership, data_version:{scene_revision:"v2"}
 {
   const hookText = readFileSync(new URL("./use_site_reevaluation.ts", import.meta.url), "utf8");
   const hookTree = ts.createSourceFile("hook.ts", hookText, ts.ScriptTarget.Latest, true);
-  let submit;
+  let submit, belongs;
   function find(node) {
     if (ts.isFunctionDeclaration(node) && node.name?.text === "submit") submit = node.getText(hookTree);
+    if (ts.isFunctionDeclaration(node) && node.name?.text === "belongsToWorkspace") belongs = node.getText(hookTree);
     ts.forEachChild(node, find);
   }
   find(hookTree);
@@ -106,7 +107,7 @@ const report = {coordinate_context:ownership, data_version:{scene_revision:"v2"}
       apply:value=>{applied=value;}, trackJob:value=>{tracked=value;},
       submitJob:async()=>{submitted++;return {job_id:"new"};}},
   };
-  const run = runInNewContext(compile(submit)+"\nsubmit",state);
+  const run = runInNewContext(compile(belongs)+"\n"+compile(submit)+"\nsubmit",state);
   assert.equal(await run("scene",["a","b"]),"ok");
   assert.deepEqual(applied.pool.map(item=>Number(item.demSoft)),[7,7]);
   assert.equal(submitted,0);
@@ -126,6 +127,14 @@ const report = {coordinate_context:ownership, data_version:{scene_revision:"v2"}
   assert.equal(submitted,1);
   assert.equal(JSON.parse(storage.get("site-pending-reevaluation-archive:other-job")).experimentId,"other");
   assert.equal(JSON.parse(storage.get("site-pending-reevaluation")).jobId,"new");
+  storage.set("site-pending-reevaluation",JSON.stringify(pending));
+  state.options.workspace = () => ({...workspace, edit:edit.withPoses([{...a,x:201}])});
+  let restored = false;
+  state.recover = async () => {restored = true; state.pending.current = pending;};
+  assert.equal(await run("scene",["a"]),"ok");
+  assert.equal(restored,true);
+  assert.deepEqual(Array.from(state.continuation.current.ids),["a"]);
+  state.options.workspace = () => workspace;
   storage.set("site-pending-reevaluation",JSON.stringify(pending));
   state.getJob = async()=>({job_id:"job",status:"failed"});
   assert.equal(await run("scene",["a"]),"ok");

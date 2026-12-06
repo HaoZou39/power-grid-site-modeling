@@ -51,10 +51,17 @@ export function useSiteReevaluation(options: Options) {
     setError("");
   }
 
+  function belongsToWorkspace(saved: PendingReevaluation, workspace: ReviewWorkspace) {
+    if (saved.sceneId !== workspace.sceneId || saved.experimentId !== workspace.experimentId) return false;
+    if (saved.experimentId) return true;
+    const ids = new Set([...workspace.pool, ...workspace.edit.poses].map(pose => pose.id));
+    return saved.poses.some(pose => ids.has(pose.id));
+  }
+
   async function submit(sceneId: string, requested: readonly string[]): Promise<"ok" | "failed" | "empty"> {
     {
       let raw = localStorage.getItem(storageKey);
-      if (raw && !matchesReviewWorkspace(readReevaluation(raw), options.workspace())) {
+      if (raw && !belongsToWorkspace(readReevaluation(raw), options.workspace())) {
         const saved = readReevaluation(raw);
         // Retain another workspace's task before replacing the active recovery slot.
         localStorage.setItem(archivePrefix + saved.jobId, raw);
@@ -74,7 +81,7 @@ export function useSiteReevaluation(options: Options) {
           } catch {
             continue;
           }
-          if (!matchesReviewWorkspace(saved, options.workspace())) continue;
+          if (!belongsToWorkspace(saved, options.workspace())) continue;
           localStorage.setItem(storageKey, candidate);
           localStorage.removeItem(key);
           raw = candidate;
@@ -85,7 +92,12 @@ export function useSiteReevaluation(options: Options) {
         const saved = readReevaluation(raw);
         const before = options.workspace();
         if (!matchesReviewWorkspace(saved, before)) {
-          throw new Error("保留的重评记录属于其他工作区或旧条件，无法自动应用；记录仍已保留。");
+          const owner = options.navigation();
+          await recover(owner, () => false);
+          if (!pending.current) throw new Error("无法恢复上次重评工作区，记录已保留。");
+          continuation.current = {sceneId, ids: [...requested], navigation: options.navigation()};
+          options.notice("已恢复上次重评工作区，提交后的方案修改已回到快照状态。");
+          return "ok";
         }
         const owner = options.navigation();
         let oldJob: JobRecord | null;
@@ -211,13 +223,22 @@ export function useSiteReevaluation(options: Options) {
     const keys = saved.poses.filter(pose => requested.has(pose.id)).map(pose =>
       evaluationRequestKey(saved.experimentId, pose.id, evaluationKey(saved.sceneId, saved.inputs, pose)));
     if (job.status !== "succeeded") {
-      continuation.current = null;
+      const next = continuation.current;
       if (job.status === "failed") {
         const message = typeof job.error?.message === "string" ? job.error.message : "重评失败，请重试。";
         for (const key of keys) options.failures.set(key, message);
       }
       retain();
-      options.notice(job.status === "cancelled" ? "已取消重评。" : "重评失败，可在方案详情中重试。");
+      if (next && next.navigation === options.navigation()) {
+        if (!matchesReviewWorkspace(saved, options.workspace())) {
+          options.notice("已恢复上次重评工作区，但当前场景或约束已变化，请检查后重试。");
+          return;
+        }
+        void submit(next.sceneId, next.ids).catch(reason =>
+          options.notice(reason instanceof Error ? reason.message : "无法继续重评，请重试。"));
+      } else {
+        options.notice(job.status === "cancelled" ? "已取消重评。" : "重评失败，可在方案详情中重试。");
+      }
       return;
     }
     try {
@@ -233,7 +254,9 @@ export function useSiteReevaluation(options: Options) {
     const next = continuation.current;
     continuation.current = null;
     if (next && next.navigation === options.navigation()) {
-      void submit(next.sceneId, next.ids).catch(reason =>
+      const remaining = next.ids.filter(id => !requested.has(id));
+      if (!remaining.length) return;
+      void submit(next.sceneId, remaining).catch(reason =>
         options.notice(reason instanceof Error ? reason.message : "无法继续重评，请重试。"));
     }
   }, [job, layersReady]);
