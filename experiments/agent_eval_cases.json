@@ -527,6 +527,11 @@
    "unsupported": true
   },
   {
+   "id": "landuse_erase_one_across_modes",
+   "ask": "我在选址画了两块建筑，切到选线后发现一块画错了。怎么自己只删掉这一块，保留另一块未保存的图斑？",
+   "expect": null
+  },
+  {
    "id": "landuse_pose_reevaluation",
    "ask": "保存或删除土地修正图斑后，当前方案的目标和可行性会自动更新吗？重算完成前能沿用旧指标吗？",
    "expect": null

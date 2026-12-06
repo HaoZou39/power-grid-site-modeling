@@ -196,7 +196,7 @@ assert.equal(siteOverlaySource.includes("source.updateImage"), true);
 assert.equal(siteOverlaySource.includes('map.getLayer("forbidden-fill") ? "forbidden-fill" : "site-frame-fill"'), true);
 assert.equal(mapWorkspaceSource.includes("originPlace.lng"), true);
 assert.equal(mapWorkspaceSource.includes("originPlace.lat"), true);
-assert.equal(mapWorkspaceSource.includes("已清除进货原点，按 Ctrl+Z 可恢复。"), true);
+assert.equal(mapWorkspaceSource.includes("已清除进货原点。"), true);
 assert.equal(mapWorkspaceSource.includes("JSON.stringify(latestConfig) !== configKey"), false);
 assert.equal(mapWorkspaceSource.includes("function clearDisplayedSolutions("), true);
 assert.equal(mapWorkspaceSource.includes('setNotice("已清空当前方案。")'), true);
@@ -451,7 +451,6 @@ const shortcuts = new MapShortcuts(() => ({
   closeDraft: () => { called = "close"; },
   cancelDraft: () => { called = "cancel"; },
   undoPoint: () => { called = "undo"; },
-  undoErase: () => { called = "undo-erase"; },
   previous: () => { called = "previous"; },
   next: () => { called = "next"; },
   optimize: () => { called = "optimize"; },
@@ -462,10 +461,18 @@ shortcuts.handle(keyEvent("p", "INPUT"));
 assert.equal(called, "optimize");
 shortcuts.handle(keyEvent("["));
 assert.equal(called, "previous");
-shortcuts.handle({ ...keyEvent("z"), ctrlKey: true });
-assert.equal(called, "undo-erase");
-shortcuts.handle({ ...keyEvent("z", "INPUT"), ctrlKey: true });
-assert.equal(called, "undo-erase");
+for (const modifier of [{ctrlKey: true}, {metaKey: true}]) {
+  for (const chord of [{key: "z"}, {key: "y"}, {key: "Z", shiftKey: true}]) {
+    called = "";
+    shortcuts.handle({ ...keyEvent(chord.key), ...modifier, ...chord, preventDefault: assert.fail });
+    assert.equal(called, "");
+  }
+}
+for (const target of [{tagName: "INPUT"}, {tagName: "TEXTAREA"}, {tagName: "SELECT"}, {isContentEditable: true}]) {
+  called = "";
+  shortcuts.handle({ ...keyEvent("p"), target, preventDefault: assert.fail });
+  assert.equal(called, "");
+}
 
 const sketch = new ExclusionSketch().addPoint({ x: 1, y: 1 }).addPoint({ x: 2, y: 1 }).addPoint({ x: 2, y: 2 });
 assert.equal(sketch.close().zones.length, 1);
@@ -851,6 +858,7 @@ assert.equal(picked.replaceDraft([{ x: 1, y: 1 }, { x: 2, y: 2 }]).searchConfig(
 const erased = picked.removeRegion(picked.zones[0].id);
 assert.equal(erased.zones.length, 1);
 assert.equal(erased.searchConfig().exclusion_zones.length, 1);
+assert.deepEqual(erased.regions, [picked.regions[1]]);
 const restored = erased.withRegions([...erased.regions, picked.regions[0]]);
 assert.equal(restored.zones.length, 2);
 assert.deepEqual(restored.regions.at(-1).ring, picked.regions[0].ring);

@@ -80,7 +80,7 @@ function Harness({ sceneId, blockStart, readOnly = false }: { sceneId: string; b
   const sceneRegions = useSceneRegions(sceneId, reviewVersion.frame_id, frame);
   controller = useRoutingController({ active: true, scene: { id: sceneId, title: sceneId, ready: true, frame: sceneId === "review" ? reviewFrame : null } as unknown as SceneRecord,
     sceneVersion: sceneId === "review" ? reviewVersion : undefined,
-    sceneRegions, requestRegionRemoval: noop, scenes: [], frame, onBusy: noop, onBeginPick: noop, onRegionErased: noop,
+    sceneRegions, requestRegionRemoval: noop, scenes: [], frame, onBusy: noop, onBeginPick: noop,
     onSceneChange: noop, onFocus: noop, onDisplayedRoutesChange: noop, onCorridorViewChange: noop,
     externalBusy: false, landuseBlocked: Boolean(prepareStart), landuseStartBlocked: blockStart, beforeStart: prepareStart } satisfies RoutingWorkspaceProps);
   const favorites = controller.routeFavorites;
@@ -219,8 +219,12 @@ async function run() {
   reviewArtifacts["routes_edited.json"] = { schema_version: 1, experiment_id: "review-case", ...reviewVersion, workspace_revision: 2,
     evaluation: task, evaluation_hash: "new", deleted_route_ids: [], routes: Object.fromEntries(routes.map((report, i) =>
       [report.id, { report: i ? movedRoute : report, scene_revision: "current", evaluation_hash: i ? "new" : "old" }])) };
-  await controller.loadHistory({ id: "review-case", summary: { is_case: true },
-    artifacts: Object.keys(reviewArtifacts).map(name => ({ name, url: "/review-fixture/" + name })) } as ExperimentRecord);
+  const reviewCase: ExperimentRecord = {
+    id: "review-case", name: "线路重评", algorithm: "routing.nsga2", modified_at: "2026-12-06T00:00:00Z", summary: { is_case: true },
+    artifacts: Object.keys(reviewArtifacts).map(name => ({ id: name, name, kind: "json", media_type: "application/json",
+      size_bytes: new Blob([JSON.stringify(reviewArtifacts[name])]).size, url: "/review-fixture/" + name })),
+  };
+  await controller.loadHistory(reviewCase);
   await until(() => controller.catalog.length === 2 && !controller.sharedPower.blocked && !controller.clusters.blocked);
   await new Promise(resolve => setTimeout(resolve, 20));
   const [older, latest] = controller.catalog;
@@ -260,8 +264,7 @@ async function run() {
   window.dispatchEvent(new Event("focus"));
   await until(() => controller.savedRegions.length === 1);
   reviewArtifacts["resolved_config.json"] = { ...task, no_cross_zones:[archive] };
-  await controller.loadHistory({ id:"review-case", summary:{is_case:true},
-    artifacts:Object.keys(reviewArtifacts).map(name => ({name,url:"/review-fixture/"+name})) } as ExperimentRecord);
+  await controller.loadHistory(reviewCase);
   await until(() => JSON.stringify(controller.resultTask?.no_cross_zones) === JSON.stringify([archive])
     && controller.catalog.length === 2 && controller.catalog.every(r => r.constraint_review_pending));
   check(JSON.stringify(controller.resultTask?.no_cross_zones) === JSON.stringify([archive]), "保留原案例的禁止跨越区域");

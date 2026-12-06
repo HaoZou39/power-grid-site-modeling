@@ -26,7 +26,7 @@ export function routingToolbarCommands(commands: ToolbarCommand[], routing: Rout
     const reason = mapEdits.has(item.id) ? routing.editBlockedReason : undefined;
     return { ...item, label: labels[item.id] ?? item.label,
       active: item.id === "pan" ? item.active && routing.picking === null : item.active,
-      disabled: item.disabled || lockedDuringTask || !!reason, title: reason ?? item.title };
+      disabled: item.disabled || lockedDuringTask || !!reason || (item.id.startsWith("landuse-") && routing.editDisabled), title: reason ?? item.title };
   });
   const picks = ([
     ["start", "点选起点"], ["end", "点选终点"],

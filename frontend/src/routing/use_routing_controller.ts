@@ -9,7 +9,7 @@ import { useJobPolling } from "../use_job_polling";
 import { SolutionGeneration } from "../map/solution_generation";
 import { canonicalFrameId, type LocalPoint, type SiteFrame } from "../map/site_frame";
 import { RoutingEdit, commitExistingLine, workerAlgorithmDefaults, nextExistingLineId, routingRunCheck } from "./routing_edit";
-import type { ComputeInventory, ExistingPowerLine, SavedRoutingRegion } from "./routing_edit";
+import type { ComputeInventory, SavedRoutingRegion } from "./routing_edit";
 import { rectangleCorners } from "../map/site_edit";
 import { routingBox, routingLoop, routingRectangle, routingRegionKind, routingSketchPending, routingStroke } from "./routing_interaction";
 import type { RoutingTool } from "./routing_interaction";
@@ -24,7 +24,7 @@ import type { RoutingCorridorView, RoutingInspection, RoutingMapState } from "./
 import { routingExperimentName } from "../experiment_name";
 import defaultConfig from "../../../config/default_config.json";
 import { addTower, deleteTower, moveTower, restoreInitialGeometry } from "./routing_manual_edit";
-import { regionId, type SceneRegions, type RegionUndo } from "../map/scene_regions";
+import { regionId, type SceneRegions } from "../map/scene_regions";
 import type { RequestRegionRemoval } from "../map/scene_region_controls";
 import { useRouteFavorites } from "./use_route_favorites";
 import { FAVORITE_ROUTE_PREFIX } from "./route_favorites";
@@ -45,7 +45,6 @@ export interface RoutingWorkspaceProps {
   onCorridorViewChange: (view: RoutingCorridorView | null) => void;
   onFilterSourceChange?: (source: FilterCaseSource | null) => void;
   onBeginPick: () => void;
-  onRegionErased: () => void;
   sceneRegions: SceneRegions;
   requestRegionRemoval: RequestRegionRemoval;
   landuseBlocked: boolean;
@@ -55,7 +54,7 @@ export interface RoutingWorkspaceProps {
   sceneVersion?: { frame_id?: string | null; scene_revision?: string } | null;
 }
 
-export function useRoutingController({ active, scene, sceneRevision, sceneVersion, frame, onBusy, onBeginPick, onRegionErased, sceneRegions, requestRegionRemoval, landuseBlocked, landuseStartBlocked: landusePublishBlocked = false, beforeStart, externalBusy }: RoutingWorkspaceProps) {
+export function useRoutingController({ active, scene, sceneRevision, sceneVersion, frame, onBusy, onBeginPick, sceneRegions, requestRegionRemoval, landuseBlocked, landuseStartBlocked: landusePublishBlocked = false, beforeStart, externalBusy }: RoutingWorkspaceProps) {
   const [storedEdit, setEdit] = useState(new RoutingEdit());
   const experimentIdRef = useRef<string | null>(null);
   const routeFavorites = useRouteFavorites(scene?.id, frame, experimentIdRef);
@@ -142,8 +141,6 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   const liveJob = useRef<string | null>(null);
   const skipExperimentRestore = useRef(false);
   const boxAnchor = useRef<LocalPoint | null>(null);
-  const erasedRegion = useRef<RegionUndo | null>(null);
-  const erasedLine = useRef<{ index: number; line: ExistingPowerLine } | null>(null);
   const { job, error: pollError, missing } = useJobPolling(jobId);
   const { job: reviewJob, error: reviewPollError, missing: reviewMissing } = useJobPolling(reviewJobId);
   const routingBusy = starting || reviewing || (!!jobId && (!job || shouldPoll(job.status))) || (!!reviewJobId && (!reviewJob || shouldPoll(reviewJob.status)));
@@ -205,8 +202,6 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     generation.current.advance(); historyGeneration.current.advance(); reviewGeneration.current.advance(); settleReviewWait(false); importedJob.current = null; readingJob.current = null; liveJob.current = null; skipExperimentRestore.current = false; setResultRead("idle");
     setBundle(null); setFilterSnapshot(null); setResultTask(null); setResultSummary(null); setLoadedExperimentId(null); setRegionVisibility({ no_tower: true, no_cross: true }); setSelectedId(null); setTowerEditRouteId(null); setAddingTowerRouteId(null); setDeletingTowerRouteId(null); setInspection(null); setCompared([]); setPortfolio(null); setDisplayMode(DEFAULT_ROUTING_MODE); setParetoPage(0); setRouteQuery(""); setDraft([]); setCursor(null); setPick(null); setError(""); editRevisionRef.current = 0; setEditRevision(0); workspaceEpoch.current += 1;
     boxAnchor.current = null;
-    erasedRegion.current = null;
-    erasedLine.current = null;
     submitting.current = null;
     setHistory([]); setNotice(""); setStarting(false); setReviewJobId(null); setReviewing(false); setSavedReviewJobId(null); setTrustedReviews([]); reviewRequest.current = null; towerBaseline.current = null;
     const next = new RoutingEdit(); setEdit(defaults.current ? next.defaults(defaults.current) : next);
@@ -294,44 +289,16 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   const removeRegion = useCallback((id: string, kind: SavedRoutingRegion["kind"]) => {
     const region = sceneRegions.snapshot().routing.find(item => item.id === id && item.kind === kind);
     if (busy || scene?.read_only || clusters.work || sceneRegions.snapshot().saving || !region) return;
-    requestRegionRemoval(region, undo => {
-      erasedLine.current = null;
-      erasedRegion.current = undo;
-      onRegionErased();
-      setNotice("已删除场景区域。按 Ctrl+Z 可以恢复。");
-    });
-  }, [busy, scene?.read_only, clusters.work, sceneRegions, requestRegionRemoval, onRegionErased]);
+    requestRegionRemoval(region, () => setNotice("已删除场景区域。"));
+  }, [busy, scene?.read_only, clusters.work, sceneRegions, requestRegionRemoval]);
 
-  const eraseExistingLine = useCallback((id: string) => {
+  const removeExistingLine = useCallback((id: string) => {
     if (busy || id.startsWith(FAVORITE_ROUTE_PREFIX)) return;
-    const index = edit.existingLines.findIndex((line) => line.id === id);
-    const line = edit.existingLines[index];
-    if (!line || line.id.startsWith(FAVORITE_ROUTE_PREFIX)) return;
-    erasedRegion.current = null;
-    erasedLine.current = { index, line };
-    update(edit.copy({ existingLines: edit.existingLines.filter((item) => item.id !== id) }));
-    setNotice("已擦除既有线路，按 Ctrl+Z 可以恢复。");
+    const remaining = edit.existingLines.filter((line) => line.id !== id);
+    if (remaining.length === edit.existingLines.length) return;
+    update(edit.copy({ existingLines: remaining }));
+    setNotice("已删除既有线路。");
   }, [busy, edit, update]);
-
-  function undoRegionErase(): boolean {
-    if (busy) return false;
-    const line = erasedLine.current;
-    if (line) {
-      const lines = [...edit.existingLines];
-      lines.splice(Math.min(line.index, lines.length), 0, line.line);
-      erasedLine.current = null;
-      update(edit.copy({ existingLines: lines }));
-      setNotice("已恢复刚刚擦除的既有线路。");
-      return true;
-    }
-    const erased = erasedRegion.current;
-    if (!erased) return false;
-    void sceneRegions.restore(erased, () => {
-      erasedRegion.current = null;
-      setNotice("已恢复场景区域。");
-    }).catch(reason => { if (sceneRegions.current) setError(reason.message); });
-    return true;
-  }
 
   const published = useMemo(() => retainedRoutingChoices(bundle, resultSummary), [bundle, resultSummary]);
 
@@ -479,7 +446,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     resultStale,
     towerRadius: Number(resultTask?.tower_radius_m ?? edit.values.tower_radius_m) || 0,
     onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onMoveTower, onAddTower, onDeleteTower, onEraseRoute: eraseRoute,
-    onEraseRegion: removeRegion, onEraseExistingLine: eraseExistingLine,
+    onEraseRegion: removeRegion, onEraseExistingLine: removeExistingLine,
     onEraseFavoriteRoute: (lineId: string) => {
       const favorites = routeFavoritesLive.current;
       const id = lineId.startsWith(FAVORITE_ROUTE_PREFIX) ? lineId.slice(FAVORITE_ROUTE_PREFIX.length) : "";
@@ -487,7 +454,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
       void favorites.remove(id);
     },
     onSelect: selectRoute, onDeselect: deselectRoute }) : null,
-  [frame, active, pick, edit, manualRouting, catalog, regionVisibility, clusters.overlay, focus, sceneRegions, clusters.inspected, clusters.preview, clusters.work, clusters.toggle, busy, landuseBlocked, cursor, draft, front, routeNumbers, selectedId, compared, activePortfolio, resultTask, resultStale, towerEditRouteId, addingTowerRouteId, deletingTowerRouteId, onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onMoveTower, onAddTower, onDeleteTower, eraseRoute, removeRegion, eraseExistingLine, selectRoute, deselectRoute]);
+  [frame, active, pick, edit, manualRouting, catalog, regionVisibility, clusters.overlay, focus, sceneRegions, clusters.inspected, clusters.preview, clusters.work, clusters.toggle, busy, landuseBlocked, cursor, draft, front, routeNumbers, selectedId, compared, activePortfolio, resultTask, resultStale, towerEditRouteId, addingTowerRouteId, deletingTowerRouteId, onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onMoveTower, onAddTower, onDeleteTower, eraseRoute, removeRegion, removeExistingLine, selectRoute, deselectRoute]);
 
   const loadExperiment = useCallback(async (record: ExperimentRecord) => {
     if (!scene) throw new Error("当前场景没有有效网格。");
@@ -501,8 +468,6 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     if (!generation.current.isCurrent(token)) return false;
     const migrated = loaded.copy({ algorithm, algorithmDefaults: algorithm });
     const restored = defaults.current ? migrated.defaults(defaults.current) : migrated;
-    erasedRegion.current = null;
-    erasedLine.current = null;
     boxAnchor.current = null;
     towerBaseline.current = null;
     reviewRequest.current = null;
@@ -723,11 +688,6 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     boxAnchor.current = null;
     setDraft([]); setCursor(null); setPick(next);
   }
-  function removeExistingLine(id: string) {
-    if (busy) return;
-    update(edit.copy({ existingLines: edit.existingLines.filter((line) => line.id !== id) }));
-    setNotice("已删除既有线路。");
-  }
   useEffect(() => {
     if (pick !== "existing_line") return;
     const onKey = (event: KeyboardEvent) => {
@@ -935,7 +895,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   }
 
   return { routeFavorites, favoriteParameters: liveTask ?? resultTask, edit, savedRegions, locateRegion, outsideRegions, regionProblem, landuseStartBlocked, sharedPower, clusters, beginClusterReview: () => { beginPick(null); onBeginPick(); setAddingTowerRouteId(null); setTowerEditRouteId(null); }, computeInventory, pick, draft, busy, endpointsLocked, jobId, job, error: [jobId && !missing ? error || pollError : error, reviewJobId && !reviewMissing ? reviewPollError : ""].filter(Boolean).join(" "), notice, history,
-    bundle, resultTask, resultSummary, resultStale, loadedExperimentId, resultRead, filterSnapshot, saveCount, fileRoutes, regionVisibility, setRegionVisibility, front, catalog, routeNumbers, selected, selectedId, compared, portfolio, displayMode, setDisplayMode: changeDisplayMode, paretoPage, setParetoPage, routeQuery, setRouteQuery: (value: string) => { setRouteQuery(value); setParetoPage(0); }, update, beginPick, removeRegion, removeExistingLine, undoRegionErase,
+    bundle, resultTask, resultSummary, resultStale, loadedExperimentId, resultRead, filterSnapshot, saveCount, fileRoutes, regionVisibility, setRegionVisibility, front, catalog, routeNumbers, selected, selectedId, compared, portfolio, displayMode, setDisplayMode: changeDisplayMode, paretoPage, setParetoPage, routeQuery, setRouteQuery: (value: string) => { setRouteQuery(value); setParetoPage(0); }, update, beginPick, removeRegion, removeExistingLine,
     toggleCompared, clearCompared: () => setCompared([]), selectRoute, deselectRoute, inspection, inspectionToken,
     closeInspection: () => { if (towerEditRouteId) return; setInspection(null); }, resultLoad, layer, start, submitRouting, startBlockedReason, cancel, refreshHistory, loadHistory, clearRoutes, clearRoutesDisabled,
     towerEditRouteId, addingTowerRouteId, deletingTowerRouteId, setTowerEditRouteId, setAddingTowerRouteId, setDeletingTowerRouteId, beginTowerEdit, finishTowerEdit, reviewRoutes, restoreSelected, ensureReviewed, editRevision,
