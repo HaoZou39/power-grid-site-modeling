@@ -429,6 +429,8 @@ async function run() {
   await wait();
   const error = document.querySelector(".scheme-card .hud-evaluation.error");
   check(error?.textContent?.includes("重新评价失败") && !error?.textContent?.includes("Failed to fetch"), "failed details use Chinese feedback");
+  check(button("重试本方案") && !button("恢复重评工作区")
+    && !localStorage.getItem("site-pending-reevaluation"), "failed review only offers a retry");
   rows[1].click();
   await wait();
   const afterSwitch = await source.getData();
