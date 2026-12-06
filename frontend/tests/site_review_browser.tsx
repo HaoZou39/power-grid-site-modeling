@@ -215,6 +215,17 @@ async function checkRoutingControls() {
   panel.querySelector<HTMLButtonElement>('[aria-label="收起优化参数设置"]')!.click();
   await wait();
   check(!panel.getClientRects().length && document.activeElement === launcher, "closing the panel returns focus to its shortcut");
+  for (const modifier of ["ctrlKey", "metaKey", "altKey"] as const) {
+    const event = new KeyboardEvent("keydown", { key: "p", [modifier]: true, bubbles: true, cancelable: true });
+    map.getCanvas().dispatchEvent(event);
+    await wait();
+    check(!event.defaultPrevented && !panel.getClientRects().length, modifier + "+P started routing");
+  }
+  map.getCanvas().dispatchEvent(new KeyboardEvent("keydown", { key: "p", bubbles: true }));
+  await wait();
+  check(launcher.getAttribute("aria-expanded") === "true", "plain P opens the routing controls");
+  launcher.click();
+  await wait();
   modes.querySelectorAll("button")[0].click();
   await wait();
   check(settingsShortcut("site").getAttribute("aria-expanded") === siteOpen, "site settings keep their own state");

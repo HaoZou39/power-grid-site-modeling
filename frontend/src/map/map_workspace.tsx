@@ -144,7 +144,7 @@ import {
   type LandusePublishOutcome,
 } from "./landuse_compute";
 import { simplifyStroke } from "./exclusion_sketch";
-import { isEditingText, MapShortcuts } from "./map_shortcuts";
+import { acceptsMapShortcut, MapShortcuts } from "./map_shortcuts";
 import { FINISH_TOWER_EDIT_NOTICE, resolveMapInteraction } from "./map_interaction";
 import type { MapCommands } from "./map_shortcuts";
 import { useDraggablePanel } from "./use_draggable_panel.js";
@@ -3300,7 +3300,7 @@ export function MapWorkspace({ health }: { health: string }) {
   useEffect(() => {
     if (problemType !== "routing") return;
     const onKey = (event: KeyboardEvent) => {
-      if (isEditingText(event.target)) return;
+      if (!acceptsMapShortcut(event)) return;
       const key = event.key.toLowerCase();
       if (key === "escape") {
         if (interaction.kind === "tower") return;

@@ -457,12 +457,13 @@ const shortcuts = new MapShortcuts(() => ({
 }));
 shortcuts.handle(keyEvent("p"));
 assert.equal(called, "optimize");
+called = "";
 shortcuts.handle(keyEvent("p", "INPUT"));
-assert.equal(called, "optimize");
+assert.equal(called, "");
 shortcuts.handle(keyEvent("["));
 assert.equal(called, "previous");
-for (const modifier of [{ctrlKey: true}, {metaKey: true}]) {
-  for (const chord of [{key: "z"}, {key: "y"}, {key: "Z", shiftKey: true}]) {
+for (const modifier of [{ctrlKey: true}, {metaKey: true}, {altKey: true}]) {
+  for (const chord of [{key: "p"}, {key: "f"}, {key: "v"}, {key: "Enter"}, {key: "Backspace"}, {key: "z"}, {key: "y"}, {key: "Z", shiftKey: true}]) {
     called = "";
     shortcuts.handle({ ...keyEvent(chord.key), ...modifier, ...chord, preventDefault: assert.fail });
     assert.equal(called, "");

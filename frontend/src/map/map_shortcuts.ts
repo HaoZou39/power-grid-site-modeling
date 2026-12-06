@@ -13,7 +13,7 @@ export type MapCommands = {
 
 const EDITABLE = new Set(["INPUT", "TEXTAREA", "SELECT"]);
 
-type ShortcutEvent = { key: string; target: unknown; preventDefault(): void };
+type ShortcutEvent = Pick<KeyboardEvent, "key" | "target" | "ctrlKey" | "metaKey" | "altKey" | "preventDefault">;
 
 export function isEditingText(target: unknown): boolean {
   return typeof target === "object" && target !== null && (
@@ -22,12 +22,16 @@ export function isEditingText(target: unknown): boolean {
   );
 }
 
+export function acceptsMapShortcut(event: ShortcutEvent): boolean {
+  return !event.ctrlKey && !event.metaKey && !event.altKey && !isEditingText(event.target);
+}
+
 /** Keyboard commands for the decision map. The handler list is the extension point. */
 export class MapShortcuts {
   constructor(private readonly commands: () => MapCommands) {}
 
   handle(event: ShortcutEvent): void {
-    if (isEditingText(event.target)) return;
+    if (!acceptsMapShortcut(event)) return;
     const key = event.key.toLowerCase();
     const commands = this.commands();
     if (key === "v") commands.pan();
