@@ -51,7 +51,6 @@ import {
   classifySiteRun,
   SiteResultLoadError,
   schemeCard,
-  STALE,
   restoreFilterChoice,
   unmeasured,
   widthAzimuthDeg,
@@ -815,6 +814,9 @@ export function MapWorkspace({ health }: { health: string }) {
   const running = jobStarting || (job !== null && JobFollowUp.isActive(job.status));
   const siteReviewJob = job?.plugin_id === "site.reevaluate_poses" && JobFollowUp.isActive(job.status) ? job : null;
   const sitePendingCount = landuseState.dirty ? retainedSitePoses.length : siteReviewColors.size;
+  const comparisonFrozen = landuseState.dirty || landuseState.saving || landuseState.conflict
+    || publicationBlocked || landuseAwaitingReview || reevaluating || !!siteReviewJob
+    || retainedSitePoses.some(pose => freshnessOf(pose) !== "current" || siteReviewColors.has(pose.id));
   const siteConstraintsPending = sitePendingCount > 0 && (landuseState.dirty || retainedSitePoses.some(pose => {
     const freshness = freshnessOf(pose);
     return freshness === "zone-stale" || freshness === "revision-stale";
@@ -4056,6 +4058,7 @@ export function MapWorkspace({ health }: { health: string }) {
         sourceKey={`${scene?.id ?? ""}:${loadedCaseId ?? siteOutcome?.experimentId ?? "current"}:${diversityLevel}`}
         onRetainedChange={setRetainedSiteIds}
         onSelectedCompareDisabledChange={setSiteCompareDisabled}
+        comparisonFrozen={comparisonFrozen}
         onFilterSourceChange={setSiteFilterSource}
         selectedId={edit.selectedPoseId}
         hasOrigin={origin !== null}
@@ -4150,6 +4153,7 @@ export function MapWorkspace({ health }: { health: string }) {
           panelMinimized={panelMinimized}
           workPanelTop={workPanelTop}
           workPanelWidth={workPanelWidth}
+          frozen={comparisonFrozen}
           zIndex={floatingPanelZIndex(panelOrder, "compare")}
           onBringToFront={() => bringToFront("compare")}
           onClear={() => setComparedIds([])}
@@ -4429,6 +4433,7 @@ function ComparePanel({
   panelMinimized,
   workPanelTop,
   workPanelWidth,
+  frozen,
   zIndex,
   onBringToFront,
   onClear,
@@ -4440,6 +4445,7 @@ function ComparePanel({
   panelMinimized: boolean;
   workPanelTop: number;
   workPanelWidth: number;
+  frozen: boolean;
   zIndex: number;
   onBringToFront: () => void;
   onClear: () => void;
@@ -4456,13 +4462,20 @@ function ComparePanel({
     }),
   });
   const chart = compareChart(items, scale, includeDemand, hasOrigin);
+  const lastComparison = useRef<{chart: typeof chart; items: typeof items} | null>(null);
+  useLayoutEffect(() => {
+    if (!frozen) lastComparison.current = {chart, items};
+  }, [frozen, chart, items]);
+  const displayed = frozen ? lastComparison.current : {chart, items};
+  const visibleChart = displayed?.chart;
+  const visibleItems = displayed?.items.filter(item => items.some(current => current.id === item.id)) ?? [];
   const width = 680;
   const height = 240;
   const padLeft = 44;
   const padRight = 44;
   const padTop = 12;
   const padBottom = 44;
-  const span = Math.max(chart.labels.length - 1, 1);
+  const span = Math.max((visibleChart?.labels.length ?? 0) - 1, 1);
   const inner = height - padTop - padBottom;
   const xAt = (index: number) => padLeft + (index * (width - padLeft - padRight)) / span;
   const yAt = (value: number) => height - padBottom - value * inner;
@@ -4482,8 +4495,9 @@ function ComparePanel({
       </div>
       <div className="compare-panel-body">
         <p className="hud-note">每条线是一个方案。各项都是越小越好，线越低越优。纵轴按这次全部帕累托方案固定，再加入一条线不会改动已经画出的线。</p>
-        {items.some((item) => item.choice.demSoft === STALE) && <p className="hud-note">待重评的方案不参与当前约束下的对比。标成旧优化结果的层级也不是新约束下的帕累托前沿。</p>}
-        {items.length < 2 ? <p className="hud-note">再加入一个方案，折线才会叠在一起。</p> : (
+        {frozen && <p className="hud-note" role="status">方案待重评或重评中，暂显示修改前的对比结果，完成后更新。</p>}
+        {!visibleChart && <p className="hud-note">暂无可显示的修改前对比结果。</p>}
+        {visibleChart && (visibleItems.length < 2 ? <p className="hud-note">再加入一个方案，折线才会叠在一起。</p> : (
           <svg
             className="compare-chart"
             viewBox={"0 0 " + width + " " + height}
@@ -4491,13 +4505,13 @@ function ComparePanel({
             role="img"
             aria-label="方案目标折线对比"
           >
-            {chart.labels.map((label, index) => (
+            {visibleChart.labels.map((label, index) => (
               <g key={label}>
                 <line x1={xAt(index)} y1={padTop} x2={xAt(index)} y2={height - padBottom} stroke="currentColor" opacity="0.28" />
                 <text x={xAt(index)} y={height - 14} textAnchor="middle" fill="currentColor" fontSize="22">{label}</text>
               </g>
             ))}
-            {chart.series.map((series, seriesIndex) => {
+            {visibleChart.series.filter(series => visibleItems.some(item => item.id === series.id)).map((series, seriesIndex) => {
               const points = series.values.flatMap((value, index) => (
                 value === null ? [] : [xAt(index) + "," + yAt(value)]
               ));
@@ -4505,9 +4519,9 @@ function ComparePanel({
               return <polyline key={series.id} points={points.join(" ")} fill="none" stroke={color} strokeWidth="2.5" />;
             })}
           </svg>
-        )}
+        ))}
         <div className="compare-legend">
-          {items.map((item, index) => (
+          {visibleItems.map((item, index) => (
             <span key={item.id}><i style={{ background: siteCompareColor(index) }} />{item.name}</span>
           ))}
         </div>

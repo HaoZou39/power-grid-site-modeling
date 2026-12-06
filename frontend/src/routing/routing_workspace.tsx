@@ -8,6 +8,7 @@ import { useState, type ReactNode, type RefObject } from "react";
 import type { SchemePanelPlacement } from "../map/use_scheme_panel";
 import type { RoutingController, RoutingWorkspaceProps } from "./use_routing_controller";
 import { routeGeometryKey } from "./routing_review";
+import { routeMetricsPending } from "./routing_result";
 import "./routing.css";
 
 export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: RoutingController; buildingMaskControl: ReactNode; resizeHandle?: ReactNode; children?: ReactNode;
@@ -18,6 +19,8 @@ export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: Routing
   onAsk: () => void; zIndex: number; onBringToFront: () => void; compareZIndex: number; onCompareBringToFront: () => void }) {
   const { state } = props;
   const favorites = state.routeFavorites;
+  const comparisonFrozen = props.landuseBlocked || state.resultStale || state.reviewing || !!state.reviewJobId
+    || state.catalog.some(routeMetricsPending);
 
   const [outsideFilterId, setOutsideFilterId] = useState<string | null>(null);
   return <div style={{ display: props.active ? "contents" : "none" }}>
@@ -25,9 +28,9 @@ export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: Routing
     {state.bundle && <RoutingResults key={state.resultLoad} active={props.active} open={props.resultsOpen} topInset={props.resultsTopInset} onClose={props.onCloseResults} state={state}
       sceneName={props.scene?.title ?? "当前场景"} frame={props.scene?.frame ?? null}
       onDisplayedRoutesChange={props.onDisplayedRoutesChange} onCorridorViewChange={props.onCorridorViewChange}
-      onFilterSourceChange={props.onFilterSourceChange} onOutsideFilterChange={setOutsideFilterId} />}
+      onFilterSourceChange={props.onFilterSourceChange} onOutsideFilterChange={setOutsideFilterId} comparisonFrozen={comparisonFrozen} />}
     {props.active && state.compared.length > 0 && <RoutingComparePanel routes={state.catalog} existingLines={state.resultTask?.existing_power_lines} routeNumbers={state.routeNumbers} compared={state.compared}
-      stale={state.resultStale} onClear={state.clearCompared} onSelect={state.selectRoute}
+      frozen={comparisonFrozen} onClear={state.clearCompared} onSelect={state.selectRoute}
       zIndex={props.compareZIndex} onBringToFront={props.onCompareBringToFront} />}
     {props.active && props.frame && state.selected && state.inspection && state.layer && <RoutingDetailCard
       positionRef={props.positionRef} obstacles={props.obstacles} projection={props.projection} workspaceBounds={props.workspaceBounds}
@@ -38,6 +41,7 @@ export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: Routing
       canRestore={!!state.selected.baseline_points && routeGeometryKey(state.selected) !== routeGeometryKey({ points: state.selected.baseline_points })}
       task={state.resultTask}
       outsideFilter={outsideFilterId === state.selected.id}
+      comparisonFrozen={comparisonFrozen}
       onToggleTowerEdit={() => { state.towerEditRouteId === state.selected!.id ? state.finishTowerEdit() : state.beginTowerEdit(state.selected!.id); }}
       onDragTower={() => { state.setAddingTowerRouteId(null); state.setDeletingTowerRouteId(null); }}
       onAddTower={() => { state.setDeletingTowerRouteId(null); state.setAddingTowerRouteId(state.selected!.id); }}

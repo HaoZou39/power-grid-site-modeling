@@ -30,6 +30,7 @@ export function SiteResults({
   hasOrigin,
   includeDemand,
   freshness,
+  comparisonFrozen = false,
   comparedIds,
   onToggleCompare,
   onSelect,
@@ -50,6 +51,7 @@ export function SiteResults({
   hasOrigin: boolean;
   includeDemand: boolean;
   freshness: (pose: ParetoChoice) => PoseFreshness;
+  comparisonFrozen?: boolean;
   comparedIds: readonly string[];
   onToggleCompare: (id: string) => void;
   onSelect: (id: string) => void;
@@ -84,7 +86,7 @@ export function SiteResults({
   const featuredIds = rankingMapIds(displayRows, siteChoiceId, mapMode);
   const selectedRow = ranking.result.rows.find(row => row.item.id === selectedId);
   const compareDisabled = (choice: ParetoChoice, filtered: boolean) =>
-    comparisonDisabled(choice.feasible === "可行", filtered, comparedIds.includes(choice.id));
+    comparisonFrozen || comparisonDisabled(choice.feasible === "可行", filtered, comparedIds.includes(choice.id));
   const selectedDisabled = !selectedRow || compareDisabled(selectedRow.item, selectedRow.state === "filtered");
   useLayoutEffect(() => { onSelectedCompareDisabledChange?.(selectedDisabled); }, [selectedDisabled, onSelectedCompareDisabledChange]);
   const featuredKey = featuredIds.join("\u001f");

@@ -14,7 +14,7 @@ import type { RoutingSolution } from "./routing_result";
 import { RoutingSpanTable } from "./routing_span_table";
 import { RoutingFavoriteAction } from "./routing_favorite_action";
 
-export function RoutingDetailCard({ positionRef, obstacles, projection, workspaceBounds, selectionKey, route, target, state, frame, busy, towerEdit, addingTower, deletingTower, canRestore, task, outsideFilter = false,
+export function RoutingDetailCard({ positionRef, obstacles, projection, workspaceBounds, selectionKey, route, target, state, frame, busy, towerEdit, addingTower, deletingTower, canRestore, task, outsideFilter = false, comparisonFrozen = false,
   onToggleTowerEdit, onDragTower, onAddTower, onDeleteTower, onRestore, onRetry, onReview, compared, onToggleCompare, onAsk, onClose, zIndex, onBringToFront, onFavorite, onRemoveFavorite, favoriteSaving, favoriteId, favoriteDisabled, favoriteError }: {
   onFavorite: () => void; onRemoveFavorite: (id: string) => void; favoriteSaving: boolean; favoriteId: string | null; favoriteDisabled: boolean; favoriteError: string;
   positionRef: RefObject<SchemePanelPlacement | null>;
@@ -22,7 +22,7 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
   projection: SchemeProjection | null; workspaceBounds: WorkspaceBounds | null;
   selectionKey: string;
   route: RoutingSolution; target: RoutingInspection; state: RoutingMapState; frame: SiteFrame;
-  busy: boolean; towerEdit: boolean; addingTower: boolean; deletingTower: boolean; canRestore: boolean; task?: Record<string, unknown> | null; outsideFilter?: boolean; onToggleTowerEdit: () => void; onDragTower: () => void; onAddTower: () => void; onDeleteTower: () => void; onRestore: () => void;
+  busy: boolean; towerEdit: boolean; addingTower: boolean; deletingTower: boolean; canRestore: boolean; task?: Record<string, unknown> | null; outsideFilter?: boolean; comparisonFrozen?: boolean; onToggleTowerEdit: () => void; onDragTower: () => void; onAddTower: () => void; onDeleteTower: () => void; onRestore: () => void;
   onRetry: () => void; onReview: () => void;
   compared: boolean; onToggleCompare: () => void; onAsk: () => void; onClose: () => void;
   zIndex: number; onBringToFront: () => void;
@@ -106,7 +106,7 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
       <div className="hud-actions">
         <RoutingFavoriteAction key={`${route.id}:${favoriteId ?? ""}`} favoriteId={favoriteId} busy={favoriteDisabled}
           saving={favoriteSaving} onSave={onFavorite} onRemove={onRemoveFavorite} />
-        <button type="button" disabled={comparisonDisabled(route.is_feasible === true && !pending, outsideFilter, compared)} onClick={onToggleCompare}>{compared ? "移出对比" : "加入对比"}</button>
+        <button type="button" disabled={comparisonFrozen || comparisonDisabled(route.is_feasible === true && !pending, outsideFilter, compared)} onClick={onToggleCompare}>{compared ? "移出对比" : "加入对比"}</button>
         <button type="button" onClick={onAsk}>问 AI</button>
       </div>
       {favoriteError && <p className="hud-evaluation error" role="alert">{favoriteError}</p>}

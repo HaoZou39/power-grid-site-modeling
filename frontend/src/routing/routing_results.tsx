@@ -26,7 +26,7 @@ const DEFAULT_DETAIL_WIDTH = 400;
 const DEFAULT_OVERVIEW_WIDTH = 560;
 const objectiveText = (value: unknown, digits = 1) => formatFinite(value, digits) || "不可用";
 
-export function RoutingResults({ active = true, open = true, topInset = 0, onClose, state, sceneName, frame, onDisplayedRoutesChange, onCorridorViewChange, onFilterSourceChange, onOutsideFilterChange }: {
+export function RoutingResults({ active = true, open = true, topInset = 0, onClose, state, sceneName, frame, onDisplayedRoutesChange, onCorridorViewChange, onFilterSourceChange, onOutsideFilterChange, comparisonFrozen = false }: {
   active?: boolean;
   open?: boolean;
   topInset?: number;
@@ -38,6 +38,7 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
   onDisplayedRoutesChange: (ids: string[]) => void;
   onCorridorViewChange: (view: RoutingCorridorView | null) => void;
   onOutsideFilterChange?: (routeId: string | null) => void;
+  comparisonFrozen?: boolean;
 }) {
   const { front, resultSummary, resultStale, selected, selectedId, compared, toggleCompared, selectRoute } = state;
   const flowNotice = routingFlowMatchingNotice(resultSummary);
@@ -385,7 +386,7 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
         <tbody>{rows.map(({ item: route, state: rowState, filteredAt }) => {
           const number = state.routeNumbers[route.id];
           return <tr key={route.id} className={rowState === "filtered" ? "ranking-filtered" : rowState === "unavailable" ? "ranking-unavailable" : undefined} aria-selected={route.id === selectedId}>
-            <td><input type="checkbox" disabled={comparisonDisabled(route.is_feasible === true && !routeMetricsPending(route), rowState === "filtered", compared.includes(route.id))} aria-label={`对比线路 ${number}`} checked={compared.includes(route.id)} onChange={() => toggleCompared(route.id)} /></td>
+            <td><input type="checkbox" disabled={comparisonFrozen || comparisonDisabled(route.is_feasible === true && !routeMetricsPending(route), rowState === "filtered", compared.includes(route.id))} aria-label={`对比线路 ${number}`} checked={compared.includes(route.id)} onChange={() => toggleCompared(route.id)} /></td>
             <td><span className="routing-route-id"><DisplayCheck label={`显示线路 ${number}`} scope={[route.id]} shown={shownIds} onToggle={toggleDisplayed} /><button type="button" aria-label={`线路 ${number}`} onClick={() => selectRoute(route.id)}>{number}{routeMetricsPending(route) ? " · 待评价" : route.is_feasible ? "" : " · 不可行"}</button></span>
               {rowState === "filtered" && <span>已筛除·第{filteredAt}轮</span>}
               {rowState === "unavailable" && <span>指标不可用</span>}

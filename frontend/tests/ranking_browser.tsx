@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { useState, type ComponentProps } from "react";
 import { RoutingResults } from "../src/routing/routing_results.js";
+import { RoutingComparePanel } from "../src/routing/routing_compare_panel.js";
 import { SiteResults } from "../src/map/site_results.js";
 import { manualChoice } from "../src/map/decision_run.js";
 import { BuildingFootprint } from "../src/map/building_footprint.js";
@@ -32,6 +33,7 @@ const caseFrame = { crs: "EPSG:32651", transform: [1, 0, 221000, 0, -1, 3046000]
 const crossingFixture = new URLSearchParams(location.search).has("crossings");
 const layoutFixture = new URLSearchParams(location.search).has("layout");
 const groupedFixture = layoutFixture || new URLSearchParams(location.search).has("grouped");
+const compareFixture = new URLSearchParams(location.search).has("compare-freeze");
 const routes: RoutingSolution[] = Array.from({ length: 60 }, (_, index) => ({
   id: `route-${index + 1}`, is_feasible: true, is_pareto: true, violations: {},
   objectives: { ...(crossingFixture ? { existing_line_crossing_count: (index + 2) % 3, building_clearance_deficit_m: index % 5 } : { bend_sum_rad: index / 10 }), length_3d_m: index + 1, tower_count: index + 1, crossing_3d_m: index + 1 },
@@ -71,8 +73,12 @@ let restore = (_snapshot: FilterSnapshot) => {};
 let loadFilteredPortfolio: (count?: number) => void = () => {};
 let replaceResult = () => {};
 let setPanelActive = (_active: boolean) => {};
+let setCompareFrozen = (_frozen: boolean) => {};
 function Fixture() {
   const [active, setActive] = useState(true);
+  const [compareFrozen, setFreeze] = useState(false);
+  const [comparisonRevised, setComparisonRevised] = useState(false);
+  setCompareFrozen = value => { if (value) setComparisonRevised(true); setFreeze(value); };
   setPanelActive = setActive;
   const [page, setPage] = useState(0);
   const [snapshot, setSnapshot] = useState<FilterSnapshot | null>(null);
@@ -90,6 +96,12 @@ function Fixture() {
   const baseName = site ? siteExperimentName("测试", 10, 20) : routingExperimentName("测试", { lng: 120, lat: 27 }, { lng: 121, lat: 28 });
   const toolbar = { tool: "pan", scenes: [], sceneId: null, sceneLabel: "测试", notify: noop, focusSite: noop, setTool: noop,
     landuseOperation: "paint", landuseTargetClass: "field", landuseEditDisabled: {}, controlsOpen: false, onToggleControls: noop } as ComponentProps<typeof MapToolbar>;
+  if (compareFixture) {
+    const comparisonRoutes = routes.slice(0, 3).map((route, index) => index === 0 && (compareFrozen || comparisonRevised)
+      ? {...route, constraint_review_pending:compareFrozen, objectives:{...route.objectives,length_3d_m:200}} : route);
+    return <RoutingComparePanel routes={comparisonRoutes} routeNumbers={{"route-1":1,"route-2":2,"route-3":3}}
+      compared={["route-1","route-2"]} frozen={compareFrozen} onClear={noop} onSelect={noop} zIndex={1} onBringToFront={noop} />;
+  }
   return <><MapToolbar {...toolbar} filteredResults={{ total: source?.total ?? 0, retained: source?.retained ?? 0,
     disabled: !source?.total, onSave: () => setPending(source!.capture()),
     onExport: (format) => { if (format === "png") setPng(source!.capture()); } }} />
@@ -99,7 +111,7 @@ function Fixture() {
       defaultName={baseName} onClose={() => setPending(null)}
       onSave={async (name) => { await saveFilterCase({ name, snapshot: pending }); setPending(null); }} />}
     {site ? <SiteResults active={active} key={snapshot ? "restored" : "original"} poses={poses} sourceKey="fixture" selectedId="route-60" hasOrigin={false} includeDemand={false}
-    freshness={() => "current"} comparedIds={["route-59"]} onToggleCompare={noop} onSelect={noop} onRetainedChange={publish} onFilterSourceChange={setSource}
+    freshness={() => "current"} comparisonFrozen={compareFrozen} comparedIds={["route-59"]} onToggleCompare={noop} onSelect={noop} onRetainedChange={publish} onFilterSourceChange={setSource}
     restoredSnapshot={snapshot} caseContext={{ problem_type: "site", scene_name: "fixture", source_experiment_id: "source", scene_version: {}, scope: {}, context: { frame: siteGrid, widthM: 10, heightM: 20 } }} />
     : <RoutingResults active={active} key={resultLoad} sceneName="测试" frame={caseFrame} state={{ ...state, resultLoad, portfolio, displayMode, setDisplayMode, filterSnapshot: snapshot, paretoPage: page, setParetoPage: setPage }}
       onDisplayedRoutesChange={publish} onCorridorViewChange={publishCorridor} onFilterSourceChange={setSource} />}</>;
@@ -270,6 +282,25 @@ async function verifyRouting() {
 
 async function run() {
   await settle();
+  if (compareFixture) {
+    const lines = () => [...document.querySelectorAll(".compare-panel polyline")].map(line => line.getAttribute("points"));
+    const before = lines();
+    check(before.length === 2, "The original routing comparison is shown");
+    setCompareFrozen(true); await settle();
+    check(JSON.stringify(lines()) === JSON.stringify(before), "Routing comparison changed while frozen");
+    check(document.querySelector(".compare-panel")?.textContent?.includes("暂显示修改前的对比结果"), "Routing freeze message is missing");
+    setCompareFrozen(false); await settle();
+    check(!document.querySelector(".compare-panel")?.textContent?.includes("暂显示修改前的对比结果"), "Routing comparison remains frozen");
+    check(JSON.stringify(lines()) !== JSON.stringify(before), "Routing comparison did not use the new evaluation");
+    document.body.dataset.result = "PASS";
+    return;
+  }
+  if (site) {
+    setCompareFrozen(true); await settle();
+    check([...document.querySelectorAll<HTMLInputElement>('.site-results tbody input[type="checkbox"]')].every(input => input.disabled),
+      "A pending workspace freezes every site comparison checkbox");
+    setCompareFrozen(false); await settle();
+  }
   if (layoutFixture) {
     const panel = document.querySelector<HTMLElement>(".routing-results")!;
     const rect = () => panel.getBoundingClientRect();

@@ -8,7 +8,8 @@ const browser = process.argv[2];
 if (!browser) throw new Error("Pass a Chromium-compatible browser path");
 const baseUrl = process.argv[3] ?? "http://127.0.0.1:5176";
 const tempRoot = realpathSync(tmpdir());
-const queries = process.argv.includes("--routing-layout") ? ["?layout=1", "?layout=1&crossings=1"]
+const queries = process.argv.includes("--compare-freeze") ? ["?compare-freeze=1"]
+  : process.argv.includes("--routing-layout") ? ["?layout=1", "?layout=1&crossings=1"]
   : ["", "?narrow=1", "?site=1", "?site=1&narrow=1", "?grouped=1", "?grouped=1&narrow=1", "?crossings=1", "?crossings=1&narrow=1"];
 for (const query of queries) {
   const profile = realpathSync(mkdtempSync(join(tempRoot, "ranking-browser-")));
