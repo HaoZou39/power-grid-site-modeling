@@ -6,8 +6,6 @@ export type MapCommands = {
   closeDraft: () => void;
   cancelDraft: () => void;
   undoPoint: () => void;
-  undoErase: () => void;
-  redo?: () => void;
   previous: () => void;
   next: () => void;
   optimize: () => void;
@@ -15,30 +13,23 @@ export type MapCommands = {
 
 const EDITABLE = new Set(["INPUT", "TEXTAREA", "SELECT"]);
 
+type ShortcutEvent = { key: string; target: unknown; preventDefault(): void };
+
+export function isEditingText(target: unknown): boolean {
+  return typeof target === "object" && target !== null && (
+    ("tagName" in target && EDITABLE.has(String(target.tagName)))
+    || ("isContentEditable" in target && target.isContentEditable === true)
+  );
+}
+
 /** Keyboard commands for the decision map. The handler list is the extension point. */
 export class MapShortcuts {
   constructor(private readonly commands: () => MapCommands) {}
 
-  handle(event: { key: string; target: unknown; ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean; preventDefault(): void }): void {
-    const tagName = tagNameOf(event.target);
-    if (EDITABLE.has(tagName)) return;
+  handle(event: ShortcutEvent): void {
+    if (isEditingText(event.target)) return;
     const key = event.key.toLowerCase();
     const commands = this.commands();
-    if ((event.ctrlKey || event.metaKey) && event.shiftKey && key === "z") {
-      event.preventDefault();
-      commands.redo?.();
-      return;
-    }
-    if ((event.ctrlKey || event.metaKey) && key === "y") {
-      event.preventDefault();
-      commands.redo?.();
-      return;
-    }
-    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && key === "z") {
-      event.preventDefault();
-      commands.undoErase();
-      return;
-    }
     if (key === "v") commands.pan();
     if (key === "b") commands.draw();
     if (key === "f") commands.focus();
@@ -55,10 +46,4 @@ export class MapShortcuts {
     if (key === "]") commands.next();
     if (key === "p") commands.optimize();
   }
-}
-
-function tagNameOf(target: unknown): string {
-  if (typeof target !== "object" || target === null || !("tagName" in target)) return "";
-  const tagName = target.tagName;
-  return typeof tagName === "string" ? tagName : "";
 }

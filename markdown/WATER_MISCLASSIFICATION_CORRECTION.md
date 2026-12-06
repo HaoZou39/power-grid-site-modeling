@@ -74,7 +74,7 @@
 
 ## 8. 前端草稿
 
-新图斑写入 `operation: class_to_other` 和 `target_class_id`。读到的旧 `water_to_other` 仍可显示、删除和撤销。撤销、重做、橡皮擦删除、保存、放弃、先发布后评价/优化均复用 `landuse_draft` / `landuse_compute`。退出工具不发布。圈内是否有目标类别在保存时由后端按完整草稿顺序判定；无效纠正返回 422，草稿保留。
+新图斑写入 `operation: class_to_other` 和 `target_class_id`。读到的旧 `water_to_other` 图斑仍可显示，也可用橡皮擦删除。保存、放弃和计算前发布均复用 `landuse_draft` / `landuse_compute`。退出工具不发布。圈内是否有目标类别在保存时由后端按完整草稿顺序判定；无效纠正返回 422，草稿保留。
 
 ## 9. 批量发布与版本
 
@@ -90,7 +90,7 @@
 
 ## 12. 前端测试
 
-`landuse_draft.test.mjs`：纠正项 dirty、undo/redo 保留 operation、与普通图斑混合保存、parse 拒绝非法组合。`decision_map.test.mjs`：工具入口与轮廓显示条件。`favorite_interaction.test.mjs`：橡皮擦优先级。
+`landuse_draft.test.mjs`：纠正项 dirty、与普通图斑混合保存时保留 operation、parse 拒绝非法组合。`decision_map.test.mjs`：工具入口与轮廓显示条件。`favorite_interaction.test.mjs`：橡皮擦优先级。
 
 ## 13. 重评与空白优化
 
@@ -98,7 +98,7 @@
 
 ## 14. 性能与请求
 
-画圈、删除、撤销只改前端草稿，不调后端。保存或计算前发布仍是一次 batch、一次 `_apply`。不因纠正图斑单独 Dijkstra。
+画圈和删除只改前端草稿，不调后端。保存或计算前发布仍是一次 batch、一次 `_apply`。不因纠正图斑单独 Dijkstra。
 
 ## 15. 已知风险
 

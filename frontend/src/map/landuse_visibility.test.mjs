@@ -1,11 +1,8 @@
 import assert from "node:assert/strict";
 import {
   addLanduseDraft,
-  discardLanduseDraft,
   emptyLanduseDraft,
   noteLanduseScene,
-  redoLanduseDraft,
-  undoLanduseDraft,
 } from "../../.tmp-problem-snapshot/map/landuse_draft.js";
 import { hiddenLanduseClasses } from "../../.tmp-problem-snapshot/map/toolbar_commands.js";
 import {
@@ -254,24 +251,6 @@ function toggle(state, id) {
   assert.equal(show(next).map.water, true);
   assert.equal(show(next).map.road, true);
   assert.equal(show(next).tool, "landuse-clear-class");
-}
-
-// T14: draft undo, redo, and discard do not read layer visibility.
-{
-  const added = addLanduseDraft(noteLanduseScene(emptyLanduseDraft(), "scene-a"), {
-    id: "field-clear-1",
-    operation: "class_to_other",
-    target_class_id: 1,
-    points: [[0, 0], [8, 0], [8, 8]],
-  });
-  const undone = undoLanduseDraft(added);
-  const redone = redoLanduseDraft(undone);
-  const dropped = discardLanduseDraft(redone);
-  assert.equal(undone.draftItems.length, 0);
-  assert.equal(redone.draftItems.length, 1);
-  assert.equal(dropped.dirty, false);
-  assert.equal(dropped.draftItems.length, 0);
-  assert.equal(dropped.undo.length, 0);
 }
 
 // T15: a landuse toggle only rewrites that class. Other landuse flags stay put.

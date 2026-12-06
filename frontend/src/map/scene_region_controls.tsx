@@ -1,12 +1,12 @@
 import { useCallback, useState } from "react";
 import { CoordinateDialog } from "./coordinate_dialog";
 import { ExclusionZone } from "./exclusion_sketch";
-import { regionNames, type RemovableRegion, type RegionUndo, type SceneRegions } from "./scene_regions";
+import { regionNames, type RemovableRegion, type SceneRegions } from "./scene_regions";
 
-export type RequestRegionRemoval = (region: RemovableRegion, onDeleted: (undo: RegionUndo) => void) => void;
+export type RequestRegionRemoval = (region: RemovableRegion, onDeleted: () => void) => void;
 
 export function useRegionRemoval(store: SceneRegions, mode: "site" | "routing", notify: (text: string) => void) {
-  const [target, setTarget] = useState<{ store: SceneRegions; mode: string; region: RemovableRegion; onDeleted: (undo: RegionUndo) => void } | null>(null);
+  const [target, setTarget] = useState<{ store: SceneRegions; mode: string; region: RemovableRegion; onDeleted: () => void } | null>(null);
   const request: RequestRegionRemoval = useCallback((region, onDeleted) => {
     setTarget({ store, mode, region, onDeleted });
   }, [store, mode]);

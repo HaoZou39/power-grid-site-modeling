@@ -21,11 +21,9 @@ import {
   newLanduseEditId,
   noteLanduseScene,
   parseLanduseEdit,
-  redoLanduseDraft,
   reloadPublishedLanduse,
   removeLanduseDraft,
   retainLanduseDraft,
-  undoLanduseDraft,
   updateLanduseDraft,
 } from "../../.tmp-problem-snapshot/map/landuse_draft.js";
 import { autoPendingPoses, evaluationKey, isAwaitingReview, poseFreshness } from "../../.tmp-problem-snapshot/map/pose_evaluation.js";
@@ -73,9 +71,7 @@ const removed = removeLanduseDraft(draft, "pond");
 assert.equal(removed.publishedItems.some((item) => item.id === "pond"), true);
 assert.equal(removed.draftItems.some((item) => item.id === "pond"), false);
 assert.equal(writes.length, 0);
-const undone = undoLanduseDraft(removed);
-assert.equal(undone.draftItems.some((item) => item.id === "pond"), true);
-assert.equal(redoLanduseDraft(undone).draftItems.some((item) => item.id === "pond"), false);
+assert.deepEqual(discardLanduseDraft(removed).draftItems, initial.publishedItems);
 
 const edited = updateLanduseDraft(published([water("pond")]), "pond", { points: ring(8), class_id: 1 });
 assert.equal(edited.draftItems[0].id, "pond");
@@ -88,7 +84,6 @@ const swapped = {
   ...ordered,
   draftItems: [ordered.draftItems[1], ordered.draftItems[0]],
   dirty: true,
-  undo: [ordered.draftItems],
 };
 assert.deepEqual(swapped.draftItems.map((item) => item.id), ["b", "a"]);
 assert.deepEqual(landusePreviewMarks(swapped.publishedItems, swapped.draftItems).map((item) => item.id), ["b", "a"]);
@@ -221,9 +216,10 @@ assert.equal(landuseSaveEnabled(removedNew), false);
 const removedPublished = removeLanduseDraft(initial, "pond");
 assert.equal(removedPublished.dirty, true);
 assert.equal(removedPublished.draftItems.some((item) => item.id === "pond"), false);
-const restored = undoLanduseDraft(removedPublished);
-assert.equal(restored.dirty, false);
-assert.deepEqual(restored.draftItems.map((item) => item.id), ["pond", "plot"]);
+assert.deepEqual(landusePreviewMarks(removedPublished.publishedItems, removedPublished.draftItems), [
+  { ...water("pond"), status: "removed" },
+]);
+assert.deepEqual(beginLanduseSave(removedPublished).request.items, [field("plot")]);
 const road = (id, x = 70) => ({ id, class_id: 3, points: ring(x) });
 const building = (id, x = 90) => ({ id, class_id: 2, points: ring(x) });
 const mixed = published([water("w"), field("f"), road("r"), building("b")]);
@@ -231,7 +227,7 @@ for (const id of ["w", "f", "r", "b"]) {
   const next = removeLanduseDraft(mixed, id);
   assert.equal(next.dirty, true);
   assert.equal(next.draftItems.some((item) => item.id === id), false);
-  assert.equal(undoLanduseDraft(next).dirty, false);
+  assert.equal(next.publishedItems.some((item) => item.id === id), true);
 }
 assert.equal(landuseComputeBlocked(removedPublished) !== null, true);
 
@@ -240,9 +236,7 @@ const withClear = addLanduseDraft(initial, clearWater("clear-1"));
 assert.equal(withClear.dirty, true);
 assert.equal(isWaterCorrection(withClear.draftItems.at(-1)), true);
 assert.equal(withClear.draftItems.at(-1).class_id, undefined);
-const undoneClear = undoLanduseDraft(withClear);
-assert.equal(undoneClear.dirty, false);
-assert.equal(redoLanduseDraft(undoneClear).draftItems.at(-1).operation, WATER_TO_OTHER);
+assert.equal(removeLanduseDraft(withClear, "clear-1").dirty, false);
 const mixedSave = beginLanduseSave(addLanduseDraft(addLanduseDraft(initial, water("extra", 50)), clearWater("clear-2", 110)));
 assert.equal(mixedSave.request.items.some((item) => item.operation === WATER_TO_OTHER), true);
 assert.equal(mixedSave.request.items.some((item) => item.class_id === 5 && item.id === "extra"), true);
@@ -256,12 +250,6 @@ const withClass = addLanduseDraft(initial, clearBuilding("b-clear"));
 assert.equal(withClass.dirty, true);
 assert.equal(isClassCorrection(withClass.draftItems.at(-1)), true);
 assert.equal(withClass.draftItems.at(-1).target_class_id, 2);
-const undoneClass = undoLanduseDraft(withClass);
-assert.equal(undoneClass.dirty, false);
-assert.equal(undoneClass.draftItems.some((item) => item.operation === CLASS_TO_OTHER), false);
-const redoneClass = redoLanduseDraft(undoneClass);
-assert.equal(redoneClass.draftItems.at(-1).operation, CLASS_TO_OTHER);
-assert.equal(redoneClass.draftItems.at(-1).target_class_id, 2);
 const discardedClass = discardLanduseDraft(withClass);
 assert.equal(discardedClass.dirty, false);
 assert.equal(discardedClass.draftItems.some((item) => item.id === "b-clear"), false);

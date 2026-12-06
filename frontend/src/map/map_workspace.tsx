@@ -1,4 +1,4 @@
-import { useSceneRegions, siteRegionChange, type RegionUndo, type MapRegion } from "./scene_regions";
+import { useSceneRegions, siteRegionChange, type MapRegion } from "./scene_regions";
 import { RegionStatus, useRegionRemoval } from "./scene_region_controls";
 import { RoutingWorkspace } from "../routing/routing_workspace";
 import { OptimizationPanel } from "./optimization_panel";
@@ -131,10 +131,8 @@ import {
   newLanduseEditId,
   noteLanduseScene,
   parseLanduseEdit,
-  redoLanduseDraft,
   reloadPublishedLanduse,
   removeLanduseDraft,
-  undoLanduseDraft,
 } from "./landuse_draft";
 import {
   PARETO_LAYER_NOTE,
@@ -146,7 +144,7 @@ import {
   type LandusePublishOutcome,
 } from "./landuse_compute";
 import { simplifyStroke } from "./exclusion_sketch";
-import { MapShortcuts } from "./map_shortcuts";
+import { isEditingText, MapShortcuts } from "./map_shortcuts";
 import { FINISH_TOWER_EDIT_NOTICE, resolveMapInteraction } from "./map_interaction";
 import type { MapCommands } from "./map_shortcuts";
 import { useDraggablePanel } from "./use_draggable_panel.js";
@@ -224,9 +222,6 @@ type SiteOutcome = {
   loaded: boolean;
   retainedPrior: boolean;
 };
-type ErasedItem =
-  | { kind: "region"; undo: RegionUndo }
-  | { kind: "origin"; point: LocalPoint };
 
 /** Decision map. Scene data is prepared once. Optimization only reads that scene. */
 export function MapWorkspace({ health }: { health: string }) {
@@ -425,8 +420,6 @@ export function MapWorkspace({ health }: { health: string }) {
   // A local re-search adds its picks next to this scheme instead of replacing the map.
   const refining = useRef<{ jobId: string; origin: ParetoChoice; hasOrigin: boolean; includeDemand: boolean; edit: SiteEdit<ParetoChoice> } | null>(null);
   const dragStart = useRef<{ id: string; x: number; y: number } | null>(null);
-  const erasedItem = useRef<ErasedItem | null>(null);
-  const landuseUndoPreferred = useRef(false);
   const commands = useRef<MapCommands>(idleCommands);
   const feasibilityRequests = useRef(new LatestOverlayRequest());
   const feasibilityUrlRef = useRef<string | null>(null);
@@ -1049,7 +1042,6 @@ export function MapWorkspace({ health }: { health: string }) {
     setSceneVersion((version) => version + 1);
     setTool("pan");
     boxAnchor.current = null;
-    erasedItem.current = null;
     setLanduseDraftPoints([]);
     setLayerInfo(null);
     setLayerError("");
@@ -1212,7 +1204,6 @@ export function MapWorkspace({ health }: { health: string }) {
     }
     landuseStateRef.current = next;
     setLanduseState(next);
-    landuseUndoPreferred.current = true;
     const draftedClass = clearClass ? landuseTargetRef.current : category!;
     setNotice(`${landuseModeNotice(clearClass ? "clear" : "paint", draftedClass)}${LANDUSE_DRAFT_NOTICE}`);
   }
@@ -1225,7 +1216,6 @@ export function MapWorkspace({ health }: { health: string }) {
     }
     landuseStateRef.current = next;
     setLanduseState(next);
-    landuseUndoPreferred.current = true;
     setNotice("已从草稿中删除图斑。保存后才会改场景土地类型。");
   }
 
@@ -1424,21 +1414,13 @@ export function MapWorkspace({ health }: { health: string }) {
   }
 
   function eraseRegion(id: string) {
-    if (!id) {
-      setNotice("这里没有可擦掉的范围。");
-      return;
-    }
     const region = editRef.current.regions.find((item) => item.id === id);
     if (!region || (region.kind !== "exclusion" && region.kind !== "feasible")) {
       setNotice("这里没有可擦掉的范围。");
       return;
     }
     const target: MapRegion = { id, kind: region.kind, points: region.ring };
-    regionRemoval.request(target, undo => {
-      erasedItem.current = { kind: "region", undo };
-      landuseUndoPreferred.current = false;
-      setNotice("已删除场景区域。按 Ctrl+Z 可以恢复。");
-    });
+    regionRemoval.request(target, () => setNotice("已删除场景区域。"));
   }
 
   function replaceOriginAndRemeasure(next: SiteEdit<ParetoChoice>) {
@@ -1454,19 +1436,15 @@ export function MapWorkspace({ health }: { health: string }) {
       return;
     }
     const current = editRef.current;
-    const point = current.origin;
-    if (!point) return;
-    erasedItem.current = { kind: "origin", point: { ...point } };
-    landuseUndoPreferred.current = false;
+    if (!current.origin) return;
     replaceOriginAndRemeasure(current.clearOrigin());
     if (tool === "origin") selectTool("pan");
-    setNotice("已清除进货原点，按 Ctrl+Z 可恢复。");
+    setNotice("已清除进货原点。");
   }
 
   function putLogisticsOrigin(point: LocalPoint) {
     requireOriginEditable();
     const next = editRef.current.putOrigin(point);
-    if (erasedItem.current?.kind === "origin") erasedItem.current = null;
     replaceOriginAndRemeasure(next);
     const place = placeDescription(point);
     setNotice(`已设置进货原点：经度 ${place.lng}°，纬度 ${place.lat}°。`);
@@ -1478,46 +1456,6 @@ export function MapWorkspace({ health }: { health: string }) {
     const point = originCoordinatePosition(longitude, latitude, sceneFrame, editRef.current.origin ?? undefined);
     putLogisticsOrigin(point);
     selectTool("pan");
-  }
-
-  function undoLanduseDraftChange(): boolean {
-    const next = undoLanduseDraft(landuseStateRef.current);
-    if (next === landuseStateRef.current) return false;
-    landuseStateRef.current = next;
-    setLanduseState(next);
-    landuseUndoPreferred.current = next.undo.length > 0 || next.redo.length > 0;
-    setNotice("已撤销土地类型草稿修改。");
-    return true;
-  }
-
-  function undoErase() {
-    if (landuseUndoPreferred.current && undoLanduseDraftChange()) return;
-    if (isLanduseSketchTool(tool) && undoLanduseDraftChange()) return;
-    const erased = erasedItem.current;
-    if (!erased) {
-      setNotice("没有刚刚删除的内容可以恢复。");
-      return;
-    }
-    if (erased.kind === "region") {
-      void sceneRegions.restore(erased.undo, () => {
-        erasedItem.current = null;
-        setNotice("已恢复场景区域。");
-      }).catch(reason => { if (sceneRegions.current) setNotice(reason.message); });
-      return;
-    }
-    const message = originEditingBlockedMessage();
-    if (message) {
-      setNotice(message);
-      return;
-    }
-    if (editRef.current.origin) {
-      erasedItem.current = null;
-      setNotice("当前已有进货原点，未用旧位置覆盖。");
-      return;
-    }
-    erasedItem.current = null;
-    replaceOriginAndRemeasure(editRef.current.putOrigin(erased.point));
-    setNotice("已恢复进货原点。");
   }
 
   function clearDisplayedSolutions(announce = true, allowEmpty = false): boolean {
@@ -2393,11 +2331,7 @@ export function MapWorkspace({ health }: { health: string }) {
       clearDisplayedSolutions();
       return;
     }
-    const originChanged = !samePoint(before.origin, applied.edit.origin);
-    if (originChanged) {
-      setReport(null);
-      if (applied.edit.origin && erasedItem.current?.kind === "origin") erasedItem.current = null;
-    }
+    if (!samePoint(before.origin, applied.edit.origin)) setReport(null);
     const displayChanged = applied.layerChanges.some((op) => op.kind !== "set_layer_panel_open");
     const panelChanged = applied.layerChanges.some((op) => op.kind === "set_layer_panel_open");
     if (displayChanged) {
@@ -2542,16 +2476,6 @@ export function MapWorkspace({ health }: { health: string }) {
         return;
       }
       setEdit((current) => current.undoPoint());
-    },
-    undoErase,
-    redo: () => {
-      if (!landuseUndoPreferred.current && !isLanduseSketchTool(tool)) return;
-      const next = redoLanduseDraft(landuseStateRef.current);
-      if (next === landuseStateRef.current) return;
-      landuseStateRef.current = next;
-      setLanduseState(next);
-      landuseUndoPreferred.current = next.undo.length > 0 || next.redo.length > 0;
-      setNotice("已恢复土地类型草稿修改。");
     },
     previous: () => stepPoseAndOpen(-1),
     next: () => stepPoseAndOpen(1),
@@ -3269,7 +3193,6 @@ export function MapWorkspace({ health }: { health: string }) {
     };
   }, []);
 
-  const onRoutingRegionErased = useCallback(() => { landuseUndoPreferred.current = false; }, []);
   const reportDisplayedRoutes = useCallback((ids: string[]) => {
     setDisplayedRoutes(ids);
   }, []);
@@ -3283,7 +3206,7 @@ export function MapWorkspace({ health }: { health: string }) {
     onDisplayedRoutesChange: reportDisplayedRoutes,
     onCorridorViewChange: reportCorridorView,
     onFilterSourceChange: setRoutingFilterSource,
-    onBeginPick: () => selectTool("pan", true), onRegionErased: onRoutingRegionErased,
+    onBeginPick: () => selectTool("pan", true),
     landuseBlocked: landuseState.dirty || landuseState.saving || landuseState.conflict,
     landuseStartBlocked: landuseBusy,
     beforeStart: async () => {
@@ -3379,15 +3302,9 @@ export function MapWorkspace({ health }: { health: string }) {
   useEffect(() => {
     if (problemType !== "routing") return;
     const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+      if (isEditingText(event.target)) return;
       const key = event.key.toLowerCase();
-      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && key === "z") {
-        if (routing.busy) return;
-        const undone = (landuseUndoPreferred.current && undoLanduseDraftChange())
-          || routing.undoRegionErase() || undoLanduseDraftChange();
-        if (undone) event.preventDefault();
-      } else if (key === "escape") {
+      if (key === "escape") {
         if (interaction.kind === "tower") return;
         if (routingEscapeAction(interaction.kind === "routing", interaction.kind === "map" && interaction.tool === "pan") === "cancel-tool") {
           selectTool("pan");
@@ -3400,7 +3317,7 @@ export function MapWorkspace({ health }: { health: string }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [problemType, routing, interaction, landuseState, startRoutingFromMap]);
+  }, [problemType, routing, interaction, startRoutingFromMap]);
   const landuseFooter = landuseState.dirty && (
     <div className="landuse-draft-footer" role="status">
       <p className="landuse-draft-title">土地类型有未保存修改</p>
@@ -4109,7 +4026,6 @@ export function MapWorkspace({ health }: { health: string }) {
             <li>画圈：拖动绘制，松手后闭合。</li>
             <li>方框：依次点击两个对角点。</li>
             <li>橡皮擦：悬停高亮，点击删除。</li>
-            <li>最近删除的区域可使用现有恢复操作。</li>
           </ul>
           <p className="hud-kicker">快捷键</p>
           <ul>
@@ -4119,7 +4035,6 @@ export function MapWorkspace({ health }: { health: string }) {
             <li>[ / ]：切换方案</li>
             <li>P：开始优化</li>
             <li>Esc：取消当前操作</li>
-            <li>Ctrl+Z：撤销支持的编辑操作</li>
           </ul>
         </details>
       </OptimizationPanel>
@@ -4743,7 +4658,6 @@ const idleCommands: MapCommands = {
   closeDraft: () => undefined,
   cancelDraft: () => undefined,
   undoPoint: () => undefined,
-  undoErase: () => undefined,
   previous: () => undefined,
   next: () => undefined,
   optimize: () => undefined,

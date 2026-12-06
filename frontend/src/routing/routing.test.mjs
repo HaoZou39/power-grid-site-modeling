@@ -926,6 +926,13 @@ assert.equal(retainedRoutingChoices(retained, { algorithm: "routing_nsga2" }).le
 assert.equal(retainedRoutingChoices(retained, { algorithm: "routing_workspace_v2", is_case: true }).length, 2);
 assert.equal(retainedRoutingChoices(retained, { algorithm: "routing_workspace" }).length, 2);
 const lockedCommands = routingToolbarCommands(commands, { busy: true, editDisabled: false, picking: null, beginPick() {} });
+for (const lock of [{editBlockedReason: "请先结束塔位编辑。"}, {editDisabled: true}]) {
+  const locked = routingToolbarCommands(commands, {busy: false, editDisabled: false, picking: null, beginPick() {}, ...lock});
+  for (const id of ["landuse-field", "landuse-building", "landuse-road", "landuse-water", "landuse-clear-class"]) {
+    assert.equal(locked.find(item => item.id === id).disabled, true, id);
+    assert.equal(routingCommands.find(item => item.id === id).disabled, false, id);
+  }
+}
 for (const id of ["import-data", "prepare-scene", "routing-start", "landuse-water"]) {
   assert.equal(lockedCommands.find((item) => item.id === id).disabled, true);
 }

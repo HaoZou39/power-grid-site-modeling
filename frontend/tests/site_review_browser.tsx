@@ -56,11 +56,15 @@ function sceneRegion(id: string, kind: StoredSceneRegion["kind"], points: [numbe
   }) };
 }
 const eraserRegions = [
+  sceneRegion("site-feasible", "feasible", rectangle(815, 675, 65, 65)),
   sceneRegion("site-zone", "exclusion", rectangle(670,720,100,80)),
   sceneRegion("cross-zone", "no_cross", rectangle(780,950,100,80)),
   sceneRegion("tower-zone", "no_tower", rectangle(970,720,100,80)),
   sceneRegion("overlap-zone", "no_cross", rectangle(980,950,100,80)),
 ];
+const clusterZone = { kind: "building_cluster" as const, id: "cluster-zone",
+  rings: [rectangle(700, 860, 70, 65)], area_m2: 4550, coverage: 0.6, patches: 3 };
+let confirmedCluster = eraserCheck;
 const regionRequests: SceneRegionEdit[] = [];
 let failRegionWrite = false;
 let job: Record<string, unknown> | null = null;
@@ -74,7 +78,7 @@ let savedRegions: StoredSceneRegion[] = historyCheck ? [{ id:"live", kind:"exclu
   : eraserCheck ? [...eraserRegions] : [];
 let map: maplibre.Map;
 const listen = maplibre.Map.prototype.on;
-maplibre.Map.prototype.on = function(...args: Parameters<typeof listen>) {
+maplibre.Map.prototype.on = function(this: maplibre.Map, ...args: Parameters<typeof listen>) {
   if (args[0] === "load") map = this;
   return Reflect.apply(listen, this, args);
 } as typeof listen;
@@ -139,10 +143,13 @@ window.fetch = async (input, init) => {
         return Response.json({ detail: "test region save failure" }, { status: 503 });
       }
       savedRegions = [...savedRegions.filter(r => !change.remove?.includes(r.id)),
-        ...(change.add ?? []).map(r => sceneRegion(r.id, r.kind, r.points)),
-        ...(change.restore ? [change.restore.region] : [])];
+        ...(change.add ?? []).map(r => sceneRegion(r.id, r.kind, r.points))];
+      if (change.erase_cluster?.id === clusterZone.id) confirmedCluster = false;
     }
-    data = { regions: savedRegions, cluster_frame_id: null, building_review: { pin: null, needs_review: false, revision: null, defaults: defaults.data.building_clusters } };
+    const parameters = defaults.data.building_clusters;
+    data = { regions: confirmedCluster ? [...savedRegions, clusterZone] : savedRegions, cluster_frame_id: grid.frame_id,
+      building_review: { pin: confirmedCluster ? { digest: "confirmed", source: version, parameters } : null,
+        needs_review: false, revision: confirmedCluster ? "cluster-v1" : null, defaults: parameters } };
   }
   else if (path.endsWith("/favorites") || path.endsWith("/route-favorites")) data = [];
   else if (path.startsWith("/api/")) return Response.json({}, {status:404});
@@ -242,6 +249,18 @@ async function checkRoutingEraser() {
     const dialog = [...document.querySelectorAll('[role="dialog"]')].find(el => el.querySelector("h2")?.textContent === title);
     return [...dialog?.querySelectorAll("button") ?? []].find(el => el.textContent === action);
   }
+  async function checkDeleted(point: typeof center, id: string, layer = "routing-fill", property = "region_id") {
+    const count = regionRequests.length;
+    for (const modifier of ["ctrlKey", "metaKey"] as const) {
+      for (const key of ["z", "y", "Z"]) {
+        const event = new KeyboardEvent("keydown", { key, [modifier]: true, shiftKey: key === "Z", bubbles: true, cancelable: true });
+        map.getCanvas().dispatchEvent(event);
+        check(!event.defaultPrevented, modifier + "+" + key + " was intercepted");
+      }
+    }
+    await wait();
+    check(regionRequests.length === count && !hits(point, layer, property, id), "shortcut changed a confirmed deletion");
+  }
   const ribbon = () => document.querySelector(".ribbon-commands")!;
   const eraser = () => [...ribbon().querySelectorAll("button")].find(el => el.textContent === "橡皮擦")!;
   const hint = () => document.querySelector(".erase-tip")?.textContent;
@@ -262,6 +281,17 @@ async function checkRoutingEraser() {
   mouse("click", site);
   await until(() => dialogAction("删除选址禁区", "确认删除"), "site eraser opens the shared confirmation");
   dialogAction("删除选址禁区", "取消")!.click();
+  check(!regionRequests.length, "cancelling site removal sends no writes");
+  for (const [point, kind, id] of [[site, "选址禁区", "site-zone"], [{ x: 845, y: 705 }, "选址可行域", "site-feasible"]] as const) {
+    await until(() => hits(point, "forbidden-fill", "id", id), "site area ready to erase: " + kind);
+    mouse("click", point);
+    await until(() => dialogAction("删除" + kind, "确认删除"), "site area has a confirmation: " + kind);
+    dialogAction("删除" + kind, "确认删除")!.click();
+    await until(() => !hits(point, "forbidden-fill", "id", id), "confirmed site area disappears: " + kind);
+    await checkDeleted(point, id, "forbidden-fill", "id");
+  }
+  const siteWrites = regionRequests.length;
+  check(siteWrites === 2, "each confirmed site deletion sends one write");
 
   const modes = document.querySelector(".workspace-mode")!;
   modes.querySelectorAll("button")[1].click();
@@ -290,7 +320,7 @@ async function checkRoutingEraser() {
     mouse("mousemove", cross);
     if (action !== "添加塔位") mouse("click", cross);
     check(!hint() && !map.getCanvas().style.cursor.startsWith("url("), "tower mode owns hover and cursor");
-    check(!dialogAction("删除禁止跨越区", "确认删除") && !regionRequests.length, "tower mode starts no erase");
+    check(!dialogAction("删除禁止跨越区", "确认删除") && regionRequests.length === siteWrites, "tower mode starts no erase");
   }
   check(JSON.stringify(await lockedGeometry.getData()) === JSON.stringify(originalGeometry), "mode changes leave the route geometries intact");
   button("结束塔位编辑")!.click();
@@ -317,17 +347,28 @@ async function checkRoutingEraser() {
     check(writes.length === (id === "cross-zone" ? 2 : 1)
       && writes.every(write => write.remove?.length === 1 && write.remove[0] === id && write.operation_id === writes[0].operation_id),
       "only the hit region is written and retry uses the original operation");
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true }));
-    await until(() => hits(point, "routing-fill", "region_id", id), "undo restores the region on the map");
-    const restored = regionRequests.at(-1)?.restore;
-    check(restored?.operation_id === writes[0].operation_id
-      && JSON.stringify(restored.region) === JSON.stringify(eraserRegions.find(region => region.id === id)), "undo sends exact original region");
-    check(eraser().classList.contains("active"), "confirmation and undo keep the selected eraser");
+    await checkDeleted(point, id);
+    check(eraser().classList.contains("active"), "confirmation keeps the selected eraser");
   }
+
+  const cluster = { x: 735, y: 890 };
+  const clusterRow = () => [...document.querySelectorAll(".routing-region-row")].find(row => row.textContent?.includes("楼群识别"));
+  check(clusterRow()?.textContent?.includes("禁止建塔、禁止跨越"), "one confirmed cluster supplies both rules");
+  await clickRegion(cluster, "楼群禁区");
+  const count = regionRequests.length;
+  dialogAction("删除楼群禁区", "取消")!.click();
+  await wait();
+  check(regionRequests.length === count && hits(cluster, "routing-fill", "region_id", clusterZone.id), "cancel keeps the confirmed cluster");
+  await clickRegion(cluster, "楼群禁区");
+  dialogAction("删除楼群禁区", "确认删除")!.click();
+  await until(() => !hits(cluster, "routing-fill", "region_id", clusterZone.id), "confirmed cluster disappears");
+  check(regionRequests.length === count + 1 && regionRequests.at(-1)?.erase_cluster?.id === clusterZone.id
+    && regionRequests.at(-1)?.erase_cluster?.expected_revision === "cluster-v1", "only the selected cluster revision is erased");
+  await checkDeleted(cluster, clusterZone.id);
+  check(!clusterRow(), "both cluster rules remain absent from the list");
 
   mouse("mousemove", overlap);
   await until(() => hint() === "点击删除土地类型图斑", "overlap retains landuse hit priority");
-  // Undo may append restored regions in the fixture, so find the overlapping region by its current list position.
   const overlapIndex = savedRegions.filter(region => region.kind === "no_cross" || region.kind === "no_tower").findIndex(region => region.id === "overlap-zone");
   const overlapRow = [...document.querySelectorAll(".routing-region-row")].find(el => el.textContent?.startsWith("禁跨越区域 " + (overlapIndex + 1)));
   check(overlapRow, "overlapping region is listed");

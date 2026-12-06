@@ -52,8 +52,6 @@ export type LanduseDraftState = {
   saving: boolean;
   conflict: boolean;
   error: string | null;
-  undo: LanduseDraftItem[][];
-  redo: LanduseDraftItem[][];
   loadToken: number;
 };
 
@@ -105,8 +103,6 @@ export function emptyLanduseDraft(): LanduseDraftState {
     saving: false,
     conflict: false,
     error: null,
-    undo: [],
-    redo: [],
     loadToken: 0,
   };
 }
@@ -209,19 +205,17 @@ export function acceptPublishedLanduse(
     baseRevision: input.sceneRevision,
     dirty: false,
     error: null,
-    undo: [],
-    redo: [],
   };
 }
 
 export function addLanduseDraft(state: LanduseDraftState, item: LanduseDraftItem): LanduseDraftState {
   if (!canEdit(state) || !validItem(item) || state.draftItems.some((current) => current.id === item.id)) return state;
-  return pushDraft(state, [...state.draftItems, cloneItem(item)]);
+  return withDraftItems(state, [...state.draftItems, cloneItem(item)]);
 }
 
 export function removeLanduseDraft(state: LanduseDraftState, id: string): LanduseDraftState {
   if (!canEdit(state) || !state.draftItems.some((item) => item.id === id)) return state;
-  return pushDraft(state, state.draftItems.filter((item) => item.id !== id));
+  return withDraftItems(state, state.draftItems.filter((item) => item.id !== id));
 }
 
 export function updateLanduseDraft(
@@ -236,7 +230,7 @@ export function updateLanduseDraft(
     if (patch.class_id !== undefined) return state;
     const next = cloneItem({ ...current, points: patch.points ?? current.points });
     if (!validItem(next) || sameLanduseItem(current, next)) return state;
-    return pushDraft(state, state.draftItems.map((item) => item.id === id ? next : item));
+    return withDraftItems(state, state.draftItems.map((item) => item.id === id ? next : item));
   }
   const next = cloneItem({
     id: current.id,
@@ -245,33 +239,7 @@ export function updateLanduseDraft(
   });
   if (!validItem(next) || sameLanduseItem(current, next)) return state;
   const draft = state.draftItems.map((item) => item.id === id ? next : item);
-  return pushDraft(state, draft);
-}
-
-export function undoLanduseDraft(state: LanduseDraftState): LanduseDraftState {
-  if (!canEdit(state) || state.undo.length === 0) return state;
-  const previous = state.undo[state.undo.length - 1];
-  return {
-    ...state,
-    draftItems: previous.map(cloneItem),
-    dirty: !sameLanduseItems(state.publishedItems, previous),
-    undo: state.undo.slice(0, -1),
-    redo: [...state.redo, state.draftItems.map(cloneItem)],
-    error: null,
-  };
-}
-
-export function redoLanduseDraft(state: LanduseDraftState): LanduseDraftState {
-  if (!canEdit(state) || state.redo.length === 0) return state;
-  const next = state.redo[state.redo.length - 1];
-  return {
-    ...state,
-    draftItems: next.map(cloneItem),
-    dirty: !sameLanduseItems(state.publishedItems, next),
-    redo: state.redo.slice(0, -1),
-    undo: [...state.undo, state.draftItems.map(cloneItem)],
-    error: null,
-  };
+  return withDraftItems(state, draft);
 }
 
 export function discardLanduseDraft(state: LanduseDraftState): LanduseDraftState {
@@ -282,8 +250,6 @@ export function discardLanduseDraft(state: LanduseDraftState): LanduseDraftState
     dirty: false,
     conflict: false,
     error: null,
-    undo: [],
-    redo: [],
   };
 }
 
@@ -323,8 +289,6 @@ export function completeLanduseSave(
     saving: false,
     conflict: false,
     error: null,
-    undo: [],
-    redo: [],
     loadToken: state.loadToken + 1,
   };
 }
@@ -355,8 +319,6 @@ export function reloadPublishedLanduse(
     dirty: false,
     conflict: false,
     error: null,
-    undo: [],
-    redo: [],
     loadToken: state.loadToken + 1,
   };
 }
@@ -369,14 +331,12 @@ function canEdit(state: LanduseDraftState): boolean {
   return !state.saving && !state.conflict && state.sceneId !== null;
 }
 
-function pushDraft(state: LanduseDraftState, draftItems: LanduseDraftItem[]): LanduseDraftState {
+function withDraftItems(state: LanduseDraftState, draftItems: LanduseDraftItem[]): LanduseDraftState {
   return {
     ...state,
     draftItems,
     dirty: !sameLanduseItems(state.publishedItems, draftItems),
     error: null,
-    undo: [...state.undo, state.draftItems.map(cloneItem)].slice(-50),
-    redo: [],
   };
 }
 
