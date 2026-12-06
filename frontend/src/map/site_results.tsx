@@ -1,7 +1,7 @@
 import { useFilterCaseSource, type FilterCaseSource } from "../results/use_filter_case_source.js";
 import { captureFilterSnapshot, type FilterCaseContext, type FilterSnapshot } from "../results/filter_snapshot.js";
 import type { RankingStage } from "../results/ranking_pipeline.js";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { comparedFields, presentChoice, unmeasured, type ParetoChoice } from "./decision_run.js";
 import type { PoseFreshness } from "./pose_evaluation.js";
 import { siteObjectiveValue, type SiteSortKey } from "./site_solution_sort.js";
@@ -26,6 +26,7 @@ export function SiteResults({
   onClose,
   poses,
   selectedId,
+  onSelectedFilteredChange,
   hasOrigin,
   includeDemand,
   freshness,
@@ -45,6 +46,7 @@ export function SiteResults({
   restoredSnapshot?: FilterSnapshot | null;
   poses: readonly ParetoChoice[];
   selectedId: string | null;
+  onSelectedFilteredChange?: (filtered: boolean) => void;
   hasOrigin: boolean;
   includeDemand: boolean;
   freshness: (pose: ParetoChoice) => PoseFreshness;
@@ -80,6 +82,8 @@ export function SiteResults({
   const displayRows = useMemo(() => sortRankingRows(ranking.result.rows, displaySort?.key ?? null,
     displaySort?.direction ?? "ascending", siteChoiceValue), [ranking.result.rows, displaySort]);
   const featuredIds = rankingMapIds(displayRows, siteChoiceId, mapMode);
+  const selectedFiltered = ranking.result.rows.some(row => row.item.id === selectedId && row.state === "filtered");
+  useLayoutEffect(() => { onSelectedFilteredChange?.(selectedFiltered); }, [selectedFiltered, onSelectedFilteredChange]);
   const featuredKey = featuredIds.join("\u001f");
   useEffect(() => { onRetainedChange(featuredIds); }, [featuredKey, onRetainedChange]);
   useEffect(() => () => onRetainedChange([]), [onRetainedChange]);
@@ -204,7 +208,8 @@ export function SiteResults({
           className={state === "filtered" ? "ranking-filtered" : state === "unavailable" ? "ranking-unavailable" : undefined}
           aria-selected={choice.id === selectedId} onClick={() => onSelect(choice.id)}>
           <td onClick={(event) => event.stopPropagation()}>
-            <input type="checkbox" aria-label={`对比方案 ${sourceIndex + 1}`} checked={comparedIds.includes(choice.id)} onChange={() => onToggleCompare(choice.id)} />
+            <input type="checkbox" aria-label={`对比方案 ${sourceIndex + 1}`} checked={comparedIds.includes(choice.id)}
+              disabled={state === "filtered" && !comparedIds.includes(choice.id)} onChange={() => onToggleCompare(choice.id)} />
           </td>
           <td><button type="button" onClick={(event) => { event.stopPropagation(); onSelect(choice.id); }}>{sourceIndex + 1}</button>
             {state === "filtered" && <span>已筛除·第{filteredAt}轮</span>}

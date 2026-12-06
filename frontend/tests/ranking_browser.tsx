@@ -400,6 +400,11 @@ async function run() {
   check(displayed.ids.join() === "route-1,route-2,route-3", "Load order cleared the filter or kept descending order");
   await change(slider("上界"), 2.1);
   check(document.querySelectorAll("tbody tr.ranking-filtered").length > 0, "Excluded rows must stay gray in the table");
+  const siteCompareBox = (number: number) => document.querySelector<HTMLInputElement>(`[aria-label="对比方案 ${number}"]`)!;
+  if (site) {
+    check(siteCompareBox(60).disabled && !siteCompareBox(1).disabled, "Only a retained site can be added to comparison");
+    check(siteCompareBox(59).checked && !siteCompareBox(59).disabled, "An existing comparison can still be removed");
+  }
   check(displayed.ids.join() === "route-1,route-2", "Map did not refresh when only retained membership changed");
   await change(slider("上界"), 2.5);
   await change(slider("下界"), 2.4);
@@ -415,6 +420,7 @@ async function run() {
   button("清空").click(); await settle();
   header(metric).click(); await settle();
   header(secondMetric).click(); await settle();
+  if (site) check(!siteCompareBox(60).disabled, "Clearing the filter restores comparison access outside the top ten");
   let records = document.querySelectorAll(".ranking-stage");
   check(records.length === 2, "Sort actions were not recorded");
   button("下移", records[0]).click(); await settle();
