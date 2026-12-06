@@ -5,7 +5,7 @@ import {runInNewContext} from "node:vm";
 import ts from "typescript";
 import {SiteEdit} from "../../.tmp-problem-snapshot/map/site_edit.js";
 import * as evaluation from "../../.tmp-problem-snapshot/map/pose_evaluation.js";
-import {mergeReevaluation, prepareSiteReview} from "../../.tmp-problem-snapshot/map/reevaluation_recovery.js";
+import {matchesReviewWorkspace, mergeReevaluation, prepareSiteReview} from "../../.tmp-problem-snapshot/map/reevaluation_recovery.js";
 import {mergeSiteEdits, recordedSitePose} from "../../.tmp-problem-snapshot/map/site_edited_result.js";
 import {manualChoice, restoreChoice} from "../../.tmp-problem-snapshot/map/decision_run.js";
 const text = readFileSync(new URL("./map_workspace.tsx", import.meta.url), "utf8");
@@ -75,8 +75,63 @@ const [legacyManual] = mergeSiteEdits([], {...saved, records:{"manual-1":{...row
 assert.equal(legacyManual.original.x,205);
 
 const pending = {...review.pending,jobId:"job"};
+assert.equal(matchesReviewWorkspace(pending, workspace), true);
+assert.equal(matchesReviewWorkspace(pending, {...workspace, experimentId:"other"}), false);
+assert.equal(matchesReviewWorkspace(pending, {...workspace, dataVersion:{scene_revision:"v3"}}), false);
+assert.equal(matchesReviewWorkspace(pending, {...workspace, edit:edit.withPoses([{...a,x:201}])}), false);
+assert.equal(matchesReviewWorkspace(pending, {...workspace, frame:{...frame, transform:[1,0,1,0,-1,0]}}), false);
 const report = {coordinate_context:ownership, data_version:{scene_revision:"v2"},
   items:["a","b"].map(id=>({id,metrics:{dem_soft:7,is_feasible:true}}))};
+{
+  const hookText = readFileSync(new URL("./use_site_reevaluation.ts", import.meta.url), "utf8");
+  const hookTree = ts.createSourceFile("hook.ts", hookText, ts.ScriptTarget.Latest, true);
+  let submit;
+  function find(node) {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === "submit") submit = node.getText(hookTree);
+    ts.forEachChild(node, find);
+  }
+  find(hookTree);
+  const storage = new Map([["site-pending-reevaluation", JSON.stringify(pending)]]);
+  let applied = null, submitted = 0, tracked = null;
+  const state = {
+    storageKey:"site-pending-reevaluation", archivePrefix:"site-pending-reevaluation-archive:",
+    localStorage:{getItem:key=>storage.get(key) ?? null, setItem:(key,value)=>storage.set(key,value),
+      removeItem:key=>storage.delete(key), key:index=>[...storage.keys()][index] ?? null, get length(){return storage.size;}},
+    readReevaluation:JSON.parse, matchesReviewWorkspace, mergeReevaluation, prepareSiteReview, evaluationKey:evaluation.evaluationKey,
+    evaluationRequestKey:evaluation.evaluationRequestKey, pending:{current:null}, continuation:{current:null}, setAvailable(){}, setJobId(){},
+    getJob:async()=>({job_id:"job",status:"succeeded",result:{data:report}}),
+    JobFollowUp:{isActive:status=>status==="running"}, ApiRequestError:class extends Error {},
+    discard(){storage.delete("site-pending-reevaluation");}, retain(){},
+    options:{workspace:()=>workspace, navigation:()=>1, failures:new Map(), notice(){},
+      apply:value=>{applied=value;}, trackJob:value=>{tracked=value;},
+      submitJob:async()=>{submitted++;return {job_id:"new"};}},
+  };
+  const run = runInNewContext(compile(submit)+"\nsubmit",state);
+  assert.equal(await run("scene",["a","b"]),"ok");
+  assert.deepEqual(applied.pool.map(item=>Number(item.demSoft)),[7,7]);
+  assert.equal(submitted,0);
+  assert.equal(tracked,null);
+  assert.equal(storage.has("site-pending-reevaluation"),false);
+  storage.set("site-pending-reevaluation",JSON.stringify({...pending, requestedIds:["a"]}));
+  state.getJob = async()=>({job_id:"job",status:"running"});
+  assert.equal(await run("scene",["a","b"]),"ok");
+  assert.equal(tracked.job_id,"job");
+  assert.deepEqual(Array.from(state.continuation.current.ids),["b"]);
+  storage.delete("site-pending-reevaluation");
+  state.pending.current = null;
+  state.continuation.current = null;
+  const other = {...pending, jobId:"other-job", experimentId:"other"};
+  storage.set("site-pending-reevaluation",JSON.stringify(other));
+  assert.equal(await run("scene",["a"]),"ok");
+  assert.equal(submitted,1);
+  assert.equal(JSON.parse(storage.get("site-pending-reevaluation-archive:other-job")).experimentId,"other");
+  assert.equal(JSON.parse(storage.get("site-pending-reevaluation")).jobId,"new");
+  storage.set("site-pending-reevaluation",JSON.stringify(pending));
+  state.getJob = async()=>({job_id:"job",status:"failed"});
+  assert.equal(await run("scene",["a"]),"ok");
+  assert.equal(submitted,2);
+  assert.equal(JSON.parse(storage.get("site-pending-reevaluation")).jobId,"new");
+}
 const merge = (data=report, live=workspace, generation=3) =>
   mergeReevaluation(pending,data,live.edit,live.pool,live,generation);
 assert.deepEqual(merge().pool.map(p=>Number(p.demSoft)),[7,7]);

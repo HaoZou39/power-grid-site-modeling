@@ -568,6 +568,7 @@ export function MapWorkspace({ health }: { health: string }) {
     workspace: () => ({ ...evaluationSnapshot.current, frame: sceneRef.current?.frame, edit: editRef.current,
       pool: diversityPool.current, generation: solutionGeneration.current.capture(), experimentId: loadedCaseId, diversityLevel }),
     navigation: () => workspaceGeneration.current, submitJob: createTrackedJob,
+    trackJob: record => { jobWorkspace.current = {id: record.job_id, generation: workspaceGeneration.current}; jobRef.current = record; setJob(record); },
     canRestore: id => !optimizationActive() || jobRef.current?.job_id === id,
     restore: restoreReviewWorkspace, failures: evaluationFailed.current,
     apply: ({edit: updated, pool}) => { diversityPool.current = pool; editRef.current = updated; setEdit(updated); },

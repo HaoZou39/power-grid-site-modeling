@@ -2,10 +2,11 @@ import {useEffect, useRef, useState} from "react";
 import {ApiRequestError, getJob, getScenes, type JobRecord, type SceneRecord} from "../api";
 import {JobFollowUp} from "./decision_run";
 import {evaluationKey, evaluationRequestKey} from "./pose_evaluation";
-import {mergeReevaluation, prepareSiteReview, readReevaluation, type PendingReevaluation, type ReviewWorkspace} from "./reevaluation_recovery";
+import {matchesReviewWorkspace, mergeReevaluation, prepareSiteReview, readReevaluation, type PendingReevaluation, type ReviewWorkspace} from "./reevaluation_recovery";
 import {requireSolutionContext} from "./solution_context";
 
 const storageKey = "site-pending-reevaluation";
+const archivePrefix = "site-pending-reevaluation-archive:";
 type OpenResult = {sceneId: string; experimentId: string};
 
 type Options = {
@@ -16,6 +17,7 @@ type Options = {
   workspace: () => ReviewWorkspace;
   navigation: () => number;
   submitJob: (request: NonNullable<ReturnType<typeof prepareSiteReview>>["request"]) => Promise<JobRecord>;
+  trackJob: (job: JobRecord) => void;
   canRestore: (jobId: string) => boolean;
   restore: (owner: SceneRecord, saved: PendingReevaluation, job: JobRecord, scenes: SceneRecord[]) => void;
   apply: (result: ReturnType<typeof mergeReevaluation>) => void;
@@ -31,9 +33,11 @@ export function useSiteReevaluation(options: Options) {
   const [error, setError] = useState("");
   const [jobId, setJobId] = useState("");
   const pending = useRef<PendingReevaluation | null>(null);
+  const continuation = useRef<{sceneId: string; ids: string[]; navigation: number} | null>(null);
 
   function retain(message = "") {
     pending.current = null;
+    continuation.current = null;
     recoveryBlocking.current = false;
     setAvailable(true);
     setError(message);
@@ -48,6 +52,79 @@ export function useSiteReevaluation(options: Options) {
   }
 
   async function submit(sceneId: string, requested: readonly string[]): Promise<"ok" | "failed" | "empty"> {
+    {
+      let raw = localStorage.getItem(storageKey);
+      if (raw && !matchesReviewWorkspace(readReevaluation(raw), options.workspace())) {
+        const saved = readReevaluation(raw);
+        // Retain another workspace's task before replacing the active recovery slot.
+        localStorage.setItem(archivePrefix + saved.jobId, raw);
+        localStorage.removeItem(storageKey);
+        setAvailable(false);
+        raw = null;
+      }
+      if (!raw) {
+        for (let index = 0; index < localStorage.length; index += 1) {
+          const key = localStorage.key(index);
+          if (!key?.startsWith(archivePrefix)) continue;
+          const candidate = localStorage.getItem(key);
+          if (!candidate) continue;
+          let saved: PendingReevaluation;
+          try {
+            saved = readReevaluation(candidate);
+          } catch {
+            continue;
+          }
+          if (!matchesReviewWorkspace(saved, options.workspace())) continue;
+          localStorage.setItem(storageKey, candidate);
+          localStorage.removeItem(key);
+          raw = candidate;
+          break;
+        }
+      }
+      if (raw) {
+        const saved = readReevaluation(raw);
+        const before = options.workspace();
+        if (!matchesReviewWorkspace(saved, before)) {
+          throw new Error("保留的重评记录属于其他工作区或旧条件，无法自动应用；记录仍已保留。");
+        }
+        const owner = options.navigation();
+        let oldJob: JobRecord | null;
+        try {
+          oldJob = await getJob(saved.jobId);
+        } catch (reason) {
+          if (!(reason instanceof ApiRequestError && reason.status === 404)) throw reason;
+          oldJob = null;
+        }
+        const live = options.workspace();
+        if (owner !== options.navigation() || localStorage.getItem(storageKey) !== raw || !matchesReviewWorkspace(saved, live)) {
+          throw new Error("工作区已变化，保留的重评记录未应用。");
+        }
+        const recovered = {...saved, generation: live.generation};
+        if (oldJob && JobFollowUp.isActive(oldJob.status)) {
+          pending.current = recovered;
+          const reviewed = new Set(saved.requestedIds ?? saved.poses.map(pose => pose.id));
+          const remaining = requested.filter(id => !reviewed.has(id));
+          continuation.current = remaining.length ? {sceneId, ids: remaining, navigation: owner} : null;
+          setAvailable(false);
+          options.trackJob(oldJob);
+          options.notice("正在继续等待上次重评结果。");
+          return "ok";
+        }
+        if (oldJob?.status === "succeeded") {
+          options.apply(mergeReevaluation(recovered, oldJob.result?.data, live.edit, live.pool, live, live.generation));
+          for (const pose of saved.poses) {
+            if (saved.requestedIds?.includes(pose.id)) {
+              options.failures.delete(evaluationRequestKey(saved.experimentId, pose.id, evaluationKey(saved.sceneId, saved.inputs, pose)));
+            }
+          }
+          discard();
+          options.notice("已恢复上次重评结果。");
+          const reviewed = new Set(saved.requestedIds ?? saved.poses.map(pose => pose.id));
+          requested = requested.filter(id => !reviewed.has(id));
+          if (!requested.length) return "ok";
+        }
+      }
+    }
     const current = options.workspace();
     if (current.edit.elevationProblem()) return "failed";
     const review = prepareSiteReview(current, sceneId, requested);
@@ -134,6 +211,7 @@ export function useSiteReevaluation(options: Options) {
     const keys = saved.poses.filter(pose => requested.has(pose.id)).map(pose =>
       evaluationRequestKey(saved.experimentId, pose.id, evaluationKey(saved.sceneId, saved.inputs, pose)));
     if (job.status !== "succeeded") {
+      continuation.current = null;
       if (job.status === "failed") {
         const message = typeof job.error?.message === "string" ? job.error.message : "重评失败，请重试。";
         for (const key of keys) options.failures.set(key, message);
@@ -145,12 +223,19 @@ export function useSiteReevaluation(options: Options) {
     try {
       options.apply(mergeReevaluation(saved, job.result?.data, live.edit, live.pool, live, live.generation));
     } catch (reason) {
+      continuation.current = null;
       retain(reason instanceof Error ? reason.message : String(reason));
       return;
     }
     for (const key of keys) options.failures.delete(key);
     discard();
     options.notice(saved.experimentId ? "重评完成，已保存到实验记录。" : "方案重评完成。");
+    const next = continuation.current;
+    continuation.current = null;
+    if (next && next.navigation === options.navigation()) {
+      void submit(next.sceneId, next.ids).catch(reason =>
+        options.notice(reason instanceof Error ? reason.message : "无法继续重评，请重试。"));
+    }
   }, [job, layersReady]);
 
   async function resume() {
