@@ -230,7 +230,7 @@ export function MapWorkspace({ health }: { health: string }) {
   const [displayedRoutes, setDisplayedRoutes] = useState<string[] | null>(null);
   const [routingCorridorView, setRoutingCorridorView] = useState<RoutingCorridorView | null>(null);
   const [retainedSiteIds, setRetainedSiteIds] = useState<string[] | null>(null);
-  const [selectedSiteFiltered, setSelectedSiteFiltered] = useState(false);
+  const [siteCompareDisabled, setSiteCompareDisabled] = useState(true);
   const [siteFilterSource, setSiteFilterSource] = useState<FilterCaseSource | null>(null);
   const [routingFilterSource, setRoutingFilterSource] = useState<FilterCaseSource | null>(null);
   const activeFilterSource = problemType === "site" ? siteFilterSource : routingFilterSource;
@@ -4055,7 +4055,7 @@ export function MapWorkspace({ health }: { health: string }) {
         } : undefined}
         sourceKey={`${scene?.id ?? ""}:${loadedCaseId ?? siteOutcome?.experimentId ?? "current"}:${diversityLevel}`}
         onRetainedChange={setRetainedSiteIds}
-        onSelectedFilteredChange={setSelectedSiteFiltered}
+        onSelectedCompareDisabledChange={setSiteCompareDisabled}
         onFilterSourceChange={setSiteFilterSource}
         selectedId={edit.selectedPoseId}
         hasOrigin={origin !== null}
@@ -4124,7 +4124,7 @@ export function MapWorkspace({ health }: { health: string }) {
           onFavorite={() => { if (selectedFavoriteSnapshot) void saveFavorite(selectedFavoriteSnapshot); }}
           onChoose={() => void recordChoice(selected.id, `方案 ${edit.selectedIndex + 1}`)}
           compared={comparedIds.includes(selected.id)}
-          filtered={selectedSiteFiltered}
+          compareDisabled={siteCompareDisabled}
           onToggleCompare={() => toggleSiteComparison(selected.id)}
         />
       )}
@@ -4229,7 +4229,7 @@ function SchemeCard({
   onBringToFront,
   compared,
   onToggleCompare,
-  filtered,
+  compareDisabled,
   onClose,
   onAsk,
   onChoose,
@@ -4272,7 +4272,7 @@ function SchemeCard({
   onBringToFront: () => void;
   compared: boolean;
   onToggleCompare: () => void;
-  filtered: boolean;
+  compareDisabled: boolean;
   onClose: () => void;
   onAsk: () => void;
   onChoose: () => void;
@@ -4360,7 +4360,7 @@ function SchemeCard({
         <p className="hud-kicker">目标</p>
         <dl className="hud-metrics">{card.objectives.map((row) => <Metric key={row.label} row={row} />)}</dl>
         <div className="hud-actions">
-          <button type="button" className="legend-toggle" disabled={filtered && !compared} onClick={onToggleCompare}>{compared ? "移出对比" : "加入对比"}</button>
+          <button type="button" className="legend-toggle" disabled={compareDisabled} onClick={onToggleCompare}>{compared ? "移出对比" : "加入对比"}</button>
           <button type="button" className="legend-toggle" onClick={onFavorite} disabled={favoriteSaving || isFavorite}>
             {favoriteSaving ? "收藏中…" : isFavorite ? "已收藏" : "收藏站址"}
           </button>

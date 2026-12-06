@@ -46,6 +46,7 @@ const site = new URLSearchParams(location.search).has("site");
 const metric = site ? "地形平整度" : "线路长度 m";
 const secondMetric = site ? "进站长度 m" : "新增塔位";
 const poses = routes.map((route, index) => ({ ...manualChoice(route.id, { x: index, y: index }, 0),
+  feasible: index === 57 ? "不可行" : "可行",
   rawMetrics: { demSoft: index + 1, offroadHaul: index + 1, haulRise: index + 1 }, demSoft: String(index + 1), offroadHaul: String(index + 1), haulRise: String(index + 1) }));
 const state: ComponentProps<typeof RoutingResults>["state"] = {
   resultLoad: 1, filterSnapshot: null, resultTask: { scene_name: "fixture", building_clearance_filter_m: 20 }, bundle: { schema_version: 1, problem_type: "routing", scene_name: "fixture", frame: caseFrame, routes },
@@ -238,6 +239,8 @@ async function verifyRouting() {
   await change(slider("上界"), (low + high) / 2);
   const kept = displayed.ids.length;
   check(kept > 0 && kept < inGroup, "Corridor range did not narrow its own rows");
+  check(document.querySelector<HTMLInputElement>("tr.ranking-filtered td:first-child input")?.disabled,
+    "The comparison checkbox for a filtered corridor route must be disabled");
   button("另存当前实验…").click(); await settle(); button("保存实验").click(); await settle();
   check(saved?.scope.corridor_id === first.id && saved.candidates.length === 30 && saved.retained_ids.length === 30 - inGroup + kept,
     "Saving from a corridor lost candidates or applied its rule to the whole archive");
@@ -421,6 +424,7 @@ async function run() {
   header(metric).click(); await settle();
   header(secondMetric).click(); await settle();
   if (site) check(!siteCompareBox(60).disabled, "Clearing the filter restores comparison access outside the top ten");
+  if (site) check(siteCompareBox(58).disabled, "An infeasible site cannot enter comparison after clearing filters");
   let records = document.querySelectorAll(".ranking-stage");
   check(records.length === 2, "Sort actions were not recorded");
   button("下移", records[0]).click(); await settle();

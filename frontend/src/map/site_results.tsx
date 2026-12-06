@@ -9,7 +9,7 @@ import { useDraggablePanel } from "./use_draggable_panel.js";
 import { RankingColumnHeader, RankingMapOptions, RankingRecorder, nextRankingDisplaySort, type RankingDisplaySort, type RankingField, type RankingMapMode } from "../results/ranking_controls.js";
 import { RankingRangeHeader } from "../results/ranking_range_control.js";
 import { useRankingPipeline } from "../results/use_ranking_pipeline.js";
-import { hasRankingFilter, rankingMapIds, sortRankingRows } from "../results/ranking_pipeline.js";
+import { comparisonDisabled, hasRankingFilter, rankingMapIds, sortRankingRows } from "../results/ranking_pipeline.js";
 
 const COLUMNS: readonly { key: SiteSortKey; label: string }[] = [
   { key: "demSoft", label: "地形平整度" },
@@ -26,7 +26,7 @@ export function SiteResults({
   onClose,
   poses,
   selectedId,
-  onSelectedFilteredChange,
+  onSelectedCompareDisabledChange,
   hasOrigin,
   includeDemand,
   freshness,
@@ -46,7 +46,7 @@ export function SiteResults({
   restoredSnapshot?: FilterSnapshot | null;
   poses: readonly ParetoChoice[];
   selectedId: string | null;
-  onSelectedFilteredChange?: (filtered: boolean) => void;
+  onSelectedCompareDisabledChange?: (disabled: boolean) => void;
   hasOrigin: boolean;
   includeDemand: boolean;
   freshness: (pose: ParetoChoice) => PoseFreshness;
@@ -82,8 +82,11 @@ export function SiteResults({
   const displayRows = useMemo(() => sortRankingRows(ranking.result.rows, displaySort?.key ?? null,
     displaySort?.direction ?? "ascending", siteChoiceValue), [ranking.result.rows, displaySort]);
   const featuredIds = rankingMapIds(displayRows, siteChoiceId, mapMode);
-  const selectedFiltered = ranking.result.rows.some(row => row.item.id === selectedId && row.state === "filtered");
-  useLayoutEffect(() => { onSelectedFilteredChange?.(selectedFiltered); }, [selectedFiltered, onSelectedFilteredChange]);
+  const selectedRow = ranking.result.rows.find(row => row.item.id === selectedId);
+  const compareDisabled = (choice: ParetoChoice, filtered: boolean) =>
+    comparisonDisabled(choice.feasible === "可行", filtered, comparedIds.includes(choice.id));
+  const selectedDisabled = !selectedRow || compareDisabled(selectedRow.item, selectedRow.state === "filtered");
+  useLayoutEffect(() => { onSelectedCompareDisabledChange?.(selectedDisabled); }, [selectedDisabled, onSelectedCompareDisabledChange]);
   const featuredKey = featuredIds.join("\u001f");
   useEffect(() => { onRetainedChange(featuredIds); }, [featuredKey, onRetainedChange]);
   useEffect(() => () => onRetainedChange([]), [onRetainedChange]);
@@ -209,7 +212,7 @@ export function SiteResults({
           aria-selected={choice.id === selectedId} onClick={() => onSelect(choice.id)}>
           <td onClick={(event) => event.stopPropagation()}>
             <input type="checkbox" aria-label={`对比方案 ${sourceIndex + 1}`} checked={comparedIds.includes(choice.id)}
-              disabled={state === "filtered" && !comparedIds.includes(choice.id)} onChange={() => onToggleCompare(choice.id)} />
+              disabled={compareDisabled(choice, state === "filtered")} onChange={() => onToggleCompare(choice.id)} />
           </td>
           <td><button type="button" onClick={(event) => { event.stopPropagation(); onSelect(choice.id); }}>{sourceIndex + 1}</button>
             {state === "filtered" && <span>已筛除·第{filteredAt}轮</span>}

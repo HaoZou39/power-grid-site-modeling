@@ -446,6 +446,8 @@ async function run() {
     && autoRequests[0].source_experiment_id === "source" && autoRequests[0].exclusion_zones.length === 1,
     "moving a pending site evaluates only that site with the new zone and correct source");
   check(button("重评全部待评方案（2）"), "the failed move and the untouched pending site both count");
+  check(button("加入对比")?.disabled && [...document.querySelectorAll<HTMLInputElement>(".site-results tbody input[type=checkbox]")].every(input => input.disabled),
+    "The failed site and the site awaiting review cannot enter comparison from the card or table");
   map.stop();
   map.jumpTo({center:frame.localToLngLat({x:900,y:900}),zoom:16});
   button("文件")!.click();

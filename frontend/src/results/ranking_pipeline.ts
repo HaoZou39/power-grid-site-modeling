@@ -1,4 +1,8 @@
 export type RankingDirection = "ascending" | "descending" | "original";
+
+export function comparisonDisabled(evaluatedFeasible: boolean, filtered: boolean, compared: boolean): boolean {
+  return !evaluatedFeasible || (filtered && !compared);
+}
 export type RankingDisplaySort<Key extends string> = { key: Key; direction: RankingDirection } | null;
 export type RankingMapMode = "retained" | "top-ten" | "all" | "grouped";
 export type RankingStage<Key extends string> = {

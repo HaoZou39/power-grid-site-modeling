@@ -1,3 +1,4 @@
+import { comparisonDisabled } from "../results/ranking_pipeline.js";
 import type { SchemeProjection, SchemeScreenRect } from "../map/scheme_panel_geometry";
 import { SchemeConnector } from "../map/scheme_connector";
 import type { WorkspaceBounds } from "../map/scheme_connector";
@@ -105,7 +106,7 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
       <div className="hud-actions">
         <RoutingFavoriteAction key={`${route.id}:${favoriteId ?? ""}`} favoriteId={favoriteId} busy={favoriteDisabled}
           saving={favoriteSaving} onSave={onFavorite} onRemove={onRemoveFavorite} />
-        <button type="button" disabled={pending || !route.is_feasible} onClick={onToggleCompare}>{compared ? "移出对比" : "加入对比"}</button>
+        <button type="button" disabled={comparisonDisabled(route.is_feasible === true && !pending, outsideFilter, compared)} onClick={onToggleCompare}>{compared ? "移出对比" : "加入对比"}</button>
         <button type="button" onClick={onAsk}>问 AI</button>
       </div>
       {favoriteError && <p className="hud-evaluation error" role="alert">{favoriteError}</p>}
