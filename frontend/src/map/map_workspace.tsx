@@ -561,6 +561,7 @@ export function MapWorkspace({ health }: { health: string }) {
     workspace: () => ({ ...evaluationSnapshot.current, frame: sceneRef.current?.frame, edit: editRef.current,
       pool: diversityPool.current, generation: solutionGeneration.current.capture(), experimentId: loadedCaseId, diversityLevel }),
     navigation: () => workspaceGeneration.current, submitJob: createTrackedJob,
+    trackJob: record => { jobWorkspace.current = {id: record.job_id, generation: workspaceGeneration.current}; jobRef.current = record; setJob(record); },
     canRestore: id => !optimizationActive() || jobRef.current?.job_id === id,
     restore: restoreReviewWorkspace, failures: evaluationFailed.current,
     apply: ({edit: updated, pool}) => { diversityPool.current = pool; editRef.current = updated; setEdit(updated); },
@@ -809,6 +810,7 @@ export function MapWorkspace({ health }: { health: string }) {
     ? BuildingFootprint.layer(edit.poses, { widthM: edit.widthM, heightM: edit.heightM }, edit.selectedIndex,
       recommended.map((item) => item.id), retainedSiteIds ? new Set(retainedSiteIds) : null, compared.map((item) => item.id), siteReviewColors)
     : [], [problemType, coordinateProblem, edit.poses, edit.widthM, edit.heightM, edit.selectedPoseId, recommendedKey, retainedSiteIds, comparedIds, reviewColorKey]);
+  const selectedSiteVisible = mapFootprints.some(footprint => footprint.selected);
   const running = jobStarting || (job !== null && JobFollowUp.isActive(job.status));
   const siteReviewJob = job?.plugin_id === "site.reevaluate_poses" && JobFollowUp.isActive(job.status) ? job : null;
   const sitePendingCount = landuseState.dirty ? retainedSitePoses.length : siteReviewColors.size;
@@ -1980,7 +1982,7 @@ export function MapWorkspace({ health }: { health: string }) {
       y: mark.y,
       color: RECOMMEND_COLORS[mark.rank - 1] ?? RECOMMEND_COLORS[RECOMMEND_COLORS.length - 1],
     }));
-    const haulPath = report?.haul_path ?? [];
+    const haulPath = selectedSiteVisible && poses.some(pose => pose.id === edit.selectedPoseId) ? report?.haul_path ?? [] : [];
     try {
       let feasibility: { url: string } | null = null;
       if (value.layers.feasibility) {
@@ -2075,7 +2077,7 @@ export function MapWorkspace({ health }: { health: string }) {
         adminBoundaryCollection: boundaries,
         adminLabels: adminBoundaryLabels(boundaries),
         regions: { exclusion: value.layers.exclusion, feasible: value.layers.feasible },
-        haul: value.layers.haul,
+        haul: value.layers.haul && haulPath.length > 0,
         origin: value.layers.origin,
         favorites: value.layers.favorites,
         protectedFarmland: value.layers["protected-farmland"],
@@ -3395,7 +3397,7 @@ export function MapWorkspace({ health }: { health: string }) {
         adminBoundaries={adminBoundaries}
         adminBoundariesVisible={adminBoundariesVisible}
         regionVisibility={regionVisibility}
-        haulPath={problemType === "site" && !landuseBlocked ? (report?.haul_path ?? []).map(([x, y]) => ({ x, y })) : []}
+        haulPath={problemType === "site" && !landuseBlocked && selectedSiteVisible ? (report?.haul_path ?? []).map(([x, y]) => ({ x, y })) : []}
         origin={problemType === "site" ? origin : null}
         favoritePoints={problemType === "site" ? favoriteOverlayPoints : []}
         preview={regionRemoval.preview ?? (problemType === "site" ? agentMapPreview(edit, previewOps, agentLayers) : undefined)}
@@ -3990,11 +3992,6 @@ export function MapWorkspace({ health }: { health: string }) {
         {coordinateProblem && <p role="alert">{coordinateProblem} 已停止显示方案，请重新导入正确场景的结果。</p>}
         {shownJobLine && <p className="hud-note">{shownJobLine}</p>}
         {publicationBlocked && <p role="status">场景版本确认中，旧方案待重评。<button onClick={() => setSceneVersion(v => v + 1)}>重试刷新</button></p>}
-        {siteReevaluation.available && <div role="status"><p>{siteReevaluation.error || "重评记录已保留，可恢复工作区或查看结果。"}</p>
-          <button disabled={running} onClick={() => void siteReevaluation.resume()}>恢复重评工作区</button>
-          {siteReevaluation.jobId && <a href={`/api/v1/jobs/${encodeURIComponent(siteReevaluation.jobId)}`} target="_blank" rel="noreferrer">查看重评结果</a>}
-          <button onClick={siteReevaluation.discard}>放弃恢复</button>
-        </div>}
         {shownSiteOutcome && (
           <section className={`site-run-outcome ${shownSiteOutcome.tone}`} role="status" aria-live="polite">
             <strong>{shownSiteOutcome.title}</strong>
@@ -4091,7 +4088,9 @@ export function MapWorkspace({ health }: { health: string }) {
           pendingCount={siteConstraintsPending ? sitePendingCount : 0}
           onReviewAll={reviewAllPendingSitePoses}
           reviewJob={siteReviewJob}
+          recoveryError={siteReevaluation.error}
           onCancelReview={() => {
+            siteReevaluation.stopContinuation();
             if (siteReviewJob) void cancelJob(siteReviewJob.job_id).then(record => { jobRef.current = record; setJob(record); })
               .catch(() => setNotice("无法取消重评，请稍后重试。"));
           }}
@@ -4211,6 +4210,7 @@ function SchemeCard({
   onReviewAll,
   reviewJob,
   onCancelReview,
+  recoveryError,
   staleMessage,
   canReevaluate,
   onReevaluate,
@@ -4252,6 +4252,7 @@ function SchemeCard({
   onReviewAll: () => void;
   reviewJob: JobRecord | null;
   onCancelReview: () => void;
+  recoveryError: string;
   staleMessage: string;
   canReevaluate: boolean;
   onReevaluate: () => void;
@@ -4344,6 +4345,10 @@ function SchemeCard({
           <span>{pendingCount} 个方案待重评。</span>
           <button type="button" onClick={onReviewAll} disabled={!canReevaluate}>重评全部待评方案（{pendingCount}）</button>
         </div>}
+        {(evaluationState === "error" || evaluationState === "stale" || pendingCount > 0) && <p className="hud-evaluation">
+          如有未恢复的重评记录，重评时会恢复提交时的方案快照，之后对方案的修改将被覆盖。
+        </p>}
+        {recoveryError && <p className="hud-evaluation error" role="alert">{recoveryError}</p>}
         {reviewJob && <p role="status">{mapJobStatusLine(reviewJob, false)}
           {reviewJob.status !== "cancelling" && <button type="button" onClick={onCancelReview}>取消重评</button>}
         </p>}

@@ -5,7 +5,7 @@ import {runInNewContext} from "node:vm";
 import ts from "typescript";
 import {SiteEdit} from "../../.tmp-problem-snapshot/map/site_edit.js";
 import * as evaluation from "../../.tmp-problem-snapshot/map/pose_evaluation.js";
-import {mergeReevaluation, prepareSiteReview} from "../../.tmp-problem-snapshot/map/reevaluation_recovery.js";
+import {matchesReviewWorkspace, mergeReevaluation, prepareSiteReview} from "../../.tmp-problem-snapshot/map/reevaluation_recovery.js";
 import {mergeSiteEdits, recordedSitePose} from "../../.tmp-problem-snapshot/map/site_edited_result.js";
 import {manualChoice, restoreChoice} from "../../.tmp-problem-snapshot/map/decision_run.js";
 const text = readFileSync(new URL("./map_workspace.tsx", import.meta.url), "utf8");
@@ -75,8 +75,87 @@ const [legacyManual] = mergeSiteEdits([], {...saved, records:{"manual-1":{...row
 assert.equal(legacyManual.original.x,205);
 
 const pending = {...review.pending,jobId:"job"};
+assert.equal(matchesReviewWorkspace(pending, workspace), true);
+assert.equal(matchesReviewWorkspace(pending, {...workspace, experimentId:"other"}), false);
+assert.equal(matchesReviewWorkspace(pending, {...workspace, dataVersion:{scene_revision:"v3"}}), false);
+assert.equal(matchesReviewWorkspace(pending, {...workspace, edit:edit.withPoses([{...a,x:201}])}), false);
+assert.equal(matchesReviewWorkspace(pending, {...workspace, frame:{...frame, transform:[1,0,1,0,-1,0]}}), false);
 const report = {coordinate_context:ownership, data_version:{scene_revision:"v2"},
   items:["a","b"].map(id=>({id,metrics:{dem_soft:7,is_feasible:true}}))};
+{
+  const hookText = readFileSync(new URL("./use_site_reevaluation.ts", import.meta.url), "utf8");
+  // Drive the hook through renders so a recovered task uses the real completion effect.
+  const activeKey = "site-pending-reevaluation";
+  const storage = new Map();
+  const slots = [], effects = [];
+  let cursor, live, job, submissions, messages;
+  function slot(initial) {
+    const i = cursor++;
+    if (!(i in slots)) slots[i] = typeof initial === "function" ? initial() : initial;
+    return [slots[i], value => { slots[i] = value; }];
+  }
+  const react = {useState:slot, useRef:value=>slot(()=>({current:value}))[0],
+    useEffect:callback=>{effects.push(callback);}};
+  const api = {getJob:async()=>job, getScenes:async()=>[{id:"scene",frame}], ApiRequestError:class extends Error {}};
+  const deps = {react, "../api":api, "./decision_run":{JobFollowUp:{isActive:s=>s==="running"}},
+    "./pose_evaluation":evaluation, "./reevaluation_recovery":{matchesReviewWorkspace, mergeReevaluation, prepareSiteReview,
+      readReevaluation:JSON.parse}, "./solution_context":{requireSolutionContext}};
+  const useHook = runInNewContext(compile(hookText)+"\nexports.useSiteReevaluation", {
+    require:key=>deps[key], exports:{}, Error, localStorage:{getItem:k=>storage.get(k)??null, setItem:(k,v)=>storage.set(k,v),
+      removeItem:k=>storage.delete(k), key:i=>[...storage.keys()][i], get length(){return storage.size;}}});
+  const options = {layersReady:true, routingAtStartup:true, workspace:()=>live, navigation:()=>1, canRestore:()=>true,
+    failures:new Map(), notice:m=>messages.push(m), trackJob:record=>{job=record;},
+    restore:()=>{live=workspace;}, apply:result=>{live={...live,...result};},
+    submitJob:async request=>{submissions.push(request.config);return {job_id:"new"};}};
+  function render() {
+    cursor=0; effects.length=0;
+    return useHook({...options,job});
+  }
+  async function finish(status, data=report) {
+    job={job_id:"job",status,result:{data}};
+    render(); effects.at(-1)();
+    await new Promise(resolve=>setImmediate(resolve));
+    return render();
+  }
+  function reset(saved=pending) {
+    slots.length=0; storage.clear(); storage.set(activeKey,JSON.stringify(saved));
+    job={job_id:"job",status:"running"}; live=workspace; submissions=[]; messages=[];
+  }
+  const partial={...pending,requestedIds:["a"]};
+  const partialReport={...report,items:report.items.slice(0,1)};
+  for (const [status, expected] of [["failed",["a","b"]],["cancelled",[]],["succeeded",["b"]]]) {
+    reset(partial);
+    await render().submit("scene",["a","b"]);
+    await finish(status,partialReport);
+    assert.deepEqual(submissions.flatMap(config=>config.poses.map(p=>p.id)),expected);
+    if (status==="succeeded") assert.equal(Number(live.pool[0].demSoft),7);
+  }
+  reset(partial);
+  await render().submit("scene",["a","b"]);
+  render().stopContinuation();
+  await finish("succeeded",partialReport);
+  assert.equal(submissions.length,0);
+  reset();
+  live={...workspace,dataVersion:{scene_revision:"v3"}};
+  await render().submit("scene",["a"]);
+  assert.equal(submissions[0].expected_revision,"v3");
+  assert.ok(storage.has("site-pending-reevaluation-archive:job"));
+  reset({...pending, inputs:{...pending.inputs, exclusion_zones:[{points:[[0,0],[0,5],[5,5]]}]}});
+  await render().submit("scene",["a"]);
+  assert.deepEqual(submissions[0].exclusion_zones,workspace.edit.searchConfig().exclusion_zones);
+  reset({...pending,experimentId:"other"});
+  await render().submit("scene",["a"]);
+  assert.equal(submissions.length,1);
+  reset();
+  live={...workspace,edit:edit.withPoses([{...a,x:201}])};
+  await render().submit("scene",["a"]);
+  assert.equal(live,workspace);
+  const failedMerge=await finish("succeeded",{...report,data_version:{scene_revision:"v1"}});
+  assert.match(failedMerge.error,/工作区已变化/);
+  assert.ok(storage.has(activeKey));
+  await failedMerge.submit("scene",["a"]);
+  assert.equal(submissions.length,1);
+}
 const merge = (data=report, live=workspace, generation=3) =>
   mergeReevaluation(pending,data,live.edit,live.pool,live,generation);
 assert.deepEqual(merge().pool.map(p=>Number(p.demSoft)),[7,7]);

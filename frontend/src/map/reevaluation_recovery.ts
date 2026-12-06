@@ -25,6 +25,25 @@ export type ReviewWorkspace = {
   dataVersion: EvaluationInputs; experimentId: string | null; diversityLevel: ParetoLayer; generation: number;
 };
 
+/** Check the entire snapshot before applying an old task to the current workspace. */
+export function matchesReviewWorkspace(saved: PendingReevaluation, workspace: ReviewWorkspace): boolean {
+  if (saved.sceneId !== workspace.sceneId || saved.experimentId !== undefined && saved.experimentId !== workspace.experimentId
+    || !workspace.frame || saved.inputs.scene_revision !== workspace.dataVersion.scene_revision) return false;
+  try {
+    requireSolutionContext(saved.context, saved.sceneId, workspace.frame);
+  } catch {
+    return false;
+  }
+  const poses = mergeDisplayedChoices(workspace.pool, workspace.edit.poses);
+  if (poses.length !== saved.poses.length) return false;
+  const current = new Map(poses.map(pose => [pose.id, pose]));
+  const inputs = {...workspace.edit.searchConfig(), ...workspace.dataVersion};
+  return saved.poses.every(pose => {
+    const live = current.get(pose.id);
+    return live !== undefined && evaluationKey(saved.sceneId, inputs, live) === evaluationKey(saved.sceneId, saved.inputs, pose);
+  });
+}
+
 export function prepareSiteReview(workspace: ReviewWorkspace, sceneId: string, ids: readonly string[]) {
   const {edit, dataVersion, generation, experimentId, diversityLevel} = workspace;
   const poses = mergeDisplayedChoices(workspace.pool, edit.poses);

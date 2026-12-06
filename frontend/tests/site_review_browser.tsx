@@ -69,6 +69,7 @@ const regionRequests: SceneRegionEdit[] = [];
 let failRegionWrite = false;
 let job: Record<string, unknown> | null = null;
 let jobNumber = 0;
+let interruptReviewLookup = false;
 const autoRequests: {poses: {id: string}[]; exclusion_zones: unknown[]; source_experiment_id: string}[] = [];
 let request: {config: {exclusion_zones: unknown[]; poses: {id: string}[]; source_experiment_id: string}} | null = null;
 let regionWrites = 0;
@@ -128,7 +129,10 @@ window.fetch = async (input, init) => {
     await new Promise<void>(resolve => { releaseOlderJob = resolve; });
     data = {job_id:"older-job", plugin_id:"site.reevaluate_poses", status:"succeeded", config:form,
       result:{data:{coordinate_context:{scene_id:scene.id,frame:grid}, data_version:version, items:[{id:"a",metrics}]}}};
-  } else if (path.startsWith("/api/v1/jobs/job-")) data = job;
+  } else if (path.startsWith("/api/v1/jobs/job-")) {
+    if (interruptReviewLookup) throw new TypeError("Failed to fetch");
+    data = job;
+  }
   else if (path.endsWith("/regions")) {
     if (init?.method === "PATCH") {
       regionWrites++;
@@ -389,19 +393,16 @@ async function checkRoutingEraser() {
 async function run() {
   if (eraserCheck) return checkRoutingEraser();
   if (ownerCheck) {
-    await until(() => button("1 个方案待重评") && button("恢复重评工作区"), "original site workspace restored");
-    button("恢复重评工作区")!.click();
-    await until(() => releaseOlderJob, "older review response in flight");
+    await until(() => button("1 个方案待重评"), "original site workspace restored");
+    check(!button("恢复重评工作区") && !button("放弃恢复"), "recovery controls are hidden");
     const selector = document.querySelector<HTMLButtonElement>(".scene-selector-current")!;
     selector.click();
     await until(() => button(secondScene.title), "second scene option available");
     button(secondScene.title)!.click();
     await until(() => selector.textContent?.includes(secondScene.title), "second workspace opened");
-    releaseOlderJob!();
-    await until(() => document.body.textContent?.includes("工作区已变化，重评记录已保留"), "out-of-order recovery rejected");
     check(selector.textContent?.includes(secondScene.title) && !document.querySelector(".site-results tbody tr"),
-      "a late success from the first scene cannot restore its solutions over the second");
-    check(JSON.parse(localStorage.getItem("site-pending-reevaluation")!).jobId === "older-job", "recovery is still available");
+      "switching scenes does not restore solutions from a different workspace");
+    check(JSON.parse(localStorage.getItem("site-pending-reevaluation")!).jobId === "older-job", "the recovery record remains saved");
     return;
   }
   if (historyCheck) {
@@ -481,6 +482,8 @@ async function run() {
   await wait();
   const error = document.querySelector(".scheme-card .hud-evaluation.error");
   check(error?.textContent?.includes("重新评价失败") && !error?.textContent?.includes("Failed to fetch"), "failed details use Chinese feedback");
+  check(button("重试本方案") && !button("恢复重评工作区")
+    && localStorage.getItem("site-pending-reevaluation"), "failed review retains its recovery record and offers a retry");
   rows[1].click();
   await wait();
   const afterSwitch = await source.getData();
@@ -495,7 +498,14 @@ async function run() {
   await wait(450);
   const retryAll = button("重评所有失败方案（2）");
   check(retryAll?.closest(".scheme-card"), "retry-all belongs in the failed detail card");
+  interruptReviewLookup = true;
   retryAll!.click();
+  await until(() => document.querySelector(".scheme-card [role=alert]")?.textContent?.includes("无法连接重评服务"),
+    "a recovery lookup failure is explained in the detail card");
+  check(jobNumber === 2, "the failed lookup does not start duplicate work");
+  interruptReviewLookup = false;
+  await until(() => button("重评所有失败方案（2）"), "the retry action becomes available again");
+  button("重评所有失败方案（2）")!.click();
   for (let i = 0; i < 20 && jobNumber < 3; i++) await wait();
   check(jobNumber === 3 && request?.config.poses.length === 2, "retry-all submits the two failed IDs");
   Object.assign(job!, {status:"succeeded", message:"已完成", error:null, result:{data:{
