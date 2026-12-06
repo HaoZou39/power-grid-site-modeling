@@ -15,6 +15,26 @@ import ts from "typescript";
 const layerPanelSource = readFileSync(new URL("./layer_panel.tsx", import.meta.url), "utf8");
 const mapWorkspaceSource = readFileSync(new URL("./map_workspace.tsx", import.meta.url), "utf8").replaceAll("\r\n", "\n");
 {
+  const tree = ts.createSourceFile("map_workspace.tsx", mapWorkspaceSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let visibleExpression, pathExpression;
+  function visit(node) {
+    if (ts.isVariableDeclaration(node) && node.name.getText(tree) === "selectedSiteVisible") visibleExpression = node.initializer.getText(tree);
+    if (ts.isJsxAttribute(node) && node.name.getText(tree) === "haulPath") pathExpression = node.initializer.expression.getText(tree);
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  assert.ok(visibleExpression && pathExpression);
+  const evaluate = (footprints, problemType = "site", landuseBlocked = false) => {
+    const context = {mapFootprints: footprints, problemType, landuseBlocked, report: {haul_path: [[1, 2], [3, 4]]}};
+    context.selectedSiteVisible = vm.runInNewContext(visibleExpression, context);
+    return JSON.stringify(vm.runInNewContext(pathExpression, context));
+  };
+  assert.equal(evaluate([{selected:true}]), JSON.stringify([{x:1,y:2},{x:3,y:4}]));
+  assert.equal(evaluate([{selected:false}]), "[]", "a filtered-out selected site hides its haul path");
+  assert.equal(evaluate([{selected:true}], "routing"), "[]");
+  assert.equal(evaluate([{selected:true}], "site", true), "[]");
+}
+{
   const choices = Array.from({ length: 5 }, (_, index) => ({ id: `compare-${index}`, x: 10, y: 10, theta: 0, paretoLayer: 2, manual: true }));
   const order = choices.map((item) => item.id).reverse();
   const features = BuildingFootprint.layer(choices, { widthM: 10, heightM: 10 }, 2, [choices[0].id], null, order)

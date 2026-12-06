@@ -816,6 +816,7 @@ export function MapWorkspace({ health }: { health: string }) {
     ? BuildingFootprint.layer(edit.poses, { widthM: edit.widthM, heightM: edit.heightM }, edit.selectedIndex,
       recommended.map((item) => item.id), retainedSiteIds ? new Set(retainedSiteIds) : null, compared.map((item) => item.id), siteReviewColors)
     : [], [problemType, coordinateProblem, edit.poses, edit.widthM, edit.heightM, edit.selectedPoseId, recommendedKey, retainedSiteIds, comparedIds, reviewColorKey]);
+  const selectedSiteVisible = mapFootprints.some(footprint => footprint.selected);
   const running = jobStarting || (job !== null && JobFollowUp.isActive(job.status));
   const siteReviewJob = job?.plugin_id === "site.reevaluate_poses" && JobFollowUp.isActive(job.status) ? job : null;
   const sitePendingCount = landuseState.dirty ? retainedSitePoses.length : siteReviewColors.size;
@@ -2042,7 +2043,7 @@ export function MapWorkspace({ health }: { health: string }) {
       y: mark.y,
       color: RECOMMEND_COLORS[mark.rank - 1] ?? RECOMMEND_COLORS[RECOMMEND_COLORS.length - 1],
     }));
-    const haulPath = report?.haul_path ?? [];
+    const haulPath = selectedSiteVisible && poses.some(pose => pose.id === edit.selectedPoseId) ? report?.haul_path ?? [] : [];
     try {
       let feasibility: { url: string } | null = null;
       if (value.layers.feasibility) {
@@ -2137,7 +2138,7 @@ export function MapWorkspace({ health }: { health: string }) {
         adminBoundaryCollection: boundaries,
         adminLabels: adminBoundaryLabels(boundaries),
         regions: { exclusion: value.layers.exclusion, feasible: value.layers.feasible },
-        haul: value.layers.haul,
+        haul: value.layers.haul && haulPath.length > 0,
         origin: value.layers.origin,
         favorites: value.layers.favorites,
         protectedFarmland: value.layers["protected-farmland"],
@@ -3478,7 +3479,7 @@ export function MapWorkspace({ health }: { health: string }) {
         adminBoundaries={adminBoundaries}
         adminBoundariesVisible={adminBoundariesVisible}
         regionVisibility={regionVisibility}
-        haulPath={problemType === "site" && !landuseBlocked ? (report?.haul_path ?? []).map(([x, y]) => ({ x, y })) : []}
+        haulPath={problemType === "site" && !landuseBlocked && selectedSiteVisible ? (report?.haul_path ?? []).map(([x, y]) => ({ x, y })) : []}
         origin={problemType === "site" ? origin : null}
         favoritePoints={problemType === "site" ? favoriteOverlayPoints : []}
         preview={regionRemoval.preview ?? (problemType === "site" ? agentMapPreview(edit, previewOps, agentLayers) : undefined)}
