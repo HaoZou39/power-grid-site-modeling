@@ -84,62 +84,77 @@ const report = {coordinate_context:ownership, data_version:{scene_revision:"v2"}
   items:["a","b"].map(id=>({id,metrics:{dem_soft:7,is_feasible:true}}))};
 {
   const hookText = readFileSync(new URL("./use_site_reevaluation.ts", import.meta.url), "utf8");
-  const hookTree = ts.createSourceFile("hook.ts", hookText, ts.ScriptTarget.Latest, true);
-  let submit, belongs;
-  function find(node) {
-    if (ts.isFunctionDeclaration(node) && node.name?.text === "submit") submit = node.getText(hookTree);
-    if (ts.isFunctionDeclaration(node) && node.name?.text === "belongsToWorkspace") belongs = node.getText(hookTree);
-    ts.forEachChild(node, find);
+  // Drive the hook through renders so a recovered task uses the real completion effect.
+  const activeKey = "site-pending-reevaluation";
+  const storage = new Map();
+  const slots = [], effects = [];
+  let cursor, live, job, submissions, messages;
+  function slot(initial) {
+    const i = cursor++;
+    if (!(i in slots)) slots[i] = typeof initial === "function" ? initial() : initial;
+    return [slots[i], value => { slots[i] = value; }];
   }
-  find(hookTree);
-  const storage = new Map([["site-pending-reevaluation", JSON.stringify(pending)]]);
-  let applied = null, submitted = 0, tracked = null;
-  const state = {
-    storageKey:"site-pending-reevaluation", archivePrefix:"site-pending-reevaluation-archive:",
-    localStorage:{getItem:key=>storage.get(key) ?? null, setItem:(key,value)=>storage.set(key,value),
-      removeItem:key=>storage.delete(key), key:index=>[...storage.keys()][index] ?? null, get length(){return storage.size;}},
-    readReevaluation:JSON.parse, matchesReviewWorkspace, mergeReevaluation, prepareSiteReview, evaluationKey:evaluation.evaluationKey,
-    evaluationRequestKey:evaluation.evaluationRequestKey, pending:{current:null}, continuation:{current:null}, setAvailable(){}, setJobId(){},
-    getJob:async()=>({job_id:"job",status:"succeeded",result:{data:report}}),
-    JobFollowUp:{isActive:status=>status==="running"}, ApiRequestError:class extends Error {},
-    discard(){storage.delete("site-pending-reevaluation");}, retain(){},
-    options:{workspace:()=>workspace, navigation:()=>1, failures:new Map(), notice(){},
-      apply:value=>{applied=value;}, trackJob:value=>{tracked=value;},
-      submitJob:async()=>{submitted++;return {job_id:"new"};}},
-  };
-  const run = runInNewContext(compile(belongs)+"\n"+compile(submit)+"\nsubmit",state);
-  assert.equal(await run("scene",["a","b"]),"ok");
-  assert.deepEqual(applied.pool.map(item=>Number(item.demSoft)),[7,7]);
-  assert.equal(submitted,0);
-  assert.equal(tracked,null);
-  assert.equal(storage.has("site-pending-reevaluation"),false);
-  storage.set("site-pending-reevaluation",JSON.stringify({...pending, requestedIds:["a"]}));
-  state.getJob = async()=>({job_id:"job",status:"running"});
-  assert.equal(await run("scene",["a","b"]),"ok");
-  assert.equal(tracked.job_id,"job");
-  assert.deepEqual(Array.from(state.continuation.current.ids),["b"]);
-  storage.delete("site-pending-reevaluation");
-  state.pending.current = null;
-  state.continuation.current = null;
-  const other = {...pending, jobId:"other-job", experimentId:"other"};
-  storage.set("site-pending-reevaluation",JSON.stringify(other));
-  assert.equal(await run("scene",["a"]),"ok");
-  assert.equal(submitted,1);
-  assert.equal(JSON.parse(storage.get("site-pending-reevaluation-archive:other-job")).experimentId,"other");
-  assert.equal(JSON.parse(storage.get("site-pending-reevaluation")).jobId,"new");
-  storage.set("site-pending-reevaluation",JSON.stringify(pending));
-  state.options.workspace = () => ({...workspace, edit:edit.withPoses([{...a,x:201}])});
-  let restored = false;
-  state.recover = async () => {restored = true; state.pending.current = pending;};
-  assert.equal(await run("scene",["a"]),"ok");
-  assert.equal(restored,true);
-  assert.deepEqual(Array.from(state.continuation.current.ids),["a"]);
-  state.options.workspace = () => workspace;
-  storage.set("site-pending-reevaluation",JSON.stringify(pending));
-  state.getJob = async()=>({job_id:"job",status:"failed"});
-  assert.equal(await run("scene",["a"]),"ok");
-  assert.equal(submitted,2);
-  assert.equal(JSON.parse(storage.get("site-pending-reevaluation")).jobId,"new");
+  const react = {useState:slot, useRef:value=>slot(()=>({current:value}))[0],
+    useEffect:callback=>{effects.push(callback);}};
+  const api = {getJob:async()=>job, getScenes:async()=>[{id:"scene",frame}], ApiRequestError:class extends Error {}};
+  const deps = {react, "../api":api, "./decision_run":{JobFollowUp:{isActive:s=>s==="running"}},
+    "./pose_evaluation":evaluation, "./reevaluation_recovery":{matchesReviewWorkspace, mergeReevaluation, prepareSiteReview,
+      readReevaluation:JSON.parse}, "./solution_context":{requireSolutionContext}};
+  const useHook = runInNewContext(compile(hookText)+"\nexports.useSiteReevaluation", {
+    require:key=>deps[key], exports:{}, Error, localStorage:{getItem:k=>storage.get(k)??null, setItem:(k,v)=>storage.set(k,v),
+      removeItem:k=>storage.delete(k), key:i=>[...storage.keys()][i], get length(){return storage.size;}}});
+  const options = {layersReady:true, routingAtStartup:true, workspace:()=>live, navigation:()=>1, canRestore:()=>true,
+    failures:new Map(), notice:m=>messages.push(m), trackJob:record=>{job=record;},
+    restore:()=>{live=workspace;}, apply:result=>{live={...live,...result};},
+    submitJob:async request=>{submissions.push(request.config);return {job_id:"new"};}};
+  function render() {
+    cursor=0; effects.length=0;
+    return useHook({...options,job});
+  }
+  async function finish(status, data=report) {
+    job={job_id:"job",status,result:{data}};
+    render(); effects.at(-1)();
+    await new Promise(resolve=>setImmediate(resolve));
+    return render();
+  }
+  function reset(saved=pending) {
+    slots.length=0; storage.clear(); storage.set(activeKey,JSON.stringify(saved));
+    job={job_id:"job",status:"running"}; live=workspace; submissions=[]; messages=[];
+  }
+  const partial={...pending,requestedIds:["a"]};
+  const partialReport={...report,items:report.items.slice(0,1)};
+  for (const [status, expected] of [["failed",["a","b"]],["cancelled",[]],["succeeded",["b"]]]) {
+    reset(partial);
+    await render().submit("scene",["a","b"]);
+    await finish(status,partialReport);
+    assert.deepEqual(submissions.flatMap(config=>config.poses.map(p=>p.id)),expected);
+    if (status==="succeeded") assert.equal(Number(live.pool[0].demSoft),7);
+  }
+  reset(partial);
+  await render().submit("scene",["a","b"]);
+  render().stopContinuation();
+  await finish("succeeded",partialReport);
+  assert.equal(submissions.length,0);
+  reset();
+  live={...workspace,dataVersion:{scene_revision:"v3"}};
+  await render().submit("scene",["a"]);
+  assert.equal(submissions[0].expected_revision,"v3");
+  assert.ok(storage.has("site-pending-reevaluation-archive:job"));
+  reset({...pending, inputs:{...pending.inputs, exclusion_zones:[{points:[[0,0],[0,5],[5,5]]}]}});
+  await render().submit("scene",["a"]);
+  assert.deepEqual(submissions[0].exclusion_zones,workspace.edit.searchConfig().exclusion_zones);
+  reset({...pending,experimentId:"other"});
+  await render().submit("scene",["a"]);
+  assert.equal(submissions.length,1);
+  reset();
+  live={...workspace,edit:edit.withPoses([{...a,x:201}])};
+  await render().submit("scene",["a"]);
+  assert.equal(live,workspace);
+  const failedMerge=await finish("succeeded",{...report,data_version:{scene_revision:"v1"}});
+  assert.match(failedMerge.error,/工作区已变化/);
+  assert.ok(storage.has(activeKey));
+  await failedMerge.submit("scene",["a"]);
+  assert.equal(submissions.length,1);
 }
 const merge = (data=report, live=workspace, generation=3) =>
   mergeReevaluation(pending,data,live.edit,live.pool,live,generation);

@@ -4173,7 +4173,9 @@ export function MapWorkspace({ health }: { health: string }) {
           pendingCount={siteConstraintsPending ? sitePendingCount : 0}
           onReviewAll={reviewAllPendingSitePoses}
           reviewJob={siteReviewJob}
+          recoveryError={siteReevaluation.error}
           onCancelReview={() => {
+            siteReevaluation.stopContinuation();
             if (siteReviewJob) void cancelJob(siteReviewJob.job_id).then(record => { jobRef.current = record; setJob(record); })
               .catch(() => setNotice("无法取消重评，请稍后重试。"));
           }}
@@ -4293,6 +4295,7 @@ function SchemeCard({
   onReviewAll,
   reviewJob,
   onCancelReview,
+  recoveryError,
   staleMessage,
   canReevaluate,
   onReevaluate,
@@ -4334,6 +4337,7 @@ function SchemeCard({
   onReviewAll: () => void;
   reviewJob: JobRecord | null;
   onCancelReview: () => void;
+  recoveryError: string;
   staleMessage: string;
   canReevaluate: boolean;
   onReevaluate: () => void;
@@ -4429,6 +4433,7 @@ function SchemeCard({
         {(evaluationState === "error" || evaluationState === "stale" || pendingCount > 0) && <p className="hud-evaluation">
           如有未恢复的重评记录，重评时会恢复提交时的方案快照，之后对方案的修改将被覆盖。
         </p>}
+        {recoveryError && <p className="hud-evaluation error" role="alert">{recoveryError}</p>}
         {reviewJob && <p role="status">{mapJobStatusLine(reviewJob, false)}
           {reviewJob.status !== "cancelling" && <button type="button" onClick={onCancelReview}>取消重评</button>}
         </p>}

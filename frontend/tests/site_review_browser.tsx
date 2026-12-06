@@ -65,6 +65,7 @@ const regionRequests: SceneRegionEdit[] = [];
 let failRegionWrite = false;
 let job: Record<string, unknown> | null = null;
 let jobNumber = 0;
+let interruptReviewLookup = false;
 const autoRequests: {poses: {id: string}[]; exclusion_zones: unknown[]; source_experiment_id: string}[] = [];
 let request: {config: {exclusion_zones: unknown[]; poses: {id: string}[]; source_experiment_id: string}} | null = null;
 let regionWrites = 0;
@@ -124,7 +125,10 @@ window.fetch = async (input, init) => {
     await new Promise<void>(resolve => { releaseOlderJob = resolve; });
     data = {job_id:"older-job", plugin_id:"site.reevaluate_poses", status:"succeeded", config:form,
       result:{data:{coordinate_context:{scene_id:scene.id,frame:grid}, data_version:version, items:[{id:"a",metrics}]}}};
-  } else if (path.startsWith("/api/v1/jobs/job-")) data = job;
+  } else if (path.startsWith("/api/v1/jobs/job-")) {
+    if (interruptReviewLookup) throw new TypeError("Failed to fetch");
+    data = job;
+  }
   else if (path.endsWith("/regions")) {
     if (init?.method === "PATCH") {
       regionWrites++;
@@ -442,7 +446,14 @@ async function run() {
   await wait(450);
   const retryAll = button("重评所有失败方案（2）");
   check(retryAll?.closest(".scheme-card"), "retry-all belongs in the failed detail card");
+  interruptReviewLookup = true;
   retryAll!.click();
+  await until(() => document.querySelector(".scheme-card [role=alert]")?.textContent?.includes("无法连接重评服务"),
+    "a recovery lookup failure is explained in the detail card");
+  check(jobNumber === 2, "the failed lookup does not start duplicate work");
+  interruptReviewLookup = false;
+  await until(() => button("重评所有失败方案（2）"), "the retry action becomes available again");
+  button("重评所有失败方案（2）")!.click();
   for (let i = 0; i < 20 && jobNumber < 3; i++) await wait();
   check(jobNumber === 3 && request?.config.poses.length === 2, "retry-all submits the two failed IDs");
   Object.assign(job!, {status:"succeeded", message:"已完成", error:null, result:{data:{
