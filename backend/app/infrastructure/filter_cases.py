@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from typing import Any, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_serializer, model_validator
 
 
 class SnapshotModel(BaseModel):
@@ -32,6 +32,17 @@ class FilterStage(FilterSort):
     lower: FiniteFloat
     upper: FiniteFloat
     retained_count: int = Field(ge=0)
+    lowerOpen: bool = False
+    upperOpen: bool = False
+
+    @model_serializer(mode="wrap")
+    def serialize_stage(self, handler):
+        data = handler(self)
+        if not data.get("lowerOpen"):
+            data.pop("lowerOpen", None)
+        if not data.get("upperOpen"):
+            data.pop("upperOpen", None)
+        return data
 
 
 class FilterScope(SnapshotModel):
@@ -97,10 +108,12 @@ class FilterSnapshot(SnapshotModel):
 
         active = self.candidates
         for stage in self.stages:
-            if stage.lower > stage.upper:
+            lower = float("-inf") if stage.lowerOpen else stage.lower
+            upper = float("inf") if stage.upperOpen else stage.upper
+            if lower > upper:
                 raise ValueError("筛选下界不能大于上界")
             active = [item for item in sort(active, stage)
-                      if (value := item.metrics.get(stage.key)) is not None and stage.lower <= value <= stage.upper]
+                      if (value := item.metrics.get(stage.key)) is not None and lower <= value <= upper]
             if len(active) != stage.retained_count:
                 raise ValueError("轮次保留数量与候选快照不一致")
         if self.display_sort:

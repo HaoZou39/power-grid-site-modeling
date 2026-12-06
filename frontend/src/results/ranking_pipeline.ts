@@ -10,7 +10,12 @@ export type RankingStage<Key extends string> = {
   direction: RankingDirection;
   lower: number;
   upper: number;
+  // Absent means a closed bound, so a saved numeric filter stays in force.
+  lowerOpen?: boolean;
+  upperOpen?: boolean;
 };
+
+export const RANKING_SLIDER_STEPS = 1000;
 
 export type RankingRow<T> = {
   item: T;
@@ -56,13 +61,14 @@ export function rankThroughThresholds<T, Key extends string>(
       if (stage.direction === "original") return left.sourceIndex - right.sourceIndex;
       return (stage.direction === "ascending" ? a - b : b - a) || left.sourceIndex - right.sourceIndex;
     });
+    const bounds = appliedBounds(stage, active.map((row) => row.item), valueOf);
     const next: RankingRow<T>[] = [];
     let filteredCount = 0;
     for (const row of active) {
       const value = valueOf(row.item, stage.key);
       if (value === null) {
         row.state = "unavailable";
-      } else if (value >= stage.lower && value <= stage.upper) {
+      } else if (value >= bounds.lower && value <= bounds.upper) {
         next.push(row);
       } else {
         row.state = "filtered";
@@ -98,8 +104,53 @@ export function hasRankingFilter<T, Key extends string>(items: readonly T[], sta
   return stages.some((stage, index) => {
     const input = rankThroughThresholds(items, stages.slice(0, index), valueOf).active.map((row) => row.item);
     const extent = valueExtent(input, stage.key, valueOf);
-    return extent !== null && (stage.lower > extent.min || stage.upper < extent.max);
+    if (!extent) return false;
+    const bounds = appliedBounds(stage, input, valueOf);
+    return bounds.lower > extent.min || bounds.upper < extent.max;
   });
+}
+
+// Tick 0 on the lower thumb and the last tick on the upper thumb are this round's exact ends and release that side.
+export function sliderStepCount(extent: { min: number; max: number }, integer: boolean): number {
+  return integer ? Math.max(1, Math.round(extent.max - extent.min)) : RANKING_SLIDER_STEPS;
+}
+
+export function sliderTickToBound(tick: number, extent: { min: number; max: number }, steps: number,
+  edge: "lower" | "upper", integer: boolean): { value: number; open: boolean } {
+  const clamped = Math.max(0, Math.min(steps, tick));
+  if (edge === "lower" && clamped <= 0) return { value: extent.min, open: true };
+  if (edge === "upper" && clamped >= steps) return { value: extent.max, open: true };
+  if (clamped <= 0) return { value: extent.min, open: false };
+  if (clamped >= steps) return { value: extent.max, open: false };
+  return { value: integer ? extent.min + clamped : extent.min + (extent.max - extent.min) * (clamped / steps), open: false };
+}
+
+export function sliderValueToTick(value: number, extent: { min: number; max: number }, steps: number, integer: boolean): number {
+  if (steps <= 0 || extent.max === extent.min) return 0;
+  const raw = integer ? Math.round(value - extent.min) : Math.round((value - extent.min) / (extent.max - extent.min) * steps);
+  return Math.max(0, Math.min(steps, raw));
+}
+
+export function commitSliderEdge(current: { lower: number; upper: number; lowerOpen?: boolean; upperOpen?: boolean },
+  edge: "lower" | "upper", tick: number, extent: { min: number; max: number }, steps: number, integer: boolean) {
+  const bound = sliderTickToBound(tick, extent, steps, edge, integer);
+  const lowerNow = current.lowerOpen ? extent.min : current.lower;
+  const upperNow = current.upperOpen ? extent.max : current.upper;
+  if (edge === "lower") {
+    const lower = Math.min(bound.value, upperNow);
+    return { lower, upper: upperNow, lowerOpen: bound.open && lower === bound.value, upperOpen: !!current.upperOpen };
+  }
+  const upper = Math.max(bound.value, lowerNow);
+  return { lower: lowerNow, upper, lowerOpen: !!current.lowerOpen, upperOpen: bound.open && upper === bound.value };
+}
+
+function appliedBounds<T, Key extends string>(stage: RankingStage<Key>, items: readonly T[],
+  valueOf: (item: T, key: Key) => number | null): { lower: number; upper: number } {
+  const extent = stage.lowerOpen || stage.upperOpen ? valueExtent(items, stage.key, valueOf) : null;
+  return {
+    lower: stage.lowerOpen && extent ? extent.min : stage.lower,
+    upper: stage.upperOpen && extent ? extent.max : stage.upper,
+  };
 }
 
 export function valueExtent<T, Key extends string>(items: readonly T[], key: Key,

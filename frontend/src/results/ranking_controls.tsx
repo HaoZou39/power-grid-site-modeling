@@ -48,7 +48,7 @@ export function RankingRecorder<T, Key extends string>({ fields, workflow, onEdi
     {workflow.stages.length === 0 && <span className="ranking-note">点击表头排序或拖动区间会即时记录。</span>}
     {workflow.stages.map((stage, index) => <div className="ranking-stage" key={stage.key} style={{ "--ranking-color": rankingStageColor(index + 1) } as CSSProperties}>
       <span className="ranking-round">第 {index + 1} 轮</span>
-      <span title={stage.direction === "original" ? "按载入时的编号顺序排列，仍保留区间筛选" : undefined}>{fieldLabel(stage.key)} · {directionLabel(stage.direction)} · {formatValue(stage.lower)}–{formatValue(stage.upper)}</span>
+      <span title={stage.direction === "original" ? "按载入时的编号顺序排列，仍保留区间筛选" : undefined}>{fieldLabel(stage.key)} · {directionLabel(stage.direction)} · {stage.lowerOpen ? "不限" : formatValue(stage.lower)}–{stage.upperOpen ? "不限" : formatValue(stage.upper)}</span>
       <span>保留 {workflow.result.retainedByStage[index] ?? 0}</span>
       <div className="ranking-stage-actions">
         <button type="button" onClick={() => onEdit(index)}>修改</button>

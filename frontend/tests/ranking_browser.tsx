@@ -147,8 +147,13 @@ function slider(edge: string) {
   check(found, `Missing slider: ${edge}`); return found;
 }
 async function change(input: HTMLInputElement, value: number) {
+  let next = value;
+  if (input.type === "range" && input.dataset.extentMin != null && input.dataset.extentMax != null) {
+    const min = Number(input.dataset.extentMin), max = Number(input.dataset.extentMax), steps = Number(input.max);
+    next = max === min ? 0 : Math.round((value - min) / (max - min) * steps);
+  }
   input.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, String(value));
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, String(next));
   input.dispatchEvent(new Event("input", { bubbles: true }));
   input.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
   await settle();
@@ -230,6 +235,8 @@ async function verifyRouting() {
   check(exportFilterResult(saved, "csv").trim().split("\r\n").length === 61 && JSON.parse(exportFilterResult(saved, "json")).routes.length === 55, "Export lost retained routes");
   restore(saved); await settle(); await settle();
   check(displayed.ids.length === 55, "Reopened snapshot lost the retained routes");
+  await change(slider("上界"), 60);
+  check(displayed.ids.length === 60, "Reopened upper bound could not be released at the end");
   button("清空筛选").click(); await settle();
   check(displayed.ids.length === 60, "Clearing restored filters lost the full archive");
   const selectAll = document.querySelector<HTMLInputElement>('input[aria-label="全选线路"]')!;
@@ -247,8 +254,9 @@ async function verifyRouting() {
   groups()[0].click(); await settle();
   check(corridorView?.focusedGroupId === first.id && rowNumbers().length === inGroup, "Focused table has unrelated routes");
   header(metric).click(); await settle();
-  const low = Number(slider("上界").min), high = Number(slider("上界").max);
-  await change(slider("上界"), (low + high) / 2);
+  const bound = slider("上界");
+  const low = Number(bound.dataset.extentMin), high = Number(bound.dataset.extentMax);
+  await change(bound, (low + high) / 2);
   const kept = displayed.ids.length;
   check(kept > 0 && kept < inGroup, "Corridor range did not narrow its own rows");
   check(document.querySelector<HTMLInputElement>("tr.ranking-filtered td:first-child input")?.disabled,
@@ -366,6 +374,15 @@ async function run() {
   check(!document.querySelector(".filter-case-actions"), "Save panel still occupies the result area");
   header(metric).click(); await settle();
   check(!button("另存当前实验…").disabled, "Sorting alone disabled workspace saving");
+  check(document.querySelector(".ranking-stage")?.textContent?.includes("不限–不限"), "Sorting froze the current minimum and maximum");
+  await change(slider("下界"), 2);
+  check(displayed.ids.length === 59, "Raising the lower thumb did not drop the minimum candidate");
+  await change(slider("下界"), 1);
+  check(displayed.ids.length === 60, "Returning the lower thumb to the end did not restore every candidate");
+  await change(slider("上界"), 59.1);
+  check(displayed.ids.length === 59, "Lowering the upper thumb did not drop the maximum candidate");
+  await change(slider("上界"), 60);
+  check(displayed.ids.length === 60, "Returning the upper thumb to the end did not restore every candidate");
   mapCheckbox("只看前十").click(); await settle();
   check(displayed.ids.length === 10, "Top-ten map mode does not limit retained items");
   await change(slider("上界"), 55.1);
@@ -443,6 +460,12 @@ async function run() {
   await change(slider("上界"), 2.5);
   await change(slider("下界"), 2.4);
   check(displayed.ids.length === 0, "Zero retained routes must not fall back to ten");
+  await change(slider("下界"), 1);
+  await change(slider("上界"), 60);
+  check(displayed.ids.length === 60, "Widening an empty range did not restore every candidate");
+  await change(slider("上界"), 2.5);
+  await change(slider("下界"), 2.4);
+  check(displayed.ids.length === 0, "The empty range did not return after tightening again");
   const frame = { localToLngLat: ({ x, y }: { x: number; y: number }) => ({ lng: x, lat: y }) } as SiteFrame;
   const mapState = { active: true, start: null, end: null, regions: [], draft: [], routes: routes.filter((route) => displayed.ids.includes(route.id)),
     selectedId: "route-60", compared: ["route-59"], towerRadius: 1, towerRouteIds: displayed.ids } as unknown as RoutingMapState;
@@ -477,7 +500,7 @@ async function run() {
   records = document.querySelectorAll(".ranking-stage");
   button("修改", records[0]).click(); await settle();
   button("移除", records[1]).click(); await settle();
-  check(slider("上界").max === "60", "Removing another round shrank this round's input range to its retained values");
+  check(slider("上界").dataset.extentMax === "60", "Removing another round shrank this round's input range to its retained values");
   button("修改", document.querySelector(".ranking-stage")!).click(); await settle();
   button("另存当前实验…").click(); await settle();
   button("保存实验").click(); await settle();

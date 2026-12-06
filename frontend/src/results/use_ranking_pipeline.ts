@@ -16,7 +16,7 @@ export type RankingWorkflow<T, Key extends string> = {
   edit: (index: number) => void;
   setStageDirection: (key: Key, direction: RankingDirection) => void;
   reorder: (from: Key, to: Key) => void;
-  updateDraft: (change: Partial<Pick<RankingDraft<Key>, "key" | "direction" | "lower" | "upper" | "lowerText" | "upperText">>) => void;
+  updateDraft: (change: Partial<Pick<RankingDraft<Key>, "key" | "direction" | "lower" | "upper" | "lowerText" | "upperText" | "lowerOpen" | "upperOpen">>) => void;
   remove: (index: number) => void;
   undo: () => void;
   clear: () => void;
@@ -42,12 +42,16 @@ export function useRankingPipeline<T, Key extends string>(
     update((current) => ({ ...current, draft: {
       key: field, direction, lower: extent?.min ?? 0, upper: extent?.max ?? 0,
       lowerText: String(extent?.min ?? 0), upperText: String(extent?.max ?? 0),
+      lowerOpen: true, upperOpen: true,
     }, editIndex: null }));
   }
   function edit(index: number) {
     const stage = state.stages[index];
     if (!stage) return;
-    update((current) => ({ ...current, draft: { ...stage, lowerText: String(stage.lower), upperText: String(stage.upper) }, editIndex: index }));
+    update((current) => ({ ...current, draft: {
+      ...stage, lowerText: String(stage.lower), upperText: String(stage.upper),
+      lowerOpen: !!stage.lowerOpen, upperOpen: !!stage.upperOpen,
+    }, editIndex: index }));
   }
   function setStageDirection(key: Key, direction: RankingDirection) {
     update((current) => {
@@ -60,8 +64,9 @@ export function useRankingPipeline<T, Key extends string>(
       const extent = valueExtent(active, key, valueOf);
       if (!extent) return current;
       const matchingDraft = current.draft?.key === key ? { ...current.draft, direction } : null;
-      const stage = matchingDraft ? { key, direction, lower: Number(matchingDraft.lowerText), upper: Number(matchingDraft.upperText) }
-        : { key, direction, lower: extent.min, upper: extent.max };
+      const drafted = matchingDraft ? stageFromDraft(matchingDraft) : null;
+      if (matchingDraft && !drafted) return current;
+      const stage = drafted ?? { key, direction, lower: extent.min, upper: extent.max, lowerOpen: true as const, upperOpen: true as const };
       return { ...current, stages: [...current.stages, stage],
         draft: matchingDraft ?? current.draft, editIndex: matchingDraft ? current.stages.length : current.editIndex };
     });
@@ -78,17 +83,17 @@ export function useRankingPipeline<T, Key extends string>(
       return { ...current, stages, editIndex: editIndex !== null && editIndex >= 0 ? editIndex : null };
     });
   }
-  function updateDraft(change: Partial<Pick<RankingDraft<Key>, "key" | "direction" | "lower" | "upper" | "lowerText" | "upperText">>) {
+  function updateDraft(change: Partial<Pick<RankingDraft<Key>, "key" | "direction" | "lower" | "upper" | "lowerText" | "upperText" | "lowerOpen" | "upperOpen">>) {
     update((current) => {
       if (!current.draft) return current;
       const draft = { ...current.draft, ...change };
-      const lower = Number(draft.lowerText), upper = Number(draft.upperText);
-      if (!Number.isFinite(lower) || !Number.isFinite(upper) || lower > upper) return { ...current, draft };
-      const stage: RankingStage<Key> = { key: draft.key, direction: draft.direction, lower, upper };
+      const stage = stageFromDraft(draft);
+      if (!stage) return { ...current, draft };
+      const nextDraft = { ...draft, lower: stage.lower, upper: stage.upper, lowerText: String(stage.lower), upperText: String(stage.upper), lowerOpen: !!stage.lowerOpen, upperOpen: !!stage.upperOpen };
       const index = current.editIndex ?? current.stages.findIndex((item) => item.key === draft.key);
       const stages = index < 0 ? [...current.stages, stage]
         : current.stages.map((item, i) => i === index ? stage : item);
-      return { ...current, stages, draft, editIndex: index < 0 ? stages.length - 1 : index };
+      return { ...current, stages, draft: nextDraft, editIndex: index < 0 ? stages.length - 1 : index };
     });
   }
   function remove(index: number) {
@@ -106,6 +111,20 @@ export function useRankingPipeline<T, Key extends string>(
     return rankThroughThresholds(items, stages, valueOf).active.map((row) => row.item);
   }
   return { stages: state.stages, scopes, draft: state.draft, editIndex: state.editIndex, result, itemsBeforeStage, open, edit, setStageDirection, reorder, updateDraft, remove, undo, clear };
+}
+
+function stageFromDraft<Key extends string>(draft: RankingDraft<Key>): RankingStage<Key> | null {
+  let lower = Number(draft.lowerText), upper = Number(draft.upperText);
+  if (!Number.isFinite(lower) || !Number.isFinite(upper)) return null;
+  if (lower > upper) {
+    if (draft.lowerOpen) lower = upper;
+    else if (draft.upperOpen) upper = lower;
+    else return null;
+  }
+  const stage: RankingStage<Key> = { key: draft.key, direction: draft.direction, lower, upper };
+  if (draft.lowerOpen) stage.lowerOpen = true;
+  if (draft.upperOpen) stage.upperOpen = true;
+  return stage;
 }
 
 export type { RankingDirection };

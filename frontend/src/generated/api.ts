@@ -1666,6 +1666,10 @@ export interface components {
             upper: number;
             /** Retained Count */
             retained_count: number;
+            /** Lower end is unconstrained; omitted on older snapshots. */
+            lowerOpen?: boolean;
+            /** Upper end is unconstrained; omitted on older snapshots. */
+            upperOpen?: boolean;
         };
         /** Forget */
         Forget: {
