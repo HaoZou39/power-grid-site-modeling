@@ -11,6 +11,7 @@ import { canonicalFrameId, type LocalPoint, type SiteFrame } from "../map/site_f
 import { RoutingEdit, commitExistingLine, workerAlgorithmDefaults, nextExistingLineId, routingRunCheck } from "./routing_edit";
 import type { ComputeInventory, SavedRoutingRegion } from "./routing_edit";
 import { rectangleCorners } from "../map/site_edit";
+import { acceptsMapShortcut } from "../map/map_shortcuts";
 import { routingBox, routingLoop, routingRectangle, routingRegionKind, routingSketchPending, routingStroke } from "./routing_interaction";
 import type { RoutingTool } from "./routing_interaction";
 import { readRoutingExperiment } from "./routing_experiment";
@@ -691,8 +692,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   useEffect(() => {
     if (pick !== "existing_line") return;
     const onKey = (event: KeyboardEvent) => {
-      const target = event.target;
-      if (target instanceof HTMLElement && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
+      if (!acceptsMapShortcut(event)) return;
       if (event.key === "Escape") { event.preventDefault(); setDraft([]); setCursor(null); setPick(null); setError(""); }
       if (event.key === "Enter") { event.preventDefault(); onFinishStroke([]); }
     };

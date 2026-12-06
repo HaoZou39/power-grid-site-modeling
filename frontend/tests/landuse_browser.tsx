@@ -148,6 +148,16 @@ async function checkUnboundKeys(regionSource: string, target: EventTarget = map.
 async function run() {
   await mount();
   await click("选线");
+  await click("既有输电线路");
+  for (const key of ["Enter", "Escape"]) {
+    const event = new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true, cancelable: true });
+    map.getCanvas().dispatchEvent(event);
+    check(!event.defaultPrevented, "line drawing intercepted Ctrl+" + key);
+  }
+  const cancel = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  map.getCanvas().dispatchEvent(cancel);
+  check(cancel.defaultPrevented, "plain Escape did not cancel line drawing");
+  await wait();
   const nest = [...document.querySelectorAll(".tool-nest")].find(el => el.firstElementChild?.textContent === "禁跨越区域");
   check(nest, "missing routing tool group");
   await click("方框", nest);
