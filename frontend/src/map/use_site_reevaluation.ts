@@ -138,7 +138,7 @@ export function useSiteReevaluation(options: Options) {
         const message = typeof job.error?.message === "string" ? job.error.message : "重评失败，请重试。";
         for (const key of keys) options.failures.set(key, message);
       }
-      discard();
+      retain();
       options.notice(job.status === "cancelled" ? "已取消重评。" : "重评失败，可在方案详情中重试。");
       return;
     }

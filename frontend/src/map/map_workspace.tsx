@@ -4074,11 +4074,6 @@ export function MapWorkspace({ health }: { health: string }) {
         {coordinateProblem && <p role="alert">{coordinateProblem} 已停止显示方案，请重新导入正确场景的结果。</p>}
         {shownJobLine && <p className="hud-note">{shownJobLine}</p>}
         {publicationBlocked && <p role="status">场景版本确认中，旧方案待重评。<button onClick={() => setSceneVersion(v => v + 1)}>重试刷新</button></p>}
-        {siteReevaluation.available && <div role="status"><p>{siteReevaluation.error || "重评记录已保留，可恢复工作区或查看结果。"}</p>
-          <button disabled={running} onClick={() => void siteReevaluation.resume()}>恢复重评工作区</button>
-          {siteReevaluation.jobId && <a href={`/api/v1/jobs/${encodeURIComponent(siteReevaluation.jobId)}`} target="_blank" rel="noreferrer">查看重评结果</a>}
-          <button onClick={siteReevaluation.discard}>放弃恢复</button>
-        </div>}
         {shownSiteOutcome && (
           <section className={`site-run-outcome ${shownSiteOutcome.tone}`} role="status" aria-live="polite">
             <strong>{shownSiteOutcome.title}</strong>
