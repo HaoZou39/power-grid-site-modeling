@@ -210,7 +210,8 @@
                 "preserve_vns",
                 "corridor_bispace",
                 "global_injection",
-                "population_dedup"
+                "population_dedup",
+                "ctx_ql"
             ],
             "initialization_mode": "hybrid",
             "initialization_budget_factor": 16,

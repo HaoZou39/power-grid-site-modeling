@@ -264,7 +264,9 @@ CD-QL 移植自研究提交 `9fd987e`。它依据实际返回的子代更新塔�
 
 #### 上下文塔数 Q-learning（CTX-QL）
 
-选线高级参数中的「上下文塔数 Q-learning（CTX-QL）」对应 `pilot.enabled_mechanisms` 的 `ctx_ql`，默认关闭，与 `cd_rl`、`cd_ql` 互斥。它适用于 PILOT 张量演化和张量评价，可用 CPU 或 CUDA。任务保存机制与 `pilot.contextual_q_learning` 配置，历史任务沿用保存的机制。软件仍以迭代代数控制任务停止，继续走现有精英 VNS 和 CPU 前沿复核发布流程。
+选线高级参数中的「上下文塔数 Q-learning（CTX-QL）」对应 `pilot.enabled_mechanisms` 的 `ctx_ql`，新任务默认勾选开启，用户可手动关闭；恢复当前算法默认参数时重新开启。默认值由 `config/default_config.json` 提供，与 `cd_rl`、`cd_ql` 互斥。它适用于 PILOT 张量演化和张量评价，可用 CPU 或 CUDA。任务保存机制与 `pilot.contextual_q_learning` 配置，历史任务沿用保存的机制。软件仍以迭代代数控制任务停止，继续走现有精英 VNS 和 CPU 前沿复核发布流程。
+
+任务只显式指定非张量后端、未提供 `pilot` 时，不从默认配置带入张量专用调度机制；显式提交不兼容的调度机制仍报错。界面切换非兼容后端的行为见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`。
 
 移植口径为研究仓库 `5d2c58a` 所记录的工程验收版本 `ctx_ql`。每次搜索独立学习，以父代塔数、备用父代塔数差、档距余量、删塔与合档条件、转角、跨越、绕行、可行性、前沿秩和横向偏移构成上下文。岭回归与置信上界在保持塔数、减一、加一、采用另一父代塔数、相邻两塔合成一塔之间选择。合档要求父代没有满足档距条件的单删位置且有满足跨距条件的相邻塔对，实际候选继续接受路径约束、评价和选择。强制边界探索槽位仍按原路径执行。
 

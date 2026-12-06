@@ -5,7 +5,7 @@ from typing import Annotated, get_type_hints
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, create_model, model_validator
 
-from config.project_config import (PilotRoutingConfig, RoutingConfig, RoutingFlowMatchingConfig,
+from config.project_config import (PILOT_CORRIDOR_SCHEDULERS, PilotRoutingConfig, RoutingConfig, RoutingFlowMatchingConfig,
                                    load_default_config, parse_pilot_config)
 
 _DEFAULTS = load_default_config()
@@ -48,6 +48,14 @@ def _migrate_saved_parameters(cls, value):
     if value.get("search_strategy") == "standard" and "pilot" not in value:
         value = {**value, "pilot": {**asdict(_DEFAULTS.routing.pilot),
                                    "enabled_mechanisms": [], "initialization_mode": "legacy"}}
+    if "pilot" not in value and (
+        value.get("evolution_backend", _DEFAULTS.routing.evolution_backend) != "tensor"
+        or value.get("evaluation_backend", _DEFAULTS.routing.evaluation_backend) != "tensor"
+    ):
+        pilot = asdict(_DEFAULTS.routing.pilot)
+        pilot["enabled_mechanisms"] = [name for name in pilot["enabled_mechanisms"]
+                                       if name not in PILOT_CORRIDOR_SCHEDULERS]
+        value = {**value, "pilot": pilot}
     return value
 
 

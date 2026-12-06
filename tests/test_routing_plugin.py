@@ -15,6 +15,8 @@ def test_schema_exposes_engineering_defaults_and_requires_endpoints():
     algorithm = schema["properties"]["algorithm"]["default"]
     assert algorithm["seed"] == defaults.seed
     assert algorithm["devices"] == defaults.devices
+    assert algorithm["pilot"]["enabled_mechanisms"] == defaults.pilot.enabled_mechanisms
+    assert "ctx_ql" in algorithm["pilot"]["enabled_mechanisms"]
     assert len(defaults.devices) == 1 and defaults.devices[0].startswith("cuda:")
     assert {"start", "end", "experiment_name"} <= set(schema["required"])
     for key in ("max_span_m", "tower_radius_m", "max_turn_deg"):
@@ -30,6 +32,7 @@ def test_implicit_cpu_device_for_numpy_tasks(evaluation):
 
     config = {"evolution_backend": "numpy", "evaluation_backend": evaluation}
     assert RoutingParameters.model_validate(config).devices == ["cpu"]
+    assert "ctx_ql" not in RoutingParameters.model_validate(config).pilot.enabled_mechanisms
     with pytest.raises(ValueError, match="requires NumPy/reference or compiled_cpu on CPU"):
         RoutingParameters.model_validate({**config, "devices": load_default_config().routing.devices})
 
@@ -112,7 +115,7 @@ def test_contextual_scheduler_jobs_replay_and_publish_cpu_checked_front(tmp_path
     if device.startswith("cuda") and not torch.cuda.is_available():
         pytest.skip("CUDA unavailable")
     base = load_default_config().routing
-    pilot = replace(base.pilot, enabled_mechanisms=[*base.pilot.enabled_mechanisms, "ctx_ql"])
+    pilot = base.pilot
     config = replace(base, pilot=pilot, devices=[device], popsize=16, max_generations=4)
     task, _ = routing_task(tmp_path, monkeypatch, max_span_m=10, algorithm=asdict(config))
     out = tmp_path / "runs"
