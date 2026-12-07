@@ -11,6 +11,7 @@ import { SolutionGeneration } from "../../.tmp-routing/map/solution_generation.j
 import { overlayEditedRoutes, readRoutingExperiment } from "../../.tmp-routing/routing/routing_experiment.js";
 import { routingCsv, routingJson } from "../../.tmp-routing/routing/routing_export.js";
 import { markConstraintReview, refreshConstraintStatus, reportGeometryId, routeGeometryKey, withPareto } from "../../.tmp-routing/routing/routing_review.js";
+import { routingEvaluation } from "../../.tmp-routing/routing/routing_evaluation.js";
 import { exportFilterResult } from "../../.tmp-routing/results/filter_export.js";
 import { routingToolbarCommands } from "../../.tmp-routing/routing/routing_toolbar.js";
 import { routingEscapeAction, routingRectangle, routingRegionKind, routingSketchPending, routingStroke } from "../../.tmp-routing/routing/routing_interaction.js";
@@ -277,7 +278,7 @@ assert.equal(savedLines.existing_power_lines.length, 2);
 assert.equal(savedLines.existing_line_crossing_buffer_m, 0);
 assert.deepEqual(RoutingEdit.fromTask(savedLines).existingLines.map((line) => line.id), ["existing-line-001", "existing-line-002"]);
 assert.deepEqual(RoutingEdit.fromTask({ ...savedLines, existing_power_lines: [
-  ...savedLines.existing_power_lines, { id: "favorite-route:historic", points: [[1, 1], [2, 2]] },
+  ...savedLines.existing_power_lines, { id: "favorite-route:historic", points: [[1, 1], [2, 2]] }, { id: "favorite-route:missing" },
 ] }).existingLines.map((line) => line.id), ["existing-line-001", "existing-line-002"], "historical favorites load from the persistent store, not manual edit state");
 const previousTask = { ...task };
 delete previousTask.existing_power_lines;
@@ -787,11 +788,17 @@ assert.equal(dialogSource.includes("正在评价并保存方案，请稍候…")
 const saveTask = { scene_name: "s", start: { lng: 1, lat: 2 }, end: { lng: 3, lat: 4 }, max_span_m: 400, tower_radius_m: 10, max_turn_deg: 90, road_setback_m: 10, highway_setback_m: 50, no_tower_zones: [], no_cross_zones: [], existing_power_lines: [], existing_line_crossing_buffer_m: 0, algorithm: { popsize: 1536, cpu_threads: 16, devices: ["cpu"] } };
 const saveVersion = { frame_id: "frame", scene_revision: "revision" };
 const projectedFavorite = (id, x) => ({ ...saveTask, existing_power_lines: [{ id, points: [[x, 10], [30, 15]] }] });
+assert.equal(routingSaveNeedsReevaluation(projectedFavorite("favorite-route:one", 753),
+  projectedFavorite("favorite-route:one", 853), saveVersion, saveVersion), true);
+assert.equal(routingSaveNeedsReevaluation(projectedFavorite("favorite-route:one", 853.000000499),
+  projectedFavorite("favorite-route:one", 853.000000501), saveVersion, saveVersion), false);
 assert.equal(routingSaveNeedsReevaluation(projectedFavorite("favorite-route:one", 853.3424949328764),
   projectedFavorite("favorite-route:one", 853.3424949354376), saveVersion, saveVersion), false);
 assert.equal(routingSaveNeedsReevaluation(projectedFavorite("favorite-route:new", 853.34),
   projectedFavorite("favorite-route:old", 853.34), saveVersion, saveVersion), true);
 assert.equal(routingSaveNeedsReevaluation(projectedFavorite("manual", 854), projectedFavorite("manual", 853), saveVersion, saveVersion), true);
+assert.equal(routingSaveNeedsReevaluation(projectedFavorite("manual", 853.0000003), projectedFavorite("manual", 853), saveVersion, saveVersion), true);
+assert.equal(routingEvaluation({ ...saveTask, existing_power_lines: [{ id: "favorite-route:missing" }] }, saveVersion), null);
 assert.equal(routingSaveNeedsReevaluation({ ...saveTask, building_cluster_zones: { digest: "review-a" } }, saveTask, saveVersion, saveVersion), true);
 assert.equal(routingSaveNeedsReevaluation({ ...saveTask, building_cluster_zones: null }, saveTask, saveVersion, saveVersion), false);
 assert.equal(routingSaveNeedsReevaluation({ ...saveTask, algorithm: { popsize: 8, cpu_threads: 1, devices: ["cuda"], max_generations: 3 } }, saveTask, saveVersion, saveVersion), false);
@@ -824,10 +831,22 @@ const constraintBody = controllerSource.slice(controllerSource.indexOf("const up
 for (const body of [replaceBody, writeBody, eraseBody, constraintBody]) assert.equal(body.includes("setResultLoad"), false);
 const variants = [reviewed("same", 1, 10), { ...reviewed("same", 1, 12), points: [{ x: 4, y: 8, role: "tower" }] }];
 variants[0].points = [{ x: 3, y: 8, role: "tower" }];
-const contexts = new Map([[reportGeometryId(variants[0]), "reviewed"]]);
-const changedVariants = refreshConstraintStatus(variants, "reviewed", "original", contexts);
+const originalConditions = routingEvaluation(saveTask, saveVersion);
+const reviewedConditions = routingEvaluation({ ...saveTask, max_span_m: 500 }, saveVersion);
+const contexts = new Map([[reportGeometryId(variants[0]), reviewedConditions]]);
+const changedVariants = refreshConstraintStatus(variants, reviewedConditions, originalConditions, contexts, new Map());
 assert.deepEqual(changedVariants.map(r => !!r.constraint_review_pending), [false, true]);
-assert.deepEqual(refreshConstraintStatus(changedVariants, "original", "original", contexts).map(r => !!r.constraint_review_pending), [true, false]);
+assert.deepEqual(refreshConstraintStatus(changedVariants, originalConditions, originalConditions, contexts, new Map()).map(r => !!r.constraint_review_pending), [true, false]);
+const favoriteId = "favorite-route:source";
+const beforeMove = routingEvaluation(projectedFavorite(favoriteId, 100), saveVersion);
+const afterMove = routingEvaluation(projectedFavorite(favoriteId, 200), saveVersion);
+const ownReport = { ...variants[0], id: "owner", excluded_favorite_line_id: favoriteId };
+const otherReport = { ...variants[1], id: "other" };
+const boundFavorites = new Map([["owner", favoriteId]]);
+assert.deepEqual(refreshConstraintStatus([ownReport, otherReport], afterMove, beforeMove, new Map(), boundFavorites)
+  .map(r => !!r.constraint_review_pending), [false, true]);
+assert.equal(refreshConstraintStatus([ownReport], beforeMove, beforeMove, new Map(), new Map())[0].constraint_review_pending, true);
+assert.equal(refreshConstraintStatus([otherReport], beforeMove, beforeMove, new Map([[reportGeometryId(otherReport), null]]), boundFavorites)[0].constraint_review_pending, true);
 const crossings = [{...reviewed("a", 1, 10), objectives:{tower_count:1, length_3d_m:10, crossing_3d_m:1, building_clearance_deficit_m:0, existing_line_crossing_count:2}},
   {...reviewed("b", 1, 10), objectives:{tower_count:1, length_3d_m:10, crossing_3d_m:1, building_clearance_deficit_m:0, existing_line_crossing_count:1}}];
 assert.deepEqual(withPareto(crossings).map(r => r.is_pareto), [false, true]);

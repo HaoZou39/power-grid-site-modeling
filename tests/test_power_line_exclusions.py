@@ -5,9 +5,27 @@ import numpy as np
 
 from config.routing_task import PowerLinePin
 from experiments import power_line_catalog as catalog
+from experiments.scene_store import publish_scene_directory
 from modeling.routing.existing_lines import overlay_existing_lines, tower_hits_existing_line
 from test_routing_context import make_problem
 from test_shared_power_lines import archive, confirm, preview, source_scene
+
+
+def test_scene_republication_keeps_exclusions_confirmed_after_staging(source_scene, tmp_path):
+    client, scene, frame, _ = source_scene
+    staged = tmp_path / "staged"
+    shutil.copytree(scene, staged)
+    line = ("line", "110", [[(2, 9), (28, 9)]])
+    source = confirm(client, preview(client, scene, archive(frame, [line]))).json()
+    before = catalog.scene_sources(scene, frame, 3)
+    url = f"/api/v1/scenes/{scene.name}/power-line-exclusions"
+    request = {"dataset_id": source["id"], "version": source["version"], "record_id": 1,
+               "frame_id": before["pin"]["frame_id"], "revision": before["exclusion_revision"], "reach_m": 3}
+    client.post(url, json=request).raise_for_status()
+    excluded = catalog.scene_sources(scene, frame, 3)
+    assert excluded["active_exclusions"] == 1 and excluded["features"]["features"] == []
+    publish_scene_directory(staged, scene)
+    assert catalog.scene_sources(scene, frame, 3) == excluded
 
 
 def test_scene_exclusion_preview_split_snapshot_and_republication(source_scene):
@@ -40,7 +58,11 @@ def test_scene_exclusion_preview_split_snapshot_and_republication(source_scene):
     after = layer()
     assert after["active_exclusions"] == 1 and len(after["features"]["features"]) == 3
     assert after["pin"] != before["pin"] and layer(other)["pin"] == before["pin"]
-    assert client.post(url, json={**identity, "revision": before["exclusion_revision"]}).status_code == 409
+    for path in (url, url + "/preview"):
+        conflict = client.post(path, json={**identity, "revision": before["exclusion_revision"]})
+        assert conflict.status_code == 409
+        assert conflict.json()["detail"]["code"] == "power_line_source_changed"
+        assert "重新预览" in conflict.json()["detail"]["message"]
     assert client.post(url, json={**cut, "part": 12}).status_code == 422
 
     def records(layer_value):

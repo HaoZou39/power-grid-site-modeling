@@ -54,7 +54,7 @@ def create_app(
     if favorite_db_path is None:
         favorite_db_path = favorites_db_path()
     scene_regions = SceneRegionRepository(favorite_db_path)
-    route_favorites = RouteFavoriteRepository(favorite_db_path)
+    route_favorites = RouteFavoriteRepository(favorite_db_path, experiment_root)
     service = JobService(
         scene_regions=scene_regions, route_favorites=route_favorites,
         repository=create_job_repository(database_url),
@@ -71,12 +71,10 @@ def create_app(
             with worker_session(service, Path(experiment_root or os.getenv("EXPERIMENT_OUTPUT_ROOT", "outputs"))):
                 ready.set()
                 while not stop.is_set():
-                    message = service.queue.dequeue(timeout=1)
-                    if message is not None:
-                        try:
-                            service.execute_job(message.job_id)
-                        except Exception:
-                            logger.exception("local worker failed while processing job %s", message.job_id)
+                    try:
+                        service.execute_next_job(timeout=1)
+                    except Exception:
+                        logger.exception("local worker failed while processing queued jobs")
         except Exception as exc:
             startup_errors.append(exc)
             ready.set()
@@ -125,7 +123,7 @@ def create_app(
     set_active_experiment_provider(active_experiment_names)
     app.state.job_service = service
     app.state.experiment_catalog = ExperimentCatalog(
-        experiment_root or os.getenv("EXPERIMENT_OUTPUT_ROOT", "outputs")
+        experiment_root or os.getenv("EXPERIMENT_OUTPUT_ROOT", "outputs"), route_favorite_edits=route_favorites.edits
     )
     app.state.favorite_point_repository = FavoritePointRepository(favorite_db_path)
     app.state.route_favorite_repository = route_favorites

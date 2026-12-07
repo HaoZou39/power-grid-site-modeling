@@ -258,12 +258,14 @@ def _publish_scene_directory(staged: Path, destination: Path) -> None:
     if backup.exists():
         shutil.rmtree(backup)
     from experiments.building_cluster_zones import SELECTION_FILE
+    from experiments.power_line_catalog import EXCLUSIONS_FILE
 
-    previous = destination / SELECTION_FILE
-    if previous.is_file():
-        target = staged / SELECTION_FILE
-        target.parent.mkdir(exist_ok=True)
-        shutil.copyfile(previous, target)
+    for name in (SELECTION_FILE, EXCLUSIONS_FILE):
+        previous = destination / name
+        if previous.is_file():
+            target = staged / name
+            target.parent.mkdir(exist_ok=True)
+            shutil.copyfile(previous, target)
     os.replace(destination, backup)
     try:
         os.replace(staged, destination)

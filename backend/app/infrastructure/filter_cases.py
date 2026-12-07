@@ -79,48 +79,54 @@ class FilterSnapshot(SnapshotModel):
             self.problem_type == "routing" and "number" in item.data and item.data["number"] != item.original_number
         ) for item in self.candidates):
             raise ValueError("候选身份与内部数据编号不一致")
-        if self.ranking_scopes is not None:
-            if self.problem_type != "routing" or self.stages or self.display_sort:
-                raise ValueError("走廊独立筛选不能混用全局轮次")
-            scoped_ids = [key for scope in self.ranking_scopes.values() for key in scope.candidate_ids]
-            if len(scoped_ids) != len(ids) or set(scoped_ids) != set(ids):
-                raise ValueError("走廊范围必须完整且不重复地覆盖全部候选")
-            by_id = {item.id: item for item in self.candidates}
-            for scope in self.ranking_scopes.values():
-                # Reuse the same exact range/order checks for each independent corridor.
-                FilterSnapshot.model_validate({**self.model_dump(), "ranking_scopes": None,
-                    "candidates": [by_id[key] for key in scope.candidate_ids],
-                    "stages": scope.stages, "display_sort": scope.display_sort,
-                    "retained_ids": scope.retained_ids})
-            if self.retained_ids != [key for scope in self.ranking_scopes.values() for key in scope.retained_ids]:
-                raise ValueError("最终保留顺序与各走廊筛选记录不一致")
-            return self
-        if len({stage.key for stage in self.stages}) != len(self.stages):
-            raise ValueError("筛选指标重复")
-        order = {value: index for index, value in enumerate(ids)}
-
-        def sort(items: list[FilterCandidate], rule: FilterSort) -> list[FilterCandidate]:
-            def key(item: FilterCandidate) -> tuple:
-                value = item.metrics.get(rule.key)
-                return (value is None, 0 if value is None or rule.direction == "original"
-                        else value * (-1 if rule.direction == "descending" else 1), order[item.id])
-            return sorted(items, key=key)
-
-        active = self.candidates
-        for stage in self.stages:
-            lower = float("-inf") if stage.lowerOpen else stage.lower
-            upper = float("inf") if stage.upperOpen else stage.upper
-            if lower > upper:
-                raise ValueError("筛选下界不能大于上界")
-            active = [item for item in sort(active, stage)
-                      if (value := item.metrics.get(stage.key)) is not None and lower <= value <= upper]
-            if len(active) != stage.retained_count:
-                raise ValueError("轮次保留数量与候选快照不一致")
-        if self.display_sort:
-            active = sort(active, self.display_sort)
-        if [item.id for item in active] != self.retained_ids:
-            raise ValueError("最终保留顺序与筛选记录不一致")
+        self.verify_rankings({item.id: item.metrics for item in self.candidates})
         return self
+
+    def verify_rankings(self, metrics: dict[str, dict[str, float | None]]) -> None:
+        if self.ranking_scopes is None:
+            _verify_ranking(list(metrics), metrics, self.stages, self.display_sort, self.retained_ids)
+            return
+        if self.problem_type != "routing" or self.stages or self.display_sort:
+            raise ValueError("走廊独立筛选不能混用全局轮次")
+        scopes = self.ranking_scopes.values()
+        scoped_ids = [key for scope in scopes for key in scope.candidate_ids]
+        if len(scoped_ids) != len(metrics) or set(scoped_ids) != metrics.keys():
+            raise ValueError("走廊范围必须完整且不重复地覆盖全部候选")
+        for scope in scopes:
+            _verify_ranking(scope.candidate_ids, metrics, scope.stages, scope.display_sort, scope.retained_ids)
+        if self.retained_ids != [key for scope in scopes for key in scope.retained_ids]:
+            raise ValueError("最终保留顺序与各走廊筛选记录不一致")
+
+
+def _verify_ranking(ids: list[str], metrics: dict[str, dict[str, float | None]], stages: list[FilterStage],
+                    display_sort: FilterSort | None, retained_ids: list[str]) -> None:
+    if not ids:
+        raise ValueError("筛选范围必须包含候选")
+    if len({stage.key for stage in stages}) != len(stages):
+        raise ValueError("筛选指标重复")
+    order = {value: index for index, value in enumerate(ids)}
+
+    def sort(items: list[str], rule: FilterSort) -> list[str]:
+        def key(item_id: str) -> tuple:
+            value = metrics[item_id].get(rule.key)
+            return (value is None, 0 if value is None or rule.direction == "original"
+                    else value * (-1 if rule.direction == "descending" else 1), order[item_id])
+        return sorted(items, key=key)
+
+    active = ids
+    for stage in stages:
+        lower = float("-inf") if stage.lowerOpen else stage.lower
+        upper = float("inf") if stage.upperOpen else stage.upper
+        if lower > upper:
+            raise ValueError("筛选下界不能大于上界")
+        active = [key for key in sort(active, stage)
+                  if (value := metrics[key].get(stage.key)) is not None and lower <= value <= upper]
+        if len(active) != stage.retained_count:
+            raise ValueError("轮次保留数量与候选快照不一致")
+    if display_sort:
+        active = sort(active, display_sort)
+    if active != retained_ids:
+        raise ValueError("最终保留顺序与筛选记录不一致")
 
 
 class SaveFilterCaseRequest(SnapshotModel):
@@ -154,7 +160,8 @@ def save_filter_case(root: Path, request: SaveFilterCaseRequest) -> str:
         if snapshot.problem_type == "routing":
             from experiments.routing_table_metrics import bind_filter_geometry
             bind_filter_geometry(captured, root / case_id)
-            FilterSnapshot.model_validate(captured)  # Stored K must reproduce all saved ranges and their order.
+            # Geometry binding updates K. Check the archived metrics against the original selection.
+            snapshot.verify_rankings({row["id"]: row["metrics"] for row in captured["candidates"]})
         write_filter_artifacts(folder, captured, summary)
         write_documents(folder, {"filter_snapshot.json": captured})
         folder.rename(root / case_id)

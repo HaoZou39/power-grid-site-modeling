@@ -9,6 +9,7 @@ from pathlib import Path
 from contextlib import nullcontext
 from experiments.scene_lock import scene_write_lock, scene_compute_lock, SceneBusyError
 import logging
+import time
 from typing import Any
 
 from backend.app.domain.jobs import TERMINAL_JOB_STATUSES, JobCancelled, JobRecord, JobStatus
@@ -98,17 +99,31 @@ class JobService:
                     if plugin_id == "routing.reevaluate_routes" and not same_frame_ids(version.get("frame_id"), config.get("expected_frame_id"), metadata):
                         raise SceneBusyError("坐标网格已变化，请刷新后重新评价。")
             record = self.repository.create_job(job_id, plugin.id, plugin.version, config)
-        self.queue.enqueue(job_id)
+        self._notify_worker(job_id)
         return record
+
+    def _notify_worker(self, job_id: str) -> None:
+        try:
+            self.queue.enqueue(job_id)
+        except Exception:
+            logger.exception("job %s is queued in the database; worker notification failed", job_id)
+
+    def execute_next_job(self, timeout: int) -> JobRecord | None:
+        # Queue messages wake the worker. The database also covers a crash before enqueue.
+        try:
+            self.queue.dequeue(timeout=timeout)
+        except Exception:
+            logger.warning("queue unavailable; polling the jobs database", exc_info=True)
+            time.sleep(timeout)
+        job_id = self.repository.oldest_queued_id()
+        return self.execute_job(job_id) if job_id else None
 
     def recover_jobs(self) -> None:
         """Called only after acquiring the deployment's exclusive worker lock."""
         for record in self.repository.list_active_jobs():
-            if record.status == JobStatus.QUEUED:
-                self.queue.enqueue(record.id)
-            elif record.status == JobStatus.CANCELLING:
+            if record.status == JobStatus.CANCELLING:
                 self.repository.finish_cancel(record.id)
-            else:
+            elif record.status == JobStatus.RUNNING:
                 self.repository.fail_job(record.id, {"type": "WorkerInterrupted", "job_id": record.id,
                     "stage": record.stage, "message": "Worker 已中断；未自动重跑，请检查后重新提交。"})
 
@@ -144,7 +159,7 @@ class JobService:
                         raise JobCancelled("构建已终止")
 
             scene_name = record.config.get("scene_name") or record.config.get("scene_id")
-            compute = scene_compute_lock(str(scene_name), Path(os.getenv("SCENE_ROOT", "scenes"))) if scene_name else nullcontext()
+            compute = scene_compute_lock(str(scene_name), Path(os.getenv("SCENE_ROOT", "scenes")), blocking=True) if scene_name else nullcontext()
             with compute:
                 result: PluginResult = plugin.run(record.config, report)
             if result.status != JobStatus.SUCCEEDED.value:

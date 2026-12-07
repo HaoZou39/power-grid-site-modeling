@@ -72,6 +72,8 @@ class JobRepository(Protocol):
 
     def list_active_jobs(self) -> list[JobRecord]: ...
 
+    def oldest_queued_id(self) -> str | None: ...
+
     def active_scene_names(self) -> set[str]: ...
 
     def succeed_job(self, job_id: str, result: dict[str, Any]) -> bool: ...
@@ -97,6 +99,10 @@ CREATE TABLE IF NOT EXISTS jobs (
     updated_at TEXT NOT NULL
 )
 """
+
+
+QUEUED_INDEX = "CREATE INDEX IF NOT EXISTS jobs_queued_order ON jobs (created_at, id) WHERE status = 'queued'"
+OLDEST_QUEUED = "SELECT id FROM jobs WHERE status = 'queued' ORDER BY created_at, id LIMIT 1"
 
 
 class ConditionalJobTransitions(ABC):
@@ -150,6 +156,12 @@ class SQLiteJobRepository(ConditionalJobTransitions):
         self._lock = threading.RLock()
         with self._lock:
             self._connection.execute(_SCHEMA)
+            self._connection.execute(QUEUED_INDEX)
+
+    def oldest_queued_id(self) -> str | None:
+        with self._lock:
+            row = self._connection.execute(OLDEST_QUEUED).fetchone()
+        return row[0] if row else None
 
     def _row(self, job_id: str) -> sqlite3.Row | None:
         return self._connection.execute(

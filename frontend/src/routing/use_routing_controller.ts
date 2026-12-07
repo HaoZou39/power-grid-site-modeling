@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiRequestError, cancelJob, createJob, deleteRoutingEdit, fetchRoutingArtifactText, getComputeInventory, getExperiment, getExperiments, getPlugins, resolveRoutingParameters } from "../api";
+import { ApiRequestError, cancelJob, createJob, deleteRoutingEdit, fetchRoutingArtifactText, getComputeInventory, getExperiment, getExperiments, getPlugins, isPowerLineSourceChanged, resolveRoutingParameters } from "../api";
 import type { ExperimentRecord, SceneRecord } from "../api";
 import { shouldPoll } from "../run_status";
 import { useBuildingClusters } from "./use_building_clusters";
@@ -32,7 +32,8 @@ import { FAVORITE_ROUTE_PREFIX } from "./route_favorites";
 
 import { refreshConstraintStatus, reportGeometryId, mergeRouteReports, routeGeometryKey } from "./routing_review";
 import { pruneCorridorMembers, type CorridorSnapshot } from "./corridor_groups";
-import { dropRouteReview, rememberRouteReviews, routeMetricsPending, routingCandidateRecord, routingEvaluationKey } from "./routing_result";
+import { dropRouteReview, rememberRouteReviews, routeMetricsPending, routingCandidateRecord } from "./routing_result";
+import { changedFavoriteLines, routingEvaluation, type RoutingEvaluation } from "./routing_evaluation";
 import { clearRoutingRecovery, missingRoutingJob, rememberCompletedRouting, rememberRoutingJob, routingExperimentKey, routingExperimentMatches, routingJobKey } from "./routing_recovery";
 
 type PickingMode = RoutingTool | null;
@@ -84,8 +85,8 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   const [bundle, setBundle] = useState<RoutingBundle | null>(null);
   const [resultTask, setResultTask] = useState<Record<string, unknown> | null>(null);
   const [resultSummary, setResultSummary] = useState<Record<string, unknown> | null>(null);
-  const archivedEvaluation = useRef<string | null>(null);
-  const reviewedGeometry = useRef(new Map<string, string>());
+  const archivedEvaluation = useRef<RoutingEvaluation | null>(null);
+  const reviewedGeometry = useRef(new Map<string, RoutingEvaluation | null>());
   const historicalClusters = resultTask && resultTask.scene_name === scene?.id
     ? resultTask.building_cluster_zones as BuildingClusterPin | null ?? null : undefined;
   const [focus, setFocus] = useState<{ scene: SceneRegions; points: LocalPoint[] } | null>(null);
@@ -104,8 +105,6 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     reviewWait.current = null;
     done?.(ok);
   }, []);
-  const freshGeometry = useRef(new Set<string>());
-  const favoriteStamp = useRef("");
   const workspaceEpoch = useRef(0);
   const [resultRead, setResultRead] = useState<"idle" | "loading" | "ready" | "failed">("idle");
   const [filterSnapshot, setFilterSnapshot] = useState<FilterSnapshot | null>(null);
@@ -129,7 +128,12 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     try { return { ...edit.task(scene.id, "reevaluation", frame), building_cluster_zones: clusters.data?.pin ?? null,
       shared_power_lines: sharedPower.layer?.pin ?? null }; } catch { return null; }
   }, [sourceReady, edit, scene, frame, clusters.data?.pin, sharedPower.layer?.pin]);
-  const liveEvaluation = useMemo(() => routingEvaluationKey(liveTask, sceneVersion), [liveTask, sceneVersion?.scene_revision, sceneVersion?.frame_id]);
+  const liveEvaluation = useMemo(() => routingEvaluation(liveTask, sceneVersion), [liveTask, sceneVersion?.scene_revision, sceneVersion?.frame_id]);
+  const liveEvaluationRef = useRef(liveEvaluation);
+  liveEvaluationRef.current = liveEvaluation;
+  const ownFavorites = useMemo(() => new Map(routeFavorites.favorites.flatMap(item =>
+    loadedExperimentId && item.experiment_id === loadedExperimentId && item.route_id ? [[item.route_id, FAVORITE_ROUTE_PREFIX + item.id] as const] : [])),
+    [routeFavorites.favorites, loadedExperimentId]);
   const defaults = useRef<Parameters<RoutingEdit["defaults"]>[0] | null>(null);
   const generation = useRef(new SolutionGeneration());
   const reviewGeneration = useRef(new SolutionGeneration());
@@ -310,26 +314,26 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   const catalog = (displayMode === "filtered" ? activePortfolio?.refinedCatalog : undefined) ?? activePortfolio?.routes ?? published;
   routesRef.current = catalog;
   useEffect(() => {
-    if (!sourceReady || !loadedExperimentId) return;
-    const stamp = (rows: RoutingBundle["routes"]) => refreshConstraintStatus(rows, liveEvaluation, archivedEvaluation.current, reviewedGeometry.current);
-    setBundle(current => current && { ...current, routes: stamp(current.routes) });
-    setPortfolio(current => current && { ...current, routes: stamp(current.routes), refinedCatalog: current.refinedCatalog && stamp(current.refinedCatalog) });
+    if (!active || !loadedExperimentId) return;
+    const stamp = (rows: RoutingBundle["routes"]) => refreshConstraintStatus(rows, liveEvaluation, archivedEvaluation.current, reviewedGeometry.current, ownFavorites);
+    setBundle(current => {
+      if (!current) return current;
+      const routes = stamp(current.routes);
+      return routes === current.routes ? current : { ...current, routes };
+    });
+    setPortfolio(current => {
+      if (!current) return current;
+      const routes = stamp(current.routes), refinedCatalog = current.refinedCatalog && stamp(current.refinedCatalog);
+      return routes === current.routes && refinedCatalog === current.refinedCatalog ? current : { ...current, routes, refinedCatalog };
+    });
     setFilterSnapshot(current => {
       if (!current) return current;
-      const rows = stamp(current.candidates.map(item => item.data as unknown as RoutingBundle["routes"][number]));
+      const previous = current.candidates.map(item => item.data as unknown as RoutingBundle["routes"][number]);
+      const rows = stamp(previous);
+      if (rows === previous) return current;
       return { ...current, candidates: current.candidates.map((item, i) => ({ ...item, ...routingCandidateRecord(rows[i], item.original_number) })) };
     });
-  }, [sourceReady, liveEvaluation, resultLoad, loadedExperimentId]);
-  useEffect(() => {
-    const stamp = routeFavorites.favorites.map((item) => `${item.id}:${item.geometry_hash ?? item.updated_at ?? ""}`).sort().join("|");
-    if (favoriteStamp.current && favoriteStamp.current !== stamp) {
-      const fresh = freshGeometry.current;
-      freshGeometry.current = new Set();
-      for (const key of [...reviewedGeometry.current.keys()]) if (!fresh.has(key)) reviewedGeometry.current.delete(key);
-      archivedEvaluation.current = "stale";
-    }
-    favoriteStamp.current = stamp;
-  }, [routeFavorites.favorites]);
+  }, [active, liveEvaluation, resultLoad, loadedExperimentId, ownFavorites]);
 
   const routeNumbers = useMemo(() => routingRouteNumbers(catalog, filterSnapshot?.candidates), [catalog, filterSnapshot]);
   const fileRoutes = useMemo(() => routingFileRoutes(portfolio, bundle?.routes ?? []), [portfolio, bundle]);
@@ -481,17 +485,20 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     const mode = DEFAULT_ROUTING_MODE;
     setBundle(parsed); setPortfolio(loadedPortfolio ? mergePortfolioEdits(loadedPortfolio, edited) : null); setDisplayMode(mode); setParetoPage(0);
     setRouteQuery(typeof scope?.query === "string" ? scope.query : "");
-    archivedEvaluation.current = routingEvaluationKey(task, parsed.data_version && { ...parsed.data_version,
+    archivedEvaluation.current = routingEvaluation(task, parsed.data_version && { ...parsed.data_version,
       frame_id: canonicalFrameId(parsed.data_version.frame_id as string | undefined, scene.frame) });
     reviewedGeometry.current.clear();
-    freshGeometry.current = new Set();
     if (edited) {
+      const contexts = new Map<string, RoutingEvaluation | null>();
       for (const row of Object.values(edited.routes)) {
         if (!row.report) continue;
-        const key = edited.evaluation && edited.evaluation_hash && edited.evaluation_hash === row.evaluation_hash
-          ? routingEvaluationKey({ ...task, ...edited.evaluation }, { frame_id: canonicalFrameId(edited.frame_id, scene.frame), scene_revision: row.scene_revision })
-          : null;
-        reviewedGeometry.current.set(reportGeometryId(row.report), key || "stale");
+        let context = null;
+        if (row.scene_revision && edited.evaluation && edited.evaluation_hash && edited.evaluation_hash === row.evaluation_hash) {
+          if (!contexts.has(row.scene_revision)) contexts.set(row.scene_revision, routingEvaluation({ ...task, ...edited.evaluation },
+            { frame_id: canonicalFrameId(edited.frame_id, scene.frame), scene_revision: row.scene_revision }));
+          context = contexts.get(row.scene_revision) ?? null;
+        }
+        reviewedGeometry.current.set(reportGeometryId(row.report), context);
       }
     }
     editRevisionRef.current = loadedRevision;
@@ -505,6 +512,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     setTowerEditRouteId(null); setAddingTowerRouteId(null);
     setSelectedId(null);
     setEdit(restored);
+    routeFavoritesLive.current.retry();
     refreshPower();
     setError("");
     const restoredNotice = snapshot
@@ -648,7 +656,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     } catch (reason) {
       if (generation.current.isCurrent(token)) {
         if (reason instanceof ApiRequestError && reason.code === "building_clusters_changed") clusters.refresh();
-        if (reason instanceof ApiRequestError && reason.code === "power_line_source_changed") sharedPower.refresh();
+        if (isPowerLineSourceChanged(reason)) sharedPower.refresh();
       }
       throw reason;
     } finally {
@@ -785,7 +793,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
       settleReviewWait(false);
       const message = reason instanceof Error ? reason.message : String(reason);
       if (reason instanceof ApiRequestError && reason.code === "building_clusters_changed") clusters.refresh();
-      if (reason instanceof ApiRequestError && reason.code === "power_line_source_changed") sharedPower.refresh();
+      if (isPowerLineSourceChanged(reason)) sharedPower.refresh();
       writeRoutes(submittedCatalog.map((route) => keys[route.id] === routeGeometryKey(route) ? { ...route, evaluation_error: message, manual_edit_pending_evaluation: true } : route));
       setError(`重新评价失败：${message}`);
       return false;
@@ -834,18 +842,24 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     const revision = data?.data_version?.scene_revision;
     if (!data?.routes || revision !== sceneVersion?.scene_revision) { setError("场景版本已变化，评价结果未采用。"); settle(false); return; }
     const evaluatedTask = { ...request.task, ...data.evaluation };
-    const key = routingEvaluationKey(evaluatedTask, data.data_version);
-    if (!key || liveEvaluation !== key) { routeFavorites.retry(); setError("工程约束已变化，请重新评价。"); settle(false); return; }
+    const key = routingEvaluation(evaluatedTask, data.data_version);
+    if (!key || changedFavoriteLines(key, liveEvaluation)?.size !== 0) { routeFavorites.retry(); setError("工程约束已变化，请重新评价。"); settle(false); return; }
     const geometries = new Set([...(bundle?.routes ?? []), ...(portfolio?.routes ?? []), ...(portfolio?.refinedCatalog ?? [])].map(reportGeometryId));
     const accepted = data.routes.filter(report => request.keys[report.id] === routeGeometryKey(report) && geometries.has(reportGeometryId(report)));
     if (!accepted.length) { settle(false); return; }
     for (const route of accepted) {
       const geometryId = reportGeometryId(route);
       reviewedGeometry.current.set(geometryId, key);
-      freshGeometry.current.add(geometryId);
     }
     if (typeof data.workspace_revision === "number") { editRevisionRef.current = data.workspace_revision; setEditRevision(data.workspace_revision); }
-    for (const favorite of data.synced_favorites ?? []) routeFavorites.noteGeometry(favorite.route_id, favorite.geometry_hash, accepted.find((route) => route.id === favorite.route_id)?.points);
+    const updated = new Map(key.favorites);
+    for (const favorite of data.synced_favorites ?? []) {
+      const report = data.routes.find(route => route.id === favorite.route_id);
+      if (!report) continue;
+      routeFavorites.noteGeometry(favorite.route_id, favorite.geometry_hash, report.points);
+      if (report.excluded_favorite_line_id) updated.set(report.excluded_favorite_line_id, report.points.map(point => [point.x, point.y]));
+    }
+    liveEvaluationRef.current = { ...key, favorites: updated };
     const merged = mergeRouteReports(request.catalog, accepted, request.keys).map((route) => ({ ...route, is_pareto: false, pareto_origin: "historical" as const }));
     const displayTask = { ...evaluatedTask, shared_power_layer: data.shared_power_layer };
     routesRef.current = merged;
@@ -877,7 +891,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
         return latest ? [latest] : [];
       });
       if (current.length !== routes.length || current.some((row, i) => routeGeometryKey(row) !== routeGeometryKey(routes[i]))) return null;
-      const checked = refreshConstraintStatus(current, liveEvaluation, archivedEvaluation.current, reviewedGeometry.current);
+      const checked = refreshConstraintStatus(current, liveEvaluationRef.current, archivedEvaluation.current, reviewedGeometry.current, ownFavorites);
       const pending = checked.filter((route) => route.manual_edit_pending_evaluation || route.constraint_review_pending || route.evaluation_error);
       if (!pending.length) return checked;
       const ok = await reviewRoutes(pending);

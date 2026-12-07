@@ -1401,6 +1401,19 @@ export interface components {
             /** Coverage */
             coverage: number;
         };
+        /** ConflictDetail */
+        ConflictDetail: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /** Job Ids */
+            job_ids?: string[];
+        };
+        /** ConflictResponse */
+        ConflictResponse: {
+            detail: components["schemas"]["ConflictDetail"];
+        };
         /** ConnectionPoint */
         ConnectionPoint: {
             /** 经度 */
@@ -1722,6 +1735,68 @@ export interface components {
             kind: "forget";
             /** Memory Id */
             memory_id: string;
+        };
+        /** GeoCollection */
+        GeoCollection: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "GeometryCollection";
+            /** Geometries */
+            geometries: (components["schemas"]["GeoPoint"] | components["schemas"]["GeoPath"] | components["schemas"]["GeoPaths"] | components["schemas"]["GeoMultiPolygon"] | components["schemas"]["GeoCollection"])[];
+        };
+        /** GeoMultiPolygon */
+        GeoMultiPolygon: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "MultiPolygon";
+            /** Coordinates */
+            coordinates: [
+                number,
+                number
+            ][][][];
+        };
+        /** GeoPath */
+        GeoPath: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "LineString" | "MultiPoint";
+            /** Coordinates */
+            coordinates: [
+                number,
+                number
+            ][];
+        };
+        /** GeoPaths */
+        GeoPaths: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "MultiLineString" | "Polygon";
+            /** Coordinates */
+            coordinates: [
+                number,
+                number
+            ][][];
+        };
+        /** GeoPoint */
+        GeoPoint: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "Point";
+            /** Coordinates */
+            coordinates: [
+                number,
+                number
+            ];
         };
         /** GeographicPoint */
         GeographicPoint: {
@@ -2227,6 +2302,147 @@ export interface components {
             y: number;
             /** Theta */
             theta: number;
+        };
+        /** PowerCounts */
+        PowerCounts: {
+            /** Line Count */
+            line_count: number;
+            /** Inside Count */
+            inside_count: number;
+            /** Cable Count */
+            cable_count: number;
+        };
+        /** PowerDataset */
+        PowerDataset: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Version */
+            version: string;
+            /** Filename */
+            filename: string;
+            /** Source Crs */
+            source_crs: string;
+            /** Records */
+            records: number;
+            /** Parts */
+            parts: number;
+            /** Types */
+            types: {
+                [key: string]: number;
+            };
+            /** Unknown Voltage */
+            unknown_voltage: number;
+            /** Publication Order */
+            publication_order?: number;
+        };
+        /** PowerDatasetList */
+        PowerDatasetList: {
+            /** Items */
+            items: components["schemas"]["PowerDataset"][];
+        };
+        /** PowerDatasetPreview */
+        PowerDatasetPreview: {
+            features: components["schemas"]["PowerFeatures"];
+            /** Token */
+            token: string;
+            /** Base */
+            base: string | null;
+            dataset: components["schemas"]["PowerDataset"];
+            /** Created At */
+            created_at: string;
+            counts: components["schemas"]["PowerCounts"];
+        };
+        /** PowerExclusionChange */
+        PowerExclusionChange: {
+            /** Changed */
+            changed: boolean;
+        };
+        /** PowerExclusionPreview */
+        PowerExclusionPreview: {
+            features: components["schemas"]["PowerFeatures"];
+        };
+        /** PowerFeature */
+        PowerFeature: {
+            /**
+             * Type
+             * @constant
+             */
+            type: "Feature";
+            properties: components["schemas"]["PowerFeatureProperties"];
+            /** Geometry */
+            geometry: components["schemas"]["GeoPoint"] | components["schemas"]["GeoPath"] | components["schemas"]["GeoPaths"] | components["schemas"]["GeoMultiPolygon"] | components["schemas"]["GeoCollection"];
+        };
+        /** PowerFeatureProperties */
+        PowerFeatureProperties: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Version */
+            version: string;
+            /** Record Id */
+            record_id: number;
+            /** Part */
+            part: number;
+            /**
+             * Power
+             * @enum {string}
+             */
+            power: "line" | "cable";
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "center" | "edge";
+            /** Voltage Label */
+            voltage_label: string;
+            /** Attributes */
+            attributes: {
+                [key: string]: unknown;
+            };
+        };
+        /** PowerFeatures */
+        PowerFeatures: {
+            /**
+             * Type
+             * @constant
+             */
+            type: "FeatureCollection";
+            /** Features */
+            features: components["schemas"]["PowerFeature"][];
+        };
+        /** PowerLineExclusion */
+        PowerLineExclusion: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Version */
+            version: string;
+            /** Record Id */
+            record_id: number;
+            /** Publication Order */
+            publication_order: number;
+            /** Part */
+            part?: number | null;
+            /** Interval */
+            interval?: [
+                number,
+                number
+            ] | null;
+        };
+        /** PowerLinePin */
+        PowerLinePin: {
+            /** Frame Id */
+            frame_id: string;
+            /** Versions */
+            versions: {
+                [key: string]: string;
+            };
+            /** Line Source */
+            line_source: string | null;
+            /** Exclusions */
+            exclusions?: components["schemas"]["PowerLineExclusion"][];
         };
         /** PowerLineSelection */
         PowerLineSelection: {
@@ -2868,6 +3084,41 @@ export interface components {
             /** Derived From */
             derived_from?: string | null;
         };
+        /** ScenePowerLayer */
+        ScenePowerLayer: {
+            features: components["schemas"]["PowerFeatures"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "empty_catalog" | "ready" | "cable_only" | "no_hits";
+            /** Selected */
+            selected: string | null;
+            /** Sources */
+            sources: components["schemas"]["ScenePowerSource"][];
+            pin: components["schemas"]["PowerLinePin"] | null;
+            /** Exclusion Revision */
+            exclusion_revision: string;
+            /** Active Exclusions */
+            active_exclusions: number;
+            /** Stale Exclusions */
+            stale_exclusions: number;
+        };
+        /** ScenePowerSource */
+        ScenePowerSource: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Version */
+            version: string;
+            /** Line Count */
+            line_count: number;
+            /** Inside Count */
+            inside_count: number;
+            /** Cable Count */
+            cable_count: number;
+        };
         /** SceneResponse */
         SceneResponse: {
             /** Id */
@@ -3224,7 +3475,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["PowerDatasetList"];
                 };
             };
         };
@@ -3248,7 +3499,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["PowerDatasetPreview"];
                 };
             };
             /** @description Validation Error */
@@ -3281,7 +3532,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["PowerDataset"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConflictResponse"];
                 };
             };
             /** @description Validation Error */
@@ -3314,7 +3574,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ScenePowerLayer"];
                 };
             };
             /** @description Validation Error */
@@ -3349,7 +3609,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["PowerExclusionPreview"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConflictResponse"];
                 };
             };
             /** @description Validation Error */
@@ -3384,7 +3653,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["PowerExclusionChange"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConflictResponse"];
                 };
             };
             /** @description Validation Error */
@@ -3607,7 +3885,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "image/png": string;
                 };
             };
             /** @description Validation Error */
@@ -3638,7 +3916,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "image/png": string;
                 };
             };
             /** @description Validation Error */
@@ -3982,7 +4260,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "image/png": string;
                 };
             };
             /** @description Validation Error */
@@ -4121,7 +4399,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "image/png": string;
                 };
             };
             /** @description Validation Error */
@@ -4740,7 +5018,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "image/png": string;
                 };
             };
             /** @description Validation Error */
@@ -4974,6 +5252,15 @@ export interface operations {
                     };
                 };
             };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConflictResponse"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -5140,6 +5427,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConflictResponse"];
                 };
             };
             /** @description Validation Error */

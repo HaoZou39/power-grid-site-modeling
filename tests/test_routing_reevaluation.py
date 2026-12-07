@@ -148,6 +148,31 @@ def test_plugin_evaluates_the_batch_once_and_refuses_a_stale_scene(tmp_path, mon
         service.create_job("routing.reevaluate_routes", {**config, "expected_frame_id": "other-grid"})
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_reevaluation_objectives_match_all_rows_when_only_one_owns_a_favorite(tmp_path, monkeypatch, reverse):
+    from plugins.routing_reevaluation_plugin import ReevaluateRoutesPlugin
+
+    scene, frame = _scene(tmp_path)
+    monkeypatch.setenv("SCENE_ROOT", str(tmp_path))
+    version = scene_data_version(scene)
+    favorite = {"id": "favorite-route:one", "points": [[10, 2], [10, 20]]}
+    routes = [_route(1, [(10, 8)]), _route(2, [(10, 8)])]
+    config = {**_task(frame).model_dump(), "expected_revision": version["scene_revision"],
+              "expected_frame_id": version["frame_id"], "existing_power_lines": [favorite],
+              "favorite_line_by_route": {"route-1": favorite["id"]}, "routes": routes[::-1] if reverse else routes}
+    data = ReevaluateRoutesPlugin().run(config, lambda *_: None).data
+    assert "existing_line_crossing_count" in data["objective_names"]
+    for row in data["routes"]:
+        assert list(row["objectives"]) == data["objective_names"]
+        assert row["objectives"]["existing_line_crossing_count"] == row["existing_line_crossing_count"]
+        if row["id"] == "route-1":
+            assert row["is_feasible"] and row["existing_line_crossing_count"] == 0
+            assert row["excluded_favorite_line_id"] == favorite["id"]
+        else:
+            assert not row["is_feasible"] and row["existing_line_crossing_count"] == 1
+            assert row["excluded_favorite_line_id"] is None
+
+
 def test_edited_artifact_identifies_each_reports_evaluation_context(tmp_path):
     from fastapi.testclient import TestClient
 

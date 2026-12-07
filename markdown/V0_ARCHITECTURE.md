@@ -188,14 +188,14 @@ API 层不读取算法代码，Worker 不处理 HTTP，插件不读取数据库�
 地图区域路由只依赖 `experiments/scene_files.py` 提供的场景路径和网格标识，可在轻量进程中导入。
 
 1. `POST /api/v1/jobs` 校验插件 ID 和配置。
-2. API 创建 `queued` 任务并将 `job_id` 放入任务队列。
-3. Worker 领取任务，更新为 `running`。
+2. API 将 `queued` 任务写入数据库后返回任务编号，并用队列通知 Worker。通知失败时，同一个任务仍可查询和取消。
+3. Worker 收到通知或等待超时后，从数据库按提交顺序领取待执行任务，原子更新为 `running`。通知丢失、重复或队列暂时离线时，同一条记录仍只执行一次。
 4. 插件通过 reporter 写入进度、阶段和消息。
 5. 插件返回结构化结果，Worker 将任务更新为 `succeeded`；异常则更新为 `failed`。失败阶段留在任务的 `stage` 上；没有阶段信息时记为 `failed`。
 6. 前端通过 `GET /api/v1/jobs/{job_id}` 查询状态，通过 `/result` 查询结果。刷新页面后仍读取同一条任务记录。
 7. `POST /api/v1/jobs/{job_id}/cancel` 将排队任务直接取消，运行任务改为 `cancelling`，执行器到检查点退出后才确认为 `cancelled`。取消中仍占用场景，进度检查和发布前检查不得省略。任务失败的公开响应不含 traceback；完整堆栈只写服务端日志。
 
-部署只允许一个 Worker（含内置 Worker），用共享输出目录下的 `user-state/worker.lock` 系统锁独占。持锁启动时将遗留运行任务标失败、取消中任务确认取消，重新入队 queued；原子领取保证重复队列消息不重复执行。不会自动重跑已运行任务。
+部署只允许一个 Worker（含内置 Worker），用共享输出目录下的 `user-state/worker.lock` 系统锁独占。持锁启动时将遗留运行任务标失败、取消中任务确认取消。已排队的任务保留在数据库中，由 Worker 继续领取。
 
 `site.build_scene` 使用这条阶段序列：`generating_data`、`validating_data`、`rebuilding_scene`，成功后阶段为 `ready`。路径、QA 和失败时保留旧数据包的规则写在 `markdown/DATA_MODULE_SUMMARY.md`。它不新增任务系统。
 
@@ -337,11 +337,13 @@ Worker 的每个进度检查点通过一次带 running 状态条件的原子更�
 
 ## 筛选案例接口
 
-`POST /api/v1/filter-cases` 接收命名的筛选快照，经 `backend/app/infrastructure/filter_cases.py` 校验轮次数量和最终顺序后独立归档。复用实验目录、产物读取、案例列表与删除接口；不依赖来源目录，不调用插件、评价器或优化器。完整数据和交互口径见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`「筛选案例快照」。
+`POST /api/v1/filter-cases` 接收命名的筛选快照，经 `backend/app/infrastructure/filter_cases.py` 校验轮次数量和最终顺序后独立归档。复用实验目录、产物读取、案例列表与删除接口；不依赖来源目录，不调用插件、评价器或优化器。保存时统一校验候选身份，各走廊仅检查自己的筛选轮次、计数和顺序。按几何补齐绕行系数后再次核对实际归档指标。完整数据和交互口径见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`「筛选案例快照」。
 
 ## 共享电力线导入
 
-`GET /api/v1/power-line-datasets` 列出活动版本。`POST /api/v1/power-line-datasets/preview` 接收文件、数据集名称或编号、当前场景及检索距离，`POST /api/v1/power-line-datasets/confirm` 按预览令牌发布。`GET /api/v1/scenes/{scene_id}/power-lines` 返回场景当前自动采用的来源、命中统计和 GeoJSON。预览仅生成候选版本，确认时核对预览所依据的活动版本。API 和 Worker 从同一个持久化场景根目录读写。新选线和线路重评以服务端受理时的目录为准，即使提交来自旧案例，也在入队时固定当前适用版本。Worker 从该版提取到任务快照。普通另存按当前数据重新判断评价上下文，历史结果与筛选快照保留原版。数据契约见 `markdown/DATA_MODULE_SUMMARY.md`。
+整目录发布场景时，在场景写锁内从当前目录保留已确认的线路排除记录。场景重建期间刚确认的修改也随场景保留。区段位置以共享数据集原折线为基准，重新构建场景网格后按原数据集版本判断其有效性。
+
+`GET /api/v1/power-line-datasets` 列出活动版本。`POST /api/v1/power-line-datasets/preview` 接收文件、数据集名称或编号、当前场景及检索距离，`POST /api/v1/power-line-datasets/confirm` 按预览令牌发布。`GET /api/v1/scenes/{scene_id}/power-lines` 返回场景当前自动采用的来源、命中统计和 GeoJSON。预览仅生成候选版本，确认时核对预览所依据的活动版本。六项电力线接口的响应模型定义在 `backend/app/api/power_line_responses.py`。前端使用 OpenAPI 生成的类型。确认导入、线路排除、任务提交及另存遇到来源冲突时返回 HTTP 409，详情含 `code=power_line_source_changed` 与可显示消息。API 和 Worker 从同一个持久化场景根目录读写。新选线和线路重评以服务端受理时的目录为准，即使提交来自旧案例，也在入队时固定当前适用版本。Worker 从该版提取到任务快照。普通另存按当前数据重新判断评价上下文，历史结果与筛选快照保留原版。数据契约见 `markdown/DATA_MODULE_SUMMARY.md`。
 
 `POST /api/v1/scenes/{scene_id}/power-line-exclusions/preview` 预览整条或同一源分段上的两个点击位置之间的折线，`POST .../power-line-exclusions` 确认。写入时检查当前来源版本、网格和场景排除记录的修订值。只读场景不接受写入。每个场景独立保存数据集版本、源记录以及原折线上的区间；地图与计算共用裁切结果。排除整条后仍选用原先适用的最新来源，避免回退到重叠的旧数据集。任务把适用的排除规则连同来源版本一起冻结。重新发布其他版本后旧规则失效，地图提示失效数量。
 
@@ -351,4 +353,4 @@ Worker 的每个进度检查点通过一次带 running 状态条件的原子更�
 
 ## 线路收藏接入
 
-选线提交、固定线路重评和普通另存在同一场景锁内读取手绘禁区、收藏线路、已确认楼群及当前共享电力线。重评同时记录每条线路应排除的自身收藏编号。任务回放和离线验证沿用已记录的来源，包括明确记录的空来源。缺少来源字段的旧配置才在运行时补齐。收藏线路的几何和来源绑定在入队时冻结，重评成功后按原绑定更新收藏。接口、字段、作用域及生命周期以 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`「收藏线路」为准。
+选线提交、固定线路重评和普通另存在同一场景锁内读取手绘禁区、收藏线路、已确认楼群及当前共享电力线。重评同时记录每条线路应排除的自身收藏编号。任务回放和离线验证沿用已记录的来源，包括明确记录的空来源。缺少来源字段的旧配置才在运行时补齐。收藏线路的几何和来源绑定在入队时冻结。写入重评报告前先在收藏数据库登记待同步记录，案例发布后按同一编辑标识和原收藏绑定更新几何与报告，在同一 SQLite 事务清除记录。进程中断后，读取场景收藏或修改、删除来源案例时核对发布状态，恢复已经发布的编辑。接口、字段、作用域及生命周期以 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`「收藏线路」为准。

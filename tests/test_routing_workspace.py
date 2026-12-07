@@ -662,3 +662,23 @@ def test_missing_review_payload_evaluates_only_that_route(routing_workspace, mon
     assert saved[0]["objectives"]["length_3d_m"] == 12345.6
     assert saved[1]["objectives"]["length_3d_m"] == 1.0
     assert json.loads((root / experiment_id / "run_summary.json").read_text(encoding="utf-8"))["evaluation_path"] == "reevaluation"
+
+
+@pytest.mark.parametrize("legacy_review", [False, True])
+def test_independent_case_checks_the_source_routes_own_favorite(routing_workspace, legacy_review):
+    from experiments.save_routing_workspace import save_submitted_routes
+
+    _, root, scene, source, task = routing_workspace
+    favorite_id = "favorite-route:source"
+    task["existing_power_lines"] = [{"id": favorite_id, "points": [[10, 2], [10, 20]]}]
+    report = complete_route("route-1", 1)
+    if not legacy_review:
+        report["excluded_favorite_line_id"] = favorite_id
+    report["objectives"]["existing_line_crossing_count"] = 0
+    original = {**report, "points": [report["points"][0], {**report["points"][1], "x": 8}, report["points"][2]]}
+    version = install_trusted(scene, source, task, [original])
+    experiment_id, _ = save_submitted_routes(root, "独立案例", RoutingRunConfig.model_validate(task), source / "routes.json",
+                                              [report], [_review_payload(task, version, report)])
+    saved, = json.loads((root / experiment_id / "routes.json").read_text())["routes"]
+    assert not saved["is_feasible"] and saved["existing_line_crossing_count"] == 1
+    assert "excluded_favorite_line_id" not in saved

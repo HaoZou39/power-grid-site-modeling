@@ -1,5 +1,6 @@
 import type { RoutingSolution } from "./routing_result.js";
 import { routeMetricsPending } from "./routing_result.js";
+import { changedFavoriteLines, type RoutingEvaluation } from "./routing_evaluation.js";
 
 export function routeGeometryKey(route: { points: readonly { x: number; y: number; role: string }[] }): string {
   return JSON.stringify(route.points.map((point) => [point.x, point.y, point.role]));
@@ -47,11 +48,18 @@ export function reportGeometryId(route: RoutingSolution): string {
   return JSON.stringify([route.id, routeGeometryKey(route)]);
 }
 
-export function refreshConstraintStatus(routes: RoutingSolution[], live: string | null, archived: string | null, reviewed: ReadonlyMap<string, string>): RoutingSolution[] {
+export function refreshConstraintStatus(routes: RoutingSolution[], live: RoutingEvaluation | null, archived: RoutingEvaluation | null,
+  reviewed: ReadonlyMap<string, RoutingEvaluation | null>, ownFavorites: ReadonlyMap<string, string>): RoutingSolution[] {
   let changed = false;
+  const differences = new Map<RoutingEvaluation | null, Set<string> | null>();
   const stamped = routes.map(route => {
-    const context = reviewed.size ? reviewed.get(reportGeometryId(route)) ?? archived : archived;
-    const pending = live === null || live !== context;
+    const reviewedContext = reviewed.size ? reviewed.get(reportGeometryId(route)) : undefined;
+    const context = reviewedContext === undefined ? archived : reviewedContext;
+    if (!differences.has(context)) differences.set(context, changedFavoriteLines(live, context));
+    const moved = differences.get(context);
+    const excluded = route.excluded_favorite_line_id ?? undefined;
+    const pending = !moved || excluded !== ownFavorites.get(route.id)
+      || (moved.size > 0 && !(moved.size === 1 && excluded && moved.has(excluded)));
     if (pending === Boolean(route.constraint_review_pending)) return route;
     changed = true;
     return { ...route, constraint_review_pending: pending };

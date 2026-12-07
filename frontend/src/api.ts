@@ -83,6 +83,11 @@ export class ApiRequestError extends Error {
   }
 }
 
+export function isPowerLineSourceChanged(error: unknown, acceptLegacyDetail = false): error is ApiRequestError {
+  return error instanceof ApiRequestError && error.status === 409 &&
+    (error.code === "power_line_source_changed" || (acceptLegacyDetail && error.code === null));
+}
+
 function errorParts(body: { detail?: string | { message?: string; code?: string; scene_revision?: string } | { msg?: string }[] }, status: number): {
   message: string;
   code: string | null;
@@ -422,17 +427,17 @@ export const getRoadSegments = (sceneId: string) =>
     `/api/v1/scenes/${encodeURIComponent(sceneId)}/road-segments`,
   );
 
-export const getPowerDatasets = () => request<{ items: PowerDataset[] }>("/api/v1/power-line-datasets");
+export const getPowerDatasets = () => request<components["schemas"]["PowerDatasetList"]>("/api/v1/power-line-datasets");
 export const previewPowerDataset = (body: FormData) => request<PowerPreview>("/api/v1/power-line-datasets/preview", { method: "POST", body });
 export const confirmPowerDataset = (token: string) =>
   request<PowerDataset>("/api/v1/power-line-datasets/confirm", { method: "POST", body: JSON.stringify({ token }) });
 export function previewPowerExclusion(scene: string, selection: PowerLineSelection, signal?: AbortSignal) {
-  return request<{ features: GeoJSON.FeatureCollection }>(`/api/v1/scenes/${encodeURIComponent(scene)}/power-line-exclusions/preview`,
+  return request<components["schemas"]["PowerExclusionPreview"]>(`/api/v1/scenes/${encodeURIComponent(scene)}/power-line-exclusions/preview`,
     { method: "POST", body: JSON.stringify(selection), signal });
 }
 
 export function applyPowerExclusion(scene: string, selection: PowerLineSelection) {
-  return request<{ changed: boolean }>(`/api/v1/scenes/${encodeURIComponent(scene)}/power-line-exclusions`,
+  return request<components["schemas"]["PowerExclusionChange"]>(`/api/v1/scenes/${encodeURIComponent(scene)}/power-line-exclusions`,
     { method: "POST", body: JSON.stringify(selection) });
 }
 

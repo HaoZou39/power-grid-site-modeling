@@ -76,6 +76,34 @@ def confirm(client, result):
     return client.post("/api/v1/power-line-datasets/confirm", json={"token": result.json()["token"]})
 
 
+def test_openapi_describes_power_line_responses_and_scene_images(source_scene):
+    client, *_ = source_scene
+    schema = client.get("/openapi.json").json()
+    paths = schema["paths"]
+    scene = "/api/v1/scenes/{scene_id}"
+    catalog = "/api/v1/power-line-datasets"
+    shapes = [
+        (catalog, "get", {"items"}),
+        (catalog + "/preview", "post", {"token", "dataset", "base", "created_at", "counts", "features"}),
+        (catalog + "/confirm", "post", {"id", "name", "version", "records", "parts", "types", "source_crs", "unknown_voltage", "filename"}),
+        (scene + "/power-lines", "get", {"status", "sources", "selected", "pin", "exclusion_revision",
+                                         "active_exclusions", "stale_exclusions", "features"}),
+        (scene + "/power-line-exclusions/preview", "post", {"features"}),
+        (scene + "/power-line-exclusions", "post", {"changed"}),
+    ]
+    for path, method, required in shapes:
+        response = paths[path][method]["responses"]["200"]["content"]["application/json"]["schema"]
+        model = schema["components"]["schemas"][response["$ref"].split("/")[-1]]
+        assert set(model["required"]) == required
+    for path, method in [
+        ("/landuse-overlay/{layer}", "get"), ("/obstacle-overlay", "get"),
+        ("/cad-files/preview/{token}.png", "get"), ("/data-import/preview/{token}/farmland.png", "get"),
+        ("/construction-feasibility-overlay", "post"),
+    ]:
+        content = paths[scene + path][method]["responses"]["200"]["content"]
+        assert content == {"image/png": {"schema": {"type": "string", "format": "binary"}}}
+
+
 def test_import_preview_types_versions_and_invalid_inputs(source_scene):
     client, scene, frame, task = source_scene
     url = f"/api/v1/scenes/{scene.name}/power-lines"
@@ -102,7 +130,9 @@ def test_import_preview_types_versions_and_invalid_inputs(source_scene):
     first = preview(client, scene, archive(frame, [CABLE]), dataset_id=source["id"])
     stale = preview(client, scene, archive(frame, [FAR]), dataset_id=source["id"])
     assert confirm(client, first).status_code == 200 and layer()["status"] == "cable_only"
-    assert confirm(client, stale).status_code == 409
+    conflict = confirm(client, stale)
+    assert conflict.status_code == 409
+    assert conflict.json()["detail"]["code"] == "power_line_source_changed"
     assert layer()["pin"]["line_source"] is None
     assert confirm(client, preview(client, scene, archive(frame, [FAR]), dataset_id=source["id"])).status_code == 200
     assert layer()["status"] == "no_hits"
@@ -144,6 +174,7 @@ def test_latest_published_overhead_source_applies_to_maps_and_jobs(source_scene)
     wrong_grid = {**raw_task, "shared_power_lines": {**active["pin"], "frame_id": "0" * 64}}
     rejected = client.post("/api/v1/jobs", json={"plugin_id": "routing.nsga2", "config": wrong_grid})
     assert rejected.status_code == 409 and "网格" in rejected.text
+    assert rejected.json()["detail"]["code"] == "power_line_source_changed"
     job = client.post("/api/v1/jobs", json={"plugin_id": "routing.nsga2", "config": raw_task})
     assert job.status_code == 202, job.text
     assert job.json()["config"]["shared_power_lines"] == latest["pin"]
@@ -188,6 +219,10 @@ def test_queued_task_replays_old_snapshot_and_ordinary_save_uses_current_version
     assert markers and all(m["dataset_id"] == old["id"] and m["record_id"] == 1 for m in markers)
     historical_task = task.model_copy(update={"shared_power_lines": pin})
     submitted = [{**r, "number": i} for i, r in enumerate(old_routes["routes"], start=1)]
+    wrong_grid = {**historical_task.model_dump(exclude_unset=True), "shared_power_lines": {**pin.model_dump(), "frame_id": "0" * 64}}
+    conflict = client.post("/api/v1/routing-experiments", json={"name": "过期网格", "source_experiment_id": out.name,
+                           "task": wrong_grid, "routes": submitted})
+    assert conflict.status_code == 409 and conflict.json()["detail"]["code"] == "power_line_source_changed"
     copied = client.post("/api/v1/routing-experiments", json={"name": "从旧页面另存", "source_experiment_id": out.name,
                          "task": historical_task.model_dump(exclude_unset=True), "routes": submitted})
     assert copied.status_code == 201, copied.text

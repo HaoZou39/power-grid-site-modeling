@@ -237,3 +237,126 @@ def test_legacy_database_recovers_only_matching_source_and_variant(tmp_path, mon
     assert incomplete["snapshot"] is None and incomplete["points"] == points_for(base.frame, [[2,8], [10,8], [28,8]])
     (source / "routes.json").write_text(json.dumps({**bundle, "routes": [original]}))
     assert client.get(url + "/incomplete").json()["snapshot"]["report"] == original
+
+
+def test_source_deletion_keeps_open_lock_handles_outside_source(tmp_path, monkeypatch):
+    import shutil
+    from contextlib import contextmanager
+    from experiments import routing_edited_store as edits
+    from backend.app.infrastructure.experiment_catalog import ExperimentCatalog
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "run_summary.json").write_text("{}")
+    locked = set()
+    original_lock, original_remove = edits.file_lock, shutil.rmtree
+
+    @contextmanager
+    def track_open_lock(path, **kwargs):
+        with original_lock(path, **kwargs):
+            locked.add(path)
+            try:
+                yield
+            finally:
+                locked.remove(path)
+
+    def windows_remove(path):
+        assert locked and not any(open_path.is_relative_to(path) for open_path in locked)
+        original_remove(path)
+
+    monkeypatch.setattr(edits, "file_lock", track_open_lock)
+    monkeypatch.setattr(shutil, "rmtree", windows_remove)
+    ExperimentCatalog(tmp_path).delete_experiment(source.name)
+    assert not source.exists()
+
+@pytest.mark.parametrize("recovery", ["read", "delete_experiment", "unpublished", "sqlite_failure", "relocated"])
+def test_interrupted_favorite_publication_recovers_on_read_and_retry(tmp_path, monkeypatch, recovery):
+    from experiments import routing_edited_store as edits
+    from experiments.scene_version import scene_data_version
+    from plugins.routing_reevaluation_plugin import ReevaluateRoutesPlugin
+    from test_routing_reevaluation import _route
+
+    task, scene = routing_task(tmp_path, monkeypatch)
+    root = tmp_path / "runs"
+    source = root / "original"
+    source.mkdir(parents=True)
+    monkeypatch.setenv("EXPERIMENT_OUTPUT_ROOT", str(root))
+    db = tmp_path / "favorites.sqlite3"
+    repo = RouteFavoriteRepository(db)
+    frame = make_problem().frame
+    before = points_for(frame, [[2, 8], [28, 8]])
+    routes = [_route(1, [(15, 10)]), _route(2, [(15, 12)])]
+    (source / "routes.json").write_text(json.dumps({"routes": routes}))
+    (source / "run_summary.json").write_text(json.dumps({"scene_name": scene.name}))
+    favorites = [repo.create(scene.name, before, experiment_id=source.name, route_id=r["id"]) for r in routes]
+    version = scene_data_version(scene)
+    config = {**task.model_dump(), "expected_revision": version["scene_revision"], "expected_frame_id": version["frame_id"],
+              "source_experiment_id": source.name, "expected_edit_revision": 0, "routes": routes,
+              "favorite_line_by_route": {r["id"]: PREFIX + f["id"] for r, f in zip(routes, favorites)}}
+    write = edits._write
+
+    def die_immediately_after_publish(directory, document):
+        if recovery != "unpublished":
+            write(directory, document)
+        raise SystemExit(91)
+
+    with monkeypatch.context() as crash:
+        if recovery == "sqlite_failure":
+            import sqlite3
+            from backend.app.infrastructure import route_favorite_edits as journal
+
+            update = journal.update_bound_favorite
+
+            def fail_on_second(*args):
+                if args[3] == routes[1]["id"]:
+                    raise sqlite3.OperationalError("injected write failure")
+                return update(*args)
+
+            crash.setattr(journal, "update_bound_favorite", fail_on_second)
+            with pytest.raises(ValueError, match="收藏线路"):
+                ReevaluateRoutesPlugin(repo).run(config, lambda *_: None)
+            with sqlite3.connect(db) as connection:
+                assert [json.loads(row[0]) for row in connection.execute("SELECT points FROM route_favorites")] == [before, before]
+        else:
+            crash.setattr(edits, "_write", die_immediately_after_publish)
+            with pytest.raises(SystemExit):
+                ReevaluateRoutesPlugin(repo).run(config, lambda *_: None)
+
+    if recovery == "relocated":
+        restored = tmp_path / "restored-output"
+        root.rename(restored)
+        root, source = restored, restored / source.name
+    reopened = RouteFavoriteRepository(db, root)
+    if recovery == "unpublished":
+        assert edits.read_edited_routes(source) is None
+        assert all(f["points"] == before for f in reopened.list_for_scene(scene.name))
+        retried = ReevaluateRoutesPlugin(reopened).run(config, lambda *_: None)
+        assert retried.data["workspace_revision"] == 1 and len(retried.data["synced_favorites"]) == 2
+        return
+
+    published = edits.read_edited_routes(source)
+    assert published["workspace_revision"] == 1
+    if recovery == "delete_experiment":
+        app = create_app("sqlite://:memory:", "", experiment_root=root, favorite_db_path=db)
+        assert TestClient(app).delete("/api/v1/experiments/original").status_code == 200
+        assert not source.exists()
+        for route, favorite in zip(routes, favorites):
+            assert reopened.detail(scene.name, favorite["id"])["snapshot"]["report"] == published["routes"][route["id"]]["report"]
+        return
+
+    assert reopened.delete(scene.name, favorites[1]["id"])
+    # A list read on a reopened database reconciles the remaining favorite before returning geometry.
+    listed = {r["id"]: r for r in reopened.list_for_scene(scene.name)}
+    assert listed[favorites[0]["id"]]["points"] == points_for(frame, [[2, 8], [15, 10], [28, 8]])
+    replacement = reopened.create(scene.name, before, experiment_id=source.name, route_id=routes[1]["id"])
+    listed = {r["id"]: r for r in reopened.list_for_scene(scene.name)}
+    assert listed[replacement["id"]]["points"] == before
+    detail = reopened.detail(scene.name, favorites[0]["id"])
+    assert detail["snapshot"]["report"]["points"] == edits.read_edited_routes(source)["routes"][routes[0]["id"]]["report"]["points"]
+    result = ReevaluateRoutesPlugin(reopened).run(config, lambda *_: None)
+    assert result.data["workspace_revision"] == 1
+    assert reopened.detail(scene.name, favorites[0]["id"]) == detail
+    assert result.data["synced_favorites"] == [{"route_id": routes[0]["id"], "geometry_hash": detail["geometry_hash"]}]
+    config["routes"] = [_route(1, [(17, 10)]), routes[1]]
+    with pytest.raises(ValueError, match="修订"):
+        ReevaluateRoutesPlugin(reopened).run(config, lambda *_: None)

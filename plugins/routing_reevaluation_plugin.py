@@ -1,9 +1,7 @@
 """Evaluate existing routing polylines. No search, and no partial publication."""
 
 import json
-import os
 import time
-from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -77,9 +75,9 @@ class ReevaluateRoutesPlugin:
         from experiments.scene_lock import scene_write_lock
         from experiments.scene_version import same_frame_ids
         from experiments.scene_store import ensure_scene_readable, scene_directory, scenes_root
-        from experiments.routing_reevaluation import EVALUATION_FIELDS, evaluate_submitted_routes, validate_submitted_routes
+        from experiments.routing_reevaluation import EVALUATION_FIELDS, evaluate_submitted_routes, evaluation_objective_names, validate_submitted_routes
 
-        from modeling.routing.types import RoutingFrame
+        from modeling.routing.types import EXISTING_LINE_CROSSINGS, RoutingFrame
 
         parsed = ReevaluateRoutesConfig.model_validate(config)
         task = RoutingRunConfig.model_validate(parsed.model_dump(exclude={"expected_revision", "expected_frame_id", "routes", "source_experiment_id", "expected_edit_revision", "favorite_line_by_route"}))
@@ -106,29 +104,33 @@ class ReevaluateRoutesPlugin:
                         row = repository.find_binding(task.scene_name, parsed.source_experiment_id, route["id"])
                         if row:
                             own_lines[route["id"]] = PREFIX + row["id"]
-            if own_lines:
-                route_problems = [problem_from_snapshot(scene, task, metadata, line_records=[
-                    line for line in task.existing_power_lines if line.id != own_lines.get(item["id"])]) for item in routes]
-                problem = route_problems[-1]
-            else:
-                route_problems = None
-                problem = problem_from_snapshot(scene, task, metadata, cache_report=cache_report)
+            line_ids = {line.id for line in task.existing_power_lines}
+            excluded = {route: line for route, line in own_lines.items() if line in line_ids}
+            problems = {}
+            for line_id in dict.fromkeys(excluded.get(item["id"]) for item in routes):
+                records = None if line_id is None else [line for line in task.existing_power_lines if line.id != line_id]
+                problems[line_id] = problem_from_snapshot(scene, task, metadata, line_records=records, cache_report=cache_report)
         context_s = time.perf_counter() - started
         evaluate_started = time.perf_counter()
 
         def progress(done, total):
             reporter(0.15 + 0.8 * done / total, "evaluating", f"正在评价 {done}/{total} 条线路")
 
-        if route_problems is None:
-            saved, pareto_s = evaluate_submitted_routes(problem, routes, reporter=progress)
+        if not excluded:
+            saved, pareto_s = evaluate_submitted_routes(problems[None], routes, reporter=progress)
         else:
             saved, pareto_s = [], 0.0
-            for index, (item, route_problem) in enumerate(zip(routes, route_problems, strict=True)):
-                part, _ = evaluate_submitted_routes(route_problem, [item])
-                saved.extend(part)
+            for index, item in enumerate(routes):
+                line_id = excluded.get(item["id"])
+                (report,), _ = evaluate_submitted_routes(problems[line_id], [item])
+                saved.append(report)
                 progress(index + 1, len(routes))
+        if any(line_id.startswith(PREFIX) for line_id in line_ids):
+            for report in saved:
+                report["excluded_favorite_line_id"] = excluded.get(report["id"])
+                report["objectives"][EXISTING_LINE_CROSSINGS] = report[EXISTING_LINE_CROSSINGS]
         evaluate_s = time.perf_counter() - evaluate_started - pareto_s
-        frame = asdict(problem.frame)
+        frame = asdict(routing_frame)
         evaluation = task.model_dump(include=set(EVALUATION_FIELDS))
         reporter(0.96, "publishing", "正在保存评价结果")
         workspace_revision = None
@@ -137,26 +139,21 @@ class ReevaluateRoutesPlugin:
         if parsed.source_experiment_id is not None:
             if parsed.expected_edit_revision is None:
                 raise ValueError("缺少工作区修订，评价结果未保存。")
-            from experiments.routing_edited_store import EditedRoutesError, commit_route_reports, geometry_hash
-            from experiments.route_favorite_snapshot import favorite_snapshot
+            from experiments.routing_edited_store import EditedRoutesError, commit_route_reports
 
-            def sync(reports):
-                repository = self._favorite_repository()
-                for route in reports:
-                    if route["id"] not in own_lines:
-                        continue
-                    points = [{"lng": lng, "lat": lat} for point in route["points"] for lng, lat in [routing_frame.to_wgs84((point["x"], point["y"]))]]
-                    digest = geometry_hash(route["points"])
-                    if repository.sync_bound(task.scene_name, parsed.source_experiment_id, route["id"], points, digest,
-                                             favorite_id=own_lines[route["id"]].removeprefix(PREFIX),
-                                             snapshot=favorite_snapshot(route, evaluation, version)):
-                        synced_favorites.append({"route_id": route["id"], "geometry_hash": digest})
-
+            favorite_edits = self._favorite_repository().edits
+            bindings = {}
+            for route in saved:
+                if route["id"] in own_lines:
+                    points = [dict(zip(("lng", "lat"), routing_frame.to_wgs84((p["x"], p["y"])))) for p in route["points"]]
+                    bindings[route["id"]] = {"favorite_id": own_lines[route["id"]].removeprefix(PREFIX), "points": points}
             try:
                 persisted = commit_route_reports(
-                    Path(os.environ.get("EXPERIMENT_OUTPUT_ROOT", "outputs")), parsed.source_experiment_id,
+                    favorite_edits.root, parsed.source_experiment_id,
                     scene_name=task.scene_name, frame_id=parsed.expected_frame_id, scene_revision=parsed.expected_revision,
-                    evaluation=evaluation, routes=saved, expected_revision=parsed.expected_edit_revision, sync=sync if own_lines else None)
+                    evaluation=evaluation, routes=saved, expected_revision=parsed.expected_edit_revision,
+                    favorite_edits=favorite_edits, favorite_bindings=bindings, data_version=version)
+                synced_favorites = persisted.get("synced_favorites", [])
             except EditedRoutesError as exc:
                 raise ValueError(str(exc)) from exc
             workspace_revision = persisted["workspace_revision"]
@@ -168,6 +165,6 @@ class ReevaluateRoutesPlugin:
             "synced_favorites": synced_favorites,
             "data_version": version, "frame": frame, "routes": saved,
             **({"shared_power_layer": metadata["shared_power_snapshot"]["layer"]} if task.shared_power_lines else {}),
-            "objective_names": list(problem.objective_names), "evaluation": evaluation,
+            "objective_names": list(evaluation_objective_names(task)), "evaluation": evaluation,
             "timings": {"context_s": context_s, "evaluate_s": evaluate_s, "pareto_s": pareto_s,
                         "cache_hit": bool(cache_report.get("hit")), "cache_level": cache_report.get("level")}})

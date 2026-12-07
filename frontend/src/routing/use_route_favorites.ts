@@ -71,5 +71,6 @@ export function useRouteFavorites(sceneId: string | undefined, frame: SiteFrame 
     });
   }
   return { favorites, local, lines, selectedId, select: (id: string | null) => { setSelectedId(id); setConfirmDelete(false); },
-    loading, saving, ready, error, save, remove, isFavorite, findFavorite, noteGeometry, confirmDelete, setConfirmDelete, retry: () => setReload((value) => value + 1) };
+    loading, saving, ready, error, save, remove, isFavorite, findFavorite, noteGeometry, confirmDelete, setConfirmDelete,
+    retry: () => { setLoading(true); setReload((value) => value + 1); } };
 }

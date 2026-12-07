@@ -3,9 +3,10 @@
 import json
 import uuid
 
+from backend.app.infrastructure.route_favorite_edits import RouteFavoriteEdits, update_bound_favorite
 from backend.app.infrastructure.user_state_database import UserStateDatabase, favorites_db_path as favorites_db_path
+from config.routing_task import FAVORITE_LINE_PREFIX as PREFIX
 
-PREFIX = "favorite-route:"
 _COLUMNS = "id, scene_id, points, created_at, experiment_id, route_id, geometry_hash, updated_at"
 
 
@@ -22,7 +23,7 @@ def _encoded(value):
 
 
 class RouteFavoriteRepository(UserStateDatabase):
-    def __init__(self, path):
+    def __init__(self, path, experiment_root=None):
         super().__init__(path)
         with self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -34,24 +35,29 @@ class RouteFavoriteRepository(UserStateDatabase):
                     db.execute(f"ALTER TABLE route_favorites ADD COLUMN {column} TEXT")
             db.execute("CREATE INDEX IF NOT EXISTS route_favorites_scene ON route_favorites(scene_id)")
             db.execute("CREATE INDEX IF NOT EXISTS route_favorites_binding ON route_favorites(scene_id, experiment_id, route_id)")
+        self.edits = RouteFavoriteEdits(self._connection, experiment_root)
 
     def list_for_scene(self, scene_id):
+        self.edits.recover_scene(scene_id)
         with self._connection() as db:
             rows = db.execute(f"SELECT {_COLUMNS} FROM route_favorites WHERE scene_id=? ORDER BY created_at,id", (scene_id,))
             return [_record(row) for row in rows]
 
     def detail(self, scene_id, favorite_id):
+        self.edits.recover_scene(scene_id)
         with self._connection() as db:
             row = db.execute(f"SELECT {_COLUMNS}, snapshot FROM route_favorites WHERE scene_id=? AND id=?", (scene_id, favorite_id)).fetchone()
             return _record(row) if row else None
 
     def find_binding(self, scene_id, experiment_id, route_id):
+        self.edits.recover_scene(scene_id)
         with self._connection() as db:
             row = db.execute(f"SELECT {_COLUMNS} FROM route_favorites WHERE scene_id=? AND experiment_id=? AND route_id=?",
                              (scene_id, experiment_id, route_id)).fetchone()
             return _record(row) if row else None
 
     def create(self, scene_id, points, *, experiment_id=None, route_id=None, geometry_hash=None, snapshot=None):
+        self.edits.recover_scene(scene_id)
         encoded = _encoded(points)
         now = self._now()
         with self._connection() as db:
@@ -79,10 +85,8 @@ class RouteFavoriteRepository(UserStateDatabase):
 
     def sync_bound(self, scene_id, experiment_id, route_id, points, geometry_hash, *, favorite_id, snapshot):
         with self._connection() as db:
-            return db.execute("UPDATE route_favorites SET points=?, geometry_hash=?, snapshot=?, updated_at=? "
-                              "WHERE id=? AND scene_id=? AND experiment_id=? AND route_id=?",
-                              (_encoded(points), geometry_hash, _encoded(snapshot), self._now(),
-                               favorite_id, scene_id, experiment_id, route_id)).rowcount > 0
+            return update_bound_favorite(db, scene_id, experiment_id, route_id, favorite_id, points,
+                                         geometry_hash, snapshot, self._now())
 
     def restore_snapshot(self, record, snapshot):
         with self._connection() as db:
@@ -98,6 +102,7 @@ class RouteFavoriteRepository(UserStateDatabase):
 
     def delete_for_scene(self, scene_id):
         with self._connection() as db:
+            db.execute("DELETE FROM route_favorite_edit_journal WHERE scene_id=?", (scene_id,))
             return db.execute("DELETE FROM route_favorites WHERE scene_id=?", (scene_id,)).rowcount
 
 

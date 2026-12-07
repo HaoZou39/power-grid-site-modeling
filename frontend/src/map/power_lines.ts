@@ -1,53 +1,9 @@
 import type { components } from "../generated/api";
 
 export type PowerLineSelection = components["schemas"]["PowerLineSelection"];
-
-type PowerLineTarget = Pick<PowerLineSelection, "dataset_id" | "version" | "record_id">;
-
-export interface PowerSource {
-  id: string;
-  name: string;
-  version: string;
-}
-
-export interface ScenePowerSource extends PowerSource {
-  line_count: number;
-  inside_count: number;
-  cable_count: number;
-}
-
-export interface PowerDataset extends PowerSource {
-  records: number;
-  parts: number;
-  types: Record<string, number>;
-  unknown_voltage: number;
-  source_crs: string;
-}
-
-export interface PowerLinePin {
-  frame_id: string;
-  versions: Record<string, string>;
-  line_source: string | null;
-  exclusions?: (PowerLineTarget & { publication_order: number; part?: number | null; interval?: [number, number] | null })[];
-}
-
-export interface PowerLayer {
-  status: "empty_catalog" | "ready" | "cable_only" | "no_hits";
-  selected: string | null;
-  sources: ScenePowerSource[];
-  pin?: PowerLinePin | null;
-  exclusion_revision?: string;
-  active_exclusions?: number;
-  stale_exclusions?: number;
-  features: GeoJSON.FeatureCollection;
-}
-
-export interface PowerPreview {
-  token: string;
-  dataset: PowerDataset;
-  counts: Pick<ScenePowerSource, "line_count" | "inside_count" | "cable_count">;
-  features: GeoJSON.FeatureCollection;
-}
+export type PowerDataset = components["schemas"]["PowerDataset"];
+export type PowerLayer = components["schemas"]["ScenePowerLayer"];
+export type PowerPreview = components["schemas"]["PowerDatasetPreview"];
 
 export function powerLayerLabel(layer?: PowerLayer | null) {
   if (!layer) return "正在读取共享电力线…";

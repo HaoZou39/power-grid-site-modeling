@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { confirmPowerDataset, getPowerDatasets, previewPowerDataset } from "../api";
+import { confirmPowerDataset, getPowerDatasets, isPowerLineSourceChanged, previewPowerDataset } from "../api";
 import type { PowerDataset, PowerPreview } from "./power_lines";
 
 export function PowerLineImport({ scene, reach, disabled, onBusy, onPreview, onPublished }: {
@@ -39,7 +39,10 @@ export function PowerLineImport({ scene, reach, disabled, onBusy, onPreview, onP
         if (live.current) { setPreview(result); onPreview(result.features); }
       }
     } catch (reason) {
-      if (live.current) setError(reason instanceof Error ? reason.message : String(reason));
+      if (live.current) {
+        if (confirm && isPowerLineSourceChanged(reason, true)) invalidate();
+        setError(reason instanceof Error ? reason.message : String(reason));
+      }
     } finally { if (live.current) onBusy(false); }
   }
   return <section className="import-section" aria-label="共享电力线数据集">

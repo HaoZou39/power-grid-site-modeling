@@ -30,6 +30,32 @@ const area = (ring) => Math.abs(ring.reduce((sum, p, i) => {
   return sum + p.x * q.y - p.y * q.x;
 }, 0)) / 2;
 
+test("exclusion conflicts refresh a stale line and preserve a retryable preview for other errors", async () => {
+  let detail;
+  const api = {};
+  runInNewContext(compile(source("../api.ts")), {
+    exports: api, require: () => ({}), Error, Headers, FormData,
+    fetch: async () => Response.json({ detail }, { status: 409 }),
+  });
+  const [handler] = nodes("./power_line_exclusion.tsx", node => ts.isFunctionDeclaration(node) && node.name?.text === "failed");
+  for (const [body, refresh] of [
+    [{ code: "power_line_source_changed", message: "重新预览" }, true],
+    ["重新预览", true],  // Earlier servers returned the conflict message as plain detail.
+    [{ code: "scene_busy", message: "稍后重试" }, false],
+  ]) {
+    detail = body;
+    const error = await api.applyPowerExclusion("scene", {}).catch(reason => reason);
+    let next, count = 0;
+    const failed = runInNewContext(compile(`(${handler})`), {
+      ...api, Error, context: { notice() {}, refresh() { count++; } }, setState: state => { next = state; },
+    });
+    failed(error, { preview: {} });
+    assert.equal(count, Number(refresh));
+    if (refresh) assert.equal(next, null);
+    else assert.equal(next.error, "稍后重试");
+  }
+});
+
 test("assistant rectangles enclose all four corners in either study frame", () => {
   for (const angle of [0, 0.23]) {
     const study = footprintCorners(900, 900, angle, 1400, 1400);

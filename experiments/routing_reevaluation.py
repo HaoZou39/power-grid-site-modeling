@@ -6,7 +6,7 @@ import numpy as np
 
 from experiments.routing_output import evaluated_route_report
 from modeling.routing.evaluator import RouteEvaluator
-from modeling.routing.types import Route
+from modeling.routing.types import Route, routing_objective_names
 
 # Population, generations, threads and devices do not change a stored evaluation.
 EVALUATION_FIELDS = (
@@ -15,6 +15,11 @@ EVALUATION_FIELDS = (
     "building_cluster_zones", "shared_power_lines", "existing_power_lines", "existing_line_crossing_buffer_m",
     "building_clearance_target_m", "building_clearance_filter_m",
 )
+
+
+def evaluation_objective_names(task):
+    return routing_objective_names(task.building_clearance_target_m,
+                                   task.existing_power_lines or (task.shared_power_lines and task.shared_power_lines.line_source))
 
 
 def validate_submitted_routes(frame, task, routes) -> None:

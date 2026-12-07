@@ -43,8 +43,9 @@ class ExperimentCatalog:
     Deletion removes one of those completed directories and cannot leave the root.
     """
 
-    def __init__(self, root: str | Path = "outputs") -> None:
+    def __init__(self, root: str | Path = "outputs", route_favorite_edits=None) -> None:
         self.root = Path(root).expanduser().resolve()
+        self.route_favorite_edits = route_favorite_edits
 
     def list_experiments(self, cases_only: bool = False) -> list[ExperimentRecord]:
         """List only directories with a completed ``run_summary.json``."""
@@ -66,7 +67,15 @@ class ExperimentCatalog:
         """Remove one completed experiment directory under the catalog root."""
 
         path = self._completed_directory(experiment_id)
-        shutil.rmtree(path)
+        from experiments.routing_edited_store import route_edit_lock
+
+        try:
+            with route_edit_lock(path, blocking=True):
+                if self.route_favorite_edits is not None:
+                    self.route_favorite_edits.finish(path)
+                shutil.rmtree(path)
+        except FileNotFoundError as exc:
+            raise ExperimentNotFound(experiment_id) from exc
 
     def resolve_artifact(self, experiment_id: str, artifact_id: str) -> tuple[Path, ArtifactRecord]:
         """Resolve an allow-listed artifact without leaving the output root."""

@@ -4,7 +4,9 @@ import json
 from typing import Any
 
 from backend.app.domain.jobs import JobRecord, JobStatus
-from backend.app.infrastructure.repository import ConditionalJobTransitions, JobRepository, scene_names_from_job_configs, utc_now
+from backend.app.infrastructure.repository import (
+    OLDEST_QUEUED, QUEUED_INDEX, ConditionalJobTransitions, JobRepository, scene_names_from_job_configs, utc_now,
+)
 
 
 _SCHEMA = """
@@ -42,9 +44,14 @@ class PostgresJobRepository(ConditionalJobTransitions, JobRepository):
 
     def _init_schema(self) -> None:
         with self._connect() as connection:
-            connection.execute("SELECT pg_advisory_lock(%s)", (_SCHEMA_ADVISORY_LOCK,))
+            connection.execute("SELECT pg_advisory_xact_lock(%s)", (_SCHEMA_ADVISORY_LOCK,))
             connection.execute(_SCHEMA)
-            connection.execute("SELECT pg_advisory_unlock(%s)", (_SCHEMA_ADVISORY_LOCK,))
+            connection.execute(QUEUED_INDEX)
+
+    def oldest_queued_id(self) -> str | None:
+        with self._connect() as connection:
+            row = connection.execute(OLDEST_QUEUED).fetchone()
+        return row[0] if row else None
 
     @staticmethod
     def _record(row: tuple[Any, ...] | None) -> JobRecord | None:

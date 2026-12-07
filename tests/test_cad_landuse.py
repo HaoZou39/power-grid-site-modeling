@@ -172,6 +172,7 @@ def test_cad_feasible_preview_confirm_preserves_scene(cad_client, tmp_path):
     assert seeded.status_code == 200, seeded.text
     image = client.get(f"/api/v1/scenes/demo/cad-files/preview/{preview['token']}.png")
     assert image.status_code == 200
+    assert image.headers["content-type"] == "image/png"
     from PIL import Image
     from io import BytesIO
     assert np.asarray(Image.open(BytesIO(image.content)).convert("RGBA"))[:, :, 3].max() > 0

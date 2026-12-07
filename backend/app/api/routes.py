@@ -24,7 +24,8 @@ from backend.app.infrastructure.filter_cases import SaveFilterCaseRequest
 from experiments.scene_lock import SceneBusyError
 from experiments.power_line_catalog import SourceChanged
 from experiments.building_cluster_zones import SelectionChanged
-from backend.app.api.map_images import bounded_png, study_domain_png
+from backend.app.api.conflicts import ConflictResponse, source_changed_error
+from backend.app.api.map_images import PNG_RESPONSE, bounded_png, study_domain_png
 from backend.app.domain.plugins import PluginError
 from backend.app.domain.site_pose import PoseRequest, RecordedPoseRequest
 from backend.app.software_update import UpdateRejected, begin_update, read_status
@@ -468,7 +469,7 @@ def router() -> APIRouter:
 
         return await asyncio.to_thread(update)
 
-    @api.get("/scenes/{scene_id}/landuse-overlay/{layer}")
+    @api.get("/scenes/{scene_id}/landuse-overlay/{layer}", response_class=Response, responses=PNG_RESPONSE)
     async def scene_landuse_overlay(scene_id: str, layer: str) -> Response:
         from experiments.scene_overlays import landuse_overlay_path
 
@@ -480,7 +481,7 @@ def router() -> APIRouter:
                 detail={"code": "scene_overlay_missing", "message": str(exc)},
             ) from exc
 
-    @api.get("/scenes/{scene_id}/obstacle-overlay")
+    @api.get("/scenes/{scene_id}/obstacle-overlay", response_class=Response, responses=PNG_RESPONSE)
     async def scene_obstacle_overlay(scene_id: str) -> Response:
         from experiments.scene_overlays import obstacle_overlay_path
 
@@ -661,7 +662,7 @@ def router() -> APIRouter:
         except (ValueError, OSError, RuntimeError) as exc:
             raise _import_error(exc) from exc
 
-    @api.get("/scenes/{scene_id}/cad-files/preview/{token}.png")
+    @api.get("/scenes/{scene_id}/cad-files/preview/{token}.png", response_class=Response, responses=PNG_RESPONSE)
     async def scene_cad_preview_image(scene_id: str, token: str) -> Response:
         from experiments.cad_landuse import cad_preview_png
         try:
@@ -711,7 +712,7 @@ def router() -> APIRouter:
         except (ValueError, OSError, RuntimeError) as exc:
             raise _import_error(exc) from exc
 
-    @api.get("/scenes/{scene_id}/data-import/preview/{token}/farmland.png")
+    @api.get("/scenes/{scene_id}/data-import/preview/{token}/farmland.png", response_class=Response, responses=PNG_RESPONSE)
     async def preview_scene_farmland(scene_id: str, token: str) -> Response:
         from experiments.scene_data_import import read_preview_overlay
         from experiments.scene_store import scene_frame_info
@@ -1064,7 +1065,7 @@ def router() -> APIRouter:
                 logger.exception("could not release CUDA cache after pose-objectives")
         return {"items": records}
 
-    @api.post("/scenes/{scene_id}/construction-feasibility-overlay")
+    @api.post("/scenes/{scene_id}/construction-feasibility-overlay", response_class=Response, responses=PNG_RESPONSE)
     async def scene_construction_feasibility_overlay(
         scene_id: str,
         payload: ConstructionFeasibilityRequest,
@@ -1158,7 +1159,7 @@ def router() -> APIRouter:
     def resolve_routing_parameters(parameters: RoutingParameters) -> RoutingParameters:
         return parameters
 
-    @api.post("/routing-experiments", status_code=201)
+    @api.post("/routing-experiments", status_code=201, responses={409: {"model": ConflictResponse}})
     async def save_routing_experiment(payload: SaveRoutingExperimentRequest, request: Request) -> dict[str, Any]:
         try:
             catalog = experiments(request)
@@ -1170,7 +1171,7 @@ def router() -> APIRouter:
         except SelectionChanged as exc:
             raise HTTPException(409, detail={"code": "building_clusters_changed", "message": str(exc)}) from exc
         except SourceChanged as exc:
-            raise HTTPException(409, detail={"code": "power_line_source_changed", "message": str(exc)}) from exc
+            raise source_changed_error(exc) from exc
         except ActiveSceneJobs as exc:
             raise _active_scene_jobs_error(exc) from exc
         except (FileNotFoundError, ValueError) as exc:
@@ -1223,7 +1224,8 @@ def router() -> APIRouter:
         try:
             document = await asyncio.to_thread(
                 delete_route, experiments(request).root, experiment_id, scene_name=payload.scene_name,
-                frame_id=payload.frame_id, route_id=payload.route_id, expected_revision=payload.expected_edit_revision)
+                frame_id=payload.frame_id, route_id=payload.route_id, expected_revision=payload.expected_edit_revision,
+                favorite_edits=request.app.state.route_favorite_repository.edits)
         except EditedRoutesError as exc:
             raise HTTPException(status_code=409, detail={"code": "routing_edit_rejected", "message": str(exc)}) from exc
         return {"workspace_revision": document["workspace_revision"]}
@@ -1272,7 +1274,8 @@ def router() -> APIRouter:
                      **({"Cache-Control": "no-store"} if artifact.name == "site_poses_edited.json" else {})},
         )
 
-    @api.post("/jobs", status_code=status.HTTP_202_ACCEPTED, response_model=JobResponse)
+    @api.post("/jobs", status_code=status.HTTP_202_ACCEPTED, response_model=JobResponse,
+              responses={409: {"model": ConflictResponse}})
     async def create_job(payload: JobCreateRequest, request: Request) -> dict[str, Any]:
         from experiments.scene_lock import SceneBusyError
 
@@ -1288,7 +1291,7 @@ def router() -> APIRouter:
         except SelectionChanged as exc:
             raise HTTPException(409, detail={"code": "building_clusters_changed", "message": str(exc)}) from exc
         except SourceChanged as exc:
-            raise HTTPException(409, detail={"code": "power_line_source_changed", "message": str(exc)}) from exc
+            raise source_changed_error(exc) from exc
         except SceneBusyError as exc:
             raise HTTPException(status_code=409, detail={"code": "scene_busy",
                 "message": "场景正被其他计算读取或写入，请稍后再提交。"}) from exc

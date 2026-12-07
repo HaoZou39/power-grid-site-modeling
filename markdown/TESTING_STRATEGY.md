@@ -204,8 +204,19 @@ Job lifecycle regressions cover cancellation acknowledgement, busy scenes while
 cancelling, atomic claims under duplicate delivery, and restart recovery from a
 persistent SQLite database. The local and Compose executors share an exclusive
 worker lock. Public job serialization excludes historical traceback fields.
+The lifecycle suite drops queue notifications and disconnects the queue while a
+second database connection executes the accepted job. Both repository adapters
+are checked for submission order and cancellation when a notification is missing.
 Redis/PostgreSQL fault acceptance requires real temporary services; unavailable
 services must be reported as unverified rather than silently counted as passed.
+
+`tests/test_power_line_exclusions.py` confirms a scene exclusion after staging
+starts and verifies the published map and routing pin. `tests/test_route_favorites.py`
+injects interruptions on both sides of case publication, relocates the output
+directory, and verifies recovery before deletion. `tests/test_routing_reevaluation.py`
+checks mixed ownership in both submission orders. `tests/test_filter_cases.py`
+rejects ranking changes after geometry binding and checks that validation of
+individual corridors never serializes the full candidate catalog.
 
 The web shell has a separate small deterministic pytest set in
 `tests/test_v0_plugins.py` and `tests/test_v0_api.py`. It verifies the explicit

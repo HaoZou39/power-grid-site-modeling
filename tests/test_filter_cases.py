@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.app.main import create_app
+from backend.app.infrastructure.filter_cases import FilterSnapshot
 
 
 def test_snapshot_writer_does_not_load_modeling_or_tensor_runtime():
@@ -68,6 +69,35 @@ def test_workspace_saves_all_corridors_and_restores_independent_rules(tmp_path, 
         assert len(json.loads((folder / "routes.json").read_text(encoding="utf-8"))["routes"]) == 75
         value["ranking_scopes"]["second"]["candidate_ids"].append("s-0")
         assert client.post("/api/v1/filter-cases", json={"name": "bad", "snapshot": value}).status_code == 422
+
+
+def test_corridor_validation_does_not_serialize_the_snapshot(monkeypatch):
+    value = snapshot()
+    ids = [item["id"] for item in value["candidates"]]
+    value.update(retained_ids=ids, stages=[], display_sort=None, ranking_scopes={
+        key: {"candidate_ids": [key], "retained_ids": [key], "stages": [], "display_sort": None}
+        for key in ids})
+
+    def unexpected_dump(*args, **kwargs):
+        pytest.fail("Corridor validation serialized the complete candidate catalog")
+
+    monkeypatch.setattr(FilterSnapshot, "model_dump", unexpected_dump)
+    assert FilterSnapshot.model_validate(value).retained_ids == ids
+
+
+def test_corridor_save_rechecks_tortuosity_against_the_archived_geometry(tmp_path):
+    value = snapshot()
+    value["candidates"] = value["candidates"][:1]
+    value["candidates"][0]["metrics"]["tortuosity_k"] = 3
+    value.update(retained_ids=["s-0"], stages=[], display_sort=None, ranking_scopes={
+        "corridor": {"candidate_ids": ["s-0"], "retained_ids": ["s-0"], "display_sort": None,
+                     "stages": [{"key": "tortuosity_k", "direction": "ascending",
+                                 "lower": 2, "upper": 4, "retained_count": 1}]}})
+    with TestClient(create_app("sqlite://:memory:", "", experiment_root=tmp_path)) as client:
+        result = client.post("/api/v1/filter-cases", json={"name": "invalid K", "snapshot": value})
+        assert result.status_code == 422
+        assert "轮次保留数量" in result.text
+    assert not list(tmp_path.glob("saved-*"))
 
 
 @pytest.mark.parametrize("problem_type", ["site", "routing"])

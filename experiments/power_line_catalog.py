@@ -22,6 +22,7 @@ from experiments.scene_files import ensure_scene_readable, ensure_scene_writable
 from experiments.scene_lock import file_lock
 
 LIBRARY = ".power-lines"
+EXCLUSIONS_FILE = "power_line_exclusions.json"
 
 
 class SourceChanged(ValueError):
@@ -150,7 +151,7 @@ def _scene_selection(scene, frame, reach):
 
 
 def _scene_rules(scene, sources):
-    path = scene / "power_line_exclusions.json"
+    path = scene / EXCLUSIONS_FILE
     rules = [PowerLineExclusion.model_validate(item) for item in read_scene_json(path)["exclusions"]] if path.is_file() else []
     editions = {s["id"]: (s["version"], s.get("publication_order", 0)) for s in sources}
     active = [r for r in rules if editions.get(r.dataset_id) == (r.version, r.publication_order)]
@@ -214,7 +215,7 @@ def edit_scene_exclusion(scene, request, *, apply):
         if not removed:
             raise ValueError("选中范围内没有可排除的线路")
         if apply:
-            atomic_json(scene / "power_line_exclusions.json", {"exclusions": [r.model_dump() for r in updated]})
+            atomic_json(scene / EXCLUSIONS_FILE, {"exclusions": [r.model_dump() for r in updated]})
             return {"changed": True}
         info = {k: source[k] for k in ("id", "name", "version")}
         return {"features": {"type": "FeatureCollection", "features": map_features(removed, info, frame, request.reach_m)}}

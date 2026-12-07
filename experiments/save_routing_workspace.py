@@ -17,6 +17,8 @@ from uuid import uuid4
 
 import numpy as np
 
+from config.routing_task import FAVORITE_LINE_PREFIX
+
 from experiments.case_artifacts import number_routing_routes, write_routing_case
 from experiments.launch_routing_run import evaluation_metadata, problem_from_snapshot
 from experiments.protected_farmland import MASK_NAME as FARMLAND_MASK, META_NAME as FARMLAND_METADATA
@@ -25,12 +27,12 @@ from experiments.power_line_catalog import snapshot_for_task
 from experiments.routing_table_metrics import fill_missing_clearances, fill_tower_terrain, restore_tower_displacements
 from experiments.routing_output import json_safe
 from experiments.routing_geometry_report import route_geometry_fields
-from experiments.routing_reevaluation import EVALUATION_FIELDS as _EVALUATION_FIELDS, evaluate_submitted_routes
+from experiments.routing_reevaluation import EVALUATION_FIELDS as _EVALUATION_FIELDS, evaluate_submitted_routes, evaluation_objective_names
 from experiments.scene_lock import scene_write_lock
 from experiments.scene_store import ensure_scene_readable, scene_directory, scenes_root
 from experiments.scene_version import metadata_frame_id, same_scene_version, scene_data_version
 from modeling.routing.compiled_evaluator import VIOLATION_NAMES
-from modeling.routing.types import BUILDING_DEFICIT, EXISTING_LINE_CROSSINGS, RoutingFrame, routing_objective_names
+from modeling.routing.types import BUILDING_DEFICIT, EXISTING_LINE_CROSSINGS, RoutingFrame
 
 logger = logging.getLogger("site-modeling.routing-save")
 
@@ -117,7 +119,7 @@ def save_submitted_routes(output_root: Path, name: str, task, source: Path, subm
         if json_safe(asdict(frame)) != original.get("frame"):
             raise ValueError("线路结果与当前场景的坐标网格不一致。")
         task = bind_routing_sources(scene, task, replay=False)
-        names = _objective_names(task)
+        names = evaluation_objective_names(task)
         distance = task.building_clearance_target_m or task.building_clearance_filter_m
         validate_submitted_routes(frame, task, submitted)
         live = _trusted_scene_version(metadata)
@@ -131,12 +133,19 @@ def save_submitted_routes(output_root: Path, name: str, task, source: Path, subm
         except EditedRoutesError as exc:
             raise ValueError(str(exc)) from exc
         trusted_by_id = _reports_by_id(trusted, live, task, metadata)
+        has_favorites = any(line.id.startswith(FAVORITE_LINE_PREFIX) for line in task.existing_power_lines)
+
+        def reusable_review(route, submitted):
+            # Older reviews did not record whether they ignored a favorite.
+            return (route is not None and (not has_favorites or "excluded_favorite_line_id" in route)
+                    and _same_xy(route, submitted) and _complete_route(route, names, distance))
+
         chosen, missing = {}, []
         for item in submitted:
             stored = source_by_id.get(item["id"])
             edited = edited_reports.get(item["id"])
-            reviewed = edited if edited is not None and _same_xy(edited, item) and _complete_route(edited, names, distance) else next(
-                (route for route in reversed(trusted_by_id.get(item["id"], [])) if _same_xy(route, item) and _complete_route(route, names, distance)), None)
+            reviewed = edited if reusable_review(edited, item) else next(
+                (route for route in reversed(trusted_by_id.get(item["id"], [])) if reusable_review(route, item)), None)
             if reviewed is not None:
                 chosen[item["id"]] = {**reviewed, "number": item["number"], "is_pareto": False, "pareto_origin": "historical"}
                 if stored and "terrain_refinement" in stored and _same_xy(stored, reviewed):
@@ -279,7 +288,7 @@ def _reuse_block_reason(metadata: dict, task, original: dict, source: Path) -> s
     saved = _read_json(config_path)
     if not _same_evaluation(saved, task):
         return "evaluation_parameters_changed"
-    names = _objective_names(task)
+    names = evaluation_objective_names(task)
     if "objective_names" in original and tuple(original["objective_names"]) != names:
         return "objective_names_changed"
     distance = task.building_clearance_target_m or task.building_clearance_filter_m
@@ -293,11 +302,6 @@ def _trusted_scene_version(metadata: dict) -> dict | None:
     revision = metadata.get("scene_revision")
     identity = metadata_frame_id(metadata)
     return {"frame_id": identity, "scene_revision": revision} if identity and isinstance(revision, str) and revision else None
-
-
-def _objective_names(task):
-    return routing_objective_names(task.building_clearance_target_m,
-                                   task.existing_power_lines or (task.shared_power_lines and task.shared_power_lines.line_source))
 
 
 def _same_evaluation(saved: dict, task) -> bool:
@@ -318,6 +322,10 @@ def _canonical(value):
 
 
 def _complete_route(route: dict, names, distance) -> bool:
+    # The new case has no favorite binding. A source report that ignored its own
+    # favorite is valid there, but cannot be reused against this case's full obstacle set.
+    if route.get("excluded_favorite_line_id"):
+        return False
     objectives = route.get("objectives")
     violations = route.get("violations")
     points = route.get("points")
@@ -403,7 +411,7 @@ def _summary(name, task, source, version, routes, evaluation_path: str) -> dict:
         "display_name": name, "scene_name": task.scene_name, "source_experiment_id": source.parent.name,
         "evaluation_source_experiment_id": source.parent.name, "evaluation_path": evaluation_path,
         "saved_at": datetime.now(timezone.utc).isoformat(), "data_version": version,
-        "objective_names": list(_objective_names(task)), "building_clearance_target_m": task.building_clearance_target_m,
+        "objective_names": list(evaluation_objective_names(task)), "building_clearance_target_m": task.building_clearance_target_m,
         "building_clearance_filter_m": task.building_clearance_filter_m, "n_solutions": len(routes),
         "n_feasible": sum(bool(route["is_feasible"]) for route in routes),
         "n_pareto": sum(bool(route["is_pareto"]) for route in routes), "clearance_status": "净空未校核"}

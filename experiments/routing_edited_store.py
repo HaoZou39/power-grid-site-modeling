@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -15,6 +16,17 @@ from experiments.scene_lock import file_lock
 
 SCHEMA_VERSION = 1
 EDITED_NAME = "routes_edited.json"
+
+
+@contextmanager
+def route_edit_lock(directory: Path, *, blocking=False):
+    original = directory.stat()
+    # Windows cannot remove an experiment while a lock handle inside it is open.
+    identity = hashlib.sha256(os.fsencode(directory.name)).hexdigest()
+    with file_lock(directory.parent / ".locks" / f"route-edits-{identity}.lock", blocking=blocking):
+        if not os.path.samestat(original, directory.stat()):
+            raise FileNotFoundError("原实验目录已删除。")
+        yield
 
 
 def read_edited_routes(directory: Path) -> dict | None:
@@ -97,36 +109,33 @@ def _blank(experiment_id: str, scene_name: str, frame_id: str) -> dict:
             "workspace_revision": 0, "updated_at": None, "evaluation": None, "scene_revision": None, "routes": {}, "deleted_route_ids": []}
 
 
-def _locked(directory: Path, frame_id: str, expected_revision: int, routes: dict, deleted_ids: list[str], document: dict) -> dict:
-    with file_lock(directory / ".routes_edited.lock"):
-        current = read_edited_routes(directory)
-        revision = 0 if current is None else int(current["workspace_revision"])
-        if expected_revision != revision:
-            raise EditedRoutesError(f"工作区修订已变化，当前修订为 {revision}。本次结果未保存。")
-        if current is not None and current.get("frame_id") != frame_id:
-            from experiments.scene_version import same_frame_ids
-            path = directory / "data_metadata.json"
-            metadata = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-            if not same_frame_ids(current["frame_id"], frame_id, metadata):
-                raise EditedRoutesError("坐标框架与已保存的修改不一致。")
-        deleted = set(current["deleted_route_ids"]) if current else set()
-        if any(route_id in deleted for route_id in routes):
-            raise EditedRoutesError("已删除的线路不能再写入评价结果。")
-        document["workspace_revision"] = revision + 1
-        document["updated_at"] = datetime.now(timezone.utc).isoformat()
-        kept = {} if current is None else {route_id: row for route_id, row in current["routes"].items() if route_id not in routes and route_id not in deleted_ids}
-        document["routes"] = {**kept, **routes}
-        prior_deleted = [] if current is None else current["deleted_route_ids"]
-        document["deleted_route_ids"] = list(dict.fromkeys([*prior_deleted, *deleted_ids]))
-        if current is not None:
-            document["evaluation"] = document["evaluation"] if document.get("evaluation") is not None else current.get("evaluation")
-            document["scene_revision"] = document["scene_revision"] or current.get("scene_revision")
-        _write(directory, document)
-        return document
+def _merge_edits(directory: Path, current: dict | None, frame_id: str, expected_revision: int,
+                routes: dict, deleted_ids: list[str], document: dict) -> None:
+    revision = 0 if current is None else int(current["workspace_revision"])
+    if expected_revision != revision:
+        raise EditedRoutesError(f"工作区修订已变化，当前修订为 {revision}。本次结果未保存。")
+    if current is not None and current.get("frame_id") != frame_id:
+        from experiments.scene_version import same_frame_ids
+        path = directory / "data_metadata.json"
+        metadata = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        if not same_frame_ids(current["frame_id"], frame_id, metadata):
+            raise EditedRoutesError("坐标框架与已保存的修改不一致。")
+    deleted = set(current["deleted_route_ids"]) if current else set()
+    if any(route_id in deleted for route_id in routes):
+        raise EditedRoutesError("已删除的线路不能再写入评价结果。")
+    document["workspace_revision"] = revision + 1
+    document["updated_at"] = datetime.now(timezone.utc).isoformat()
+    kept = {} if current is None else {route_id: row for route_id, row in current["routes"].items() if route_id not in routes and route_id not in deleted_ids}
+    document["routes"] = {**kept, **routes}
+    prior_deleted = [] if current is None else current["deleted_route_ids"]
+    document["deleted_route_ids"] = list(dict.fromkeys([*prior_deleted, *deleted_ids]))
+    if current is not None:
+        document["evaluation"] = document["evaluation"] if document.get("evaluation") is not None else current.get("evaluation")
+        document["scene_revision"] = document["scene_revision"] or current.get("scene_revision")
 
 
 def commit_route_reports(output_root: Path, experiment_id: str, *, scene_name: str, frame_id: str, scene_revision: str,
-                         evaluation: dict, routes: list[dict], expected_revision: int, sync=None) -> dict:
+                         evaluation: dict, routes: list[dict], expected_revision: int, favorite_edits=None, favorite_bindings=None, data_version=None) -> dict:
     """Merge this batch into the experiment edit file. The whole batch is rejected together."""
     directory = experiment_directory(output_root, experiment_id)
     stored_scene = _scene_name(directory)
@@ -145,41 +154,55 @@ def commit_route_reports(output_root: Path, experiment_id: str, *, scene_name: s
                             "scene_revision": scene_revision, "committed_at": now, "report": report}
     document = _blank(experiment_id, scene_name, frame_id)
     document.update(evaluation=evaluation, scene_revision=scene_revision)
-    with file_lock(directory / ".routes_edited.lock"):
+    with route_edit_lock(directory):
         current = read_edited_routes(directory)
-        pending = current.get("pending_favorite_sync") if current else None
-        if current and pending and expected_revision + 1 == int(current["workspace_revision"]):
-            if set(pending) <= stored.keys() and all(
-                all(current["routes"][key].get(field) == stored[key].get(field) for field in ("geometry_hash", "evaluation_hash", "scene_revision"))
-                for key in pending
-            ):
-                if sync is not None:
-                    sync([current["routes"][key]["report"] for key in pending])
-                current["pending_favorite_sync"] = []
-                _write(directory, current)
-                return current
-        committed = _locked(directory, frame_id, expected_revision, stored, [], document)
-        if sync is None:
-            return committed
-        try:
-            sync([row["report"] for row in stored.values()])
-        except Exception as exc:
-            committed["pending_favorite_sync"] = list(stored)
-            _write(directory, committed)
-            raise EditedRoutesError("评价已保存，但收藏线路与工程属性同步失败。请重试。") from exc
-        return committed
+        if favorite_edits is not None:
+            favorite_edits.finish(directory, current)
+        bindings = favorite_bindings or {}
+        if bindings:
+            edit_key = evaluation_digest({
+                "revision": expected_revision, "frame": frame_id, "scene_revision": scene_revision,
+                "evaluation": evaluation_hash, "routes": {key: row["geometry_hash"] for key, row in stored.items()},
+                "favorites": {key: binding["favorite_id"] for key, binding in bindings.items()},
+            })
+            # A retry can arrive after the worker committed both halves but before it acknowledged the job.
+            if current and current.get("favorite_edit_key") == edit_key and current["workspace_revision"] == expected_revision + 1:
+                return {**current, "synced_favorites": favorite_edits.synced_routes(experiment_id, scene_name, bindings, stored)}
+        legacy = current.get("pending_favorite_sync") if current else None
+        if (legacy and expected_revision + 1 == current["workspace_revision"] and set(legacy) == stored.keys()
+                and all(all(current["routes"][key].get(field) == stored[key][field]
+                            for field in ("geometry_hash", "evaluation_hash", "scene_revision")) for key in stored)):
+            document = {**current, "pending_favorite_sync": []}
+        else:
+            _merge_edits(directory, current, frame_id, expected_revision, stored, [], document)
+        if bindings:
+            document["favorite_edit_key"] = edit_key
+            favorite_edits.stage(experiment_id, scene_name, edit_key, bindings, data_version)
+        _write(directory, document)
+        if bindings:
+            try:
+                favorite_edits.finish(directory, document)
+            except Exception as exc:
+                raise EditedRoutesError("评价已保存，收藏线路将在下次读取时继续同步。") from exc
+            return {**document, "synced_favorites": favorite_edits.synced_routes(experiment_id, scene_name, bindings, stored)}
+        return document
 
 
-def delete_route(output_root: Path, experiment_id: str, *, scene_name: str, frame_id: str, route_id: str, expected_revision: int) -> dict:
+def delete_route(output_root: Path, experiment_id: str, *, scene_name: str, frame_id: str, route_id: str, expected_revision: int, favorite_edits=None) -> dict:
     directory = experiment_directory(output_root, experiment_id)
     stored_scene = _scene_name(directory)
     if stored_scene and stored_scene != scene_name:
         raise EditedRoutesError("实验不属于当前场景。")
     if route_id not in _candidate_numbers(directory):
         raise EditedRoutesError("线路不属于该实验。")
-    current = read_edited_routes(directory) or _blank(experiment_id, scene_name, frame_id)
-    document = {**_blank(experiment_id, scene_name, frame_id), "evaluation": current.get("evaluation"), "scene_revision": current.get("scene_revision")}
-    return _locked(directory, frame_id, expected_revision, {}, [route_id], document)
+    with route_edit_lock(directory):
+        current = read_edited_routes(directory)
+        if favorite_edits is not None:
+            favorite_edits.finish(directory, current)
+        document = _blank(experiment_id, scene_name, frame_id)
+        _merge_edits(directory, current, frame_id, expected_revision, {}, [route_id], document)
+        _write(directory, document)
+        return document
 
 
 def committed_reports(directory: Path, *, scene_revision: str | None = None, evaluation: dict | None = None) -> dict[str, dict]:

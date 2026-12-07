@@ -3,6 +3,8 @@
 from io import BytesIO
 from typing import Any
 
+PNG_RESPONSE = {200: {"content": {"image/png": {"schema": {"type": "string", "format": "binary"}}}}}
+
 
 def bounded_png(content: bytes, max_size_px: int) -> bytes:
     from PIL import Image

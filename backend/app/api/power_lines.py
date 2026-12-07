@@ -5,6 +5,10 @@ from contextlib import contextmanager
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
+from backend.app.api.conflicts import ConflictResponse, source_changed_error
+from backend.app.api.power_line_responses import (
+    PowerDataset, PowerDatasetList, PowerDatasetPreview, PowerExclusionChange, PowerExclusionPreview, ScenePowerLayer,
+)
 from config.power_line_exclusions import PowerLineSelection
 from data_tools.shapefile_archive import MAX_ZIP_BYTES, ShapefileImportError
 from experiments import power_line_catalog as catalog
@@ -23,7 +27,7 @@ def import_errors():
     try:
         yield
     except catalog.SourceChanged as exc:
-        raise HTTPException(409, detail=str(exc)) from exc
+        raise source_changed_error(exc) from exc
     except ShapefileImportError as exc:
         raise HTTPException(exc.status, detail=str(exc)) from exc
     except FileNotFoundError as exc:
@@ -32,12 +36,12 @@ def import_errors():
         raise HTTPException(422, detail=str(exc)) from exc
 
 
-@router.get("/power-line-datasets")
+@router.get("/power-line-datasets", response_model=PowerDatasetList)
 def list_datasets():
     return {"items": list(catalog.datasets(scenes_root()).values())}
 
 
-@router.post("/power-line-datasets/preview")
+@router.post("/power-line-datasets/preview", response_model=PowerDatasetPreview)
 def preview_dataset(file: UploadFile = File(...), scene_id: str = Form(...), name: str = Form(""),
                     dataset_id: str | None = Form(None), reach_m: float = Form(ge=0, allow_inf_nan=False)):
     with import_errors():
@@ -49,13 +53,13 @@ def preview_dataset(file: UploadFile = File(...), scene_id: str = Form(...), nam
                                        frame, reach_m)
 
 
-@router.post("/power-line-datasets/confirm")
+@router.post("/power-line-datasets/confirm", response_model=PowerDataset, responses={409: {"model": ConflictResponse}})
 def confirm_dataset(payload: Confirmation):
     with import_errors():
         return catalog.publish_dataset(scenes_root(), payload.token)
 
 
-@router.get("/scenes/{scene_id}/power-lines")
+@router.get("/scenes/{scene_id}/power-lines", response_model=ScenePowerLayer)
 def scene_lines(scene_id: str, reach_m: float = Query(ge=0, allow_inf_nan=False)):
     with import_errors():
         scene = scene_directory(scenes_root(), scene_id)
@@ -70,11 +74,13 @@ def _exclusion(scene_id, selection, apply):
             return catalog.edit_scene_exclusion(scene, selection, apply=apply)
 
 
-@router.post("/scenes/{scene_id}/power-line-exclusions/preview")
+@router.post("/scenes/{scene_id}/power-line-exclusions/preview", response_model=PowerExclusionPreview,
+             responses={409: {"model": ConflictResponse}})
 def preview_exclusion(scene_id: str, selection: PowerLineSelection):
     return _exclusion(scene_id, selection, False)
 
 
-@router.post("/scenes/{scene_id}/power-line-exclusions")
+@router.post("/scenes/{scene_id}/power-line-exclusions", response_model=PowerExclusionChange,
+             responses={409: {"model": ConflictResponse}})
 def apply_exclusion(scene_id: str, selection: PowerLineSelection):
     return _exclusion(scene_id, selection, True)

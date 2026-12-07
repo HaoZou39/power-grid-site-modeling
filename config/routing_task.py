@@ -11,6 +11,7 @@ from config.project_config import (PilotRoutingConfig, RoutingConfig, RoutingFlo
 
 _DEFAULTS = load_default_config()
 _TYPES = get_type_hints(RoutingConfig)
+FAVORITE_LINE_PREFIX = "favorite-route:"
 
 
 def _pilot_parameters(value):

@@ -1,6 +1,7 @@
 import type { SceneFrameInfo, SiteFrame } from "../map/site_frame.js";
 import { sameSceneGrid } from "../map/site_frame.js";
-import { FAVORITE_ROUTE_PREFIX } from "./route_favorites.js";
+import { changedFavoriteLines, routingEvaluation } from "./routing_evaluation.js";
+export { sameEvaluationValue } from "./routing_evaluation.js";
 
 export type RoutingObjectives = { tower_count: number; length_3d_m: number; crossing_3d_m: number };
 
@@ -42,6 +43,7 @@ export type RoutingSolution = {
     tower_ranges_before_m: number[]; tower_ranges_after_m: number[]; tower_displacements_m?: number[];
   };
   existing_line_crossing_length_m?: number;
+  excluded_favorite_line_id?: string | null;
   existing_line_crossing_count?: number;
   existing_line_crossings?: { x: number; y: number; dataset_id?: string; version?: string; name?: string; record_id?: number }[];
   tortuosity_k?: number | null;
@@ -336,24 +338,6 @@ export function visibleSpanColumns(spans: readonly { horizontal_m?: unknown; len
 export const ROUTING_SAVE_STATUS = "正在保存方案，请稍候…";
 export const ROUTING_REEVALUATE_STATUS = "正在评价并保存方案，请稍候…";
 
-const ROUTING_EVALUATION_FIELDS = ["scene_name", "start", "end", "max_span_m", "tower_radius_m", "max_turn_deg",
-  "road_setback_m", "highway_setback_m", "no_tower_zones", "no_cross_zones", "existing_power_lines",
-  "existing_line_crossing_buffer_m", "shared_power_lines", "building_cluster_zones", "building_clearance_target_m", "building_clearance_filter_m"] as const;
-
-function canonicalSaveValue(value: unknown): unknown {
-  if (typeof value === "number") return Object.is(value, -0) ? 0 : Math.round(value * 1e9) / 1e9;
-  if (Array.isArray(value)) return value.map(canonicalSaveValue);
-  if (value && typeof value === "object") {
-    const record = value as Record<string, unknown>;
-    return Object.fromEntries(Object.keys(record).sort().map((key) => [key, canonicalSaveValue(record[key])]));
-  }
-  return value;
-}
-
-export function sameEvaluationValue(left: unknown, right: unknown): boolean {
-  return JSON.stringify(canonicalSaveValue(left ?? null)) === JSON.stringify(canonicalSaveValue(right ?? null));
-}
-
 export function routeMetricsPending(route: { manual_edit_pending_evaluation?: boolean; constraint_review_pending?: boolean; evaluation_error?: string }): boolean {
   return route.manual_edit_pending_evaluation === true || route.constraint_review_pending === true || Boolean(route.evaluation_error);
 }
@@ -560,26 +544,13 @@ export function routingGeometryPending(routes: readonly { manual_edit_pending_ev
   return routes.some((route) => routeMetricsPending(route));
 }
 
-/** Search settings such as population, generations, threads and devices are ignored here. */
-export function routingEvaluationKey(task: Record<string, unknown> | null, version: { frame_id?: unknown; scene_revision?: unknown } | null | undefined): string | null {
-  if (!task || typeof version?.scene_revision !== "string" || !version.scene_revision || typeof version.frame_id !== "string" || !version.frame_id) return null;
-  const fields = ROUTING_EVALUATION_FIELDS.map(key => {
-    const value = task[key] ?? null;
-    if (key !== "existing_power_lines" || !Array.isArray(value)) return canonicalSaveValue(value);
-    // A persistent favorite has immutable WGS84 geometry. Both projections share its ID and the frame above.
-    return value.map(line => typeof line?.id === "string" && line.id.startsWith(FAVORITE_ROUTE_PREFIX) ? line.id : canonicalSaveValue(line));
-  });
-  return JSON.stringify([version.frame_id, version.scene_revision, ...fields]);
-}
-
 export function routingSaveNeedsReevaluation(
   task: Record<string, unknown> | null,
   resultTask: Record<string, unknown> | null,
   resultVersion: { frame_id?: unknown; scene_revision?: unknown } | null | undefined,
   sceneVersion: { frame_id?: unknown; scene_revision?: unknown } | null | undefined,
 ): boolean {
-  const key = routingEvaluationKey(task, sceneVersion);
-  return key === null || key !== routingEvaluationKey(resultTask, resultVersion);
+  return changedFavoriteLines(routingEvaluation(task, sceneVersion), routingEvaluation(resultTask, resultVersion))?.size !== 0;
 }
 
 export function routingOrdinarySaveStatus(

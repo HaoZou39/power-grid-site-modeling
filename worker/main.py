@@ -29,14 +29,10 @@ def run_forever() -> None:
     with worker_session(service, Path(os.getenv("EXPERIMENT_OUTPUT_ROOT", "outputs"))):
         logger.info("worker started")
         while True:
-            message = queue.dequeue(timeout=5)
-            if message is None:
-                continue
-            logger.info("executing job %s", message.job_id)
             try:
-                service.execute_job(message.job_id)
+                service.execute_next_job(timeout=5)
             except Exception:
-                logger.exception("worker boundary failed while processing job %s", message.job_id)
+                logger.exception("worker failed while processing queued jobs")
 
 
 if __name__ == "__main__":

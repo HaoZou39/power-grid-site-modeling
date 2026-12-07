@@ -60,6 +60,16 @@ def test_claim_and_cancellation_are_conditional_on_current_status(repository):
     assert repository.get_job(record.id).status.value == "cancelled"
 
 
+def test_queue_wakeup_claims_oldest_persisted_job_and_skips_cancelled(repository):
+    service = JobService(repository, InMemoryTaskQueue(), build_registry())
+    first, cancelled = [repository.create_job(str(uuid4()), "demo.algorithm", "0", {"values": [1]}) for _ in range(2)]
+    service.cancel_job(cancelled.id)
+    last = service.create_job("demo.algorithm", {"values": [2]})
+    assert service.execute_next_job(timeout=0).id == first.id
+    assert service.execute_next_job(timeout=0).id == last.id
+    assert service.execute_next_job(timeout=0) is None
+
+
 def test_terminal_job_cannot_be_restarted_or_cancelled(repository):
     record = repository.create_job(str(uuid4()), "demo.algorithm", "0", {})
     assert repository.start_job(record.id)

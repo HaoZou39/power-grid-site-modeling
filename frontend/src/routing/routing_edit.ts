@@ -320,13 +320,16 @@ export class RoutingEdit {
       if (!Array.isArray(lines)) throw new Error("既有输电线路配置无效。");
       const seen = new Set<string>();
       for (const line of lines) {
-        const points = line?.points as number[][] | undefined;
-        if (!line || typeof line.id !== "string" || !line.id || seen.has(line.id) || !Array.isArray(points) || points.length < 2
-          || points.some((point) => !Array.isArray(point) || point.length !== 2 || !point.every(Number.isFinite))) {
+        if (!line || typeof line.id !== "string" || !line.id || seen.has(line.id)) {
           throw new Error("既有输电线路配置无效。");
         }
         seen.add(line.id);
         if (line.id.startsWith("favorite-route:")) continue;
+        const points = line.points as number[][] | undefined;
+        if (!Array.isArray(points) || points.length < 2
+          || points.some((point) => !Array.isArray(point) || point.length !== 2 || !point.every(Number.isFinite))) {
+          throw new Error("既有输电线路配置无效。");
+        }
         edit.existingLines.push({ id: line.id, points: points.map(([x, y]) => ({ x, y })) });
       }
     }

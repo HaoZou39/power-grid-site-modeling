@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ApiRequestError, applyPowerExclusion, previewPowerExclusion } from "../api";
+import { applyPowerExclusion, isPowerLineSourceChanged, previewPowerExclusion } from "../api";
 import { CoordinateDialog } from "./coordinate_dialog";
 import type { LocalPoint } from "./site_frame";
 import type { PowerLineSelection } from "./power_lines";
@@ -39,7 +39,7 @@ export function usePowerLineExclusion(context: PowerEditContext | undefined, bas
   }
 
   function failed(error: unknown, previous: Draft) {
-    if (error instanceof ApiRequestError && error.status === 409) {
+    if (isPowerLineSourceChanged(error, true)) {
       context?.notice(error.message);
       context?.refresh();
       setState(null);
