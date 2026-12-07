@@ -8,6 +8,7 @@ import torch
 from algorithms.routing.flow_matching import rewrite
 from algorithms.routing.flow_matching.model import MAX_INTERIOR
 from algorithms.routing.flow_matching.rewrite import FlowRewriter
+from algorithms.routing.flow_matching.zone_windows import ZoneWindowPool
 from algorithms.routing.pilot_reference.tensor_geometry import PilotTensorGeometry
 from algorithms.routing.pilot_reference.tensor_runtime import TensorRunState
 from config.project_config import load_default_config
@@ -138,3 +139,44 @@ def test_window_makes_both_sides_of_conflicting_spans_movable():
         return True, .8, 0., np.zeros((count, 2))
     window = conflict_window(points, np.array([], dtype=int), np.array([2, 3]), 75., fit, max_length=540.)
     assert (window["start_i"], window["m"]) == (1, 3)
+
+
+@pytest.mark.parametrize("tower_count,crossing_count,expected_towers", [
+    (130, 0, 96), (0, 130, 0), (130, 130, 48), (130, 10, 86), (10, 130, 10),
+])
+def test_zone_geometry_shortlist_shares_one_budget(monkeypatch, tower_count, crossing_count, expected_towers):
+    fm, state = setup_flow(tower=(CROSS,))
+    records = state.budget.records
+    keys = []
+    for idx in range(tower_count + crossing_count):
+        is_tower = idx < tower_count
+        defects = 1 + idx % 4
+        total = defects + 10 * (idx % 3)
+        route = line(float(idx))
+        ev = SimpleNamespace(is_feasible=False, violation=total, violations={
+            "blocked_tower_count": defects if is_tower else 0,
+            "forbidden_crossing_count": 0 if is_tower else defects,
+        })
+        records.append((route, ev))
+        keys.append((defects, total, idx))
+
+    # Record every route sent to the exact checker, including those it rejects.
+    checked = []
+    def tower_hits(index, towers, radius):
+        checked.append(int(towers[0, 1]))
+        return np.zeros(len(towers), dtype=bool)
+
+    def span_hits(index, starts, ends):
+        checked.append(int(ends[0, 1]))
+        return np.zeros(len(starts), dtype=bool)
+
+    index_type = type(state.problem.zone_index)
+    monkeypatch.setattr(index_type, "tower_hits", tower_hits)
+    monkeypatch.setattr(index_type, "span_hits", span_hits)
+    pool = ZoneWindowPool()
+    pool.select(state, fm.profile, fm.stats, fm._window_geometry_valid, False)
+
+    assert len(checked) == len(set(checked)) == 96
+    best_towers = sorted(keys[:tower_count])[:expected_towers]
+    best_crossings = sorted(keys[tower_count:])[:96 - expected_towers]
+    assert checked == [idx for _, _, idx in sorted(best_towers + best_crossings)]

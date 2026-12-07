@@ -83,10 +83,18 @@ class ZoneWindowPool:
                     continue
                 saved = state.host.candidates.get(route.towers.tobytes())
                 if saved is None or saved.evaluation_index == idx:
-                    yield (not bool(crossing), ev.violation, idx)
+                    yield (int(crossing + blocked), ev.violation, idx, bool(crossing))
 
-        # Match the existing FM upper bound on source routes sent to geometry checks.
-        shortlist = nsmallest(96, candidates())
+        # Bound exact checks to the original 96. Reserve up to half the slots for each failure type.
+        bins = [[], []]
+        for defects, violation, idx, is_crossing in candidates():
+            bins[is_crossing].append((defects, violation, idx))
+        lists = [nsmallest(96, bucket) for bucket in bins]
+        shortlist = lists[0][:48] + lists[1][:48]
+        left = 96 - len(shortlist)
+        if left:
+            shortlist.extend(nsmallest(left, lists[0][48:] + lists[1][48:]))
+        shortlist.sort()
         self.cursor = len(records)
         selected, seen = [], set()
         evaluator = CompiledRouteEvaluator(problem)
