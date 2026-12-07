@@ -94,6 +94,16 @@ export function routingFlowMatchingNotice(summary: Record<string, unknown> | nul
   switch (flow.reason) {
     case "manual": return "本次选线策略启用 FM · 手动开启";
     case "length_threshold_met": return "本次选线策略启用 FM · 达到长度阈值";
+    case "cluster_conflict": {
+      const stats = flow.stats as Record<string, unknown> | undefined;
+      const proposed = stats?.fm_zone_candidates;
+      const qualified = stats?.fm_zone_qualified;
+      const summary = "本次选线策略启用 FM · 局部绕开楼群";
+      return typeof proposed === "number" && typeof qualified === "number"
+        ? `${summary}，生成 ${proposed} 条，${qualified} 条通过整线复核并成为新候选` : summary;
+    }
+    case "no_cluster_conflict": return "本次搜索未遇到需要 FM 修复的楼群冲突";
+    case "no_supported_cluster_window": return "遇到楼群冲突，未找到适合 FM 修复的局部线路";
     case "below_length_threshold": return "本次沿用原选线策略 · 端点距离低于 FM 阈值";
     case "cuda_required_for_auto": return "本次沿用原选线策略 · 自动模式需要 CUDA";
     case "imagery_unavailable": return "本次沿用原选线策略 · 场景影像不可用";

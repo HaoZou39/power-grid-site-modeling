@@ -26,7 +26,7 @@ def routing_search(problem: RoutingProblem, config: RoutingConfig,
     from .flow_matching.policy import select_flow
 
     components = builtin_components(config)
-    selection = select_flow(config, problem.start, problem.end)
+    selection = select_flow(config, problem.start, problem.end, has_building_clusters=bool(problem.building_cluster_zones))
     if selection is None:
         return run_with_components(problem, config, components, reporter, recover_initialization=True)
 
@@ -37,16 +37,24 @@ def routing_search(problem: RoutingProblem, config: RoutingConfig,
         selection = selection.skipped("imagery_unavailable")
     if selection.enabled:
         from .flow_matching.rewrite import FlowRewriter
-        rewriter = FlowRewriter(config.flow_matching, config.seed, flow_rgb)
+        rewriter = FlowRewriter(config.flow_matching, config.seed, flow_rgb,
+                                conflicts_only=selection.reason == "pending_cluster_conflict")
         components = replace(components, driver=partial(components.driver, local_rewrite=rewriter))
     result = run_with_components(problem, config, components, reporter, recover_initialization=True)
     if result.stop_reason == ENDPOINT_UNREACHABLE:
         selection = selection.skipped("endpoint_unreachable")
+    if rewriter is not None and selection.reason == "pending_cluster_conflict":
+        if rewriter.model is not None:
+            selection = replace(selection, reason="cluster_conflict")
+        else:
+            reason = "no_supported_cluster_window" if rewriter.stats["fm_zone_conflict_routes"] else "no_cluster_conflict"
+            selection = selection.skipped(reason)
     details = asdict(selection)
-    if selection.enabled:
+    if rewriter is not None and result.stop_reason != ENDPOINT_UNREACHABLE:
         from .flow_matching.model import MODEL_SHA256, MODEL_VERSION
         details.update(model_version=MODEL_VERSION, model_sha256=MODEL_SHA256,
-                       tower_scheduler="ctx_onpolicy", model_loaded=rewriter.model is not None, stats=rewriter.stats)
+                       tower_scheduler="configured" if rewriter.conflicts_only else "ctx_onpolicy",
+                       model_loaded=rewriter.model is not None, stats=rewriter.stats)
     result.execution["flow_matching"] = details
     return result
 

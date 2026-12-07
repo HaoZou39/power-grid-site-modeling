@@ -71,6 +71,7 @@ class RoutingProblem:
     cached_buildings: BuildingIndex | None = field(default=None, repr=False, compare=False)
     building_clearance_filter_m: float | None = None
     existing_line_sources: tuple = ()
+    building_cluster_zones: tuple[Polygon, ...] = ()
 
     def __post_init__(self):
         if self.building_clearance_target_m is not None and self.building_clearance_filter_m is not None:
@@ -94,6 +95,10 @@ class RoutingProblem:
     @cached_property
     def zone_index(self):
         return RouteZoneIndex(self.no_tower_zones, self.existing_lines, self.no_cross_zones)
+
+    @cached_property
+    def building_cluster_index(self):
+        return RouteZoneIndex(self.building_cluster_zones, (), self.building_cluster_zones)
 
     @cached_property
     def tower_zone_distance(self):

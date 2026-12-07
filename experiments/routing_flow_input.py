@@ -78,7 +78,7 @@ def snapshot_flow_imagery(scene, destination, metadata, task, *, cache=None, cac
     frame = RoutingFrame.from_metadata(metadata)
     start = frame.to_local(task.start.lng, task.start.lat)
     end = frame.to_local(task.end.lng, task.end.lat)
-    selection = select_flow(task.algorithm, start, end)
+    selection = select_flow(task.algorithm, start, end, has_building_clusters=bool(task.building_cluster_zones))
     if not selection or not selection.enabled:
         return None
 

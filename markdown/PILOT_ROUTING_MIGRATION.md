@@ -266,7 +266,7 @@ CD-QL 移植自研究提交 `9fd987e`。它依据实际返回的子代更新塔�
 
 #### 上下文塔数 Q-learning（CTX-QL）
 
-选线高级参数中的「上下文塔数 Q-learning（CTX-QL）」对应 `pilot.enabled_mechanisms` 的 `ctx_ql`，新任务默认勾选开启，用户可手动关闭；恢复当前算法默认参数时重新开启。默认值由 `config/default_config.json` 提供，与 `cd_rl`、`cd_ql` 互斥。它适用于 PILOT 张量演化和张量评价，可用 CPU 或 CUDA。触发 FM 时使用 FM 内置的上下文塔数调度。任务保存机制与 `pilot.contextual_q_learning` 配置，历史任务沿用保存的机制。软件仍以迭代代数控制任务停止，继续走现有精英 VNS 和 CPU 前沿复核发布流程。
+选线高级参数中的「上下文塔数 Q-learning（CTX-QL）」对应 `pilot.enabled_mechanisms` 的 `ctx_ql`，新任务默认勾选开启，用户可手动关闭；恢复当前算法默认参数时重新开启。默认值由 `config/default_config.json` 提供，与 `cd_rl`、`cd_ql` 互斥。它适用于 PILOT 张量演化和张量评价，可用 CPU 或 CUDA。短线自动楼群修复沿用任务所选塔数调度。长线自动或手动开启 FM 时使用 FM 内置的上下文塔数调度。任务保存机制与 `pilot.contextual_q_learning` 配置，历史任务沿用保存的机制。软件仍以迭代代数控制任务停止，继续走现有精英 VNS 和 CPU 前沿复核发布流程。
 
 任务使用非张量后端并省略机制列表时，解析器只补入兼容的默认机制，包括仅指定部分 PILOT 参数的请求。显式指定不兼容的调度器会报错。界面切换非兼容后端的行为见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`。
 

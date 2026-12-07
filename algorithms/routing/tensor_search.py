@@ -19,7 +19,7 @@ from .ranges import expand_range
 @torch.no_grad()
 def evolve(evaluator, config, bounds, budget, evaluate_many, report, *, variation=None,
            repair=None, boundary_variation=None, selection=None, range_policy=None, entries=None,
-           evaluate_tensors=None):
+           evaluate_tensors=None, refine_selected=None):
     variation = vary if variation is None else variation
     batch_repair = repair is None and evaluate_tensors is not None and supports_tensor_repair(evaluator)
     repair = repair_towers_batch if batch_repair else (repair_towers if repair is None else repair)
@@ -47,17 +47,20 @@ def evolve(evaluator, config, bounds, budget, evaluate_many, report, *, variatio
     tile_pairs = max(1, min(1 << 26, config.gpu_memory_budget_mib * 1024**2 // 32))
     elapsed = {"ranking_s": 0., "variation_and_repair_s": 0., "evaluation_s": 0.}
 
-    def select(batch, values, violations):
+    def selection_indices(values, violations):
         started = time.perf_counter()
         require_workspace(device, min(tile_pairs, len(values)**2) * 8, config.gpu_memory_budget_mib)
         rank = selection.rank(values, violations, tile_pairs=tile_pairs)
         distance = selection.crowding(values, rank)
         order = selection.order(rank, distance, config.popsize)
-        retained = batch.take(order)
-        values, violations, rank = values[order], violations[order], rank[order]
-        distance = selection.crowding(values, rank)
+        rank = rank[order]
+        distance = selection.crowding(values[order], rank)
         elapsed["ranking_s"] += time.perf_counter() - started
-        return retained, values, violations, rank, distance
+        return order, rank, distance
+
+    def select(batch, values, violations):
+        order, rank, distance = selection_indices(values, violations)
+        return batch.take(order), values[order], violations[order], rank, distance
 
     population, objectives, cv, rank, distance = select(population, objectives, cv)
     generation, expansions = 0, []
@@ -114,6 +117,10 @@ def evolve(evaluator, config, bounds, budget, evaluate_many, report, *, variatio
         combined = TowerBatch(torch.cat((population.xy, children.xy)), torch.cat((population.counts, children.counts)))
         population, objectives, cv, rank, distance = select(combined,
             torch.cat((objectives, child_values)), torch.cat((cv, child_cv)))
+        if refine_selected is not None:
+            refined = refine_selected(population, selection_indices)
+            if refined is not None:
+                population, objectives, cv, rank, distance = refined
         budget.completed_generations = generation
         report("evolution", f"第 {generation}/{config.max_generations} 代，已评价 {len(records)} 次，塔数范围 {bounds.lower}–{bounds.upper}（张量 {device}）")
     budget.stop_reason = "generation_limit"

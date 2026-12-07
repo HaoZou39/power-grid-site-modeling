@@ -34,6 +34,19 @@ def test_flow_length_policy(mode, device, at_threshold, selected, reason):
     assert (choice.selected, choice.reason, choice.endpoint_distance_m) == (selected, reason, distance)
 
 
+@pytest.mark.parametrize("device,pinned,reason", [
+    ("cuda:0", True, "pending_cluster_conflict"),
+    ("cuda:0", False, "below_length_threshold"),
+    ("cpu", True, "cuda_required_for_auto"),
+])
+def test_short_auto_only_prepares_fm_for_cuda_and_bound_clusters(device, pinned, reason):
+    base = load_default_config().routing
+    config = replace(base, flow_matching=replace(base.flow_matching, mode="auto"), devices=[device])
+    selection = select_flow(config, [0, 0], [100, 0], has_building_clusters=pinned)
+    assert selection.reason == reason
+    assert selection.enabled == (reason == "pending_cluster_conflict")
+
+
 def test_historical_tasks_default_off_and_reject_incompatible_fm():
     base = load_default_config().routing
     saved = asdict(base)
@@ -88,6 +101,16 @@ def test_only_selected_flow_snapshots_aligned_rgb(tmp_path, monkeypatch):
     snapshot = destination / "rgb_1m.npy"
     np.testing.assert_array_equal(np.load(snapshot), rgb)
     assert meta["input_hashes"][snapshot.name] == hashlib.sha256(snapshot.read_bytes()).hexdigest()
+
+    from config.routing_task import BuildingClusterPin, BuildingClusterZone
+    pin = BuildingClusterPin(digest="a" * 64, source={}, parameters={}, zones=[
+        BuildingClusterZone(id="a" * 16, rings=[[(1, 1), (4, 1), (4, 4), (1, 4)]],
+                            area_m2=9, patches=2, coverage=1.)])
+    short_config = replace(manual, devices=["cuda:0"], flow_matching=replace(manual.flow_matching, mode="auto"))
+    short_task = task.model_copy(update={"algorithm": RoutingParameters.model_validate(asdict(short_config)),
+                                         "building_cluster_zones": pin})
+    short_meta = snapshot_routing_scene(task.scene_name, tmp_path / "clusters", flow_task=short_task)
+    assert short_meta["input_hashes"][snapshot.name] == meta["input_hashes"][snapshot.name]
 
     _verify_snapshot_inputs(scene, destination, meta["input_hashes"], task)
     with rasterio.open(scene / "satellite.tif", "r+") as image:
@@ -204,6 +227,7 @@ def test_tiled_fm_matches_dense_sampler_interior_boundaries_and_gradients(device
     shape = (1130, 1278)
     rgb = rng.integers(0, 256, (*shape, 3), dtype=np.uint8)
     problem = SimpleNamespace(dem=rng.uniform(120, 410, shape).astype(np.float32),
+                              no_tower_zones=(), no_cross_zones=(),
                               blocked_distance=rng.uniform(0, 30, shape).astype(np.float32),
                               crossing_mask=rng.random(shape) < .23, tower_blocked=rng.random(shape) < .3,
                               road_control=rng.random(shape) < .2)
@@ -273,3 +297,26 @@ def test_frozen_fm_runs_via_registered_cpu_job_and_publishes(tmp_path, monkeypat
     assert summary["generation_count"] == config.max_generations
     routes = json.loads((directory / "routes_all_pareto.json").read_text())["routes"]
     assert routes and all(route["is_feasible"] and route["is_pareto"] for route in routes)
+
+
+@pytest.mark.parametrize("simple", [True, False])
+def test_short_auto_unreached_cluster_preserves_original_search(simple):
+    import torch
+    from shapely.geometry import box
+
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA required for automatic Flow Matching")
+    zone = box(23, 0, 23.2, .2)
+    problem = replace(routed_problem(), no_tower_zones=(zone,), no_cross_zones=(zone,), building_cluster_zones=(zone,))
+    config = full_config(["cuda:0"], generations=2)
+    if simple:
+        config = replace(config, pilot=replace(config.pilot, enabled_mechanisms=["astar", "rrt"]))
+    legacy = routing_search(problem, config)
+    auto = replace(config, flow_matching=replace(config.flow_matching, mode="auto"))
+    current = routing_search(problem, auto, flow_rgb=np.zeros((*problem.dem.shape, 3), dtype=np.uint8))
+    decision = current.execution["flow_matching"]
+    assert decision["selected"] == "existing" and decision["reason"] == "no_cluster_conflict"
+    assert not decision["model_loaded"]
+    assert current.execution["phase_evaluations"] == legacy.execution["phase_evaluations"]
+    assert current.pareto_indices == legacy.pareto_indices
+    assert [r.towers.tobytes() for r in current.routes] == [r.towers.tobytes() for r in legacy.routes]

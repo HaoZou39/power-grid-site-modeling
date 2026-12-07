@@ -339,7 +339,7 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 
 坐标网格身份共用 `frontend/src/map/site_frame.ts` 的 `sameSceneGrid`，比较 CRS、transform 和栅格宽高；版本信息不参与。结果面板同时由当前模式 active 和该模式的打开状态控制显隐，用 display:none 关闭且不卸载；关闭时分布明细 portal 一并隐藏。工作区切换不销毁筛选状态，也不重置另一模式的打开状态。公共 `experiments/output_writer.py` 的模型/config 类型只在类型检查时导入；数据 JSON 写入依赖在标准实验输出调用时导入，因此快照文件写入不加载建模或 PyTorch。
 
-选线 FM-Steer 实现在 `algorithms/routing/flow_matching/`。任务选择由 `policy.py` 计算，模型、设备场景、引导推理与局部改写由同一包维护。快照对齐由 `experiments/routing_flow_input.py` 完成。算法口径见 `markdown/ALGORITHMS_MODULE_SUMMARY.md`。
+选线 FM-Steer 实现在 `algorithms/routing/flow_matching/`。任务选择由 `policy.py` 计算，局部改写由 `rewrite.py` 编排，`zone_windows.py` 从已评价线路中定位受阻档段，`zone_potential.py` 为 `steering.py` 计算禁区作用于塔位和档段的梯度。快照对齐由 `experiments/routing_flow_input.py` 完成。算法口径见 `markdown/ALGORITHMS_MODULE_SUMMARY.md`。
 
 共享电力线的 ZIP 读取与分段索引位于 `data_tools/shapefile_archive.py` 和 `data_tools/power_lines.py`。`config/power_line_exclusions.py` 定义源记录和排除区间，`data_tools/power_line_exclusions.py` 沿原折线切分。`experiments/power_line_catalog.py` 管理发布版本、场景排除及任务快照，`backend/app/api/power_lines.py` 提供导入、图层与排除接口。地图交互位于 `frontend/src/map/` 的 `power_line_import.tsx`、`power_line_controls.tsx`、`power_line_overlay.ts` 和 `power_line_exclusion.tsx`。CPU 与张量选线共用 `modeling/routing/existing_lines.py` 和 `line_crossings.py` 的几何口径。
 

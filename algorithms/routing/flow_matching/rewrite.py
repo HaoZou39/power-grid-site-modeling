@@ -6,18 +6,25 @@ import time
 import numpy as np
 import torch
 
+from config.project_config import load_default_config
+from modeling.routing.evaluator import RouteEvaluator
 from modeling.routing.tensor_types import TowerBatch
+from ..strict_seed import eligible
+from ..pilot_reference.runtime import Candidate
 from ..evaluation_budget import UNBOUNDED
 from ..pilot_reference.tensor_population import TensorPopulation, ranked
 from ..pilot_reference.tensor_runtime import TensorRunState
 from .model import FOV_HALF, MAX_INTERIOR, TOWER_COUNTS, load_model
 from .scene import make_flow_scene
 from .steering import canonical_to_world_torch, sample_steered
+from .zone_windows import ZoneWindowPool, anchor_key
 
 
 class FlowRewriter:
-    def __init__(self, profile, seed, rgb):
+    def __init__(self, profile, seed, rgb, *, conflicts_only=False):
         self.profile = profile
+        self.conflicts_only = conflicts_only
+        self.zone_pool = ZoneWindowPool()
         self.seed = seed + 919
         self.rng = np.random.default_rng(self.seed)
         self.rgb = rgb
@@ -25,7 +32,9 @@ class FlowRewriter:
         self.model = None
         self.stats = dict.fromkeys(("fm_rewrite_calls", "fm_targets_selected", "fm_rewrite_candidates",
                                      "fm_rewrite_allowed", "fm_rewrite_feasible", "fm_rewrite_parent_wins",
-                                     "fm_rewrite_survivors", "fm_rewrite_ms"), 0)
+                                     "fm_rewrite_survivors", "fm_rewrite_ms", "fm_zone_conflict_routes",
+                                     "fm_zone_targets_selected", "fm_zone_candidates", "fm_zone_qualified",
+                                     "fm_zone_survivors", "fm_zone_partial_crop_targets"), 0)
 
     @staticmethod
     def _build_cond(m: int, stretch: float, span_m: float, chord_len: float) -> list[float]:
@@ -37,7 +46,7 @@ class FlowRewriter:
         return c
 
     def _window_geometry_valid(
-        self, sub_pts: np.ndarray, m: int, span_m: float
+        self, sub_pts: np.ndarray, m: int, span_m: float, *, zone=False
     ) -> tuple[bool, float, float, np.ndarray | None]:
         """Validate canonical crop bounds and compute bottleneck inefficiency score."""
         a, b = sub_pts[0], sub_pts[-1]
@@ -51,7 +60,9 @@ class FlowRewriter:
 
         half_extent = FOV_HALF * math.sqrt(2.0) * chord_len + 4.0
         cx, cy = 0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])
-        if (cx - half_extent < 1.0 or cx + half_extent > self.rgb.shape[1] - 1.0
+        if zone and (np.any(sub_pts < 0) or np.any(sub_pts > [self.rgb.shape[1], self.rgb.shape[0]])):
+            return False, 0.0, 0.0, None
+        if not zone and (cx - half_extent < 1.0 or cx + half_extent > self.rgb.shape[1] - 1.0
                 or cy - half_extent < 1.0 or cy + half_extent > self.rgb.shape[0] - 1.0):
             return False, 0.0, 0.0, None
 
@@ -75,6 +86,15 @@ class FlowRewriter:
     @torch.no_grad()
     def _select_windows(self, population: TensorPopulation, state: TensorRunState) -> list[dict]:
         """Select up to n_targets bottleneck sub-chains across near-feasible and Pareto/near-Pareto routes."""
+        zones = self.zone_pool.select(state, self.profile, self.stats, self._window_geometry_valid, self.conflicts_only)
+        self.stats["fm_zone_targets_selected"] += len(zones)
+        for target in zones:
+            half_extent = FOV_HALF * np.abs(target["b"] - target["a"]).sum()
+            centre = .5 * (target["a"] + target["b"])
+            partial = (centre - half_extent < 0).any() or (centre + half_extent > [self.rgb.shape[1], self.rgb.shape[0]]).any()
+            self.stats["fm_zone_partial_crop_targets"] += int(partial)
+        if self.conflicts_only or len(zones) >= self.profile.n_targets:
+            return zones
         pts_all = state.points(population.routes).detach().cpu().numpy()
         counts = population.routes.counts.detach().cpu().numpy()
         viol = population.values.violation.detach().cpu().numpy()
@@ -84,7 +104,7 @@ class FlowRewriter:
 
         eligible = np.flatnonzero(counts >= 2)
         if not len(eligible):
-            return []
+            return zones
 
         selected_routes: list[tuple[int, bool, tuple[int, int] | None]] = []  # (route_idx, is_infeas, bad_span_range)
         infeas = eligible[viol[eligible] > 0.0]
@@ -141,7 +161,7 @@ class FlowRewriter:
                 selected_routes.extend((int(r), False, None) for r in chosen_o)
 
         if not selected_routes:
-            return []
+            return zones
 
         # Sample candidate windows and batch crossing-mask probe on GPU for bottleneck scoring.
         cand_list: list[dict] = []
@@ -206,23 +226,19 @@ class FlowRewriter:
                 cand_list.append(best_local)
 
         if not cand_list:
-            return []
+            return zones
 
-        if self.cache is None:
-            self.cache = make_flow_scene(state.problem, self.rgb, self.device, state.config.gpu_memory_budget_mib)
-            self.stats["fm_texture_storage"] = self.cache.texture_storage
+        self._ensure_scene(state)
         all_probe = torch.from_numpy(np.vstack(probe_pts)).to(self.device, dtype=torch.float32)
         cross_probs = self.cache.sample_crossing_prob(all_probe).detach().cpu().numpy()
         for cand, (s0, s1) in zip(cand_list, probe_slices):
             cand["score"] = cand["geom_score"] + 2.0 * float(cross_probs[s0:s1].mean())
 
         cand_list.sort(key=lambda d: -d["score"])
-        chosen: list[dict] = []
-        seen_anchors: set[tuple] = set()
+        chosen = zones.copy()
+        seen_anchors = {anchor_key(t) for t in zones}
         for cand in cand_list:
-            a, b, m = cand["a"], cand["b"], cand["m"]
-            key = (int(round(a[0] / 25.0)), int(round(a[1] / 25.0)),
-                   int(round(b[0] / 25.0)), int(round(b[1] / 25.0)), m)
+            key = anchor_key(cand)
             if key in seen_anchors:
                 continue
             seen_anchors.add(key)
@@ -230,6 +246,37 @@ class FlowRewriter:
             if len(chosen) >= self.profile.n_targets:
                 break
         return chosen
+
+    def _ensure_scene(self, state):
+        if self.cache is None:
+            self.cache = make_flow_scene(state.problem, self.rgb, state.device, state.config.gpu_memory_budget_mib)
+            self.stats["fm_texture_storage"] = self.cache.texture_storage
+
+    def _parents(self, targets, population, state):
+        ids = population.ids.tolist() if any("route_idx" in t for t in targets) else ()
+        parents = []
+        for target in targets:
+            index = target["zone_parent_id"] if "zone_parent_id" in target else ids[target["route_idx"]]
+            route, ev = state.budget.records[index]
+            parents.append(Candidate(route, ev, index))
+        return state.from_candidates(parents)
+
+    def _qualified_zones(self, state, clean, allowed, zone_rows):
+        indices = (allowed & zone_rows).nonzero().flatten()
+        if not len(indices):
+            return
+        checked = RouteEvaluator(state.problem)
+        max_k = load_default_config().routing_result.max_tortuosity
+        seen = set()
+        valid = []
+        for route in clean.take(indices).routes():
+            key = route.towers.tobytes()
+            accepted = (key not in seen and key not in state.host.candidates and
+                        eligible(state.problem, route, checked.evaluate(route), max_k))
+            valid.append(accepted)
+            if accepted:
+                seen.add(key)
+        allowed[indices] = torch.as_tensor(valid, device=state.device)
 
     @torch.no_grad()
     def __call__(self, population, bounds, state, select):
@@ -242,6 +289,7 @@ class FlowRewriter:
             self.stats["fm_rewrite_ms"] += (time.perf_counter() - started) * 1000
             return population
 
+        self._ensure_scene(state)
         if self.model is None:
             self.model = load_model(self.device)
             self.gen = torch.Generator(device=self.device).manual_seed(self.seed)
@@ -257,8 +305,17 @@ class FlowRewriter:
         cond = torch.tensor([self._build_cond(t["m"], t["stretch"], span_m, t["chord_len"]) for t in targets],
                             device=self.device, dtype=torch.float32)
         patches = self.cache.extract_patches(a_t, b_t, span_m)
+        has_zones = any("zone_parent_id" in t for t in targets)
+        guided = {}
+        if has_zones:
+            uv = np.zeros((k, MAX_INTERIOR, 2), dtype=np.float32)
+            for i, t in enumerate(targets):
+                if "zone_parent_id" in t:
+                    uv[i, :t["m"]] = t["parent_uv"]
+            zone_mask = torch.tensor(["zone_parent_id" in t for t in targets], device=self.device)
+            guided = {"parent_uv": torch.as_tensor(uv, device=self.device), "zone_rows": zone_mask}
         steer_uv = sample_steered(self.model, self.cache, patches, m_t, cond, a_t, b_t, span_m,
-                                  self.profile, self.gen)
+                                  self.profile, self.gen, **guided)
         # Map [K, num_samples, 5, 2] -> [K*num_samples, 5, 2] world coords (float64) and project invalid towers.
         ns = self.profile.num_samples
         uv_flat = steer_uv.reshape(k * ns, MAX_INTERIOR, 2)
@@ -274,11 +331,18 @@ class FlowRewriter:
         world_xy[valid_m] = state.geometry.project(pts_flat, proj_rad, prefer_clearance=state.core.smooth_clearance_bias)
 
         # Stitch replaced m-tower interior windows cleanly back into full population routes.
-        route_idx_rep = torch.tensor([t["route_idx"] for t in targets], device=self.device, dtype=torch.long).repeat_interleave(ns)
+        if has_zones:
+            source = self._parents(targets, population, state)
+            route_idx_rep = torch.arange(k, device=self.device).repeat_interleave(ns)
+            zone_rows = zone_mask.repeat_interleave(ns)
+            self.stats["fm_zone_candidates"] += int(zone_rows.sum().item())
+        else:
+            source = population
+            route_idx_rep = torch.tensor([t["route_idx"] for t in targets], device=self.device).repeat_interleave(ns)
         start_rep = torch.tensor([t["start_i"] for t in targets], device=self.device, dtype=torch.long).repeat_interleave(ns)
 
-        cand_xy = population.routes.xy[route_idx_rep].clone()
-        cand_counts = population.routes.counts[route_idx_rep].clone()
+        cand_xy = source.routes.xy[route_idx_rep].clone()
+        cand_counts = source.routes.counts[route_idx_rep].clone()
         rows_rep = torch.arange(k * ns, device=self.device, dtype=torch.long)
         col_off = torch.arange(MAX_INTERIOR, device=self.device, dtype=torch.long)
         r_flat = rows_rep[:, None].expand_as(valid_m)[valid_m]
@@ -292,23 +356,33 @@ class FlowRewriter:
         self.stats["fm_rewrite_candidates"] += len(clean)
         self.stats["fm_rewrite_allowed"] += int(allowed.sum().item())
 
+        if has_zones:
+            allowed &= ~zone_rows | (cand_counts == clean.counts)
+            self._qualified_zones(state, clean, allowed, zone_rows)
         if not bool(allowed.any()):
             self.stats["fm_rewrite_ms"] += (time.perf_counter() - started) * 1000.0
             return population
 
         fm_window = state.budget.window("fm_rewrite", UNBOUNDED)
         scored = state.score(clean, fm_window, allowed=allowed, origin="fm_rewrite")
-        valid_idx = (scored.ids >= 0).nonzero().flatten()
+        valid = scored.ids >= 0
+        if has_zones:
+            valid &= ~zone_rows | (scored.values.violation <= 0)
+            qualified_zone_ids = scored.ids[valid & zone_rows]
+            self.stats["fm_zone_qualified"] += len(qualified_zone_ids)
+        valid_idx = valid.nonzero().flatten()
         if not len(valid_idx):
             self.stats["fm_rewrite_ms"] += (time.perf_counter() - started) * 1000.0
             return population
 
         scored_v = scored.take(valid_idx)
-        parents_v = population.take(route_idx_rep[valid_idx])
+        parents_v = source.take(route_idx_rep[valid_idx])
         self.stats["fm_rewrite_feasible"] += int((scored_v.values.violation <= 0).sum().item())
         self.stats["fm_rewrite_parent_wins"] += int(state.better(parents_v, scored_v).sum().item())
 
         next_pop = select(TensorPopulation.concatenate([population, scored_v]))
+        if has_zones:
+            self.stats["fm_zone_survivors"] += int(torch.isin(qualified_zone_ids, next_pop.ids).sum().item())
         survived = torch.isin(next_pop.ids, scored_v.ids)
         self.stats["fm_rewrite_survivors"] += int(survived.sum().item())
         self.stats["fm_rewrite_ms"] += (time.perf_counter() - started) * 1000.0

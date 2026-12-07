@@ -8,6 +8,7 @@ import torch.nn.functional as F
 
 from modeling.routing.device_memory import require_workspace
 from .scene import FlowScene, _patch_mean, _patch_min
+from .zone_potential import ZonePotential
 
 
 # A two-pixel halo supplies the bilinear neighbors at the tile boundary.
@@ -32,6 +33,7 @@ class TiledFlowScene(FlowScene):
         self._validate_rgb(problem, rgb)
         self.problem = problem
         self.rgb = rgb
+        self.zone_potential = ZonePotential.from_problem(problem)
         # Steering revisits small point batches at every ODE step. Keep those
         # two fields resident independently of the larger imagery patches.
         self.patch_tiles = OrderedDict()

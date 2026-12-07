@@ -73,6 +73,8 @@ def _steering_step(
 
         # Prioritize hard feasibility (clearance + span) strongly; gentle crossing polish only.
         obj = 1.0 * loss_clr + 0.15 * loss_span + 0.025 * loss_crs
+        if scene.zone_potential is not None:
+            obj = obj + scene.zone_potential.linearized_loss(chain_w, m, margin_m)
         (grad_uv,) = torch.autograd.grad(obj, x_hat_var)
 
     # Chain rule: grad_uv = chord_len * R^T * grad_world; factor 0.45 yields exact Newton step on (margin - clr)^2.
@@ -88,15 +90,9 @@ def _steering_step(
     return (x_uv + delta_uv).detach()
 
 
-@torch.no_grad()
-def sample_steered(model, scene, patch, counts, conditions, a, b, span_m, profile, generator):
-    samples = profile.num_samples
-    encoded = tuple(item.repeat_interleave(samples, dim=0) for item in model.encode_map(patch))
-    m, cond, start, end = (item.repeat_interleave(samples, dim=0) for item in (counts, conditions, a, b))
-    span = start.new_full((len(start),), span_m)
-    towers = model.sample_prior(m, generator=generator)
+def _integrate(model, scene, encoded, towers, m, cond, start, end, span, profile, first_step, zone_step):
     dt = 1.0 / profile.ode_steps
-    for step in range(profile.ode_steps):
+    for step in range(first_step, profile.ode_steps):
         t = towers.new_full((len(towers),), step * dt)
         velocity = model.predict_velocity(encoded, towers, m, t, cond)
         midpoint = towers + 0.5 * dt * velocity
@@ -105,8 +101,44 @@ def sample_steered(model, scene, patch, counts, conditions, a, b, span_m, profil
         towers = towers + dt * midpoint_velocity
         if step >= profile.steer_start_step:
             towers = _steering_step(scene, towers, midpoint_velocity, max(0.0, 1.0 - (step + 1) * dt),
-                                    m, start, end, span, margin_m=4.0, max_step_m=4.0)
+                                    m, start, end, span, margin_m=4.0, max_step_m=zone_step or 4.0)
     for _ in range(profile.polish_steps):
         towers = _steering_step(scene, towers, torch.zeros_like(towers), 0.0, m, start, end, span,
-                                margin_m=3.8, max_step_m=5.0)
+                                margin_m=3.8, max_step_m=zone_step or 5.0)
     return towers
+
+
+@torch.no_grad()
+def sample_steered(model, scene, patch, counts, conditions, a, b, span_m, profile, generator,
+                   *, parent_uv=None, zone_rows=None):
+    samples = profile.num_samples
+    encoded = tuple(item.repeat_interleave(samples, dim=0) for item in model.encode_map(patch))
+    m, cond, start, end = (item.repeat_interleave(samples, dim=0) for item in (counts, conditions, a, b))
+    span = start.new_full((len(start),), span_m)
+    prior = model.sample_prior(m, generator=generator)
+    if parent_uv is None:
+        return _integrate(model, scene, encoded, prior, m, cond, start, end, span, profile, 0, None)
+
+    # Split the existing samples between learning a fresh route and retaining the
+    # parent's local corridor. Both branches share the original seeded prior draws.
+    local = zone_rows.repeat_interleave(samples) & (torch.arange(len(m), device=m.device) % samples % 2 == 0)
+    output = torch.empty_like(prior)
+    for pick, from_parent in ((~local, False), (local, True)):
+        if not bool(pick.any()):
+            continue
+        subset = tuple(item[pick] for item in encoded)
+        x = prior[pick]
+        first_step, zone_step = 0, None
+        if from_parent:
+            # The prior has a straight-chord mean. Keep only its stochastic
+            # residual when perturbing a known parent in its final ODE interval.
+            slot = torch.arange(1, MAX_INTERIOR + 1, device=m.device)[None, :]
+            station = slot / (m[pick, None] + 1) - 0.5
+            chord = torch.stack((station, torch.zeros_like(station)), dim=-1)
+            noise = (x - chord) * (slot <= m[pick, None])[..., None]
+            x = parent_uv.repeat_interleave(samples, dim=0)[pick] + noise / profile.ode_steps
+            first_step = profile.ode_steps - 1
+            zone_step = span_m / profile.ode_steps
+        output[pick] = _integrate(model, scene, subset, x, m[pick], cond[pick], start[pick],
+                                  end[pick], span[pick], profile, first_step, zone_step)
+    return output

@@ -73,6 +73,10 @@ assert.equal(routingEndpointNotice({ stop_reason: "generation_limit" }), "");
 assert.match(routingEndpointNotice({ stop_reason: "endpoint_unreachable", unreachable_endpoints: ["end"] }), /^终点/);
 assert.match(routingEndpointNotice({ stop_reason: "endpoint_unreachable", unreachable_endpoints: ["end", "start"] }), /^起点和终点/);
 assert.equal(routingFlowMatchingNotice({}), "");
+assert.match(routingFlowMatchingNotice({ execution_details: { flow_matching: { mode: "auto", reason: "cluster_conflict", stats: { fm_zone_candidates: 3, fm_zone_qualified: 0 } } } }), /生成 3 条，0 条通过整线复核/);
+for (const [reason, text] of [["cluster_conflict", "局部绕开楼群"], ["no_cluster_conflict", "未遇到"], ["no_supported_cluster_window", "未找到"]]) {
+  assert.ok(routingFlowMatchingNotice({ execution_details: { flow_matching: { mode: "auto", reason } } }).includes(text));
+}
 for (const [reason, text] of [
   ["manual", "手动开启"], ["length_threshold_met", "达到长度阈值"], ["below_length_threshold", "端点距离低于 FM 阈值"],
   ["cuda_required_for_auto", "自动模式需要 CUDA"], ["imagery_unavailable", "场景影像不可用"],

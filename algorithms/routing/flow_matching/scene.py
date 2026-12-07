@@ -6,6 +6,7 @@ import torch.nn.functional as F
 
 from modeling.routing.device_memory import require_workspace
 from .model import FOV_HALF, PATCH_SIZE, SUB_FACTOR
+from .zone_potential import ZonePotential
 
 
 def _patch_mean(values):
@@ -26,6 +27,7 @@ class FlowScene:
 
         self._validate_rgb(problem, rgb)
         require_workspace(device, h * w * 56, gpu_memory_budget_mib)
+        self.zone_potential = ZonePotential.from_problem(problem)
         crs_t = torch.from_numpy(np.array(problem.crossing_mask, dtype=np.float32, copy=True)).to(device)
         if problem.blocked_distance is None:
             bdist = torch.full((h, w), 9999.0, device=device, dtype=torch.float32)

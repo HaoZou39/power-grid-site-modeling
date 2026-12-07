@@ -32,9 +32,9 @@ export function RoutingAlgorithmControls({ edit, update, budget, inventory }: {
       {edit.tensorPilot && Boolean(edit.pilotParameters.contextual_q_learning) && <>
         <label className="hud-check"><input type="checkbox" checked={edit.contextualQLearningEnabled}
           onChange={(event) => update(edit.toggleMechanism("ctx_ql", event.target.checked))} />上下文塔数 Q-learning（CTX-QL）</label>
-        <p className="hud-note">普通选线默认开启。启用 FM 时使用其内置的塔数调度。</p>
+        <p className="hud-note">普通选线与短线楼群绕行沿用此设置。长线 FM 使用内置塔数调度。</p>
       </>}
-      {edit.tensorPilot && <label>FM 自动启用阈值（m）<input className="routing-algorithm-control" type="number" min="0" step="any"
+      {edit.tensorPilot && <label title="低于此长度的线路，在搜索遇到可修的楼群冲突时也可启用 FM。自动模式需要 CUDA 和卫星影像。">FM 长线阈值（m）<input className="routing-algorithm-control" type="number" min="0" step="any"
         value={String(flow.min_length_m ?? "")}
         onChange={(event) => update(edit.flowMatchingParameter("min_length_m", event.target.value))} /></label>}
       {edit.algorithm.search_strategy === "pilot_reference" && "initialization_mode" in edit.pilotParameters && <>

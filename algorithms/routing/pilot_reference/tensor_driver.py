@@ -169,16 +169,18 @@ def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=Non
     if max_generations is not None:
         config = replace(config, max_generations=max_generations)
     mechanisms = set(config.pilot.enabled_mechanisms)
-    if local_rewrite is None and mechanisms <= {"cpu_driver", "rrt", "astar"}:
+    simple_driver = mechanisms <= {"cpu_driver", "rrt", "astar"}
+    if local_rewrite is None and simple_driver:
         from ..components import tensor_driver
         return tensor_driver(evaluator, config, initial, budget, rng, report)
     shape_samples = config.pilot.core.bispace_samples if "corridor_bispace" in mechanisms else 0
-    contextual = local_rewrite is not None or "ctx_ql" in mechanisms
+    fm_scheduler = local_rewrite is not None and not getattr(local_rewrite, "conflicts_only", False)
+    contextual = fm_scheduler or "ctx_ql" in mechanisms
     controller = None
     if contextual:
         from .cd_contextual_q_learning import ContextualDimensionQLearner
         controller = ContextualDimensionQLearner(config.pilot.contextual_q_learning,
-                                                 credit_requested_action=local_rewrite is not None)
+                                                 credit_requested_action=fm_scheduler)
     elif "cd_rl" in mechanisms:
         from .cd_lookahead import CorridorDimensionLookahead
         controller = CorridorDimensionLookahead(config.pilot.lookahead)
@@ -207,6 +209,25 @@ def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=Non
         elapsed["ranking_s"] += time.perf_counter()-started
         return result
     try:
+        if simple_driver and not fm_scheduler:
+            from ..components import tensor_driver
+
+            def refine_selected(routes, selection_indices):
+                state.remember()
+                retained = None
+
+                def select_rewrites(pool):
+                    nonlocal retained
+                    order, rank, crowd = selection_indices(pool.values.objectives, pool.values.violation)
+                    chosen = pool.take(order)
+                    batch = chosen.routes.active_view().padded(routes.xy.shape[1])
+                    retained = batch, chosen.values.objectives, chosen.values.violation, rank, crowd
+                    return chosen
+
+                local_rewrite(state.reuse(routes, 0), initial.bounds, state, select_rewrites)
+                return retained
+
+            return tensor_driver(evaluator, config, initial, budget, rng, report, refine_selected=refine_selected)
         from modeling.routing.types import Route
         population = state.from_candidates([state.host.lookup(Route(p.genes)) for p in initial.population])
         bounds = initial.bounds
