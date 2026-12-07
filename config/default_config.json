@@ -268,6 +268,15 @@
         "max_span_checks": 1000000,
         "max_route_towers": 256
     },
+    "routing_detour": {
+        "enabled": true,
+        "failed_rrt_attempts": 8,
+        "max_attempts_per_generation": 2,
+        "max_attempts_per_run": 12,
+        "max_window_spans": 6,
+        "max_seconds_per_attempt": 0.35,
+        "candidate_scan_limit": 64
+    },
     "routing_result": {
         "building_clearance_merge_tolerance_m": 5,
         "terrain_range_tolerance_m": 0.2,

@@ -57,6 +57,8 @@ class RunState:
     planner_paths: dict = field(default_factory=dict)
     planner_seed_bank: dict = field(default_factory=lambda: {False: [], True: []})
     _clearance: object = None
+    detour_settings: object = None
+    detour_pool: object = None
 
     @property
     def evaluator(self):

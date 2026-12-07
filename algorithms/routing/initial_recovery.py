@@ -11,6 +11,11 @@ def recover_initial_population(initial, evaluator, budget, report):
     settings = load_default_config()
     limit = settings.routing_result.max_tortuosity
     problem = evaluator.problem
+    state = getattr(initial, "run_state", None)
+    if (state is not None and settings.routing_detour.enabled and problem.no_cross_zones
+            and "global_injection" in state.config.pilot.enabled_mechanisms):
+        state.detour_settings = settings
+        state.diagnostics["local_detour_limits"] = asdict(settings.routing_detour)
     if any(eligible(problem, route, checked, limit) for route, checked in budget.records):
         return {"status": "skipped", "reason": "eligible_seed", "max_tortuosity": limit}
 
@@ -18,7 +23,6 @@ def recover_initial_population(initial, evaluator, budget, report):
         report("initialization", "初始线路均未达标，正在补充搜索可落塔且可跨越的绕行路线")
 
     checkpoint()
-    state = getattr(initial, "run_state", None)
     route, stats = recover_strict_seed(state.evaluator if state is not None else evaluator,
                                       max_tortuosity=limit, limits=settings.routing_recovery,
                                       checkpoint=checkpoint)

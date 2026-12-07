@@ -82,6 +82,7 @@ def test_recovered_route_reaches_real_evolution_and_exact_archive(monkeypatch, b
     assert any(np.array_equal(route.towers, seed.towers) for route, _ in initial.candidates)
     if backend == "pilot_tensor":
         assert initial.run_state.lookup(seed).evaluation_index == 1
+        assert initial.run_state.detour_settings.routing_detour.enabled
     index = next(i for i, route in enumerate(result.routes) if np.array_equal(route.towers, seed.towers))
     assert result.evaluations[index].is_feasible and result.evaluation_indices[index] == 2
 

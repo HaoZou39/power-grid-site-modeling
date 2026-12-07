@@ -503,6 +503,29 @@ class RoutingRecoveryConfig:
 
 
 @dataclass(frozen=True)
+class RoutingDetourConfig:
+    enabled: bool
+    failed_rrt_attempts: int
+    max_attempts_per_generation: int
+    max_attempts_per_run: int
+    max_window_spans: int
+    max_seconds_per_attempt: float
+    candidate_scan_limit: int
+
+    def __post_init__(self) -> None:
+        if type(self.enabled) is not bool:
+            raise ValueError("routing_detour.enabled must be boolean")
+        for name in ("failed_rrt_attempts", "max_attempts_per_generation", "max_attempts_per_run",
+                     "max_window_spans", "candidate_scan_limit"):
+            value = getattr(self, name)
+            if type(value) is not int or value < 1:
+                raise ValueError(f"routing_detour.{name} must be a positive integer")
+        seconds = self.max_seconds_per_attempt
+        if type(seconds) not in (float, int) or not math.isfinite(seconds) or seconds <= 0:
+            raise ValueError("routing_detour.max_seconds_per_attempt must be finite and positive")
+
+
+@dataclass(frozen=True)
 class RoutingResultConfig:
     """结果筛选与精修参数。初始化补搜也使用发布端的曲折系数门槛。"""
 
@@ -643,6 +666,7 @@ class ProjectConfig:
     routing_building_clearance_target_m: float | None
     routing_building_clearance_filter_m: float | None
     routing_recovery: RoutingRecoveryConfig
+    routing_detour: RoutingDetourConfig
     routing_result: RoutingResultConfig
     multistart_adam: MultiStartAdamConfig
     vae_like_multihead: VAELikeMultiheadConfig
@@ -717,6 +741,7 @@ def load_project_config(path: str | Path) -> ProjectConfig:
         routing_building_clearance_target_m=raw["routing_building_clearance_target_m"],
         routing_building_clearance_filter_m=raw["routing_building_clearance_filter_m"],
         routing_recovery=RoutingRecoveryConfig(**raw["routing_recovery"]),
+        routing_detour=RoutingDetourConfig(**raw["routing_detour"]),
         routing_result=RoutingResultConfig(**raw["routing_result"]),
         multistart_adam=MultiStartAdamConfig(**raw["multistart_adam"]),
         vae_like_multihead=VAELikeMultiheadConfig(**vae_raw),

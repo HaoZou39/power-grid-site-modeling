@@ -12,7 +12,7 @@ from modeling.routing.geometry import DISTANCE_TOL_M, horizontal_tortuosity
 from modeling.routing.types import Route
 
 
-class _Exhausted(Exception):
+class SearchBudgetExhausted(Exception):
     pass
 
 
@@ -28,13 +28,13 @@ def eligible(problem, route, evaluation, max_tortuosity):
         route.towers, problem.constraints.tower_radius_m, clearance) >= clearance).all())
 
 
-def _grid(evaluator, step, max_length, max_cells, check):
+def _grid(evaluator, start, end, step, max_length, max_cells, check):
     p = evaluator.problem
-    separation = p.end - p.start
+    separation = end - start
     distance = np.linalg.norm(separation)
     direction = separation / distance
     # The start/end distance sum is a lower bound on every route visiting the point.
-    centre = (p.start + p.end) / 2
+    centre = (start + end) / 2
     size = np.array([p.frame.width, p.frame.height])
     # Twice the map diagonal covers every point, even for a very loose user limit.
     bound = min(max_length, 2 * np.linalg.norm(size))
@@ -47,14 +47,14 @@ def _grid(evaluator, step, max_length, max_cells, check):
     cells = int(shape[0]) * int(shape[1])
     if cells > max_cells:
         return None, cells
-    accepted = [np.stack([p.start, p.end])]
+    accepted = [np.stack([start, end])]
     for lo in range(0, cells, 1024):
         check()
         ids = np.arange(lo, min(lo + 1024, cells))
         origin = (np.column_stack([ids % shape[0], ids // shape[0]]) + first) * step
         xy = (origin + np.minimum(size, origin + step)) / 2
-        left = np.linalg.norm(xy - p.start, axis=1)
-        right = np.linalg.norm(xy - p.end, axis=1)
+        left = np.linalg.norm(xy - start, axis=1)
+        right = np.linalg.norm(xy - end, axis=1)
         xy = xy[(left + right <= max_length + DISTANCE_TOL_M) & (left > 0) & (right > 0)]
         if len(xy):
             valid = xy[evaluator.towers_allowed(xy)]
@@ -65,12 +65,18 @@ def _grid(evaluator, step, max_length, max_cells, check):
     return np.vstack(accepted), cells
 
 
-def _search(evaluator, xy, max_length, limits, stats, check):
+def _turn_allowed(vector, deltas, limit):
+    cross = vector[0] * deltas[:, 1] - vector[1] * deltas[:, 0]
+    dot = vector[0] * deltas[:, 0] + vector[1] * deltas[:, 1]
+    return np.arctan2(np.abs(cross), dot) <= limit
+
+
+def _search(evaluator, xy, max_length, limits, stats, check, incoming, outgoing):
     from scipy.spatial import cKDTree
 
     p = evaluator.problem
     tree = cKDTree(xy)
-    remaining = np.linalg.norm(xy - p.end, axis=1)
+    remaining = np.linalg.norm(xy - xy[1], axis=1)
     costs = np.full(len(xy), np.inf)
     costs[0] = 0.
     parents = np.full(len(xy), -1, dtype=int)
@@ -88,31 +94,48 @@ def _search(evaluator, xy, max_length, limits, stats, check):
                 i = parents[i]
             return Route(xy[path[::-1]][1:-1])
         if stats["expansions"] >= limits.max_expansions:
-            raise _Exhausted("expansions")
+            raise SearchBudgetExhausted("expansions")
         stats["expansions"] += 1
         neighbors = np.asarray(tree.query_ball_point(xy[i], p.constraints.max_span_m + DISTANCE_TOL_M))
         deltas = xy[neighbors] - xy[i]
         lengths = np.linalg.norm(deltas, axis=1)
         tentative = cost + lengths
         usable = (tentative < costs[neighbors]) & (tentative + remaining[neighbors] <= max_length + DISTANCE_TOL_M)
-        if i != 0:
-            previous = xy[i] - xy[parents[i]]
-            cross = previous[0] * deltas[:, 1] - previous[1] * deltas[:, 0]
-            dot = previous[0] * deltas[:, 0] + previous[1] * deltas[:, 1]
-            usable &= np.arctan2(np.abs(cross), dot) <= turn_limit
-            usable &= (neighbors == 1) | (lengths >= 2 * p.constraints.tower_radius_m - DISTANCE_TOL_M)
+        previous = xy[i] - xy[parents[i]] if i != 0 else incoming
+        if previous is not None:
+            usable &= _turn_allowed(previous, deltas, turn_limit)
+            spaced = lengths >= 2 * p.constraints.tower_radius_m - DISTANCE_TOL_M
+            usable &= spaced if outgoing is not None else (neighbors == 1) | spaced
+        if outgoing is not None:
+            end_edge = neighbors == 1
+            usable[end_edge] &= _turn_allowed(outgoing, deltas[end_edge], turn_limit)
         neighbors, tentative = neighbors[usable], tentative[usable]
         for lo in range(0, len(neighbors), 256):
             check()
             group, distances = neighbors[lo:lo + 256], tentative[lo:lo + 256]
             if stats["span_checks"] + len(group) > limits.max_span_checks:
-                raise _Exhausted("span_checks")
+                raise SearchBudgetExhausted("span_checks")
             stats["span_checks"] += len(group)
             clear = evaluator.spans_allowed(np.broadcast_to(xy[i], (len(group), 2)), xy[group])
             for j, value in zip(group[clear], distances[clear]):
                 costs[j], parents[j] = value, i
                 heapq.heappush(heap, (value + remaining[j], value, j))
     return None
+
+
+def grid_path_between(evaluator, start, end, *, step, max_length, limits, stats, scale_stats,
+                      check, incoming=None, outgoing=None):
+    """Search one grid scale between fixed anchors, enforcing their exterior turn directions."""
+    xy, cells = _grid(evaluator, start, end, step, max_length, limits.max_cells_per_scale, check)
+    scale_stats["grid_cells"] = cells
+    if xy is None:
+        scale_stats["status"] = "cell_limit"
+        return None
+    scale_stats["graph_nodes"] = len(xy)
+    route = _search(evaluator, xy, max_length, limits, stats, check, incoming, outgoing)
+    if route is None:
+        scale_stats["status"] = "no_path"
+    return route
 
 
 def recover_strict_seed(evaluator, *, max_tortuosity: float, limits: RoutingRecoveryConfig, checkpoint=None):
@@ -151,7 +174,7 @@ def recover_strict_seed(evaluator, *, max_tortuosity: float, limits: RoutingReco
             now = perf_counter()
             next_notification = now + 0.25
         if now >= deadline:
-            raise _Exhausted("time")
+            raise SearchBudgetExhausted("time")
 
     try:
         check()
@@ -163,15 +186,9 @@ def recover_strict_seed(evaluator, *, max_tortuosity: float, limits: RoutingReco
             check()
             row = {"step_m": step}
             stats["scales"].append(row)
-            xy, cells = _grid(evaluator, step, max_length, limits.max_cells_per_scale, check)
-            row["grid_cells"] = cells
-            if xy is None:
-                row["status"] = "cell_limit"
-                continue
-            row["graph_nodes"] = len(xy)
-            route = _search(evaluator, xy, max_length, limits, stats, check)
+            route = grid_path_between(evaluator, p.start, p.end, step=step, max_length=max_length,
+                                      limits=limits, stats=stats, scale_stats=row, check=check)
             if route is None:
-                row["status"] = "no_path"
                 continue
             check()
             # The exact evaluator checks all pairs of tower footprints.
@@ -188,7 +205,7 @@ def recover_strict_seed(evaluator, *, max_tortuosity: float, limits: RoutingReco
                 row["status"] = "eligible"
                 return finish("found", route)
             row["status"] = "failed_recheck"
-    except _Exhausted as exc:
+    except SearchBudgetExhausted as exc:
         if stats["scales"] and "status" not in stats["scales"][-1]:
             stats["scales"][-1]["status"] = "budget_exhausted"
         stats["budget"] = str(exc)

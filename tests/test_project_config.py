@@ -52,7 +52,7 @@ def test_target_grid_is_explicit_metric_utm(tmp_path,damage):
         load_project_config(_write(tmp_path,mutate))
 
 
-@pytest.mark.parametrize("section", ["modeling", "common", "cma_es", "guided_search", "multistart_adam", "vae_like_multihead", "routing_recovery"])
+@pytest.mark.parametrize("section", ["modeling", "common", "cma_es", "guided_search", "multistart_adam", "vae_like_multihead", "routing_recovery", "routing_detour"])
 def test_missing_or_unknown_parameters_are_rejected(tmp_path, section) -> None:
     def drop(raw):
         raw[section].pop(next(iter(raw[section])))
@@ -82,6 +82,16 @@ def test_project_device_must_be_usable_by_every_plugin(tmp_path, device) -> None
 
     with pytest.raises(ValueError, match="modeling.device"):
         load_project_config(_write(tmp_path, mutate))
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("enabled", 1), ("failed_rrt_attempts", 0), ("candidate_scan_limit", True),
+    ("max_attempts_per_generation", -1), ("max_attempts_per_run", 0), ("max_window_spans", 1.5),
+    ("max_seconds_per_attempt", float("nan")),
+])
+def test_local_detour_requires_bounded_work(tmp_path, field, value):
+    with pytest.raises(ValueError, match=f"routing_detour.{field}"):
+        load_project_config(_write(tmp_path, lambda raw: raw["routing_detour"].update({field: value})))
 
 
 def test_every_project_device_is_accepted_by_every_plugin(tmp_path) -> None:

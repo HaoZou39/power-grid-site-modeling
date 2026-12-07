@@ -13,6 +13,7 @@ def test_default_routing_values_have_one_source():
     raw = json.loads(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))
     assert asdict(load_default_config().routing) == raw["routing"]
     assert asdict(load_default_config().routing_recovery) == raw["routing_recovery"]
+    assert asdict(load_default_config().routing_detour) == raw["routing_detour"]
     assert OBJECTIVE_NAMES == ("tower_count", "length_3d_m", "crossing_3d_m")
 
 

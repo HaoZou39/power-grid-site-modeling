@@ -142,8 +142,32 @@ def build_population(state, bounds, window, target, *, include_astar, include_rr
     cfg = state.config.pilot
     rrt_target = min(max(target - len(rows), 0), max(cfg.rrt_seed_min,
                      min(cfg.rrt_seed_max, target // cfg.rrt_population_divisor))) if include_rrt else 0
-    attempts, built = 0, 0
-    while built < rrt_target and attempts < max(rrt_target * cfg.rrt_attempt_factor, cfg.rrt_min_attempts) and window.remaining:
+    attempt_limit = max(rrt_target * cfg.rrt_attempt_factor, cfg.rrt_min_attempts)
+    detours = None
+    if category == "global" and rrt_target and state.detour_settings is not None:
+        from .global_detour import detour_trials
+        detours = detour_trials(state, fallback, bounds, window)
+    detour_bases = []
+    attempts, built, failures = 0, 0, 0
+    while built + len(detour_bases) < rrt_target and attempts < attempt_limit and window.remaining:
+        if detours is not None and failures >= state.detour_settings.routing_detour.failed_rrt_attempts:
+            try:
+                candidate = next(detours)
+            except StopIteration:
+                detours = None
+            else:
+                if candidate is not None:
+                    displaced = min(failures, attempt_limit - attempts)
+                    attempts += displaced
+                    state.count("local_detour_reallocated_rrt_attempts", displaced)
+                    rows.append(candidate)
+                    seen.add(candidate.key)
+                    detour_bases.append(state.adapter.path(candidate.route))
+                    provenance.append(("local_detour", len(candidate.route.towers)))
+                    sources["local_detour"] += 1
+                # Preserve the original random stream and tree slots on a miss.
+                failures = 0
+                continue
         state.checkpoint("正在生成混合初始化 RRT 种子")
         attempts += 1
         count = rng.randint(bounds.lower, bounds.upper)
@@ -153,9 +177,13 @@ def build_population(state, bounds, window, target, *, include_astar, include_rr
             path = rrt_seed(state, bounds.lower, corridor=use_corridor)
         if path is not None and append(path, count, "rrt"):
             built += 1
+            failures = 0
+        else:
+            failures += 1
     record_count("rrt_appended_candidates", built)
     if not bases:
         bases.extend(state.adapter.path(c.route) for c in fallback)
+    bases.extend(detour_bases)
     fill = 0
     while len(rows) < target and bases and window.remaining and fill < max(target * state.core.fill_attempt_factor,
                                                                          state.core.fill_min_attempts):
