@@ -1,7 +1,7 @@
 import { useFilterCaseSource, type FilterCaseSource } from "../results/use_filter_case_source.js";
 import { captureFilterSnapshot, type FilterCaseContext, type FilterSnapshot } from "../results/filter_snapshot.js";
 import type { RankingStage } from "../results/ranking_pipeline.js";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { comparedFields, presentChoice, unmeasured, type ParetoChoice } from "./decision_run.js";
 import type { PoseFreshness } from "./pose_evaluation.js";
 import { siteObjectiveValue, type SiteSortKey } from "./site_solution_sort.js";
@@ -9,7 +9,7 @@ import { useDraggablePanel } from "./use_draggable_panel.js";
 import { RankingColumnHeader, RankingMapOptions, RankingRecorder, nextRankingDisplaySort, type RankingDisplaySort, type RankingField, type RankingMapMode } from "../results/ranking_controls.js";
 import { RankingRangeHeader } from "../results/ranking_range_control.js";
 import { useRankingPipeline } from "../results/use_ranking_pipeline.js";
-import { hasRankingFilter, rankingMapIds, sortRankingRows } from "../results/ranking_pipeline.js";
+import { comparisonDisabled, hasRankingFilter, rankingMapIds, sortRankingRows } from "../results/ranking_pipeline.js";
 
 const COLUMNS: readonly { key: SiteSortKey; label: string }[] = [
   { key: "demSoft", label: "地形平整度" },
@@ -26,9 +26,11 @@ export function SiteResults({
   onClose,
   poses,
   selectedId,
+  onSelectedCompareDisabledChange,
   hasOrigin,
   includeDemand,
   freshness,
+  comparisonFrozen = false,
   comparedIds,
   onToggleCompare,
   onSelect,
@@ -45,9 +47,11 @@ export function SiteResults({
   restoredSnapshot?: FilterSnapshot | null;
   poses: readonly ParetoChoice[];
   selectedId: string | null;
+  onSelectedCompareDisabledChange?: (disabled: boolean) => void;
   hasOrigin: boolean;
   includeDemand: boolean;
   freshness: (pose: ParetoChoice) => PoseFreshness;
+  comparisonFrozen?: boolean;
   comparedIds: readonly string[];
   onToggleCompare: (id: string) => void;
   onSelect: (id: string) => void;
@@ -80,6 +84,11 @@ export function SiteResults({
   const displayRows = useMemo(() => sortRankingRows(ranking.result.rows, displaySort?.key ?? null,
     displaySort?.direction ?? "ascending", siteChoiceValue), [ranking.result.rows, displaySort]);
   const featuredIds = rankingMapIds(displayRows, siteChoiceId, mapMode);
+  const selectedRow = ranking.result.rows.find(row => row.item.id === selectedId);
+  const compareDisabled = (choice: ParetoChoice, filtered: boolean) =>
+    comparisonFrozen || comparisonDisabled(choice.feasible === "可行", filtered, comparedIds.includes(choice.id));
+  const selectedDisabled = !selectedRow || compareDisabled(selectedRow.item, selectedRow.state === "filtered");
+  useLayoutEffect(() => { onSelectedCompareDisabledChange?.(selectedDisabled); }, [selectedDisabled, onSelectedCompareDisabledChange]);
   const featuredKey = featuredIds.join("\u001f");
   useEffect(() => { onRetainedChange(featuredIds); }, [featuredKey, onRetainedChange]);
   useEffect(() => () => onRetainedChange([]), [onRetainedChange]);
@@ -204,7 +213,8 @@ export function SiteResults({
           className={state === "filtered" ? "ranking-filtered" : state === "unavailable" ? "ranking-unavailable" : undefined}
           aria-selected={choice.id === selectedId} onClick={() => onSelect(choice.id)}>
           <td onClick={(event) => event.stopPropagation()}>
-            <input type="checkbox" aria-label={`对比方案 ${sourceIndex + 1}`} checked={comparedIds.includes(choice.id)} onChange={() => onToggleCompare(choice.id)} />
+            <input type="checkbox" aria-label={`对比方案 ${sourceIndex + 1}`} checked={comparedIds.includes(choice.id)}
+              disabled={compareDisabled(choice, state === "filtered")} onChange={() => onToggleCompare(choice.id)} />
           </td>
           <td><button type="button" onClick={(event) => { event.stopPropagation(); onSelect(choice.id); }}>{sourceIndex + 1}</button>
             {state === "filtered" && <span>已筛除·第{filteredAt}轮</span>}

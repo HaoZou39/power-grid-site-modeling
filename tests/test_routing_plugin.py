@@ -15,6 +15,8 @@ def test_schema_exposes_engineering_defaults_and_requires_endpoints():
     algorithm = schema["properties"]["algorithm"]["default"]
     assert algorithm["seed"] == defaults.seed
     assert algorithm["devices"] == defaults.devices
+    assert algorithm["pilot"]["enabled_mechanisms"] == defaults.pilot.enabled_mechanisms
+    assert "ctx_ql" in algorithm["pilot"]["enabled_mechanisms"]
     assert len(defaults.devices) == 1 and defaults.devices[0].startswith("cuda:")
     assert {"start", "end", "experiment_name"} <= set(schema["required"])
     for key in ("max_span_m", "tower_radius_m", "max_turn_deg"):
@@ -38,6 +40,8 @@ def test_implicit_cpu_device_for_numpy_tasks(evaluation):
     assert partial.pilot.enabled_mechanisms == default.pilot.enabled_mechanisms
     with pytest.raises(ValueError, match="ctx_ql requires tensor"):
         RoutingParameters.model_validate({**config, "pilot": {"enabled_mechanisms": ["ctx_ql"]}})
+    with pytest.raises(ValueError, match="pilot_reference requires NumPy/reference"):
+        RoutingParameters.model_validate({**config, "evolution_backend": "tensor", "devices": ["cpu"]})
     with pytest.raises(ValueError, match="requires NumPy/reference or compiled_cpu on CPU"):
         RoutingParameters.model_validate({**config, "devices": load_default_config().routing.devices})
 

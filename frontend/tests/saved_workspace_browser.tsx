@@ -17,7 +17,7 @@ import "../src/styles.css";
 import "../src/routing/routing.css";
 
 const noop = () => {};
-const frame = { crs: "EPSG:32651", transform: [1, 0, 221000, 0, -1, 3046000], width: 1000, height: 1000 };
+const frame: NonNullable<ComponentProps<typeof RoutingResults>["frame"]> = { crs: "EPSG:32651", transform: [1, 0, 221000, 0, -1, 3046000], width: 1000, height: 1000 };
 const routes: RoutingSolution[] = Array.from({ length: 4 }, (_, i) => ({
   id: `r${i}`, is_feasible: true, is_pareto: true, violations: {},
   objectives: { tower_count: i + 1, length_3d_m: 100 + i, bend_sum_rad: 0, crossing_3d_m: i },
@@ -38,7 +38,7 @@ function Fixture() {
   const [snapshot, setSnapshot] = useState(initial);
   const [version, setVersion] = useState(1);
   restore = value => { setSnapshot(value); setVersion(x => x + 1); };
-  const state = { filterSnapshot: snapshot, resultTask: snapshot.context.task, bundle: { frame, scene_name: "test", routes }, front: routes, catalog: routes,
+  const state = { filterSnapshot: snapshot, resultTask: snapshot.context.task, bundle: { schema_version: 1, problem_type: "routing", frame, scene_name: "test", routes }, front: routes, catalog: routes,
     routeNumbers: { r0: 1, r1: 2, r2: 3, r3: 4 }, loadedExperimentId: "case", resultLoad: version, resultSummary: null, resultStale: false,
     constraintsPending: false, selected: null, selectedId: null, towerEditRouteId: null, compared: [], toggleCompared: noop,
     selectRoute: noop, deselectRoute: noop, closeInspection: noop, portfolio: null, displayMode: "filtered", setDisplayMode: noop,

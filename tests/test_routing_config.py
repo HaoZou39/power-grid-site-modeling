@@ -131,8 +131,9 @@ def test_ctx_ql_is_default_and_preserves_historical_parameters():
     base = load_default_config().routing
     assert "ctx_ql" in base.pilot.enabled_mechanisms
     saved = asdict(base)
+    saved["pilot"]["enabled_mechanisms"].remove("ctx_ql")
+    assert "ctx_ql" not in RoutingParameters.model_validate(saved).pilot.enabled_mechanisms
     saved["pilot"].pop("contextual_q_learning")
-    saved["pilot"]["enabled_mechanisms"] = [name for name in saved["pilot"]["enabled_mechanisms"] if name != "ctx_ql"]
     saved["pilot"]["enabled_mechanisms"].append("cd_ql")
     restored = RoutingParameters.model_validate(saved)
     assert restored.pilot.enabled_mechanisms[-1] == "cd_ql"

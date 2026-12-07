@@ -1,12 +1,12 @@
-import { useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { useDraggablePanel } from "../map/use_draggable_panel";
 import { routingCompareAxes, routingComparison } from "./routing_compare";
 import type { RoutingSolution } from "./routing_result";
 
-export function RoutingComparePanel({ routes, routeNumbers, compared, existingLines, stale, onClear, onSelect, zIndex, onBringToFront }: {
+export function RoutingComparePanel({ routes, routeNumbers, compared, existingLines, frozen, onClear, onSelect, zIndex, onBringToFront }: {
   existingLines?: unknown;
   routeNumbers: Readonly<Record<string, number>>;
-  routes: readonly RoutingSolution[]; compared: readonly string[]; stale: boolean;
+  routes: readonly RoutingSolution[]; compared: readonly string[]; frozen: boolean;
   onClear: () => void; onSelect: (id: string) => void; zIndex: number; onBringToFront: () => void;
 }) {
   const panelRef = useRef<HTMLElement>(null);
@@ -14,8 +14,14 @@ export function RoutingComparePanel({ routes, routeNumbers, compared, existingLi
     defaultSize: { width: 680, height: 400 }, minSize: { width: 420, height: 260 }, topInset: 148,
     initialPosition: (bounds, size) => ({ x: Math.max(18, (bounds.width - size.width) / 2), y: bounds.height - size.height - 18 }),
   });
-  const axes = routingCompareAxes(routes, existingLines);
-  const series = routingComparison(routes, compared, axes);
+  const liveAxes = routingCompareAxes(routes, existingLines);
+  const liveSeries = routingComparison(routes, compared, liveAxes);
+  const lastComparison = useRef<{axes: typeof liveAxes; series: typeof liveSeries} | null>(null);
+  useLayoutEffect(() => {
+    if (!frozen) lastComparison.current = {axes: liveAxes, series: liveSeries};
+  }, [frozen, liveAxes, liveSeries]);
+  const axes = (frozen ? lastComparison.current?.axes : liveAxes) ?? [];
+  const series = (frozen ? lastComparison.current?.series : liveSeries)?.filter(line => compared.includes(line.id)) ?? [];
   const width = 680, height = 240, left = 70, right = 70, top = 15, bottom = 48;
   const xAt = (index: number) => left + index * (width - left - right) / (axes.length - 1);
   const yAt = (value: number) => height - bottom - value * (height - top - bottom);
@@ -28,7 +34,8 @@ export function RoutingComparePanel({ routes, routeNumbers, compared, existingLi
     </div>
     <div className="compare-panel-body">
       <p className="hud-note">每条折线代表一条线路。各项指标均越小越好，线越低越优；每项按全部可行 Pareto 线路分别归一化，不能跨指标比较绝对数值。</p>
-      {stale && <p className="hud-note">当前配置已修改，图中显示的是修改前的线路指标。</p>}
+      {frozen && <p className="hud-note" role="status">方案待重评或重评中，暂显示修改前的对比结果，完成后更新。</p>}
+      {frozen && !lastComparison.current && <p className="hud-note">暂无可显示的修改前对比结果。</p>}
       {series.length < 2 && <p className="hud-note">再加入一条线路，即可叠加比较。</p>}
       {series.length < compared.length && <p className="hud-note">目标不完整的线路没有画入折线。</p>}
       <svg className="compare-chart" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="xMidYMid meet"

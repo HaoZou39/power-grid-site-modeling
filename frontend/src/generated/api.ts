@@ -1700,6 +1700,18 @@ export interface components {
             upper: number;
             /** Retained Count */
             retained_count: number;
+            /**
+             * Loweropen
+             * @description An open lower bound follows the current minimum. Older snapshots omit this field.
+             * @default false
+             */
+            lowerOpen?: boolean;
+            /**
+             * Upperopen
+             * @description An open upper bound follows the current maximum. Older snapshots omit this field.
+             * @default false
+             */
+            upperOpen?: boolean;
         };
         /** Forget */
         Forget: {

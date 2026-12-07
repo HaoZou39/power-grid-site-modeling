@@ -457,6 +457,8 @@ async function run() {
     && autoRequests[0].source_experiment_id === "source" && autoRequests[0].exclusion_zones.length === 1,
     "moving a pending site evaluates only that site with the new zone and correct source");
   check(button("重评全部待评方案（2）"), "the failed move and the untouched pending site both count");
+  check(button("加入对比")?.disabled && [...document.querySelectorAll<HTMLInputElement>(".site-results tbody input[type=checkbox]")].every(input => input.disabled),
+    "The failed site and the site awaiting review cannot enter comparison from the card or table");
   map.stop();
   map.jumpTo({center:frame.localToLngLat({x:900,y:900}),zoom:16});
   button("文件")!.click();
@@ -520,10 +522,30 @@ async function run() {
   await wait();
   check((await csv?.text())?.includes("可行"), "CSV can be created after all candidates are evaluated");
   check(!document.querySelector(".site-review-dialog"), "all completed sites dismiss the review dialog");
+  const compareBoxes = [...document.querySelectorAll<HTMLInputElement>(".site-results tbody input[type=checkbox]")];
+  compareBoxes.forEach(box => box.click());
+  await until(() => document.querySelectorAll(".compare-panel polyline").length === 2, "two sites appear in the comparison chart");
+  const beforeReview = [...document.querySelectorAll(".compare-panel polyline")].map(line => line.getAttribute("points"));
   await moveSelectedSite();
   for (let i = 0; i < 30 && !button("重试本方案"); i++) await wait();
   check(autoRequests.length === 2 && button("重试本方案") && !panel.textContent?.includes("重新评价旧方案"),
     "a site-only failure offers detail retry without the left-panel review action");
+  check(document.querySelector(".compare-panel")?.textContent?.includes("暂显示修改前的对比结果"),
+    "the comparison explains why its values are frozen");
+  check(JSON.stringify([...document.querySelectorAll(".compare-panel polyline")].map(line => line.getAttribute("points"))) === JSON.stringify(beforeReview),
+    "the existing comparison chart is preserved while reevaluation fails");
+  check(compareBoxes.every(box => box.disabled), "comparison selection is disabled while a site requires review");
+  button("重试本方案")!.click();
+  await until(() => jobNumber === 4, "retry the failed site");
+  Object.assign(job!, {status:"succeeded", message:"已完成", error:null, result:{data:{
+    coordinate_context:{scene_id:"sample",frame_id:"grid",frame:grid}, data_version:version,
+    items:[{id:"a",metrics:{...metrics,dem_soft:0.5}}],
+  }}});
+  await until(() => !document.querySelector(".compare-panel")?.textContent?.includes("暂显示修改前的对比结果"),
+    "successful reevaluation releases the comparison");
+  check(compareBoxes.every(box => !box.disabled), "successful reevaluation restores comparison controls");
+  check(JSON.stringify([...document.querySelectorAll(".compare-panel polyline")].map(line => line.getAttribute("points"))) !== JSON.stringify(beforeReview),
+    "the comparison chart updates with the new evaluated result");
   await checkRoutingControls();
 }
 void run().then(() => document.body.dataset.result = "PASS").catch(reason => {

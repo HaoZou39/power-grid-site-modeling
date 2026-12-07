@@ -49,7 +49,8 @@ def _migrate_saved_parameters(cls, value):
     if value.get("search_strategy") == "standard" and "pilot" not in value:
         value = {**value, "pilot": {**asdict(_DEFAULTS.routing.pilot),
                                    "enabled_mechanisms": [], "initialization_mode": "legacy"}}
-    elif value.get("evolution_backend") == "numpy":
+    elif (value.get("evolution_backend", _DEFAULTS.routing.evolution_backend) != "tensor"
+          or value.get("evaluation_backend", _DEFAULTS.routing.evaluation_backend) != "tensor"):
         pilot = value.get("pilot", {})
         if isinstance(pilot, dict) and "enabled_mechanisms" not in pilot:
             defaults = _DEFAULTS.routing.pilot.without_tensor_schedulers()

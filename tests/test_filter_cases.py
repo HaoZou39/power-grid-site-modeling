@@ -148,6 +148,25 @@ def test_inconsistent_snapshot_is_rejected_without_partial_case(tmp_path, bad):
     assert not list(tmp_path.glob("saved-*"))
 
 
+def test_open_slider_end_keeps_values_outside_the_stored_numbers(tmp_path):
+    value = snapshot("site")
+    value["display_sort"] = None
+    value["stages"] = [{"key": "length", "direction": "ascending", "lower": 40, "upper": 10.2,
+                         "lowerOpen": True, "retained_count": 11}]
+    value["retained_ids"] = [f"s-{i}" for i in range(11)]
+    closed = snapshot("site")
+    closed["display_sort"] = None
+    closed["stages"] = [{"key": "length", "direction": "ascending", "lower": 40, "upper": 10.2, "retained_count": 11}]
+    closed["retained_ids"] = [f"s-{i}" for i in range(11)]
+    with TestClient(create_app("sqlite://:memory:", "", experiment_root=tmp_path)) as client:
+        response = client.post("/api/v1/filter-cases", json={"name": "open-end", "snapshot": value})
+        assert response.status_code == 201, response.text
+        saved = json.loads((tmp_path / response.json()["id"] / "filter_snapshot.json").read_text(encoding="utf-8"))
+        assert saved["stages"][0]["lowerOpen"] is True and "upperOpen" not in saved["stages"][0]
+        assert saved["retained_ids"] == value["retained_ids"]
+        assert client.post("/api/v1/filter-cases", json={"name": "closed-end", "snapshot": closed}).status_code == 422
+
+
 def test_edited_geometry_is_preserved_without_counting_it_as_feasible(tmp_path):
     value = snapshot("routing")
     row = value["candidates"][0]["data"]

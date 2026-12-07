@@ -3,7 +3,7 @@ import type { CSSProperties, ReactNode, RefObject } from "react";
 import { createPortal } from "react-dom";
 import { directionLabel, formatValue } from "./ranking_controls.js";
 import type { RankingDisplaySort, RankingField } from "./ranking_controls.js";
-import { valueDistribution, valueExtent } from "./ranking_pipeline.js";
+import { commitSliderEdge, sliderStepCount, sliderValueToTick, valueDistribution, valueExtent } from "./ranking_pipeline.js";
 import type { RankingWorkflow } from "./use_ranking_pipeline.js";
 
 export function RankingRangeHeader<T, Key extends string>({ field, fields, valueOf, workflow, sort, expanded, onExpandedChange, numericUnit }: {
@@ -23,8 +23,14 @@ export function RankingRangeHeader<T, Key extends string>({ field, fields, value
   // The histogram shows this round's input even after another record is removed or moved.
   const items = workflow.itemsBeforeStage(field);
   const extent = valueExtent(items, field, valueOf);
-  const lower = Number(draft?.lowerText ?? stage?.lower ?? extent?.min ?? 0);
-  const upper = Number(draft?.upperText ?? stage?.upper ?? extent?.max ?? 0);
+  const lowerOpen = draft ? !!draft.lowerOpen : !!stage?.lowerOpen;
+  const upperOpen = draft ? !!draft.upperOpen : !!stage?.upperOpen;
+  const lower = lowerOpen ? (extent?.min ?? 0) : Number(draft?.lowerText ?? stage?.lower ?? extent?.min ?? 0);
+  const upper = upperOpen ? (extent?.max ?? 0) : Number(draft?.upperText ?? stage?.upper ?? extent?.max ?? 0);
+  const integer = numericUnit === "次";
+  const steps = extent && extent.max > extent.min ? sliderStepCount(extent, integer) : 0;
+  const lowerTick = !extent || lowerOpen ? 0 : sliderValueToTick(lower, extent, steps, integer);
+  const upperTick = !extent || upperOpen ? steps : sliderValueToTick(upper, extent, steps, integer);
   const retained = items.filter((item) => {
     const value = valueOf(item, field);
     return value !== null && value >= lower && value <= upper;
@@ -45,21 +51,23 @@ export function RankingRangeHeader<T, Key extends string>({ field, fields, value
 
   return <><div ref={anchorRef} className="ranking-range-header" aria-label={`${label} 区间筛选`}>
     <div className="ranking-range-slider" style={rangeStyle} onPointerDownCapture={inspect} onFocusCapture={inspect}>
-      <input aria-label={`${label} 区间下界`} type="range" min={extent?.min ?? 0} max={extent?.max ?? 0}
-        step={numericUnit === "次" || !extent ? 1 : Math.max((extent.max - extent.min) / 1000, Number.EPSILON)}
-        disabled={!extent || extent.min === extent.max} value={lower}
+      <input aria-label={`${label} 区间下界`} type="range" min={0} max={steps} step={1}
+        data-extent-min={extent?.min} data-extent-max={extent?.max}
+        disabled={!extent || extent.min === extent.max} value={lowerTick}
         onChange={(event) => {
+          if (!extent) return;
           inspect();
-          const value = Math.min(Number(event.target.value), upper);
-          workflow.updateDraft({ lower: value, lowerText: String(value) });
+          const committed = commitSliderEdge({ lower, upper, lowerOpen, upperOpen }, "lower", Number(event.target.value), extent, steps, integer);
+          workflow.updateDraft({ ...committed, lowerText: String(committed.lower), upperText: String(committed.upper) });
         }} />
-      <input aria-label={`${label} 区间上界`} type="range" min={extent?.min ?? 0} max={extent?.max ?? 0}
-        step={numericUnit === "次" || !extent ? 1 : Math.max((extent.max - extent.min) / 1000, Number.EPSILON)}
-        disabled={!extent || extent.min === extent.max} value={upper}
+      <input aria-label={`${label} 区间上界`} type="range" min={0} max={steps} step={1}
+        data-extent-min={extent?.min} data-extent-max={extent?.max}
+        disabled={!extent || extent.min === extent.max} value={upperTick}
         onChange={(event) => {
+          if (!extent) return;
           inspect();
-          const value = Math.max(Number(event.target.value), lower);
-          workflow.updateDraft({ upper: value, upperText: String(value) });
+          const committed = commitSliderEdge({ lower, upper, lowerOpen, upperOpen }, "upper", Number(event.target.value), extent, steps, integer);
+          workflow.updateDraft({ ...committed, lowerText: String(committed.lower), upperText: String(committed.upper) });
         }} />
     </div>
     {numericUnit !== undefined && extent && <button type="button" className="ranking-enter-range" onClick={inspect}>{numericUnit === "次" ? "输入次数" : "输入米数"}</button>}
@@ -68,12 +76,15 @@ export function RankingRangeHeader<T, Key extends string>({ field, fields, value
     {expanded && <RankingRangeDetail anchorRef={anchorRef} label={label} direction={directionLabel(direction)}
       extent={extent} lower={lower} upper={upper} bins={bins} retainedBins={retainedBins}
       retainedCount={retained.length} rangeStyle={rangeStyle} onExpandedChange={onExpandedChange}>
-      {numericUnit !== undefined && extent && <NumericRange key={`${field}/${lower}/${upper}`} unit={numericUnit}
-        initialLower={lower === extent.min ? "" : String(lower)} initialUpper={upper === extent.max || (upper === lower && lower > extent.max) ? "" : String(upper)}
+      {numericUnit !== undefined && extent && <NumericRange key={`${field}/${lowerOpen}/${upperOpen}/${lower}/${upper}`} unit={numericUnit}
+        initialLower={lowerOpen ? "" : String(lower)} initialUpper={upperOpen ? "" : String(upper)}
         onApply={(low, high) => {
-          const all = workflow.result.rows;
-          const maximum = high ?? all.reduce((max, row) => Math.max(max, valueOf(row.item, field) ?? low), low);
-          workflow.updateDraft({ lower: low, upper: maximum, lowerText: String(low), upperText: String(maximum) });
+          const lowerValue = low ?? extent.min;
+          const upperValue = high ?? extent.max;
+          workflow.updateDraft({
+            lower: lowerValue, upper: upperValue, lowerText: String(lowerValue), upperText: String(upperValue),
+            lowerOpen: low == null, upperOpen: high == null,
+          });
         }} />}
     </RankingRangeDetail>}
   </>;
@@ -81,20 +92,21 @@ export function RankingRangeHeader<T, Key extends string>({ field, fields, value
 
 function NumericRange({ unit, initialLower, initialUpper, onApply }: {
   unit: "m" | "次"; initialLower: string; initialUpper: string;
-  onApply: (lower: number, upper: number | null) => void;
+  onApply: (lower: number | null, upper: number | null) => void;
 }) {
   const [lower, setLower] = useState(initialLower);
   const [upper, setUpper] = useState(initialUpper);
-  const low = lower === "" ? 0 : Number(lower);
-  const high = upper === "" ? null : Number(upper);
-  const reversed = high !== null && high < low;
+  const low = lower.trim() === "" ? null : Number(lower);
+  const high = upper.trim() === "" ? null : Number(upper);
+  const reversed = low !== null && high !== null && high < low;
+  const invalid = (low !== null && !Number.isFinite(low)) || (high !== null && !Number.isFinite(high));
   return <form className="ranking-numeric-range" onSubmit={event => {
     event.preventDefault();
-    if (!reversed) onApply(low, high);
+    if (!reversed && !invalid) onApply(low, high);
   }}>
     <label>下限（{unit}）<input type="number" min={0} step={unit === "次" ? 1 : "any"} placeholder="不限" value={lower} onChange={e => setLower(e.target.value)} /></label>
     <label>上限（{unit}）<input type="number" min={0} step={unit === "次" ? 1 : "any"} placeholder="不限" value={upper} onChange={e => setUpper(e.target.value)} /></label>
-    <button type="submit" disabled={reversed}>应用区间</button>
+    <button type="submit" disabled={reversed || invalid}>应用区间</button>
     {reversed && <span role="status">上限须大于或等于下限</span>}
   </form>;
 }

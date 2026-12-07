@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { useState, type ComponentProps } from "react";
 import { RoutingResults } from "../src/routing/routing_results.js";
+import { RoutingComparePanel } from "../src/routing/routing_compare_panel.js";
 import { SiteResults } from "../src/map/site_results.js";
 import { manualChoice } from "../src/map/decision_run.js";
 import { BuildingFootprint } from "../src/map/building_footprint.js";
@@ -32,6 +33,7 @@ const caseFrame = { crs: "EPSG:32651", transform: [1, 0, 221000, 0, -1, 3046000]
 const crossingFixture = new URLSearchParams(location.search).has("crossings");
 const layoutFixture = new URLSearchParams(location.search).has("layout");
 const groupedFixture = layoutFixture || new URLSearchParams(location.search).has("grouped");
+const compareFixture = new URLSearchParams(location.search).has("compare-freeze");
 const routes: RoutingSolution[] = Array.from({ length: 60 }, (_, index) => ({
   id: `route-${index + 1}`, is_feasible: true, is_pareto: true, violations: {},
   objectives: { ...(crossingFixture ? { existing_line_crossing_count: (index + 2) % 3, building_clearance_deficit_m: index % 5 } : { bend_sum_rad: index / 10 }), length_3d_m: index + 1, tower_count: index + 1, crossing_3d_m: index + 1 },
@@ -46,11 +48,12 @@ const site = new URLSearchParams(location.search).has("site");
 const metric = site ? "地形平整度" : "线路长度 m";
 const secondMetric = site ? "进站长度 m" : "新增塔位";
 const poses = routes.map((route, index) => ({ ...manualChoice(route.id, { x: index, y: index }, 0),
+  feasible: index === 57 ? "不可行" : "可行",
   rawMetrics: { demSoft: index + 1, offroadHaul: index + 1, haulRise: index + 1 }, demSoft: String(index + 1), offroadHaul: String(index + 1), haulRise: String(index + 1) }));
 const state: ComponentProps<typeof RoutingResults>["state"] = {
   resultLoad: 1, filterSnapshot: null, resultTask: { scene_name: "fixture", building_clearance_filter_m: 20 }, bundle: { schema_version: 1, problem_type: "routing", scene_name: "fixture", frame: caseFrame, routes },
   front: routes, catalog: routes, routeNumbers: routingRouteNumbers(routes), loadedExperimentId: null, resultSummary: null, resultStale: false,
-  selected: null, selectedId: null, compared: [], toggleCompared: noop, selectRoute: noop, deselectRoute: noop, closeInspection: noop,
+  constraintsPending: false, towerEditRouteId: null, selected: null, selectedId: null, compared: [], toggleCompared: noop, selectRoute: noop, deselectRoute: noop, closeInspection: noop,
   portfolio: null, displayMode: "filtered", setDisplayMode: noop, paretoPage: 0, setParetoPage: noop,
   routeQuery: "", setRouteQuery: noop,
 };
@@ -70,8 +73,12 @@ let restore = (_snapshot: FilterSnapshot) => {};
 let loadFilteredPortfolio: (count?: number) => void = () => {};
 let replaceResult = () => {};
 let setPanelActive = (_active: boolean) => {};
+let setCompareFrozen = (_frozen: boolean) => {};
 function Fixture() {
   const [active, setActive] = useState(true);
+  const [compareFrozen, setFreeze] = useState(false);
+  const [comparisonRevised, setComparisonRevised] = useState(false);
+  setCompareFrozen = value => { if (value) setComparisonRevised(true); setFreeze(value); };
   setPanelActive = setActive;
   const [page, setPage] = useState(0);
   const [snapshot, setSnapshot] = useState<FilterSnapshot | null>(null);
@@ -87,8 +94,23 @@ function Fixture() {
   const [pending, setPending] = useState<FilterSnapshot | null>(null);
   const [png, setPng] = useState<FilterSnapshot | null>(null);
   const baseName = site ? siteExperimentName("测试", 10, 20) : routingExperimentName("测试", { lng: 120, lat: 27 }, { lng: 121, lat: 28 });
-  const toolbar = { tool: "pan", scenes: [], sceneId: null, sceneLabel: "测试", notify: noop, focusSite: noop, setTool: noop,
-    landuseOperation: "paint", landuseTargetClass: "field", landuseEditDisabled: {}, controlsOpen: false, onToggleControls: noop } as ComponentProps<typeof MapToolbar>;
+  const toolbar: ComponentProps<typeof MapToolbar> = {
+    tool: "pan", scenes: [], sceneId: null, sceneLabel: "测试", notify: noop, focusSite: noop, setTool: noop,
+    hasSelection: false, onSceneChange: noop, onRenameScene: async () => {}, onDeleteScene: noop, sceneSwitchDisabled: false,
+    sceneDisabled: false, onPrepare: noop, onNewScene: noop, onImportData: noop, importDataDisabled: false,
+    optimizeLabel: "优化", optimizeDisabled: false, onOptimize: noop, clearSolutionsDisabled: false, onClearSolutions: noop,
+    historyOpen: false, onImportCase: noop, originDisabled: false, onSoftwareUpdate: noop, onAgentSettings: noop,
+    updateDisabled: false, themeLight: false, onToggleTheme: noop, agentOpen: false, onToggleAgent: noop,
+    layersOpen: false, onToggleLayers: noop, controlsOpen: false, onToggleControls: noop,
+    landuseOperation: "paint", landuseTargetClass: "field", landuseEditDisabled: {}, landuseEditing: false,
+    onLanduseOperation: noop, onLanduseClass: noop,
+  };
+  if (compareFixture) {
+    const comparisonRoutes = routes.slice(0, 3).map((route, index) => index === 0 && (compareFrozen || comparisonRevised)
+      ? {...route, constraint_review_pending:compareFrozen, objectives:{...route.objectives,length_3d_m:200}} : route);
+    return <RoutingComparePanel routes={comparisonRoutes} routeNumbers={{"route-1":1,"route-2":2,"route-3":3}}
+      compared={["route-1","route-2"]} frozen={compareFrozen} onClear={noop} onSelect={noop} zIndex={1} onBringToFront={noop} />;
+  }
   return <><MapToolbar {...toolbar} filteredResults={{ total: source?.total ?? 0, retained: source?.retained ?? 0,
     disabled: !source?.total, onSave: () => setPending(source!.capture()),
     onExport: (format) => { if (format === "png") setPng(source!.capture()); } }} />
@@ -98,7 +120,7 @@ function Fixture() {
       defaultName={baseName} onClose={() => setPending(null)}
       onSave={async (name) => { await saveFilterCase({ name, snapshot: pending }); setPending(null); }} />}
     {site ? <SiteResults active={active} key={snapshot ? "restored" : "original"} poses={poses} sourceKey="fixture" selectedId="route-60" hasOrigin={false} includeDemand={false}
-    freshness={() => "current"} comparedIds={["route-59"]} onToggleCompare={noop} onSelect={noop} onRetainedChange={publish} onFilterSourceChange={setSource}
+    freshness={() => "current"} comparisonFrozen={compareFrozen} comparedIds={["route-59"]} onToggleCompare={noop} onSelect={noop} onRetainedChange={publish} onFilterSourceChange={setSource}
     restoredSnapshot={snapshot} caseContext={{ problem_type: "site", scene_name: "fixture", source_experiment_id: "source", scene_version: {}, scope: {}, context: { frame: siteGrid, widthM: 10, heightM: 20 } }} />
     : <RoutingResults active={active} key={resultLoad} sceneName="测试" frame={caseFrame} state={{ ...state, resultLoad, portfolio, displayMode, setDisplayMode, filterSnapshot: snapshot, paretoPage: page, setParetoPage: setPage }}
       onDisplayedRoutesChange={publish} onCorridorViewChange={publishCorridor} onFilterSourceChange={setSource} />}</>;
@@ -111,7 +133,9 @@ style.textContent = layoutFixture
   : `.routing-results,.site-results { width:${panelWidth}px!important; height:850px!important; left:30px!important; top:200px!important; }`;
 document.head.append(style);
 
-function check(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
+function check(value: boolean, message: string): void;
+function check<T>(value: T, message: string): asserts value;
+function check(value: unknown, message: string) { if (!value) throw new Error(message); }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
 function button(text: string, parent: ParentNode = document): HTMLButtonElement {
   const found = [...parent.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === text);
@@ -134,8 +158,13 @@ function slider(edge: string) {
   check(found, `Missing slider: ${edge}`); return found;
 }
 async function change(input: HTMLInputElement, value: number) {
+  let next = value;
+  if (input.type === "range" && input.dataset.extentMin != null && input.dataset.extentMax != null) {
+    const min = Number(input.dataset.extentMin), max = Number(input.dataset.extentMax), steps = Number(input.max);
+    next = max === min ? 0 : Math.round((value - min) / (max - min) * steps);
+  }
   input.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, String(value));
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, String(next));
   input.dispatchEvent(new Event("input", { bubbles: true }));
   input.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
   await settle();
@@ -161,7 +190,8 @@ async function verifyRouting() {
     button("关闭", document.querySelector(".ranking-range-detail")!).click();
     button("文件").click(); await settle(); button("另存当前实验…").click(); await settle();
     button("保存实验").click(); await settle();
-    check(saved?.retained_ids.length === 20 && Object.values(saved.ranking_scopes ?? {})[0]?.display_sort?.key === "existing_line_crossing_count", "Crossing filter snapshot lost its order");
+    check(saved, "Crossing filter was not saved");
+    check(saved.retained_ids.length === 20 && Object.values(saved.ranking_scopes ?? {})[0]?.display_sort?.key === "existing_line_crossing_count", "Crossing filter snapshot lost its order");
     const csv = exportFilterResult(saved, "csv");
     check(csv.includes("既有线路交叉次数") && csv.trim().split("\r\n").length === 61, "Crossing CSV was incomplete");
     restore(saved); await settle(); await settle();
@@ -169,7 +199,8 @@ async function verifyRouting() {
     return;
   }
   if (groupedFixture) {
-    check(groups().length >= 2 && corridorView?.bands.length === groups().length, "Saved routes lost their corridor overview");
+    check(corridorView, "Corridor overview was not published");
+    check(groups().length >= 2 && corridorView.bands.length === groups().length, "Saved routes lost their corridor overview");
     check(displayed.ids.length === routes.length && document.querySelector<HTMLInputElement>('input[aria-label="全选线路"]')!.checked, "Overview starts with every route selected");
     const index = 1, band = corridorView.bands[index];
     const showGroup = document.querySelector<HTMLInputElement>('input[aria-label="显示走廊 2"]')!;
@@ -213,10 +244,13 @@ async function verifyRouting() {
   check(displayed.ids.length === 10 && !button("另存当前实验…").disabled, "Map and file scopes were mixed");
   button("另存当前实验…").click(); await settle();
   await change(slider("上界"), 3.1); button("保存实验").click(); await settle();
-  check(saved?.candidates.length === 60 && saved.retained_ids.length === 55, "Filtered snapshot changed after capture");
+  check(saved, "Filtered snapshot was not saved");
+  check(saved.candidates.length === 60 && saved.retained_ids.length === 55, "Filtered snapshot changed after capture");
   check(exportFilterResult(saved, "csv").trim().split("\r\n").length === 61 && JSON.parse(exportFilterResult(saved, "json")).routes.length === 55, "Export lost retained routes");
   restore(saved); await settle(); await settle();
   check(displayed.ids.length === 55, "Reopened snapshot lost the retained routes");
+  await change(slider("上界"), 60);
+  check(displayed.ids.length === 60, "Reopened upper bound could not be released at the end");
   button("清空筛选").click(); await settle();
   check(displayed.ids.length === 60, "Clearing restored filters lost the full archive");
   const selectAll = document.querySelector<HTMLInputElement>('input[aria-label="全选线路"]')!;
@@ -234,10 +268,13 @@ async function verifyRouting() {
   groups()[0].click(); await settle();
   check(corridorView?.focusedGroupId === first.id && rowNumbers().length === inGroup, "Focused table has unrelated routes");
   header(metric).click(); await settle();
-  const low = Number(slider("上界").min), high = Number(slider("上界").max);
-  await change(slider("上界"), (low + high) / 2);
+  const bound = slider("上界");
+  const low = Number(bound.dataset.extentMin), high = Number(bound.dataset.extentMax);
+  await change(bound, (low + high) / 2);
   const kept = displayed.ids.length;
   check(kept > 0 && kept < inGroup, "Corridor range did not narrow its own rows");
+  check(document.querySelector<HTMLInputElement>("tr.ranking-filtered td:first-child input")?.disabled,
+    "The comparison checkbox for a filtered corridor route must be disabled");
   button("另存当前实验…").click(); await settle(); button("保存实验").click(); await settle();
   check(saved?.scope.corridor_id === first.id && saved.candidates.length === 30 && saved.retained_ids.length === 30 - inGroup + kept,
     "Saving from a corridor lost candidates or applied its rule to the whole archive");
@@ -267,6 +304,25 @@ async function verifyRouting() {
 
 async function run() {
   await settle();
+  if (compareFixture) {
+    const lines = () => [...document.querySelectorAll(".compare-panel polyline")].map(line => line.getAttribute("points"));
+    const before = lines();
+    check(before.length === 2, "The original routing comparison is shown");
+    setCompareFrozen(true); await settle();
+    check(JSON.stringify(lines()) === JSON.stringify(before), "Routing comparison changed while frozen");
+    check(document.querySelector(".compare-panel")?.textContent?.includes("暂显示修改前的对比结果"), "Routing freeze message is missing");
+    setCompareFrozen(false); await settle();
+    check(!document.querySelector(".compare-panel")?.textContent?.includes("暂显示修改前的对比结果"), "Routing comparison remains frozen");
+    check(JSON.stringify(lines()) !== JSON.stringify(before), "Routing comparison did not use the new evaluation");
+    document.body.dataset.result = "PASS";
+    return;
+  }
+  if (site) {
+    setCompareFrozen(true); await settle();
+    check([...document.querySelectorAll<HTMLInputElement>('.site-results tbody input[type="checkbox"]')].every(input => input.disabled),
+      "A pending workspace freezes every site comparison checkbox");
+    setCompareFrozen(false); await settle();
+  }
   if (layoutFixture) {
     const panel = document.querySelector<HTMLElement>(".routing-results")!;
     const rect = () => panel.getBoundingClientRect();
@@ -332,6 +388,15 @@ async function run() {
   check(!document.querySelector(".filter-case-actions"), "Save panel still occupies the result area");
   header(metric).click(); await settle();
   check(!button("另存当前实验…").disabled, "Sorting alone disabled workspace saving");
+  check(document.querySelector(".ranking-stage")?.textContent?.includes("不限–不限"), "Sorting froze the current minimum and maximum");
+  await change(slider("下界"), 1.5);
+  check(displayed.ids.length === 59, "Raising the lower thumb did not drop the minimum candidate");
+  await change(slider("下界"), 1);
+  check(displayed.ids.length === 60, "Returning the lower thumb to the end did not restore every candidate");
+  await change(slider("上界"), 59.5);
+  check(displayed.ids.length === 59, "Lowering the upper thumb did not drop the maximum candidate");
+  await change(slider("上界"), 60);
+  check(displayed.ids.length === 60, "Returning the upper thumb to the end did not restore every candidate");
   mapCheckbox("只看前十").click(); await settle();
   check(displayed.ids.length === 10, "Top-ten map mode does not limit retained items");
   await change(slider("上界"), 55.1);
@@ -400,10 +465,21 @@ async function run() {
   check(displayed.ids.join() === "route-1,route-2,route-3", "Load order cleared the filter or kept descending order");
   await change(slider("上界"), 2.1);
   check(document.querySelectorAll("tbody tr.ranking-filtered").length > 0, "Excluded rows must stay gray in the table");
+  const siteCompareBox = (number: number) => document.querySelector<HTMLInputElement>(`[aria-label="对比方案 ${number}"]`)!;
+  if (site) {
+    check(siteCompareBox(60).disabled && !siteCompareBox(1).disabled, "Only a retained site can be added to comparison");
+    check(siteCompareBox(59).checked && !siteCompareBox(59).disabled, "An existing comparison can still be removed");
+  }
   check(displayed.ids.join() === "route-1,route-2", "Map did not refresh when only retained membership changed");
   await change(slider("上界"), 2.5);
   await change(slider("下界"), 2.4);
   check(displayed.ids.length === 0, "Zero retained routes must not fall back to ten");
+  await change(slider("下界"), 1);
+  await change(slider("上界"), 60);
+  check(displayed.ids.length === 60, "Widening an empty range did not restore every candidate");
+  await change(slider("上界"), 2.5);
+  await change(slider("下界"), 2.4);
+  check(displayed.ids.length === 0, "The empty range did not return after tightening again");
   const frame = { localToLngLat: ({ x, y }: { x: number; y: number }) => ({ lng: x, lat: y }) } as SiteFrame;
   const mapState = { active: true, start: null, end: null, regions: [], draft: [], routes: routes.filter((route) => displayed.ids.includes(route.id)),
     selectedId: "route-60", compared: ["route-59"], towerRadius: 1, towerRouteIds: displayed.ids } as unknown as RoutingMapState;
@@ -415,6 +491,8 @@ async function run() {
   button("清空").click(); await settle();
   header(metric).click(); await settle();
   header(secondMetric).click(); await settle();
+  if (site) check(!siteCompareBox(60).disabled, "Clearing the filter restores comparison access outside the top ten");
+  if (site) check(siteCompareBox(58).disabled, "An infeasible site cannot enter comparison after clearing filters");
   let records = document.querySelectorAll(".ranking-stage");
   check(records.length === 2, "Sort actions were not recorded");
   button("下移", records[0]).click(); await settle();
@@ -436,7 +514,7 @@ async function run() {
   records = document.querySelectorAll(".ranking-stage");
   button("修改", records[0]).click(); await settle();
   button("移除", records[1]).click(); await settle();
-  check(slider("上界").max === "60", "Removing another round shrank this round's input range to its retained values");
+  check(slider("上界").dataset.extentMax === "60", "Removing another round shrank this round's input range to its retained values");
   button("修改", document.querySelector(".ranking-stage")!).click(); await settle();
   button("另存当前实验…").click(); await settle();
   button("保存实验").click(); await settle();
@@ -457,11 +535,11 @@ async function run() {
   root.append(historyHost);
   const historyRoot = createRoot(historyHost);
   let imported = "";
-  const cases = [
-    { id: "alpha", name: "Alpha 筛选版", modified_at: "2026-11-22T10:30:00", algorithm: "workspace_snapshot", summary: { n_feasible: 3 } },
-    { id: "beta", name: "Beta", modified_at: "2026-11-21T10:30:00", algorithm: "workspace_snapshot", summary: { n_feasible: 13 } },
-    { id: "zero", name: "Zero", modified_at: "2026-10-22T10:30:00", algorithm: "workspace_snapshot", summary: { n_feasible: 0 } },
-  ] as ExperimentRecord[];
+  const cases: ExperimentRecord[] = [
+    { id: "alpha", artifacts: [], name: "Alpha 筛选版", modified_at: "2026-11-22T10:30:00", algorithm: "workspace_snapshot", summary: { n_feasible: 3 } },
+    { id: "beta", artifacts: [], name: "Beta", modified_at: "2026-11-21T10:30:00", algorithm: "workspace_snapshot", summary: { n_feasible: 13 } },
+    { id: "zero", artifacts: [], name: "Zero", modified_at: "2026-10-22T10:30:00", algorithm: "workspace_snapshot", summary: { n_feasible: 0 } },
+  ];
   historyRoot.render(<HistoryPanel experiments={cases} loading={false} error="" pendingDeleteId={null} onClose={noop}
     onImport={(id) => { imported = id; }} onAskDelete={noop} onConfirmDelete={noop} onCancelDelete={noop} />);
   await settle();

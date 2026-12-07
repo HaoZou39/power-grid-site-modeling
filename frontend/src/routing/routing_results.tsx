@@ -12,7 +12,7 @@ import { RankingColumnHeader, RankingMapOptions, nextRankingDisplaySort, type Ra
 import { RankingRangeHeader } from "../results/ranking_range_control.js";
 import { useRankingPipeline } from "../results/use_ranking_pipeline.js";
 import { useScopedState } from "../results/use_scoped_state.js";
-import { hasRankingFilter, rankThroughThresholds, rankingMapIds, sortRankingRows } from "../results/ranking_pipeline.js";
+import { comparisonDisabled, hasRankingFilter, rankThroughThresholds, rankingMapIds, sortRankingRows } from "../results/ranking_pipeline.js";
 import defaults from "../../../config/default_config.json";
 import { groupRoutingCorridors, pruneCorridorMembers, refreshCorridorDistances, restoreCorridorMembership } from "./corridor_groups.js";
 import type { CorridorSnapshot } from "./corridor_groups.js";
@@ -26,7 +26,7 @@ const DEFAULT_DETAIL_WIDTH = 400;
 const DEFAULT_OVERVIEW_WIDTH = 560;
 const objectiveText = (value: unknown, digits = 1) => formatFinite(value, digits) || "不可用";
 
-export function RoutingResults({ active = true, open = true, topInset = 0, onClose, state, sceneName, frame, onDisplayedRoutesChange, onCorridorViewChange, onFilterSourceChange, onOutsideFilterChange }: {
+export function RoutingResults({ active = true, open = true, topInset = 0, onClose, state, sceneName, frame, onDisplayedRoutesChange, onCorridorViewChange, onFilterSourceChange, onOutsideFilterChange, comparisonFrozen = false }: {
   active?: boolean;
   open?: boolean;
   topInset?: number;
@@ -38,6 +38,7 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
   onDisplayedRoutesChange: (ids: string[]) => void;
   onCorridorViewChange: (view: RoutingCorridorView | null) => void;
   onOutsideFilterChange?: (routeId: string | null) => void;
+  comparisonFrozen?: boolean;
 }) {
   const { front, resultSummary, resultStale, selected, selectedId, compared, toggleCompared, selectRoute } = state;
   const flowNotice = routingFlowMatchingNotice(resultSummary);
@@ -142,7 +143,9 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
       metric_units: { min_building_clearance_m: "m", existing_line_crossing_count: "次", bend_sum_rad: "degree", max_turn_deg: "degree" },
       ...(corridorResult.snapshot ? { corridor_grouping: corridorResult.snapshot } : {}) },
   }, sourceRoutes, state.routeNumbers, workspaceScopes) : undefined;
-  const workspaceRetainedIds = workspaceScopes.flatMap(scope => rankThroughThresholds(scope.routes, scope.stages, routeRankingValue).active.map(row => row.item.id));
+  const workspaceRows = workspaceScopes.flatMap(scope => rankThroughThresholds(scope.routes, scope.stages, routeRankingValue).rows);
+  const workspaceRetainedIds = workspaceRows.filter(row => row.state === "active").map(row => row.item.id);
+  const filteredSelection = workspaceRows.some(row => row.item.id === selectedId && row.state === "filtered") ? selectedId : null;
   useFilterCaseSource(String(resultKey), captureFilter ? { total: sourceRoutes.length, retained: workspaceRetainedIds.length,
     hasFilter: workspaceScopes.some(scope => hasRankingFilter(scope.routes, scope.stages, routeRankingValue)), capture: captureFilter } : null, onFilterSourceChange);
   function changeColumnSort(field: RoutingSortKey) {
@@ -289,8 +292,8 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
     panelSizes.current[view] = { width: panel.frame.width, height: panel.frame.height };
   }, [activeFocusGroupId, panel.frame, panel.resizing]);
   useEffect(() => { onDisplayedRoutesChange(visibleRouteIds); }, [visibleRouteKey, onDisplayedRoutesChange]);
-  useEffect(() => { onOutsideFilterChange?.(protectedDisplay.outsideFilter ? selectedId : null); }, [protectedDisplay.outsideFilter, selectedId, onOutsideFilterChange]);
-  useEffect(() => () => onOutsideFilterChange?.(null), [onOutsideFilterChange]);
+  useLayoutEffect(() => { onOutsideFilterChange?.(filteredSelection); }, [filteredSelection, onOutsideFilterChange]);
+  useLayoutEffect(() => () => onOutsideFilterChange?.(null), [onOutsideFilterChange]);
   useEffect(() => () => onDisplayedRoutesChange([]), [onDisplayedRoutesChange]);
   useEffect(() => { onCorridorViewChange(corridorView); }, [corridorView, onCorridorViewChange]);
   useEffect(() => () => onCorridorViewChange(null), [onCorridorViewChange]);
@@ -383,7 +386,7 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
         <tbody>{rows.map(({ item: route, state: rowState, filteredAt }) => {
           const number = state.routeNumbers[route.id];
           return <tr key={route.id} className={rowState === "filtered" ? "ranking-filtered" : rowState === "unavailable" ? "ranking-unavailable" : undefined} aria-selected={route.id === selectedId}>
-            <td><input type="checkbox" disabled={routeMetricsPending(route) || !route.is_feasible} aria-label={`对比线路 ${number}`} checked={compared.includes(route.id)} onChange={() => toggleCompared(route.id)} /></td>
+            <td><input type="checkbox" disabled={comparisonFrozen || comparisonDisabled(route.is_feasible === true && !routeMetricsPending(route), rowState === "filtered", compared.includes(route.id))} aria-label={`对比线路 ${number}`} checked={compared.includes(route.id)} onChange={() => toggleCompared(route.id)} /></td>
             <td><span className="routing-route-id"><DisplayCheck label={`显示线路 ${number}`} scope={[route.id]} shown={shownIds} onToggle={toggleDisplayed} /><button type="button" aria-label={`线路 ${number}`} onClick={() => selectRoute(route.id)}>{number}{routeMetricsPending(route) ? " · 待评价" : route.is_feasible ? "" : " · 不可行"}</button></span>
               {rowState === "filtered" && <span>已筛除·第{filteredAt}轮</span>}
               {rowState === "unavailable" && <span>指标不可用</span>}
