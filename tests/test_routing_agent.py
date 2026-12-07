@@ -13,7 +13,7 @@ def test_routing_mode_withdraws_site_tools_and_rejects_site_proposals():
     context = _context()
     snapshot = context.snapshot.model_copy(update={"problem_type": "routing"})
     tools = build_tools(replace(context, snapshot=snapshot))
-    assert {tool.name for tool in tools} == {"get_workspace", "list_scenes", "list_experiments", "get_experiment", "list_plugins", "propose_changes"}
+    assert {tool.name for tool in tools} == {"get_workspace", "list_scenes", "list_experiments", "get_experiment", "list_plugins", "list_adjustments", "propose_changes"}
     with pytest.raises(ValueError, match="选线模式"):
         validate_ops(snapshot, [RunSearch(kind="run_search", plugin_id="site.guided_search")])
 

@@ -3,7 +3,7 @@ import { canonicalFrameId, type SceneFrameInfo } from "./site_frame.js";
 import { archivedEvaluationInputs, evaluationKey, type EvaluationInputs } from "./pose_evaluation.js";
 import type { SearchConfig } from "./site_edit.js";
 
-export type RecordedSitePose = { id: string; x: number; y: number; theta: number; manual?: boolean;
+export type RecordedSitePose = { adjustment_workspace?: string; id: string; x: number; y: number; theta: number; manual?: boolean;
   pareto_layer?: 1 | 2 | 3; derived_from?: string; original?: ParetoChoice["original"] | null };
 
 export type SiteEditedResult = {
@@ -16,7 +16,7 @@ export type SiteEditedResult = {
 };
 
 export function recordedSitePose(pose: ParetoChoice): RecordedSitePose {
-  return { id: pose.id, x: pose.x, y: pose.y, theta: pose.theta, manual: pose.manual,
+  return { ...(pose.adjustment_workspace ? { adjustment_workspace: pose.adjustment_workspace } : {}), id: pose.id, x: pose.x, y: pose.y, theta: pose.theta, manual: pose.manual,
     pareto_layer: pose.paretoLayer, derived_from: pose.derivedFrom,
     original: pose.manual || pose.derivedFrom ? pose.original : undefined };
 }
@@ -39,7 +39,7 @@ export function mergeSiteEdits(
       source = { ...source, manual: row.pose.manual ? true : undefined,
         paretoLayer: row.pose.pareto_layer, derivedFrom: row.pose.derived_from };
     }
-    const pose = { ...source, x, y, theta };
+    const pose = { ...source, x, y, theta, adjustment_workspace: row.pose.adjustment_workspace ?? source.adjustment_workspace };
     // Scene revision is persisted by the evaluator. Layer metadata fills the optional UI cache fields.
     const key = evaluationKey(sceneId, { ...row.form, ...currentVersion, ...archivedEvaluationInputs(row.data_version, frame) }, pose);
     byId.set(id, measuredChoice(pose, row.metrics, key));

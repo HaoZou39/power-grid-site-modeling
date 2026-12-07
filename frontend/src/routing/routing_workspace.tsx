@@ -1,5 +1,6 @@
 import type { SchemeProjection, SchemeScreenRect } from "../map/scheme_panel_geometry";
 import type { WorkspaceBounds } from "../map/scheme_connector";
+import { AdjustmentPanel } from "../results/adjustment_panel";
 import { RoutingControls } from "./routing_controls";
 import { RoutingResults } from "./routing_results";
 import { RoutingDetailCard } from "./routing_detail_card";
@@ -34,6 +35,13 @@ export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: Routing
       zIndex={props.compareZIndex} onBringToFront={props.onCompareBringToFront} />}
     {props.active && props.frame && state.selected && state.inspection && state.layer && <RoutingDetailCard
       positionRef={props.positionRef} obstacles={props.obstacles} projection={props.projection} workspaceBounds={props.workspaceBounds}
+      adjustmentPanel={state.loadedExperimentId && props.scene?.frame && <AdjustmentPanel
+        key={JSON.stringify([props.scene.id, state.loadedExperimentId, state.selected.id, state.resultLoad])}
+        book={state.adjustmentBook} current={state.adjustmentSide(state.selected)}
+        frozen={state.filterSnapshot?.candidates.find(c => c.id === state.selected!.id)?.adjustments}
+        identity={{ scene_name: props.scene.id, frame_id: String(props.sceneVersion?.frame_id ?? props.scene.frame?.frame_id ?? ""),
+          grid: props.scene.frame, problem_type: "routing", workspace_id: state.loadedExperimentId, candidate_id: state.selected.id,
+          source_experiment_id: state.loadedExperimentId }} />}
       route={state.selected} target={state.inspection} state={state.layer} frame={props.frame}
       selectionKey={`routing:${state.selected.id}:${state.inspectionToken}`}
       busy={state.busy} towerEdit={state.towerEditRouteId === state.selected.id} addingTower={state.addingTowerRouteId === state.selected.id}

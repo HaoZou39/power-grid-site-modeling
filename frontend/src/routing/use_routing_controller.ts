@@ -17,13 +17,14 @@ import type { RoutingTool } from "./routing_interaction";
 import { readRoutingExperiment } from "./routing_experiment";
 import type { FilterSnapshot } from "../results/filter_snapshot";
 import type { FilterCaseSource } from "../results/use_filter_case_source";
-import type { RoutingBundle, TowerType } from "./routing_result";
+import type { RoutingBundle, RoutingSolution, TowerType } from "./routing_result";
 import { retainedRoutingChoices, routingEndpointNotice, routingRouteNumbers, sameEvaluationValue } from "./routing_result";
 import { DEFAULT_ROUTING_MODE, mergePortfolioEdits, readRoutingPortfolio, routingModeContent, routingFileRoutes } from "./routing_portfolio";
 import type { RoutingDisplayMode, RoutingPortfolio } from "./routing_portfolio";
 import type { RoutingCorridorView, RoutingInspection, RoutingMapState } from "./routing_layer";
 import { routingExperimentName } from "../experiment_name";
 import defaultConfig from "../../../config/default_config.json";
+import { AdjustmentBook, routeSide } from "../results/adjustment_round";
 import { addTower, deleteTower, moveTower, restoreInitialGeometry, setTowerType } from "./routing_manual_edit";
 import { regionId, type SceneRegions } from "../map/scene_regions";
 import type { RequestRegionRemoval } from "../map/scene_region_controls";
@@ -341,6 +342,17 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   const saveCount = fileRoutes.length;
   const front = modeView?.mapRoutes ?? published;
   const selected = catalog.find((route) => route.id === selectedId) ?? null;
+  const adjustmentBook = useMemo(() => new AdjustmentBook(), [scene?.id, loadedExperimentId, resultLoad]);
+  function adjustmentSide(route: RoutingSolution) {
+    if (!liveTask || typeof sceneVersion?.scene_revision !== "string") return null;
+    const [stamped] = refreshConstraintStatus([route], liveEvaluation, archivedEvaluation.current, reviewedGeometry.current, ownFavorites);
+    return routeSide(stamped, sceneVersion.scene_revision, liveTask, !landuseBlocked, ownFavorites.get(route.id));
+  }
+  const rememberAdjustment = useRef((_: RoutingSolution) => {});
+  rememberAdjustment.current = route => {
+    const before = adjustmentSide(route);
+    if (before && loadedExperimentId) adjustmentBook.begin(JSON.stringify([loadedExperimentId, route.id]), before);
+  };
   const selectRoute = useCallback((id: string, target: RoutingInspection = { kind: "route" }) => {
     if (towerEditRouteId) {
       if (id !== towerEditRouteId) return;
@@ -354,6 +366,8 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     setInspectionToken((token) => token + 1);
   }, [towerEditRouteId]);
   const replaceRoute = useCallback((route: RoutingBundle["routes"][number]) => {
+    const previous = routesRef.current.find(row => row.id === route.id);
+    if (previous) rememberAdjustment.current(previous);
     const replaceIn = (rows: RoutingBundle["routes"]) => rows.map((item) => item.id === route.id ? route : item);
     // Restoring starts a review in this event, before React renders the new geometry.
     routesRef.current = replaceIn(routesRef.current);
@@ -786,7 +800,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
       const task = liveTask;
       const created = await createJob({ plugin_id: "routing.reevaluate_routes", config: { ...task, expected_revision: revision, expected_frame_id: frameId,
         source_experiment_id: loadedExperimentId, expected_edit_revision: editRevisionRef.current,
-        routes: numbered.map((route) => ({ id: route.id, number: route.number, points: route.points.map(({ x, y, z, role, tower_type_override }) => ({ x, y, z, role, tower_type_override })) })) } });
+        routes: numbered.map((route) => ({ id: route.id, number: route.number, adjustment_point_ids: route.adjustment_point_ids, points: route.points.map(({ x, y, z, role, tower_type_override }) => ({ x, y, z, role, tower_type_override })) })) } });
       if (!reviewGeneration.current.isCurrent(token)) { void cancelJob(created.job_id); return false; }
       if (!sameEvaluationValue(task.shared_power_lines, created.config.shared_power_lines)) refreshPower();
       reviewRequest.current = { keys, task: { ...task, shared_power_lines: created.config.shared_power_lines }, token, catalog: submittedCatalog };
@@ -927,7 +941,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     });
   }
 
-  return { routeFavorites, favoriteParameters: liveTask ?? resultTask, edit, savedRegions, locateRegion, outsideRegions, regionProblem, landuseStartBlocked, sharedPower, clusters, beginClusterReview: () => { beginPick(null); onBeginPick(); setAddingTowerRouteId(null); setTowerEditRouteId(null); }, computeInventory, pick, draft, busy, endpointsLocked, jobId, job, error: [jobId && !missing ? error || pollError : error, reviewJobId && !reviewMissing ? reviewPollError : ""].filter(Boolean).join(" "), notice, history,
+  return { adjustmentBook, adjustmentSide, routeFavorites, favoriteParameters: liveTask ?? resultTask, edit, savedRegions, locateRegion, outsideRegions, regionProblem, landuseStartBlocked, sharedPower, clusters, beginClusterReview: () => { beginPick(null); onBeginPick(); setAddingTowerRouteId(null); setTowerEditRouteId(null); }, computeInventory, pick, draft, busy, endpointsLocked, jobId, job, error: [jobId && !missing ? error || pollError : error, reviewJobId && !reviewMissing ? reviewPollError : ""].filter(Boolean).join(" "), notice, history,
     bundle, resultTask, resultSummary, resultStale, loadedExperimentId, resultRead, filterSnapshot, saveCount, fileRoutes, regionVisibility, setRegionVisibility, front, catalog, routeNumbers, selected, selectedId, compared, portfolio, displayMode, setDisplayMode: changeDisplayMode, paretoPage, setParetoPage, routeQuery, setRouteQuery: (value: string) => { setRouteQuery(value); setParetoPage(0); }, update, beginPick, removeRegion, removeExistingLine,
     toggleCompared, clearCompared: () => setCompared([]), selectRoute, deselectRoute, inspection, inspectionToken,
     closeInspection: () => { if (towerEditRouteId) return; setInspection(null); }, resultLoad, layer, start, submitRouting, startBlockedReason, cancel, refreshHistory, loadHistory, clearRoutes, clearRoutesDisabled,

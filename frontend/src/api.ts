@@ -591,3 +591,14 @@ export async function loadProblemSnapshot(experiment: ExperimentRecord): Promise
     mapImageUrl: selected.mapImageUrl,
   });
 }
+
+export function adjustmentHistory(identity: import("./results/adjustment_round").AdjustmentIdentity) {
+  const { scene_name, problem_type, workspace_id, candidate_id } = identity;
+  return request<import("./results/adjustment_round").AdjustmentRecord[]>(`/api/v1/adjustments?${new URLSearchParams({ scene_name, problem_type, workspace_id, candidate_id })}`);
+}
+export function previewAdjustment(body: import("./results/adjustment_round").AdjustmentRound) {
+  return request<import("./results/adjustment_round").Change[]>("/api/v1/adjustments/preview", { method: "POST", body: JSON.stringify(body) });
+}
+export function saveAdjustment(body: import("./results/adjustment_round").SaveAdjustment) {
+  return request<import("./results/adjustment_round").AdjustmentRecord>("/api/v1/adjustments", { method: "POST", body: JSON.stringify(body) });
+}

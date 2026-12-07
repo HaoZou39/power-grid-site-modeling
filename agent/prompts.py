@@ -159,6 +159,9 @@ def system_prompt(memory: list[MemoryEntry] | None = None, *, memory_enabled: bo
         if routing else "当前是选址模式。如要求输电线路规划，请引导用户切换地图顶部「选线」后再提出请求。"
     )
     return (
+        "站址和线路详情卡可点「记录调整理由」保存一轮变动，在「调整历史」回看。"
+        "询问为何调整时调用 list_adjustments，查当前方案时带上案例和候选身份（手动站址优先用 adjustment_workspace）。"
+        "引用记录编号、时间及用户填写的理由，区分几何变化、评价结果和推断。条件可比时使用 metric_changes，缺少评价写待评价。\n\n"
         f"{rules}\n\n操作说明卡：\n{cards}\n\n{memory_guide}"
         f"目前不支持（已知例子）：\n{gaps}\n\n{memory_block}\n\n{mode}"
         "\n答复涉及无法代办的操作时，用完整的「目前不支持」说明对应操作，混合提案写进 rationale。"

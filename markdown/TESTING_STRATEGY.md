@@ -713,3 +713,5 @@ Run `tests/test_shared_power_lines.py` for ZIP validation, version conflicts, au
 The route favorites browser fixture reopens reports from two evaluation contexts, checks that an interrupted review releases all waiting actions, and submits a retry. The saved workspace fixture keeps the corridor and filters captured at the click while updating reviewed metrics.
 
 Routing browser regressions also verify failed land-use publication prevents job submission, successful publication completes before submission, and removed scheduling/FM mode controls and explanatory blocks stay absent. Routing task tests distinguish current UI search settings from historical task roundtrips; Jobs regression tests cover cancellation and terminal-state protection.
+
+`tests/test_adjustments.py` covers final geometry differences, concurrent retries, matching evaluator results, case inheritance and assistant queries in both modes. The routing frontend regression also checks tower identity across insertion, movement and deletion.

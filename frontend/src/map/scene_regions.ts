@@ -13,9 +13,8 @@ export const regionNames: Record<RemovableRegion["kind"], string> = {
   feasible: "选址可行域", exclusion: "选址禁区", no_cross: "禁止跨越区", no_tower: "禁止建塔区", building_cluster: "楼群禁区",
 };
 
-export function regionId(): string {
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, "0")).join("");
-}
+import { operationId as regionId } from "../operation_id.js";
+export { regionId };
 
 type State = {
   site: SiteRegion[]; manualRouting: ManualRoutingRegion[]; routing: SavedRoutingRegion[];

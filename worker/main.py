@@ -13,6 +13,8 @@ install_default_thread_env()
 
 from backend.app.application.registry import build_registry
 from backend.app.application.service import JobService
+from backend.app.infrastructure.adjustments import AdjustmentRepository
+from backend.app.infrastructure.user_state_database import favorites_db_path
 from backend.app.infrastructure.queue import create_task_queue
 from backend.app.infrastructure.repository import create_job_repository
 from backend.app.infrastructure.worker_session import worker_session
@@ -25,7 +27,8 @@ logger = logging.getLogger("site-modeling-worker")
 def run_forever() -> None:
     repository = create_job_repository(os.getenv("DATABASE_URL", "sqlite://:memory:"))
     queue = create_task_queue(os.getenv("REDIS_URL", ""))
-    service = JobService(repository=repository, queue=queue, registry=build_registry())
+    service = JobService(repository=repository, queue=queue, registry=build_registry(),
+                         adjustments=AdjustmentRepository(favorites_db_path()))
     with worker_session(service, Path(os.getenv("EXPERIMENT_OUTPUT_ROOT", "outputs"))):
         logger.info("worker started")
         while True:

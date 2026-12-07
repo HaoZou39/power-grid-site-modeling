@@ -19,6 +19,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 
 from backend.app.api.agent_routes import router as agent_router
+from backend.app.api.adjustment_routes import router as adjustment_router
+from backend.app.infrastructure.adjustments import AdjustmentRepository
 from backend.app.api.favorites_routes import router as favorites_router
 from backend.app.api.scene_regions import router as scene_regions_router
 from backend.app.infrastructure.scene_regions import SceneRegionRepository
@@ -55,7 +57,9 @@ def create_app(
         favorite_db_path = favorites_db_path()
     scene_regions = SceneRegionRepository(favorite_db_path)
     route_favorites = RouteFavoriteRepository(favorite_db_path, experiment_root)
+    adjustments = AdjustmentRepository(favorite_db_path)
     service = JobService(
+        adjustments=adjustments,
         scene_regions=scene_regions, route_favorites=route_favorites,
         repository=create_job_repository(database_url),
         queue=create_task_queue(redis_url),
@@ -127,6 +131,8 @@ def create_app(
     )
     app.state.favorite_point_repository = FavoritePointRepository(favorite_db_path)
     app.state.route_favorite_repository = route_favorites
+    app.state.adjustments = adjustments
+    app.include_router(adjustment_router)
     app.state.scene_regions = scene_regions
     app.include_router(scene_regions_router)
     app.include_router(router())

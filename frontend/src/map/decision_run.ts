@@ -187,6 +187,7 @@ export type ChoiceBaseline = {
 export type { FieldPolicy, MountainPolicy } from "./site_edit.js";
 
 export type ParetoChoice = {
+  adjustment_workspace?: string;
   /** Numeric source values are independent of rounded display cells. */
   rawMetrics?: Record<string, number | null>;
   rawRecord?: Record<string, unknown>;

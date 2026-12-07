@@ -4,7 +4,7 @@ import { validateStyleMin } from "@maplibre/maplibre-gl-style-spec";
 import { existsSync, readFileSync } from "node:fs";
 import { RoutingEdit, commitExistingLine, workerAlgorithmDefaults, defaultCpuThreads, deviceChoices, nextExistingLineId, routingRunCheck } from "../../.tmp-routing/routing/routing_edit.js";
 import { investmentText, buildingClearanceText, lineCrossingText, showLineCrossings, routeRankingValue, dropRouteReview, finiteEntries, formatFinite, horizontalTortuosity, nextRoutingSort, parseRoutingResult, protectDisplayedRoutes, rememberRouteReviews, retainedRoutingChoices, routingCandidateRecord, routingEndpointNotice, routingFilterCaseBlocked, routingFlowMatchingNotice, routingGeometryPending, routingMetricValue, routingOrdinarySaveStatus, routingRouteNumbers, routingSaveNeedsReevaluation, routingViewScope, routingViolationLines, routingViolationSummary, violationHighlight, ROUTING_REEVALUATE_STATUS, ROUTING_SAVE_STATUS, routeTortuosity, sortRoutingSolutions, visibleSpanColumns } from "../../.tmp-routing/routing/routing_result.js";
-import { addTower, deleteTower, moveTower, setTowerType, restoreInitialGeometry } from "../../.tmp-routing/routing/routing_manual_edit.js";
+import { addTower, deleteTower, moveTower, setTowerType, restoreInitialGeometry, towerIdentities } from "../../.tmp-routing/routing/routing_manual_edit.js";
 import { ROUTING_CORRIDOR_COLOR, routingFeatures, syncRoutingLayer } from "../../.tmp-routing/routing/routing_layer.js";
 import { activateSiteFrame, siteFrame, siteFrameFromInfo } from "../../.tmp-routing/map/site_frame.js";
 import { SolutionGeneration } from "../../.tmp-routing/map/solution_generation.js";
@@ -1100,6 +1100,12 @@ assert.deepEqual([towerReadings(movedTowerRoute, 1, frame).relief, towerReadings
 assert.deepEqual(towerEngineeringDetails(movedTowerRoute, 0), []);
 assert.ok(towerText(movedTowerRoute).includes(frame.localToLngLat({ x: 10, y: 12 }).lng.toFixed(7)));
 assert.equal(addTower(movedTowerRoute, { x: 15, y: 12 }).points.filter(p => p.z === null).length, 2);
+const originalTowers = towerIdentities(movedTowerRoute);
+const insertedRoute = addTower(movedTowerRoute, { x: 15, y: 12 });
+const insertedIndex = insertedRoute.adjustment_point_ids.findIndex(id => !originalTowers.includes(id));
+assert.ok(insertedIndex > 0);
+assert.deepEqual(towerIdentities(moveTower(insertedRoute, insertedIndex, { x: 16, y: 15 })), insertedRoute.adjustment_point_ids);
+assert.deepEqual(towerIdentities(deleteTower(insertedRoute, insertedIndex)), originalTowers);
 assert.match(towerText({ ...locatedRoute, points: locatedRoute.points.map(p => ({ ...p, z: null })) }), /地面海拔 无高程数据/);
 const endpointText = routingHoverText({ kind: "endpoint", endpoint: "start", route_id: locatedRoute.id },
   { ...hoverState, start: locatedRoute.points[0], routes: [locatedRoute] }, frame);

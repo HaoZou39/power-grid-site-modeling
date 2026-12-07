@@ -11,6 +11,7 @@ class PoseRequest(BaseModel):
 
 
 class RecordedPoseRequest(PoseRequest):
+    adjustment_workspace: str | None = Field(default=None, min_length=1)
     id: str | None = Field(default=None, min_length=1)
     manual: bool = False
     pareto_layer: int = Field(default=1, ge=1, le=3)

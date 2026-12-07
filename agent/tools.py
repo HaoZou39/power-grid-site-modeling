@@ -27,6 +27,7 @@ class ToolContext:
     footprint_terrain: Reader
     preference_choices: Reader
     preference_defaults: Reader
+    list_adjustments: Reader
     memory: tuple[MemoryEntry, ...] = ()
     memory_enabled: bool = True
     preference: PreferenceConfig = PreferenceConfig()
@@ -84,6 +85,12 @@ def build_tools(context: ToolContext) -> list[AgentTool]:
         ),
         AgentTool("list_plugins", "列出可提交的插件及其配置。", _EMPTY, lambda _args: {"plugins": context.list_plugins()}),
     ]
+    tools.append(AgentTool(
+        "list_adjustments", "查询当前场景的人工调整。可按案例和候选过滤。引用编号、时间及用户原话，评价缺失写待评价。",
+        {"type": "object", "properties": {"experiment_id": {"type": "string"}, "candidate_id": {"type": "string"},
+         "offset": {"type": "integer", "minimum": 0}}, "additionalProperties": False},
+        lambda args: context.list_adjustments(**args),
+    ))
     if context.snapshot.problem_type == "routing":
         tools.append(AgentTool(
             "propose_changes", "提议用当前设置开始选线。只填用户给出的端点，省略的端点沿用地图。确认后提交。",

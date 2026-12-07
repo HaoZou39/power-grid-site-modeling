@@ -42,6 +42,7 @@ class Region(_Model):
 
 
 class Pose(_Model):
+    adjustment_workspace: str | None = None
     id: str = Field(min_length=1)
     x: float
     y: float

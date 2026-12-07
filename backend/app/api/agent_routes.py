@@ -208,7 +208,7 @@ def router() -> APIRouter:
             request.app.state.experiment_catalog,
             request.app.state.job_service.registry,
             memory,
-            memory_enabled=memory_is_enabled,
+            memory_enabled=memory_is_enabled, adjustments=request.app.state.adjustments,
         )
         model = OpenAICompatModel(config)
         loop = asyncio.get_running_loop()

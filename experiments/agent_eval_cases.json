@@ -1115,6 +1115,12 @@
    "unsupported": true
   },
   {
+   "id": "explain_site_adjustments",
+   "ask": "请查当前场景 pose-1 的人工调整历史，告诉我当时为什么移动，引用记录编号；如果没有记录就说明。",
+   "expect": null,
+   "expect_tools": ["list_adjustments"]
+  },
+  {
    "id": "layer_show_admin_boundaries",
    "ask": "在地图上显示区县和乡镇界线。",
    "expect": [

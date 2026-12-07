@@ -48,6 +48,9 @@ export function reviewedRoutingSnapshot(captured: FilterSnapshot, current: Filte
   const updated = captureRoutingWorkspace({ problem_type: "routing", scene_name: captured.scene_name,
     source_experiment_id: captured.source_experiment_id, scope: captured.scope, scene_version: current.scene_version,
     context: { ...captured.context, task: current.context.task, objective_names: current.context.objective_names } }, routes, numbers, scopes);
+  for (const [i, candidate] of updated.candidates.entries()) {
+    if (captured.candidates[i].adjustments) candidate.adjustments = captured.candidates[i].adjustments;
+  }
   updated.captured_at = captured.captured_at;
   return updated;
 }

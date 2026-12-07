@@ -1038,15 +1038,17 @@ def router() -> APIRouter:
 
         def evaluate():
             form = request.app.state.scene_regions.bind(scene_id, "site", submitted)
-            if not payload.source_experiment_id:
+            if not payload.source_experiment_id and not any(p.adjustment_workspace for p in payload.poses):
                 return evaluate_form_poses(form, poses)
             version = scene_data_version(_scene_directory(scene_id))
-            if version["scene_revision"] != payload.expected_revision:
+            if payload.expected_revision and version["scene_revision"] != payload.expected_revision:
                 raise ValueError("场景版本已变化，请刷新后重新评价。")
             records = evaluate_form_poses(form, poses)
             items = [{"id": pose.id, "pose": pose.model_dump(), "metrics": metrics}
                      for pose, metrics in zip(payload.poses, records, strict=True)]
-            commit_site_evaluation(experiments(request).root, payload.source_experiment_id, form, version, items)
+            if payload.source_experiment_id:
+                commit_site_evaluation(experiments(request).root, payload.source_experiment_id, form, version, items)
+            request.app.state.adjustments.observe("site", {**form, "source_experiment_id": payload.source_experiment_id}, version, items)
             return records
 
         try:
@@ -1123,8 +1125,10 @@ def router() -> APIRouter:
     @api.post("/filter-cases", status_code=201)
     async def save_filter_snapshot(payload: SaveFilterCaseRequest, request: Request) -> dict[str, Any]:
         from backend.app.infrastructure.filter_cases import save_filter_case
+        from backend.app.application.adjustment_history import attach_history
 
         try:
+            await asyncio.to_thread(attach_history, payload.snapshot, request.app.state.adjustments, experiments(request))
             case_id = await asyncio.to_thread(save_filter_case, experiments(request).root, payload)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail={"code": "filter_save_rejected", "message": str(exc)}) from exc

@@ -10,12 +10,15 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_serializer, model_validator
 
+from backend.app.domain.adjustments import ArchivedAdjustment
+
 
 class SnapshotModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
 class FilterCandidate(SnapshotModel):
+    adjustments: list[ArchivedAdjustment] | None = None
     id: str = Field(min_length=1)
     original_number: int = Field(ge=1)
     metrics: dict[str, FiniteFloat | None]
@@ -157,6 +160,9 @@ def save_filter_case(root: Path, request: SaveFilterCaseRequest) -> str:
         folder = Path(staging) / "case"
         folder.mkdir()
         captured = snapshot.model_dump(mode="json")
+        for candidate in captured["candidates"]:
+            if candidate["adjustments"] is None:
+                del candidate["adjustments"]
         if snapshot.problem_type == "routing":
             from experiments.routing_table_metrics import bind_filter_geometry
             bind_filter_geometry(captured, root / case_id)

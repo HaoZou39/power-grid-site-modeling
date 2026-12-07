@@ -34,6 +34,14 @@ class SubmittedRoute(BaseModel):
     id: str = Field(min_length=1)
     number: int = Field(ge=1, strict=True)
     points: list[SubmittedPoint] = Field(min_length=2)
+    adjustment_point_ids: list[str] | None = None
+
+    @model_validator(mode="after")
+    def point_identities(self):
+        ids = self.adjustment_point_ids
+        if ids is not None and (len(ids) != len(self.points) or len(set(ids)) != len(ids) or not all(ids)):
+            raise ValueError("塔位身份与线路点不一致")
+        return self
 
 
 class ReevaluateRoutesConfig(RoutingRunConfig):
@@ -133,6 +141,9 @@ class ReevaluateRoutesPlugin:
                 (report,), _ = evaluate_submitted_routes(problems[line_id], [item])
                 saved.append(report)
                 progress(index + 1, len(routes))
+        for route, report in zip(routes, saved, strict=True):
+            if route["adjustment_point_ids"] is not None:
+                report["adjustment_point_ids"] = route["adjustment_point_ids"]
         if any(line_id.startswith(PREFIX) for line_id in line_ids):
             for report in saved:
                 report["excluded_favorite_line_id"] = excluded.get(report["id"])

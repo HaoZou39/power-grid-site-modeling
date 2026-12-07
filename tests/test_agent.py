@@ -549,6 +549,7 @@ def _context() -> ToolContext:
         list_scenes=lambda: [],
         list_experiments=lambda: [],
         get_experiment=lambda experiment_id: {"id": experiment_id},
+        list_adjustments=lambda **filters: {"total": 0, "records": []},
         list_plugins=lambda: [],
         evaluate_pose=lambda x, y, theta: {"x": x, "y": y, "theta": theta},
         footprint_terrain=lambda x, y, theta: {"cells": 1},

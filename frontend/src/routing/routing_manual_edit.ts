@@ -1,3 +1,4 @@
+import { operationId } from "../operation_id.js";
 import type { LocalPoint } from "../map/site_frame.js";
 import type { RoutingSolution, TowerType } from "./routing_result.js";
 
@@ -9,9 +10,31 @@ export function setTowerType(route: RoutingSolution, index: number, type: TowerT
     manual_edit_pending_evaluation: true, is_pareto: false, evaluation_error: undefined };
 }
 
+function originalIds(points: RoutingSolution["points"]) {
+  return points.map((p, i) => p.role === "tower" ? `tower-${i}` : p.role);
+}
+
+export function towerIdentities(route: RoutingSolution) {
+  if (route.adjustment_point_ids) return route.adjustment_point_ids;
+  const baseline = route.baseline_points;
+  if (!baseline || baseline.length === route.points.length) return originalIds(route.points);
+  // Older reports did not preserve identities through insertions. Only reuse unambiguous original vertices.
+  const positions = new Map<string, number | null>();
+  baseline.forEach((p, i) => {
+    const key = JSON.stringify([p.x, p.y]);
+    if (p.role === "tower") positions.set(key, positions.has(key) ? null : i);
+  });
+  return route.points.map((p, i) => {
+    if (p.role !== "tower") return p.role;
+    const key = JSON.stringify([p.x, p.y]), index = positions.get(key);
+    positions.delete(key);
+    return index == null ? `legacy-${i}` : `tower-${index}`;
+  });
+}
+
 export function moveTower(route: RoutingSolution, index: number, point: LocalPoint): RoutingSolution {
   if (route.points[index]?.role !== "tower") return route;
-  return edited(route, route.points.map((item, itemIndex) => itemIndex === index
+  return edited({ ...route, adjustment_point_ids: towerIdentities(route) }, route.points.map((item, itemIndex) => itemIndex === index
     ? { role: item.role, x: point.x, y: point.y, z: null, ...(item.tower_type_override ? { tower_type_override: item.tower_type_override } : {}) } : item));
 }
 
@@ -25,17 +48,19 @@ export function addTower(route: RoutingSolution, point: LocalPoint): RoutingSolu
     if (distance < nearest) { nearest = distance; segment = index; }
   }
   if (!segment) return route;
-  return edited(route, [...route.points.slice(0, segment), { x: point.x, y: point.y, z: null, role: "tower" }, ...route.points.slice(segment)]);
+  const ids = [...towerIdentities(route)];
+  ids.splice(segment, 0, operationId());
+  return edited({ ...route, adjustment_point_ids: ids }, [...route.points.slice(0, segment), { x: point.x, y: point.y, z: null, role: "tower" }, ...route.points.slice(segment)]);
 }
 
 export function deleteTower(route: RoutingSolution, pointIndex: number): RoutingSolution {
   if (route.points[pointIndex]?.role !== "tower") return route;
-  return edited(route, route.points.filter((_, index) => index !== pointIndex));
+  return edited({ ...route, adjustment_point_ids: towerIdentities(route).filter((_, i) => i !== pointIndex) }, route.points.filter((_, index) => index !== pointIndex));
 }
 
 export function restoreInitialGeometry(route: RoutingSolution): RoutingSolution {
   if (!route.baseline_points || route.baseline_points.length < 2) return route;
-  return edited(route, route.baseline_points.map((point) => ({ ...point })));
+  return edited({ ...route, adjustment_point_ids: originalIds(route.baseline_points) }, route.baseline_points.map((point) => ({ ...point })));
 }
 
 function edited(route: RoutingSolution, points: RoutingSolution["points"]): RoutingSolution {

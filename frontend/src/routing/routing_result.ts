@@ -43,6 +43,7 @@ export type RoutingSolution = {
   violations: Record<string, number>;
   points: { x: number; y: number; z: number | null; role: "start" | "tower" | "end"; tower_type_override?: TowerType | null; longitude_deg?: number; latitude_deg?: number }[];
   baseline_points?: RoutingSolution["points"];
+  adjustment_point_ids?: string[];
   spans: { horizontal_m: number | null; length_3d_m: number | null; crossing_3d_m: number | null }[];
   max_turn_deg?: number;
   max_turn_tower?: number | null;

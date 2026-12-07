@@ -17,6 +17,7 @@ def live_tool_context(
     registry: PluginRegistry,
     memory: list[MemoryEntry] | None = None,
     memory_enabled: bool = True,
+    adjustments=None,
 ) -> ToolContext:
     def list_scenes() -> list[dict]:
         from experiments.scene_store import list_scenes as read_scenes
@@ -89,7 +90,35 @@ def live_tool_context(
             snapshot.building.height_m,
         )
 
+    def list_adjustments(experiment_id=None, candidate_id=None, offset=0):
+        from backend.app.application.adjustment_history import read_history
+        from backend.app.infrastructure.adjustments import AdjustmentRepository
+        from backend.app.infrastructure.user_state_database import favorites_db_path
+        store = adjustments if adjustments is not None else AdjustmentRepository(favorites_db_path())
+        if type(offset) is not int or offset < 0:
+            raise ValueError("offset 必须是非负整数")
+        if candidate_id and experiment_id is None:
+            pose = next((p for p in snapshot.poses if p.id == candidate_id), None)
+            experiment_id = (pose.adjustment_workspace if pose else None) or snapshot.experiment_id
+        rows = read_history(store, catalog, snapshot.scene_name, snapshot.problem_type, experiment_id, candidate_id)
+        batch = []
+        for row in rows[offset:offset + 10]:
+            # Engineering constraints and full polylines stay in the archive. The conversation needs the changed vertices.
+            entry = {key: row[key] for key in ("id", "created_at", "reason", "workspace_id", "source_experiment_id",
+                                                "candidate_id", "changes", "metric_changes", "frame_id")}
+            entry["coordinate_convention"] = "场景局部米坐标，x 向右，y 向下；站址 theta 单位弧度，角度增加表示顺时针。"
+            towers = {change.get("tower_id") for change in row["changes"]}
+            for name in ("before", "after"):
+                side = row[name]
+                geometry = side["geometry"]
+                if "points" in geometry:
+                    geometry = {"points": [p for p in geometry["points"] if p["id"] in towers]}
+                entry[name] = {"scene_revision": side["scene_revision"], "evaluation": side["evaluation"], "geometry": geometry}
+            batch.append(entry)
+        return {"total": len(rows), "records": batch}
+
     return ToolContext(
+        list_adjustments=list_adjustments,
         snapshot=snapshot,
         list_scenes=list_scenes,
         list_experiments=list_experiments,

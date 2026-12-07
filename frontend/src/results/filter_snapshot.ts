@@ -2,6 +2,7 @@ import type { RankingDisplaySort, RankingRow, RankingStage } from "./ranking_pip
 
 
 export type FilterCandidate = {
+  adjustments?: import("./adjustment_round.js").AdjustmentRecord[];
   id: string; original_number: number;
   metrics: Record<string, number | null>;
   geometry: Record<string, unknown>;

@@ -10,6 +10,7 @@ export type SnapshotRegion = {
   ring: SnapshotPoint[];
 };
 export type SnapshotPose = {
+  adjustment_workspace?: string;
   id: string;
   x: number;
   y: number;
@@ -59,6 +60,7 @@ export type PreferenceChoice = {
 };
 
 type MeasuredPose = SitePose & {
+  adjustment_workspace?: string;
   demSoft?: string;
   roadDistance?: string;
   demandDistance?: string;
@@ -116,6 +118,7 @@ export function toSnapshot(
       const objectives = objectivesOf(pose, edit.includeDemand === true);
       return {
         id: pose.id,
+        ...(pose.adjustment_workspace ? { adjustment_workspace: pose.adjustment_workspace } : {}),
         x: pose.x,
         y: pose.y,
         theta: pose.theta,

@@ -1,3 +1,5 @@
+import { AdjustmentBook, adjustmentId, siteSide } from "../results/adjustment_round";
+import { AdjustmentPanel } from "../results/adjustment_panel";
 import { useSceneRegions, siteRegionChange, type MapRegion } from "./scene_regions";
 import { RegionStatus, useRegionRemoval } from "./scene_region_controls";
 import { RoutingWorkspace } from "../routing/routing_workspace";
@@ -546,6 +548,20 @@ export function MapWorkspace({ health }: { health: string }) {
     pose.evaluatedFor, scene?.id ?? current.sceneName, current === edit ? evaluationInputs : { ...current.searchConfig(), ...dataVersion }, pose,
     zoneReview?.scope === zoneScope ? zoneReview.keys.get(pose.id) : undefined,
   );
+  const siteAdjustments = useMemo(() => new AdjustmentBook(), [scene?.id, loadedCaseId, siteFilterCase?.load]);
+  function adjustmentSiteSide(pose: ParetoChoice) {
+    if (!dataVersion.scene_revision) return null;
+    const savedRevision = siteFilterCase?.id === loadedCaseId && !pose.reevaluated
+      ? siteFilterCase.snapshot.scene_version.scene_revision : undefined;
+    return siteSide(pose, dataVersion.scene_revision, edit.searchConfig(),
+      (!savedRevision || savedRevision === dataVersion.scene_revision) &&
+      freshnessOf(pose) === "current" && !edit.elevationProblem() && !siteRegionProblem && !coordinateProblem);
+  }
+  function beginSiteAdjustment(pose: ParetoChoice) {
+    const workspace = pose.adjustment_workspace ?? loadedCaseId;
+    const before = adjustmentSiteSide(pose);
+    if (workspace && before) siteAdjustments.begin(JSON.stringify([workspace, pose.id]), before);
+  }
   const retainedSitePoses = mergeDisplayedChoices(diversityPool.current, edit.poses);
   useLayoutEffect(() => {
     previousSiteZones.current = { scope: zoneScope, zones: zoneSignature };
@@ -626,7 +642,8 @@ export function MapWorkspace({ health }: { health: string }) {
           submittedKeys = currentPoses.map(({ index }) => requestKeys[index]);
           const { items } = await fetchPoseObjectives(requestedScene, {
             ...config, poses: currentPoses.map(({ pose }) => recordedSitePose(pose)),
-            ...(loadedCaseId ? { source_experiment_id: loadedCaseId, expected_revision: inputs.scene_revision } : {}),
+            ...(loadedCaseId ? { source_experiment_id: loadedCaseId } : {}),
+            ...(loadedCaseId || currentPoses.some(({ pose }) => pose.adjustment_workspace) ? { expected_revision: inputs.scene_revision } : {}),
           });
           if (items.length !== currentPoses.length) throw new Error("评价返回的方案数量不一致。");
           const resultById = new Map(currentPoses.map(({ pose, index }, resultIndex) =>
@@ -732,7 +749,7 @@ export function MapWorkspace({ health }: { health: string }) {
         .map((pose) => /^manual-(\d+)$/.exec(pose.id)).map((match) => match ? Number(match[1]) : 0)) + 1;
       if (!sceneRef.current?.frame) throw new Error("当前场景缺少坐标信息。");
       current = current.withSolutionContext(solutionContext(current.sceneName, sceneRef.current.frame));
-      const next = current.addPose(manualChoice(`manual-${number}`, center, theta));
+      const next = current.addPose({ ...manualChoice(`manual-${number}`, center, theta), adjustment_workspace: `manual-${adjustmentId()}` });
       editRef.current = next;
       setEdit(next);
       diversityPool.current = mergeDisplayedChoices(diversityPool.current, next.poses);
@@ -1911,6 +1928,12 @@ export function MapWorkspace({ health }: { health: string }) {
     if (!activeFilterSource?.total || routingAction.current) return;
     try {
       const snapshot = activeFilterSource.capture();
+      const parent = snapshot.problem_type === "site" ? siteFilterCase?.snapshot : routing.filterSnapshot;
+      const inherited = new Map(parent?.candidates.map(c => [c.id, c.adjustments]));
+      for (const candidate of snapshot.candidates) {
+        const history = inherited.get(candidate.id);
+        if (history?.length && !candidate.data.adjustment_workspace) candidate.adjustments = history;
+      }
       setFilterSave({ snapshot, name: defaultExperimentName });
       setHistoryOpen(false); setSaveExperimentError(""); setSaveExperimentOpen(true);
     } catch (error) { setNotice(error instanceof Error ? error.message : String(error)); }
@@ -2273,6 +2296,7 @@ export function MapWorkspace({ health }: { health: string }) {
     }
     const point = coordinatePosition(longitude, latitude, sceneFrame, choice.theta, current.widthM, current.heightM, choice);
     if (point.x !== choice.x || point.y !== choice.y) {
+      beginSiteAdjustment(choice);
       const next = current.updateSelected((item) => ({ ...item, ...point }));
       editRef.current = next;
       setEdit(next);
@@ -2295,6 +2319,7 @@ export function MapWorkspace({ health }: { health: string }) {
         theta,
         new BuildingSize(current.widthM, current.heightM),
       ));
+      beginSiteAdjustment(choice);
       setEdit(next);
       setNotice("");
     } catch (reason) {
@@ -2312,6 +2337,7 @@ export function MapWorkspace({ health }: { health: string }) {
     const current = editRef.current;
     const choice = current.selected;
     if (!choice || !isChoiceEdited(choice)) return;
+    beginSiteAdjustment(choice);
     setEdit(current.updateSelected(restoreChoice));
     setNotice("");
   }
@@ -3468,7 +3494,10 @@ export function MapWorkspace({ health }: { health: string }) {
         onEraseFavorite={(id) => void favorites.remove(id)}
         onMoveFootprint={(dx, dy) => {
           const pose = editRef.current.selected;
-          if (pose && !dragStart.current) dragStart.current = { id: pose.id, x: pose.x, y: pose.y };
+          if (pose && !dragStart.current) {
+            beginSiteAdjustment(pose);
+            dragStart.current = { id: pose.id, x: pose.x, y: pose.y };
+          }
           setAdjusting(true);
           setEdit((current) => current.moveSelected(dx, dy));
         }}
@@ -4082,6 +4111,14 @@ export function MapWorkspace({ health }: { health: string }) {
       />
       {showSchemeCard && selected && (
         <SchemeCard
+          adjustmentPanel={(selected.adjustment_workspace || loadedCaseId) && edit.solutionContext && <AdjustmentPanel
+            key={JSON.stringify([scene?.id, selected.adjustment_workspace ?? loadedCaseId, selected.id, siteFilterCase?.load])}
+            book={siteAdjustments} current={adjustmentSiteSide(selected)} disabled={adjusting}
+            frozen={siteFilterCase?.id === loadedCaseId && !selected.adjustment_workspace
+              ? siteFilterCase.snapshot.candidates.find(c => c.id === selected.id)?.adjustments : undefined}
+            identity={{ scene_name: edit.sceneName, frame_id: dataVersion.frame_id ?? edit.solutionContext.frame_id,
+              grid: edit.solutionContext.frame, problem_type: "site", workspace_id: selected.adjustment_workspace ?? loadedCaseId!, candidate_id: selected.id,
+              source_experiment_id: loadedCaseId }} />}
           schemeId={selected.id}
           title={`方案 ${edit.selectedIndex + 1}/${edit.poses.length} · ${selected.manual ? "手动添加" : `第 ${selected.paretoLayer ?? 1} 层${isAwaitingReview(selectedFreshness) ? " · 旧优化结果" : ""}`}${derivedLabel(edit, selected)}${recommended.some((item) => item.id === selected.id) ? ` · 推荐第 ${recommended.find((item) => item.id === selected.id)?.rank} 名` : ""}`}
           card={schemeCard(presentChoice(selected, selectedFailed ? "zone-stale" : selectedFreshness),
@@ -4206,7 +4243,7 @@ async function importedSceneName(experiment: ExperimentRecord | undefined): Prom
 }
 
 function SchemeCard({
-  schemeId,
+  adjustmentPanel, schemeId,
   title,
   card,
   coordinateEditor,
@@ -4249,6 +4286,7 @@ function SchemeCard({
   favoriteSaving,
   isFavorite,
 }: {
+  adjustmentPanel: ReactNode;
   schemeId: string;
   title: string;
   card: { decisions: StatusRow[]; objectives: StatusRow[] };
@@ -4369,6 +4407,7 @@ function SchemeCard({
         {reviewJob && <p role="status">{mapJobStatusLine(reviewJob, false)}
           {reviewJob.status !== "cancelling" && <button type="button" onClick={onCancelReview}>取消重评</button>}
         </p>}
+        {adjustmentPanel}
         <p className="hud-kicker">目标</p>
         <dl className="hud-metrics">{card.objectives.map((row) => <Metric key={row.label} row={row} />)}</dl>
         <div className="hud-actions">

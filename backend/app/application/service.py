@@ -47,12 +47,14 @@ def release_cuda_cache() -> None:
 
 class JobService:
     def __init__(self, repository: JobRepository, queue: TaskQueue, registry: PluginRegistry,
-                 scene_regions: SceneRegionRepository | None = None, route_favorites: RouteFavoriteRepository | None = None) -> None:
+                 scene_regions: SceneRegionRepository | None = None, route_favorites: RouteFavoriteRepository | None = None,
+                 adjustments=None) -> None:
         self.repository = repository
         self.queue = queue
         self.registry = registry
         self.scene_regions = scene_regions
         self.route_favorites = route_favorites
+        self.adjustments = adjustments
 
     def list_plugins(self) -> list[dict[str, Any]]:
         return [spec.to_dict() for spec in self.registry.list_specs()]
@@ -171,6 +173,8 @@ class JobService:
             if finished is not None and finished.status in {JobStatus.CANCELLING, JobStatus.CANCELLED} and not committed:
                 self.repository.finish_cancel(job_id)
                 return self.repository.get_job(job_id)
+            if self.adjustments is not None:
+                self.adjustments.job_result(record.plugin_id, record.config, result.data)
             payload = result.to_dict()
             if not self.repository.succeed_job(job_id, payload):
                 if committed and self.repository.complete_committed_job(job_id, payload):

@@ -14,8 +14,9 @@ import type { RoutingSolution, TowerType } from "./routing_result";
 import { RoutingSpanTable } from "./routing_span_table";
 import { RoutingFavoriteAction } from "./routing_favorite_action";
 
-export function RoutingDetailCard({ positionRef, obstacles, projection, workspaceBounds, selectionKey, route, target, state, frame, busy, towerEdit, addingTower, deletingTower, canRestore, task, outsideFilter = false, comparisonFrozen = false,
+export function RoutingDetailCard({ adjustmentPanel, positionRef, obstacles, projection, workspaceBounds, selectionKey, route, target, state, frame, busy, towerEdit, addingTower, deletingTower, canRestore, task, outsideFilter = false, comparisonFrozen = false,
   onChangeTowerType, towerTypeDisabled, onToggleTowerEdit, onDragTower, onAddTower, onDeleteTower, onRestore, onRetry, onReview, compared, onToggleCompare, onAsk, onClose, zIndex, onBringToFront, onFavorite, onRemoveFavorite, favoriteSaving, favoriteId, favoriteDisabled, favoriteError }: {
+  adjustmentPanel: React.ReactNode;
   onFavorite: () => void; onRemoveFavorite: (id: string) => void; favoriteSaving: boolean; favoriteId: string | null; favoriteDisabled: boolean; favoriteError: string;
   positionRef: RefObject<SchemePanelPlacement | null>;
   obstacles: readonly SchemeScreenRect[] | null;
@@ -119,6 +120,7 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
         <button type="button" disabled={comparisonFrozen || comparisonDisabled(route.is_feasible === true && !pending, outsideFilter, compared)} onClick={onToggleCompare}>{compared ? "移出对比" : "加入对比"}</button>
         <button type="button" onClick={onAsk}>问 AI</button>
       </div>
+      {adjustmentPanel}
       {favoriteError && <p className="hud-evaluation error" role="alert">{favoriteError}</p>}
       <div className="hud-actions">
         <button type="button" disabled={busy} onClick={onToggleTowerEdit}>{towerEdit ? "结束塔位编辑" : "编辑塔位"}</button>
