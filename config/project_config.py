@@ -481,8 +481,30 @@ class RoutingConfig:
 
 
 @dataclass(frozen=True)
+class RoutingRecoveryConfig:
+    steps_m: list[float]
+    max_seconds: float
+    max_cells_per_scale: int
+    max_expansions: int
+    max_span_checks: int
+    max_route_towers: int
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.steps_m, (list, tuple)) or not self.steps_m or any(
+            type(step) not in (int, float) or not math.isfinite(step) or step <= 0 for step in self.steps_m
+        ):
+            raise ValueError("routing_recovery.steps_m requires positive finite grid steps")
+        if type(self.max_seconds) not in (int, float) or not math.isfinite(self.max_seconds) or self.max_seconds <= 0:
+            raise ValueError("routing_recovery.max_seconds must be finite and positive")
+        for name in ("max_cells_per_scale", "max_expansions", "max_span_checks", "max_route_towers"):
+            value = getattr(self, name)
+            if type(value) is not int or value < 1:
+                raise ValueError(f"routing_recovery.{name} must be a positive integer")
+
+
+@dataclass(frozen=True)
 class RoutingResultConfig:
-    """结果展示筛选。不参与选线搜索、硬约束或帕累托支配。"""
+    """结果筛选与精修参数。初始化补搜也使用发布端的曲折系数门槛。"""
 
     max_tortuosity: float
     building_clearance_merge_tolerance_m: float
@@ -620,6 +642,7 @@ class ProjectConfig:
     routing_constraints: RoutingConstraintsConfig
     routing_building_clearance_target_m: float | None
     routing_building_clearance_filter_m: float | None
+    routing_recovery: RoutingRecoveryConfig
     routing_result: RoutingResultConfig
     multistart_adam: MultiStartAdamConfig
     vae_like_multihead: VAELikeMultiheadConfig
@@ -693,6 +716,7 @@ def load_project_config(path: str | Path) -> ProjectConfig:
         routing_constraints=RoutingConstraintsConfig(**raw["routing_constraints"]),
         routing_building_clearance_target_m=raw["routing_building_clearance_target_m"],
         routing_building_clearance_filter_m=raw["routing_building_clearance_filter_m"],
+        routing_recovery=RoutingRecoveryConfig(**raw["routing_recovery"]),
         routing_result=RoutingResultConfig(**raw["routing_result"]),
         multistart_adam=MultiStartAdamConfig(**raw["multistart_adam"]),
         vae_like_multihead=VAELikeMultiheadConfig(**vae_raw),

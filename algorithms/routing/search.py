@@ -28,7 +28,7 @@ def routing_search(problem: RoutingProblem, config: RoutingConfig,
     components = builtin_components(config)
     selection = select_flow(config, problem.start, problem.end)
     if selection is None:
-        return run_with_components(problem, config, components, reporter)
+        return run_with_components(problem, config, components, reporter, recover_initialization=True)
 
     rewriter = None
     if selection.enabled and flow_rgb is None:
@@ -39,7 +39,7 @@ def routing_search(problem: RoutingProblem, config: RoutingConfig,
         from .flow_matching.rewrite import FlowRewriter
         rewriter = FlowRewriter(config.flow_matching, config.seed, flow_rgb)
         components = replace(components, driver=partial(components.driver, local_rewrite=rewriter))
-    result = run_with_components(problem, config, components, reporter)
+    result = run_with_components(problem, config, components, reporter, recover_initialization=True)
     if result.stop_reason == ENDPOINT_UNREACHABLE:
         selection = selection.skipped("endpoint_unreachable")
     details = asdict(selection)
@@ -51,7 +51,7 @@ def routing_search(problem: RoutingProblem, config: RoutingConfig,
     return result
 
 
-def run_with_components(problem, config, components, reporter=None):
+def run_with_components(problem, config, components, reporter=None, *, recover_initialization=False):
     """Python research composition; the Jobs/config/public search contract stays unchanged."""
     from modeling.routing.evaluation_session import evaluation_session
     search_started = time.perf_counter()
@@ -68,10 +68,11 @@ def run_with_components(problem, config, components, reporter=None):
                                         "timings": {"endpoint_preflight_s": preflight_s}},
                              unreachable_endpoints=blocked)
     with evaluation_session(problem, config) as evaluator:
-        return _routing_search(problem, config, reporter, evaluator, search_started, preflight_s, components)
+        return _routing_search(problem, config, reporter, evaluator, search_started, preflight_s, components,
+                               recover_initialization)
 
 
-def _routing_search(problem, config, reporter, evaluator, search_started, preflight_s, components):
+def _routing_search(problem, config, reporter, evaluator, search_started, preflight_s, components, recover_initialization):
     rng = np.random.default_rng(config.seed)
     budget = EvaluationBudget(evaluator, None, search_started)
     records = budget.records
@@ -85,6 +86,10 @@ def _routing_search(problem, config, reporter, evaluator, search_started, prefli
 
     started = time.perf_counter()
     initial = components.initializer(evaluator, config, rng, budget, report)
+    recovery = None
+    if recover_initialization:
+        from .initial_recovery import recover_initial_population
+        recovery = recover_initial_population(initial, evaluator, budget, report)
     population, bounds, pilot_initialization = initial.population, initial.bounds, initial.diagnostics
     stage_times["initialization_s"] = time.perf_counter() - started
     initialization_evaluations = len(records)
@@ -93,6 +98,8 @@ def _routing_search(problem, config, reporter, evaluator, search_started, prefli
     execution = {"search_strategy": config.search_strategy, "enabled_mechanisms": list(config.pilot.enabled_mechanisms),
                  "evolution_backend": config.evolution_backend, "evaluation_backend": config.evaluation_backend,
                  "devices": active_devices, "requested_devices": config.devices, "dtype": "float64"}
+    if recovery is not None:
+        execution["initialization_recovery"] = recovery
     if config.search_strategy == "pilot_reference":
         from .pilot_reference.adapter import source_identity
         execution["pilot_source"] = source_identity()

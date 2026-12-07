@@ -260,6 +260,14 @@
     "routing_quick_generations": 8,
     "routing_building_clearance_target_m": null,
     "routing_building_clearance_filter_m": null,
+    "routing_recovery": {
+        "steps_m": [20, 10, 8],
+        "max_seconds": 12,
+        "max_cells_per_scale": 100000,
+        "max_expansions": 12000,
+        "max_span_checks": 1000000,
+        "max_route_towers": 256
+    },
     "routing_result": {
         "building_clearance_merge_tolerance_m": 5,
         "terrain_range_tolerance_m": 0.2,

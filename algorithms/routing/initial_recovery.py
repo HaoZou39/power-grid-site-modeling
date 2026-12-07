@@ -1,0 +1,56 @@
+"""Seed the normal evolution and archive from a bounded strict search when needed."""
+
+from dataclasses import asdict
+
+from algorithms.common.nsga2 import Individual
+from config.project_config import load_default_config
+from .strict_seed import eligible, recover_strict_seed
+
+
+def recover_initial_population(initial, evaluator, budget, report):
+    settings = load_default_config()
+    limit = settings.routing_result.max_tortuosity
+    problem = evaluator.problem
+    if any(eligible(problem, route, checked, limit) for route, checked in budget.records):
+        return {"status": "skipped", "reason": "eligible_seed", "max_tortuosity": limit}
+
+    def checkpoint():
+        report("initialization", "初始线路均未达标，正在补充搜索可落塔且可跨越的绕行路线")
+
+    checkpoint()
+    state = getattr(initial, "run_state", None)
+    route, stats = recover_strict_seed(state.evaluator if state is not None else evaluator,
+                                      max_tortuosity=limit, limits=settings.routing_recovery,
+                                      checkpoint=checkpoint)
+    stats.update(max_tortuosity=limit, limits=asdict(settings.routing_recovery))
+    if route is None:
+        message = "补充搜索已达到预算上限" if stats["status"] == "budget_exhausted" else "补充搜索未找到合格的初始线路"
+        report("initialization", message + "，继续使用原种群优化")
+        return stats
+
+    window = budget.window("initialization_recovery", 1)
+    if state is None:
+        checked = window.evaluate(route)
+    else:
+        candidate = state.score(route, window)
+        checked = candidate.evaluation if candidate is not None else None
+    if checked is None or not eligible(problem, route, checked, limit):
+        stats["status"] = "evaluation_rejected"
+        report("initialization", "补充路线未通过搜索评价，继续使用原种群优化")
+        return stats
+
+    # PILOT evolves selected individuals; the standard tensor driver selects from
+    # all ordered candidate entries. Preserve the existing inputs to both paths.
+    individual = Individual(route.towers, checked.objectives, checked.violation)
+    if initial.population:
+        slot = max(range(len(initial.population)), key=lambda i: initial.population[i].violation)
+        initial.population[slot] = individual
+    else:
+        initial.population.append(individual)
+    initial.candidates.append((route, checked))
+    count = len(route.towers)
+    initial.bounds.upper = max(initial.bounds.upper, count)
+    initial.bounds.initial_upper = max(initial.bounds.initial_upper, count)
+    stats["tower_count"] = count
+    report("initialization", f"补充搜索找到一条含 {count} 基塔的合格线路，已纳入后续优化")
+    return stats

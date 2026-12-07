@@ -52,7 +52,7 @@ def test_target_grid_is_explicit_metric_utm(tmp_path,damage):
         load_project_config(_write(tmp_path,mutate))
 
 
-@pytest.mark.parametrize("section", ["modeling", "common", "cma_es", "guided_search", "multistart_adam", "vae_like_multihead"])
+@pytest.mark.parametrize("section", ["modeling", "common", "cma_es", "guided_search", "multistart_adam", "vae_like_multihead", "routing_recovery"])
 def test_missing_or_unknown_parameters_are_rejected(tmp_path, section) -> None:
     def drop(raw):
         raw[section].pop(next(iter(raw[section])))
@@ -63,6 +63,16 @@ def test_missing_or_unknown_parameters_are_rejected(tmp_path, section) -> None:
     for mutate in (drop, add):
         with pytest.raises(TypeError):
             load_project_config(_write(tmp_path, mutate))
+
+
+@pytest.mark.parametrize("field,value", [
+    ("steps_m", []), ("steps_m", [float("nan")]), ("steps_m", [0]), ("steps_m", [True]),
+    ("max_seconds", float("inf")), ("max_seconds", 0), ("max_cells_per_scale", 1.5),
+    ("max_expansions", True), ("max_span_checks", 0), ("max_route_towers", -1),
+])
+def test_routing_recovery_requires_valid_search_budgets(tmp_path, field, value):
+    with pytest.raises(ValueError, match=f"routing_recovery.{field}"):
+        load_project_config(_write(tmp_path, lambda raw: raw["routing_recovery"].update({field: value})))
 
 
 @pytest.mark.parametrize("device", ["auto", "cpu", "cuda:x"])

@@ -10,7 +10,9 @@ from modeling.routing.types import OBJECTIVE_NAMES, Route, RoutingConstraints, R
 
 
 def test_default_routing_values_have_one_source():
-    assert asdict(load_default_config().routing) == json.loads(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))["routing"]
+    raw = json.loads(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))
+    assert asdict(load_default_config().routing) == raw["routing"]
+    assert asdict(load_default_config().routing_recovery) == raw["routing_recovery"]
     assert OBJECTIVE_NAMES == ("tower_count", "length_3d_m", "crossing_3d_m")
 
 
