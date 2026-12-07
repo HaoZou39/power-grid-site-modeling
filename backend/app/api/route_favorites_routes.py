@@ -37,7 +37,8 @@ class FavoriteRouteReport(BaseModel):
 
     @model_validator(mode="after")
     def core_metrics(self):
-        if self.is_feasible and any(self.objectives.get(key) is None for key in ("tower_count", "length_3d_m", "crossing_3d_m")):
+        first = "tower_investment_wan" if "tower_investment_wan" in self.objectives else "tower_count"
+        if self.is_feasible and any(self.objectives.get(key) is None for key in (first, "length_3d_m", "crossing_3d_m")):
             raise ValueError("可行线路的工程报告缺少目标值。")
         return self
 

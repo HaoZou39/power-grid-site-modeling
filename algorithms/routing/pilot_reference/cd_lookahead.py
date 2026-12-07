@@ -83,7 +83,7 @@ class CorridorDimensionLookahead:
         f_span = obj_f.amax(0) - f_min
         base_len = float(math.hypot(problem.end[0] - problem.start[0], problem.end[1] - problem.start[1]))
         max_span = float(problem.constraints.max_span_m)
-        floors = {"tower_count": 1., "length_3d_m": max(0.05 * base_len, 1.),
+        floors = {"tower_investment_wan": 1., "length_3d_m": max(0.05 * base_len, 1.),
                   "crossing_3d_m": max(0.20 * max_span, 10.), BUILDING_DEFICIT: problem.building_clearance_target_m,
                   EXISTING_LINE_CROSSINGS: 1.}
         scale = torch.maximum(f_span, obj_f.new_tensor([floors[name] for name in problem.objective_names]))

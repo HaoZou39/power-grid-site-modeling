@@ -3,7 +3,7 @@ import maplibre from "maplibre-gl";
 import { validateStyleMin } from "@maplibre/maplibre-gl-style-spec";
 import { existsSync, readFileSync } from "node:fs";
 import { RoutingEdit, commitExistingLine, workerAlgorithmDefaults, defaultCpuThreads, deviceChoices, nextExistingLineId, routingRunCheck } from "../../.tmp-routing/routing/routing_edit.js";
-import { buildingClearanceText, lineCrossingText, showLineCrossings, routeRankingValue, dropRouteReview, finiteEntries, formatFinite, horizontalTortuosity, nextRoutingSort, parseRoutingResult, protectDisplayedRoutes, rememberRouteReviews, retainedRoutingChoices, routingCandidateRecord, routingEndpointNotice, routingFilterCaseBlocked, routingFlowMatchingNotice, routingGeometryPending, routingMetricValue, routingOrdinarySaveStatus, routingRouteNumbers, routingSaveNeedsReevaluation, routingViewScope, routingViolationLines, routingViolationSummary, violationHighlight, ROUTING_REEVALUATE_STATUS, ROUTING_SAVE_STATUS, routeTortuosity, sortRoutingSolutions, visibleSpanColumns } from "../../.tmp-routing/routing/routing_result.js";
+import { investmentText, buildingClearanceText, lineCrossingText, showLineCrossings, routeRankingValue, dropRouteReview, finiteEntries, formatFinite, horizontalTortuosity, nextRoutingSort, parseRoutingResult, protectDisplayedRoutes, rememberRouteReviews, retainedRoutingChoices, routingCandidateRecord, routingEndpointNotice, routingFilterCaseBlocked, routingFlowMatchingNotice, routingGeometryPending, routingMetricValue, routingOrdinarySaveStatus, routingRouteNumbers, routingSaveNeedsReevaluation, routingViewScope, routingViolationLines, routingViolationSummary, violationHighlight, ROUTING_REEVALUATE_STATUS, ROUTING_SAVE_STATUS, routeTortuosity, sortRoutingSolutions, visibleSpanColumns } from "../../.tmp-routing/routing/routing_result.js";
 import { addTower, moveTower, restoreInitialGeometry } from "../../.tmp-routing/routing/routing_manual_edit.js";
 import { ROUTING_CORRIDOR_COLOR, routingFeatures, syncRoutingLayer } from "../../.tmp-routing/routing/routing_layer.js";
 import { activateSiteFrame, siteFrame, siteFrameFromInfo } from "../../.tmp-routing/map/site_frame.js";
@@ -16,7 +16,7 @@ import { exportFilterResult } from "../../.tmp-routing/results/filter_export.js"
 import { routingToolbarCommands } from "../../.tmp-routing/routing/routing_toolbar.js";
 import { routingEscapeAction, routingRectangle, routingRegionKind, routingSketchPending, routingStroke } from "../../.tmp-routing/routing/routing_interaction.js";
 import { validateRoutingPolygon } from "../../.tmp-routing/routing/routing_polygon.js";
-import { routingCompareColor, routingComparison } from "../../.tmp-routing/routing/routing_compare.js";
+import { routingCompareAxes, routingCompareColor, routingComparison } from "../../.tmp-routing/routing/routing_compare.js";
 import { nearestRoutingSpan, routingHoverText, routingPointAt, towerEngineeringDetails, towerReadings, worstTowerRelief } from "../../.tmp-routing/routing/routing_hover.js";
 import { proposedRoutingEdit, routingJobFeedback, routingSearchState } from "../../.tmp-routing/agent/routing_search.js";
 import { routingAttachment, routingContext, routingMessages } from "../../.tmp-routing/agent/routing_context.js";
@@ -28,7 +28,7 @@ import { ROUTING_JOB_INTERRUPTED, clearRoutingRecovery, missingRoutingJob, remem
 
 const defaults = JSON.parse(readFileSync(new URL("../../../config/default_config.json", import.meta.url), "utf8"));
 const reviewed = (id, tower, length, feasible = true) => ({ id, number: 1, is_feasible: feasible, is_pareto: true,
-  objectives: { tower_count: tower, length_3d_m: length, bend_sum_rad: 0, crossing_3d_m: 0 },
+  objectives: { tower_investment_wan: tower, tower_count: tower, length_3d_m: length, bend_sum_rad: 0, crossing_3d_m: 0 },
   points: [{ x: 0, y: 0, z: 0, role: "start" }, { x: 1, y: 0, z: 0, role: "end" }],
   violations: {}, spans: [], turns_deg: [], tower_slopes_deg: [] });
 assert.deepEqual(withPareto([reviewed("a", 1, 10), reviewed("b", 2, 10), reviewed("c", 1, 11, false)]).map((route) => route.is_pareto), [true, false, false]);
@@ -86,7 +86,7 @@ for (const [reason, text] of [
 assert.equal(routingFlowMatchingNotice({ execution_details: { flow_matching: { mode: "auto", reason: "endpoint_unreachable" } } }), "");
 const info = { crs: "EPSG:32651", transform: [1, 0, 221000, 0, -1, 3046000], width: 32, height: 32 };
 const frame = siteFrameFromInfo(info);
-const schema = { properties: { ...Object.fromEntries(Object.entries(defaults.routing_constraints).map(([key, value]) => [key, { default: value }])),
+const schema = { properties: { ...Object.fromEntries(Object.entries({ ...defaults.routing_constraints, ...defaults.routing_tower_pricing }).map(([key, value]) => [key, { default: value }])),
   algorithm: { default: defaults.routing, "x-quick-generations": defaults.routing_quick_generations } } };
 let edit = new RoutingEdit().defaults(schema);
 assert.equal(edit.contextualQLearningEnabled, true);
@@ -319,13 +319,13 @@ assert.throws(() => edit.copy({ regions: [...edit.regions, { kind: "no_cross", p
 assert.throws(() => edit.copy({ regions: [{ kind: "no_tower", points: lineRing }] }).task("test", "run", frame), /禁落塔区域 1 无效/);
 
 const solution = { id: "route-1", is_feasible: true, is_pareto: true, violations: {},
-  objectives: { tower_count: 1, length_3d_m: 30, bend_sum_rad: .4, crossing_3d_m: 2 },
+  objectives: { tower_investment_wan: 1, tower_count: 1, length_3d_m: 30, bend_sum_rad: .4, crossing_3d_m: 2 },
   points: [{ x: 4, y: 8, z: 0, role: "start" }, { x: 16, y: 12, z: 1, role: "tower" }, { x: 28, y: 8, z: 0, role: "end" }],
   spans: [], turns_deg: [], tower_slopes_deg: [] };
 const bundle = { schema_version: 1, problem_type: "routing", scene_name: "test", frame: info, routes: [solution] };
 const unsortedRoutes = [solution,
-  { ...solution, id: "route-2", objectives: { tower_count: 2, length_3d_m: 20, bend_sum_rad: .8, crossing_3d_m: 1 } },
-  { ...solution, id: "route-3", objectives: { tower_count: 1, length_3d_m: 40, bend_sum_rad: .2, crossing_3d_m: 3 } }];
+  { ...solution, id: "route-2", objectives: { tower_investment_wan: 2, tower_count: 2, length_3d_m: 20, bend_sum_rad: .8, crossing_3d_m: 1 } },
+  { ...solution, id: "route-3", objectives: { tower_investment_wan: 1, tower_count: 1, length_3d_m: 40, bend_sum_rad: .2, crossing_3d_m: 3 } }];
 const orderedIds = (sort) => sortRoutingSolutions(unsortedRoutes, sort).map(({ route }) => route.id);
 const { bend_sum_rad: _, ...engineeringObjectives } = solution.objectives;
 const engineeringRoute = { ...solution, objectives: engineeringObjectives, max_turn_deg: 30, max_turn_tower: 1 };
@@ -475,12 +475,12 @@ assert.match(routedTurns[0].content, /各走廊分别保留轮次/);
 const savedPreferences = new Map();
 const preferenceStorage = { getItem: (key) => savedPreferences.get(key) ?? null, setItem: (key, value) => savedPreferences.set(key, value) };
 assert.equal(readRoutingPreference(preferenceStorage), null);
-const routePreference = { ...defaultRoutingPreference(), tower_count: 5, crossing_3d_m: 0 };
+const routePreference = { ...defaultRoutingPreference(), tower_investment_wan: 5, crossing_3d_m: 0 };
 writeRoutingPreference(preferenceStorage, routePreference);
 assert.deepEqual(readRoutingPreference(preferenceStorage), routePreference);
 const preferenceTurns = routingMessages(chatTurns, assistantContext, readRoutingPreference(preferenceStorage));
 assert.match(preferenceTurns[0].content, /用户设置的选线目标重要程度/);
-assert.match(preferenceTurns[0].content, /"tower_count":5/);
+assert.match(preferenceTurns[0].content, /"tower_investment_wan":5/);
 assert.match(preferenceTurns[0].content, /不会改变搜索或自动排序/);
 assert.doesNotMatch(routedTurns[0].content, /用户设置的选线目标重要程度/);
 assert.throws(() => readRoutingPreference({ getItem: () => '{"tower_count":6}' }), /格式无效/);
@@ -630,7 +630,7 @@ const pendingRow = csvRows(routingCsv({ ...bundle, routes: [pendingRoute] }));
 const pendingAt = (label) => pendingRow[1][pendingRow[0].indexOf(label)];
 assert.equal(pendingAt("可行性"), "待评价");
 assert.equal(pendingAt("线路三维长度(m)"), "待评价");
-assert.equal(pendingAt("新增塔数"), "7");
+assert.equal(pendingAt("投资预算（万元）"), "待评价");
 assert.equal(pendingAt("不可行原因"), "");
 assert.equal(pendingRow[1].includes("99"), false);
 const siteChoice = { id: "s1", x: 12.5, y: 23.25, theta: 0, demSoft: "0.20", roadDistance: "18", demandDistance: "4",
@@ -859,7 +859,13 @@ assert.equal(refreshConstraintStatus([otherReport], beforeMove, beforeMove, new 
 const crossings = [{...reviewed("a", 1, 10), objectives:{tower_count:1, length_3d_m:10, crossing_3d_m:1, building_clearance_deficit_m:0, existing_line_crossing_count:2}},
   {...reviewed("b", 1, 10), objectives:{tower_count:1, length_3d_m:10, crossing_3d_m:1, building_clearance_deficit_m:0, existing_line_crossing_count:1}}];
 assert.deepEqual(withPareto(crossings).map(r => r.is_pareto), [false, true]);
-const dominated = { ...solution, id: "worse", objectives: { tower_count: 2, length_3d_m: 40, bend_sum_rad: 0.8, crossing_3d_m: 4 } };
+const legacyCount = { ...solution, objectives: { tower_count: 2, length_3d_m: 45, crossing_3d_m: 3 } };
+assert.equal(investmentText(legacyCount), "未按塔型计价");
+assert.deepEqual(routingCompareAxes([legacyCount]).map(axis => axis.key),
+  routingCompareAxes([solution]).map(axis => axis.key === "tower_investment_wan" ? "tower_count" : axis.key));
+assert.ok(routingCompareAxes([solution]).some(axis => axis.key === "tower_investment_wan"));
+assert.ok(withPareto([legacyCount, solution]).every(route => !route.is_pareto));
+const dominated = { ...solution, id: "worse", objectives: { tower_investment_wan: 2, tower_count: 2, length_3d_m: 40, bend_sum_rad: 0.8, crossing_3d_m: 4 } };
 const pendingFront = markConstraintReview([solution, dominated], true);
 assert.equal(pendingFront.every((route) => route.constraint_review_pending && route.is_pareto === false), true);
 const restoredFront = withPareto(markConstraintReview(pendingFront, false));
@@ -1034,7 +1040,7 @@ assert.equal(nearestRoutingSpan(hoverRoute, { x: 25, y: 9 }, project), 1);
 assert.equal(nearestRoutingSpan(solution, { x: 7, y: 9 }, project), null);
 const hoverText = routingHoverText({ kind: "route", route_id: solution.id }, hoverState, frame, 1);
 assert.match(hoverText, /线路 4[\s\S]*第 2 档[\s\S]*修改前/);
-assert.match(hoverText, /绕行系数 K [^\n]+ · 新增塔位 [^\n]+\n线路长度 [^\n]+ · 跨越长度/);
+assert.match(hoverText, /线路曲折系数 K [^\n]+ · 投资预算（万元） [^\n]+\n线路长度 [^\n]+ · 跨越长度/);
 assert.doesNotMatch(hoverText, /转角总和/);
 assert.equal(hoverText.includes("净空未校核"), false);
 assert.doesNotMatch(hoverText, /既有线路/);
@@ -1080,7 +1086,7 @@ assert.match(endpointText, /经度 120\.0000000°[\s\S]*地面海拔 0\.00 m/);
 const storedCsv = routingCsv({ ...bundle, routes: [locatedRoute] });
 assert.deepEqual(csvGeographicPoints(storedCsv)[1], { 经度: 120.01, 纬度: 27.1, 高程: -3.25, 类型: "塔位" });
 const [storedHeader, storedRow] = csvRows(storedCsv);
-assert.equal(storedRow[storedHeader.indexOf("绕行系数 K")], routeTortuosity(locatedRoute).k.toFixed(3));
+assert.equal(storedRow[storedHeader.indexOf("线路曲折系数 K")], routeTortuosity(locatedRoute).k.toFixed(3));
 assert.equal(JSON.parse(routingJson({ ...bundle, routes: [locatedRoute] }, {})).routes[0].points[1].longitude_deg, 120.01);
 const overlapping = focusedTowers.map(feature => ({ ...feature, geometry: { type: "Point", coordinates: [10, 10] } }));
 const hitMap = { getLayer: () => true, queryRenderedFeatures: () => overlapping, project: ([x, y]) => ({ x, y }) };
@@ -1124,7 +1130,7 @@ const fakeMap = {
   getSource() { return source; },
   getLayer(id) { return mapLayers.get(id); },
   addLayer(layer, before) {
-    const anchor = layer.id === "routing-violation-lines" ? "routing-points"
+    const anchor = ["routing-violation-lines", "routing-iced-towers", "routing-turn-towers"].includes(layer.id) ? "routing-points"
       : layer.id === "routing-existing-highlight" ? "routing-lines" : "routing-boundaries";
     assert.equal(before, anchor);
     mapLayers.set(layer.id, layer);
@@ -1306,7 +1312,7 @@ assert.deepEqual(fullEdit.toggleRrt(false).pilotParameters.enabled_mechanisms, [
 assert.equal(fullEdit.algorithmParameter("search_strategy", "standard").mechanismSummary, "未启用迁移组件");
 
 function previewRoute(id, x, tower) {
-  return { id, objectives: { tower_count: tower, length_3d_m: 1000 + x, bend_sum_rad: 0.1, crossing_3d_m: 10 + x },
+  return { id, objectives: { tower_investment_wan: tower, tower_count: tower, length_3d_m: 1000 + x, bend_sum_rad: 0.1, crossing_3d_m: 10 + x },
     is_feasible: true, is_pareto: true, violations: {}, points: [{ x, y: 0, z: null, role: "start" }, { x, y: 8, z: null, role: "tower" }, { x, y: 16, z: null, role: "end" }],
     spans: [{ horizontal_m: 8, length_3d_m: null, crossing_3d_m: null }, { horizontal_m: 8, length_3d_m: null, crossing_3d_m: null }],
     turns_deg: [1], tower_slopes_deg: [null] };
@@ -1430,7 +1436,7 @@ assert.equal(resultsUi.includes("推荐方案"), false);
 assert.equal(resultsUi.includes("查看组内"), false);
 assert.equal(resultsUi.includes("组成员"), false);
 assert.equal(resultsUi.includes("仅展示曲折系数"), false);
-assert.equal(resultsUi.includes("线路曲折系数"), false);
+assert.ok(resultsUi.includes("代表线路曲折系数 K"));
 const idsBefore = portfolio.routes.map((route) => route.id);
 const pointsBefore = JSON.stringify(portfolio.routes.map((route) => route.points));
 for (const mode of ROUTING_MODES) {

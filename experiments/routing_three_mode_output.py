@@ -328,6 +328,8 @@ def refine_display_routes(geometries, filtered_ids, evaluator, config, reporter=
             variant = evaluated_route_report(evaluator.problem, improved, checked, route_id, is_pareto=False)
         else:
             variant = dict(source)
+        if variant["objectives"]["tower_investment_wan"] > source["objectives"]["tower_investment_wan"]:
+            raise RuntimeError(f"塔位微调增加了整线投资预算：{route_id}")
         if evaluator.problem.existing_lines and variant["existing_line_crossing_count"] > source["existing_line_crossing_count"]:
             raise RuntimeError(f"塔位微调增加了既有线路交叉次数：{route_id}")
         points = improved.points(evaluator.problem.start, evaluator.problem.end)

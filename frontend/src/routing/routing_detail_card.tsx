@@ -61,7 +61,7 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
     style={{ ...panel.style, zIndex, visibility: panel.placed ? undefined : "hidden" }} onPointerDownCapture={onBringToFront} onFocusCapture={onBringToFront}
     onWheel={(event) => event.stopPropagation()}>
     <div className="scheme-card-head panel-drag-handle" {...panel.dragHandleProps}>
-      <strong>{number ? `线路 ${number}` : "线路详情"}{tower && ` · 塔位 ${tower.number}`}</strong><button type="button" className="drawer-close" disabled={towerEdit} onClick={onClose}>关闭</button>
+      <strong>{number ? `线路 ${number}` : "线路详情"}{tower && ` · ${tower.name}`}</strong><button type="button" className="drawer-close" disabled={towerEdit} onClick={onClose}>关闭</button>
     </div>
     <div className="scheme-card-content" ref={contentRef}>
       {infeasible && <section className="hud-evaluation error routing-infeasibility" aria-label="线路不可行原因">
@@ -76,6 +76,7 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
           <div><dt title="塔基范围内最高与最低地面的高差，越小越平坦">塔基高差</dt><dd>{tower.relief ?? "—"}</dd></div>
           <div><dt title="塔基范围内最陡处的地形坡度">最大坡度</dt><dd>{tower.slope ?? "—"}</dd></div>
         </dl>
+        {tower.cost && <p>水平转角 {formatFinite(tower.cost.turn_deg, 2)}° · 基础单价 {tower.cost.base_wan ?? "—"} 万元/基 · 计入预算 {tower.cost.investment_wan ?? "—"} 万元</p>}
         <p className="hud-note">塔基高差取{footprint}最高点与最低点的高度差。</p>
         {tower.generation && <p className="hud-note" aria-label="生成时塔位微调">
           生成时塔基高差 {formatFinite(tower.generation.before, 2)} → {formatFinite(tower.generation.after, 2)} m

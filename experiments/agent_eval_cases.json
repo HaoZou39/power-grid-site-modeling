@@ -472,6 +472,12 @@
    ]
   },
   {
+   "id": "routing_tower_investment",
+   "ask": "按选线默认单价，一条线路有一基平地直线塔和一基覆冰山地转角塔，两端是固定接入点。投资预算是多少万元？请列出逐塔金额。",
+   "routing_search": {"start":null,"end":null,"endpoints_locked":false},
+   "expect": null
+  },
+  {
    "id": "routing_water_setback",
    "ask": "请替我把塔基外缘到河岸的最小距离设成 8 米。",
    "routing_search": {"start":null,"end":null,"endpoints_locked":false},

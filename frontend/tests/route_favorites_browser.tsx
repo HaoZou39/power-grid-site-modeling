@@ -71,7 +71,7 @@ window.fetch = async (input, init) => {
     if (id) return Response.json(database.get(scene)?.find(item => item.id === id));
     return Response.json((database.get(scene) ?? []).map(({snapshot, ...summary}) => summary));
   }
-  if (url.endsWith("/plugins")) return Response.json({ items: [{ id: "routing.nsga2", config_schema: { properties: { algorithm: { default: defaults.routing } } } }] });
+  if (url.endsWith("/plugins")) return Response.json({ items: [{ id: "routing.nsga2", config_schema: { properties: { ...Object.fromEntries(Object.entries(defaults.routing_tower_pricing).map(([k,v]) => [k,{default:v}])), algorithm: { default: defaults.routing } } } }] });
   return Response.json({ cuda: false, logical_cpus: 4, available_cpus: 4, cpu_quota: null, gpus: [] });
 };
 let controller: RoutingController;
@@ -187,7 +187,7 @@ async function run() {
   flushSync(() => root.render(<Harness key="start" sceneId="start" />));
   await until(() => controller.routeFavorites.ready && !controller.clusters.blocked && !controller.sharedPower.blocked && Boolean(controller.computeInventory) && Object.keys(controller.edit.algorithm).length > 0);
   flushSync(() => controller.update(controller.edit.picked("start", { x: 2, y: 8 }, frame).picked("end", { x: 28, y: 8 }, frame)
-    .copy({ values: { max_span_m: "30", tower_radius_m: "1", max_turn_deg: "90", road_setback_m: "0", highway_setback_m: "0", water_setback_m: "0" }, existingLineBuffer: "0" }).algorithmParameter("devices", ["cpu"])));
+    .copy({ values: { ...controller.edit.values, max_span_m: "30", tower_radius_m: "1", max_turn_deg: "90", road_setback_m: "0", highway_setback_m: "0", water_setback_m: "0" }, existingLineBuffer: "0" }).algorithmParameter("devices", ["cpu"])));
   await until(() => !controller.clusters.blocked && !controller.sharedPower.blocked && !controller.busy);
   flushSync(() => root.render(<Harness key="start" sceneId="start" blockStart />));
   await controller.start();

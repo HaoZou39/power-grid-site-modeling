@@ -6,7 +6,7 @@ from typing import Annotated, get_type_hints
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, create_model, model_serializer, model_validator
 
 from config.power_line_exclusions import PowerLineExclusion
-from config.project_config import (PilotRoutingConfig, RoutingConfig, RoutingFlowMatchingConfig,
+from config.project_config import (PilotRoutingConfig, RoutingConfig, RoutingFlowMatchingConfig, TowerPricing,
                                    load_default_config, parse_pilot_config)
 
 _DEFAULTS = load_default_config()
@@ -99,7 +99,7 @@ def new_routing_task(config: dict, inventory: dict) -> dict:
         resources["devices"] = [f"cuda:{gpus[0]['index']}" if tensor and gpus else "cpu"]
     if "cpu_threads" not in algorithm:
         resources["cpu_threads"] = min(parsed.cpu_threads, inventory["available_cpus"])
-    return {**config, "algorithm": {**algorithm, **resources}}
+    return {**asdict(_DEFAULTS.routing_tower_pricing), **config, "algorithm": {**algorithm, **resources}}
 
 
 class ConnectionPoint(BaseModel):
@@ -192,6 +192,13 @@ class RoutingRunConfig(BaseModel):
     road_setback_m: float = Field(default=_DEFAULTS.routing_constraints.road_setback_m, ge=0, title="普通道路控制距离（m）")
     highway_setback_m: float = Field(default=_DEFAULTS.routing_constraints.highway_setback_m, ge=0, title="高速及匝道控制距离（m）")
     water_setback_m: float = Field(default=_DEFAULTS.routing_constraints.water_setback_m, ge=0, strict=True, title="塔基外缘距水体（m）")
+    flat_straight_wan: float = Field(default=_DEFAULTS.routing_tower_pricing.flat_straight_wan, strict=True, title="平地直线塔（万元/基）")
+    flat_turn_wan: float = Field(default=_DEFAULTS.routing_tower_pricing.flat_turn_wan, strict=True, title="平地转角塔（万元/基）")
+    mountain_straight_wan: float = Field(default=_DEFAULTS.routing_tower_pricing.mountain_straight_wan, strict=True, title="山地直线塔（万元/基）")
+    mountain_turn_wan: float = Field(default=_DEFAULTS.routing_tower_pricing.mountain_turn_wan, strict=True, title="山地转角塔（万元/基）")
+    straight_turn_limit_deg: float = Field(default=_DEFAULTS.routing_tower_pricing.straight_turn_limit_deg, strict=True, title="直线塔转角分界（°）")
+    mountain_slope_deg: float = Field(default=_DEFAULTS.routing_tower_pricing.mountain_slope_deg, strict=True, title="山地坡度分界（°）")
+    icing_elevation_m: float = Field(default=_DEFAULTS.routing_tower_pricing.icing_elevation_m, strict=True, title="覆冰海拔分界（m）")
     algorithm: RoutingParameters = Field(default_factory=RoutingParameters, title="算法配置")
     no_tower_zones: list[list[tuple[float, float]]] = Field(default_factory=list, title="禁止落塔区域（局部米坐标）")
     no_cross_zones: list[list[tuple[float, float]]] = Field(default_factory=list, title="禁止跨越区域（局部米坐标）")
@@ -202,8 +209,13 @@ class RoutingRunConfig(BaseModel):
         default=_DEFAULTS.routing.existing_line_crossing_buffer_m, ge=0, strict=True,
         title="既有线路跨越影响距离（m）")
 
+    @property
+    def tower_pricing(self) -> TowerPricing:
+        return TowerPricing(**{f.name: getattr(self, f.name) for f in fields(TowerPricing)})
+
     @model_validator(mode="after")
     def validate_task(self):
+        _ = self.tower_pricing  # Validate the four prices and angular thresholds together.
         for value in (self.scene_name, self.experiment_name):
             if value.strip() in {"", ".", ".."} or "/" in value or "\\" in value:
                 raise ValueError("scene and experiment names must be single directory names")

@@ -14,7 +14,8 @@ from .device_memory import require_workspace
 from .existing_lines import CENTERLINE_RASTER_SLACK_M, tower_hits_existing_line
 from .tensor_crossing_cache import CrossingSpanCache
 from .tensor_geometry import (_distance_bounds, boxes_meet_zones, clearance_miss, crossing_lengths,
-                              crossing_lengths_reusing_spans, sample_dem, tower_flags)
+                              crossing_lengths_reusing_spans, disk_terrain_classes, sample_dem, tower_flags)
+from .pricing import TURN_TOL_RAD
 from .types import RouteEvaluation
 from .zone_index import zone_query_rows
 
@@ -48,6 +49,7 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         budget = config.gpu_memory_budget_mib * 1024**2
         self.workspace_bytes = min(64 * 1024**2, budget // 16)
         estimated = problem.dem.nbytes + problem.tower_blocked.nbytes + problem.crossing_mask.nbytes
+        estimated += problem.dem.size  # One terrain class per cell.
         words = tiles = None
         self._cuda_building_deficits = None
         if self.device.type == "cuda" and problem.building_clearance_target_m is not None and not problem.building_index.empty:
@@ -90,6 +92,8 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         self.building_tiles = torch.as_tensor(tiles, device=self.device) if tiles is not None else None
         dem = np.array(problem.dem)
         blocked = np.asarray(problem.tower_blocked, dtype=bool)
+        self.pricing_terrain = torch.tensor(problem.pricing_terrain, device=self.device)
+        self.unit_prices = torch.tensor(problem.tower_pricing.unit_prices, device=self.device, dtype=torch.float64)
         self.dem = torch.tensor(dem, device=self.device)
         self.blocked = torch.tensor(blocked, device=self.device)
         self.crossing = torch.tensor(np.array(problem.crossing_mask), device=self.device)
@@ -130,6 +134,7 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
 
     def close(self):
         self._span_cache = self.device_crossings = None
+        self.pricing_terrain = self.unit_prices = None
         self.dem = self.blocked = self.crossing = self.building_words = self.building_tiles = None
         self.blocked_distance = self.missing_distance = self.tower_zone_distance = None
         self.no_tower_bounds = self.no_cross_bounds = self.existing_line_distance = None
@@ -204,6 +209,19 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         values[:, 3] = (~torch.isfinite(elevations[rows, 0])).long() + (~torch.isfinite(elevations[rows, counts + 1])).long()
         near = torch.zeros(len(xy), device=xy.device, dtype=torch.bool)
         outside, hit, missing, critical = self.tower_flags(xy[tower_valid])
+        terrain, pricing_near = disk_terrain_classes(self.pricing_terrain, xy[tower_valid], c.tower_radius_m, self.workspace_bytes)
+        missing |= outside | (terrain == 2)
+        critical |= pricing_near
+        pricing = p.tower_pricing
+        deflection = turns[tower_valid] - math.radians(pricing.straight_turn_limit_deg)
+        turn_type = deflection > TURN_TOL_RAD
+        critical |= (deflection - TURN_TOL_RAD).abs() < 128 * torch.finfo(xy.dtype).eps
+        height = elevations[:, 1:-1][tower_valid]
+        ice_limit = pricing.icing_elevation_m
+        critical |= (height - ice_limit).abs() <= 8 * torch.finfo(xy.dtype).eps * max(1., abs(ice_limit))
+        costs = self.unit_prices[terrain.clamp_max(1).long() * 2 + turn_type.long()] * (1 + (height > ice_limit).long())
+        investment = xy.new_zeros(tower_valid.shape)
+        investment[tower_valid] = torch.where(missing, torch.inf, costs)
         for column, flags in ((1, outside), (2, hit), (3, missing)):
             work = xy.new_zeros((len(xy), k)); work[tower_valid] = flags.double()
             values[:, column] += work.sum(1)
@@ -276,7 +294,7 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
                     hits = p.zone_index.span_hits(a, b)
                     added[rows_in_tile, spans_in_tile] = torch.as_tensor(hits, device=xy.device, dtype=xy.dtype)
                 values[:, 7] += added.sum(1)
-        objectives = torch.stack((counts.double(), torch.where(spans_valid, spatial, 0).sum(1),
+        objectives = torch.stack((investment.sum(1), torch.where(spans_valid, spatial, 0).sum(1),
             torch.where(spans_valid, crossings, 0).sum(1)), 1)
         if p.building_clearance_target_m is not None:
             if p.building_index.empty or not active_width:

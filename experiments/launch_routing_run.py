@@ -143,7 +143,7 @@ def problem_from_snapshot(directory: Path, task, metadata: dict, *, cache_report
     zones = tuple(zone.polygon() for zone in clusters.zones) if clusters else ()
     problem = RoutingProblem(**rasters, start=readonly(start), end=readonly(end), frame=frame, constraints=constraints,
                              no_tower_zones=polygons(task.no_tower_zones) + zones, no_cross_zones=polygons(task.no_cross_zones) + zones,
-                             building_cluster_zones=zones,
+                             building_cluster_zones=zones, tower_pricing=task.tower_pricing,
                              building_clearance_target_m=task.building_clearance_target_m,
                              building_clearance_filter_m=task.building_clearance_filter_m, cached_buildings=buildings)
     records = task.existing_power_lines if line_records is None else line_records

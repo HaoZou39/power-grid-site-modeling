@@ -34,6 +34,8 @@ def write_filter_artifacts(directory: Path, snapshot: dict, summary: dict) -> No
             raise ValueError("筛选快照缺少完整线路或任务数据")
         names = list(OBJECTIVE_NAMES)
         sample = next((item["data"]["objectives"] for item in snapshot["candidates"] if "objectives" in item["data"]), {})
+        if "tower_count" in sample and "tower_investment_wan" not in sample:
+            names[0] = "tower_count"
         if "bend_sum_rad" in sample:
             names.insert(2, "bend_sum_rad")
         elif BUILDING_DEFICIT in sample or (not sample and context["task"].get("building_clearance_target_m") is not None):

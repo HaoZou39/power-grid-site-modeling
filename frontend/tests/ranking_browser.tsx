@@ -36,7 +36,7 @@ const groupedFixture = layoutFixture || new URLSearchParams(location.search).has
 const compareFixture = new URLSearchParams(location.search).has("compare-freeze");
 const routes: RoutingSolution[] = Array.from({ length: 60 }, (_, index) => ({
   id: `route-${index + 1}`, is_feasible: true, is_pareto: true, violations: {},
-  objectives: { ...(crossingFixture ? { existing_line_crossing_count: (index + 2) % 3, building_clearance_deficit_m: index % 5 } : { bend_sum_rad: index / 10 }), length_3d_m: index + 1, tower_count: index + 1, crossing_3d_m: index + 1 },
+  objectives: { ...(crossingFixture ? { existing_line_crossing_count: (index + 2) % 3, building_clearance_deficit_m: index % 5 } : { bend_sum_rad: index / 10 }), length_3d_m: index + 1, tower_investment_wan: index + 1, crossing_3d_m: index + 1 },
   ...(crossingFixture ? { existing_line_crossing_count: (index + 2) % 3 } : {}),
   points: [{ x: 0, y: 0, z: 0, role: "start" }, { x: 7, y: groupedFixture ? Math.floor(index / 10) * 140 + 1 : 1, z: 0, role: "tower" }, { x: 14, y: 0, z: 0, role: "end" }],
   min_building_clearance_m: index === 59 ? null : index === 0 ? 20.24999 : index + .25,
@@ -46,7 +46,7 @@ const siteGrid: SceneFrameInfo = { crs: "EPSG:32651", transform: [1, 0, 253000, 
 const noop = () => {};
 const site = new URLSearchParams(location.search).has("site");
 const metric = site ? "地形平整度" : "线路长度 m";
-const secondMetric = site ? "进站长度 m" : "新增塔位";
+const secondMetric = site ? "进站长度 m" : "投资预算（万元）";
 const poses = routes.map((route, index) => ({ ...manualChoice(route.id, { x: index, y: index }, 0),
   feasible: index === 57 ? "不可行" : "可行",
   rawMetrics: { demSoft: index + 1, offroadHaul: index + 1, haulRise: index + 1 }, demSoft: String(index + 1), offroadHaul: String(index + 1), haulRise: String(index + 1) }));

@@ -15,7 +15,8 @@ def sample_dem(dem, points):
     fx, fy = (xy - xy.long()).unbind(-1)
     samples = torch.stack((dem[row, col], dem[row, right], dem[bottom, col], dem[bottom, right]), -1).double()
     weights = torch.stack(((1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy), -1)
-    values = (torch.where(weights > 0, samples, 0) * weights).sum(-1)
+    anchor = samples[..., :1]
+    values = anchor[..., 0] + (torch.where(weights > 0, samples - anchor, 0) * weights).sum(-1)
     return torch.where(valid, values, torch.nan)
 
 
@@ -103,12 +104,8 @@ def tower_flags(dem, blocked, points, radius, workspace_bytes, blocked_distance=
     return outside, hit, missing, near
 
 
-def _tower_flags_window(dem, blocked, points, radius, workspace_bytes):
-    height, width = dem.shape
-    outside = ((points < radius) | (points > points.new_tensor([width, height]) - radius)).any(-1)
-    hit = torch.zeros(len(points), dtype=torch.bool, device=points.device)
-    missing = ~torch.isfinite(sample_dem(dem, points))
-    near = torch.zeros_like(hit)
+def _disk_cells(points, radius, workspace_bytes, shape):
+    height, width = shape
     side = 2 * math.ceil(radius) + 5
     offset = math.ceil(radius) + 2
     limit = radius + 32 * torch.finfo(points.dtype).eps * points.abs().amax(-1).clamp_min(max(1., radius))
@@ -125,11 +122,33 @@ def _tower_flags_window(dem, blocked, points, radius, workspace_bytes):
         valid = (cols >= 0) & (cols < width) & (rows >= 0) & (rows < height)
         rr, cc = rows.clamp(0, height - 1), cols.clamp(0, width - 1)
         covered = in_circle & valid
+        margin = 128 * torch.finfo(points.dtype).eps * points.abs().amax(-1).clamp_min(max(1., radius)) * max(1., radius)
+        boundary = ((squared - limit[:, None].square()).abs() <= margin[:, None]) & valid
+        yield rr, cc, covered, boundary
+
+
+def disk_terrain_classes(terrain, points, radius, workspace_bytes):
+    peak = torch.zeros(len(points), dtype=terrain.dtype, device=points.device)
+    near = torch.zeros_like(peak, dtype=torch.bool)
+    if len(points):
+        for rr, cc, covered, boundary in _disk_cells(points, radius, workspace_bytes, terrain.shape):
+            classes = terrain[rr, cc]
+            peak = torch.maximum(peak, torch.where(covered, classes, 0).amax(-1))
+            near |= (boundary & (classes != 0)).any(-1)
+    return peak, near
+
+
+def _tower_flags_window(dem, blocked, points, radius, workspace_bytes):
+    height, width = dem.shape
+    outside = ((points < radius) | (points > points.new_tensor([width, height]) - radius)).any(-1)
+    hit = torch.zeros(len(points), dtype=torch.bool, device=points.device)
+    missing = ~torch.isfinite(sample_dem(dem, points))
+    near = torch.zeros_like(hit)
+    for rr, cc, covered, boundary in _disk_cells(points, radius, workspace_bytes, dem.shape):
         hit |= (covered & blocked[rr, cc]).any(-1)
         missing |= (covered & ~torch.isfinite(dem[rr, cc])).any(-1)
         sensitive = blocked[rr, cc] | ~torch.isfinite(dem[rr, cc])
-        margin = 128 * torch.finfo(points.dtype).eps * points.abs().amax(-1).clamp_min(max(1., radius)) * max(1., radius)
-        near |= (((squared - limit[:, None].square()).abs() <= margin[:, None]) & valid & sensitive).any(-1)
+        near |= (boundary & sensitive).any(-1)
     near |= (points - radius).abs().amin(-1) < 1e-8
     near |= (points - points.new_tensor([width, height]) + radius).abs().amin(-1) < 1e-8
     return outside, hit, missing, near

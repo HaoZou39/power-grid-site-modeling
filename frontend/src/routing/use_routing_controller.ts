@@ -8,7 +8,7 @@ import { usePowerLines } from "../map/use_power_lines";
 import { useJobPolling } from "../use_job_polling";
 import { SolutionGeneration } from "../map/solution_generation";
 import { canonicalFrameId, type LocalPoint, type SiteFrame } from "../map/site_frame";
-import { RoutingEdit, commitExistingLine, workerAlgorithmDefaults, nextExistingLineId, routingRunCheck } from "./routing_edit";
+import { PRICING_LABELS, RoutingEdit, commitExistingLine, workerAlgorithmDefaults, nextExistingLineId, routingRunCheck } from "./routing_edit";
 import type { ComputeInventory, SavedRoutingRegion } from "./routing_edit";
 import { rectangleCorners } from "../map/site_edit";
 import { acceptsMapShortcut } from "../map/map_shortcuts";
@@ -485,7 +485,10 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     const mode = DEFAULT_ROUTING_MODE;
     setBundle(parsed); setPortfolio(loadedPortfolio ? mergePortfolioEdits(loadedPortfolio, edited) : null); setDisplayMode(mode); setParetoPage(0);
     setRouteQuery(typeof scope?.query === "string" ? scope.query : "");
-    archivedEvaluation.current = routingEvaluation(task, parsed.data_version && { ...parsed.data_version,
+    // Remember the initial panel values when an old report predates typed tower prices.
+    const restoredPricing = Object.fromEntries(Object.keys(PRICING_LABELS).map(key =>
+      [key, Number(restored.values[key as keyof typeof PRICING_LABELS])]));
+    archivedEvaluation.current = routingEvaluation({ ...restoredPricing, ...task }, parsed.data_version && { ...parsed.data_version,
       frame_id: canonicalFrameId(parsed.data_version.frame_id as string | undefined, scene.frame) });
     reviewedGeometry.current.clear();
     if (edited) {
@@ -494,7 +497,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
         if (!row.report) continue;
         let context = null;
         if (row.scene_revision && edited.evaluation && edited.evaluation_hash && edited.evaluation_hash === row.evaluation_hash) {
-          if (!contexts.has(row.scene_revision)) contexts.set(row.scene_revision, routingEvaluation({ ...task, ...edited.evaluation },
+          if (!contexts.has(row.scene_revision)) contexts.set(row.scene_revision, routingEvaluation({ ...restoredPricing, ...task, ...edited.evaluation },
             { frame_id: canonicalFrameId(edited.frame_id, scene.frame), scene_revision: row.scene_revision }));
           context = contexts.get(row.scene_revision) ?? null;
         }

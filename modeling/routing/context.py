@@ -10,6 +10,8 @@ from typing import Sequence
 import numpy as np
 from shapely.geometry import Polygon
 
+from config.project_config import TowerPricing, load_default_config
+from .geometry import slope_degrees
 from modeling.road_control import highway_building_buffer, rasterize_osm_centerlines, road_building_buffer
 from .building_clearance import BuildingIndex, LanduseCellIndex
 from .clearance import center_distance, covered_zone_mask
@@ -72,6 +74,23 @@ class RoutingProblem:
     building_clearance_filter_m: float | None = None
     existing_line_sources: tuple = ()
     building_cluster_zones: tuple[Polygon, ...] = ()
+
+    tower_pricing: TowerPricing = load_default_config().routing_tower_pricing
+
+    @cached_property
+    def pricing_terrain(self):
+        """Closed-disk maximum of these classes gives plain (0), mountain (1), or unknown (2)."""
+        terrain = np.empty(self.dem.shape, dtype=np.uint8)
+        if min(terrain.shape) < 2:
+            terrain.fill(2)
+            return readonly(terrain)
+        for start in range(0, len(terrain), 256):
+            stop = min(start + 256, len(terrain))
+            top = max(0, start - 1)
+            slopes = slope_degrees(self.dem[top:stop + 1])[start - top:stop - top]
+            valid = np.isfinite(slopes) & np.isfinite(self.dem[start:stop])
+            terrain[start:stop] = np.where(valid, slopes >= self.tower_pricing.mountain_slope_deg, 2)
+        return readonly(terrain)
 
     def __post_init__(self):
         if self.building_clearance_target_m is not None and self.building_clearance_filter_m is not None:
@@ -156,6 +175,7 @@ def build_routing_problem(
     no_cross_zones: Sequence = (),
     building_clearance_target_m: float | None = None,
     building_clearance_filter_m: float | None = None,
+    tower_pricing: TowerPricing = load_default_config().routing_tower_pricing,
 ) -> RoutingProblem:
     shape = (frame.height, frame.width)
     if dem.shape != shape or landuse.shape != shape:
@@ -187,5 +207,5 @@ def build_routing_problem(
         mask_distance(blocked), mask_distance(~np.isfinite(dem)),
         readonly(start_point.copy()), readonly(end_point.copy()), frame, constraints,
         polygons(no_tower_zones), polygons(no_cross_zones), building_clearance_target_m=building_clearance_target_m,
-        building_clearance_filter_m=building_clearance_filter_m,
+        building_clearance_filter_m=building_clearance_filter_m, tower_pricing=tower_pricing,
     )

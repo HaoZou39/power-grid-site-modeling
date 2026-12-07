@@ -17,6 +17,7 @@ from uuid import uuid4
 
 import numpy as np
 
+from config.project_config import TowerPricing
 from config.routing_task import FAVORITE_LINE_PREFIX
 
 from experiments.case_artifacts import number_routing_routes, write_routing_case
@@ -306,7 +307,8 @@ def _trusted_scene_version(metadata: dict) -> dict | None:
 
 def _same_evaluation(saved: dict, task) -> bool:
     current = task.model_dump()
-    return all(_canonical(saved.get(key)) == _canonical(current.get(key)) for key in _EVALUATION_FIELDS)
+    return all(saved.get(key) == current.get(key) if key in TowerPricing.__dataclass_fields__
+               else _canonical(saved.get(key)) == _canonical(current.get(key)) for key in _EVALUATION_FIELDS)
 
 
 def _canonical(value):
@@ -333,6 +335,15 @@ def _complete_route(route: dict, names, distance) -> bool:
         return False
     if set(objectives) != set(names) or any(not _finite(objectives.get(name)) for name in names):
         return False
+    if "tower_investment_wan" in names:
+        costs = route.get("tower_costs")
+        if not isinstance(costs, list) or len(costs) != len(points) - 2:
+            return False
+        if any(not isinstance(c, dict) or c.get("tower_number") != i or not _finite(c.get("investment_wan"))
+               for i, c in enumerate(costs, 1)):
+            return False
+        if not math.isclose(sum(c["investment_wan"] for c in costs), objectives["tower_investment_wan"], rel_tol=1e-12):
+            return False
     clearance = route.get("min_building_clearance_m")
     if clearance is not None and (not _finite(clearance) or clearance < 0 or len(points) == 2):
         return False

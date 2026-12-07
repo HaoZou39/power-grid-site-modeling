@@ -115,8 +115,10 @@ def sample_dem(dem: np.ndarray, points: np.ndarray) -> np.ndarray:
     samples = np.column_stack([dem[rows, cols], dem[rows, right], dem[bottom, cols], dem[bottom, right]])
     weights = np.column_stack([(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy])
     # Zero-weight neighbours do not invalidate an exact sample next to nodata.
-    values = np.where(weights > 0, samples, 0)
-    result[valid] = np.sum(values * weights, axis=1)
+    # Sum height differences so a constant plateau at the ice threshold stays exactly equal.
+    anchor = samples[:, :1].astype(float)
+    differences = np.where(weights > 0, samples - anchor, 0.)
+    result[valid] = anchor[:, 0] + np.sum(differences * weights, axis=1)
     return result
 
 

@@ -4,7 +4,7 @@ import type { BuildingCluster, ClusterOverlay } from "./building_cluster_types.j
 import type { LocalPoint, SiteFrame } from "../map/site_frame.js";
 import type { ExistingPowerLine, RoutingRegion } from "./routing_edit.js";
 import { EXISTING_LINE_COLOR } from "./routing_edit.js";
-import { violationHighlight } from "./routing_result.js";
+import { routeMetricsPending, violationHighlight } from "./routing_result.js";
 import type { RoutingSolution } from "./routing_result.js";
 import type { RoutingTool } from "./routing_interaction.js";
 import { routingRegionKind } from "./routing_interaction.js";
@@ -196,8 +196,9 @@ export function routingFeatures(frame: SiteFrame, state: RoutingMapState | null)
     for (const [pointIndex, point] of route.points.entries()) {
       if (point.role !== "tower") continue;
       const violated = selectedRoute && violatedTowers.has(pointIndex);
+      const cost = routeMetricsPending(route) ? undefined : route.tower_costs?.[pointIndex - 1];
       add({ type: "Point", coordinates: projected.line.coordinates[pointIndex] },
-        { kind: "tower", color: violated ? VIOLATION_COLOR : "#ff8f7a", route_id: route.id, point_index: pointIndex, ...(violated ? { violation: true } : {}) });
+        { kind: "tower", tower_type: cost?.tower_type, iced: cost?.iced, color: violated ? VIOLATION_COLOR : "#ff8f7a", route_id: route.id, point_index: pointIndex, ...(violated ? { violation: true } : {}) });
     }
     if (state.towerRadius > 0) {
       for (const [index, polygon] of projectFootprints(frame, route.points, state.towerRadius, projected).entries()) {
@@ -240,7 +241,8 @@ function sameGeometry(a: RoutingMapState | null, b: RoutingMapState | null): boo
       || !sameItems(selectedCrossings(a), selectedCrossings(b), (p, q) => samePoint(p, q) && p.dataset_id === q.dataset_id && p.version === q.version && p.record_id === q.record_id)) return false;
   const priorTowers = visibleTowerRoutes(a), nextTowers = visibleTowerRoutes(b);
   return violationFeatureKey(a) === violationFeatureKey(b)
-    && sameItems(a.routes, b.routes, (left, right) => left.id === right.id && left.points === right.points)
+    && sameItems(a.routes, b.routes, (left, right) => left.id === right.id && left.points === right.points
+      && left.tower_costs === right.tower_costs && routeMetricsPending(left) === routeMetricsPending(right))
     && b.routes.every(({ id }) => priorTowers.has(id) === nextTowers.has(id));
 }
 
@@ -310,6 +312,13 @@ export function syncRoutingLayer(map: Map, frame: SiteFrame, state: RoutingMapSt
         "circle-stroke-color": "#102e37", "circle-stroke-width": 1.5,
         "circle-stroke-opacity": 1 } });
   }
+  // Keep the existing center point as the common click and drag target.
+  if (!map.getLayer("routing-turn-towers")) map.addLayer({ id: "routing-turn-towers", source: "routing", type: "circle",
+    filter: ["==", ["get", "tower_type"], "turn"], paint: { "circle-radius": 7, "circle-color": "#ffcd75",
+      "circle-stroke-color": "#42331f", "circle-stroke-width": 1 } }, "routing-points");
+  if (!map.getLayer("routing-iced-towers")) map.addLayer({ id: "routing-iced-towers", source: "routing", type: "circle",
+    filter: ["==", ["get", "iced"], true], paint: { "circle-radius": 10, "circle-opacity": 0,
+      "circle-stroke-color": "#48e9ff", "circle-stroke-width": 2, "circle-stroke-opacity": 1 } }, "routing-points");
   const before = map.getLayer("routing-boundaries") ? "routing-boundaries" : undefined;
   if (!map.getLayer("routing-violation-lines")) map.addLayer({ id: "routing-violation-lines", source: "routing", type: "line",
     filter: ["==", ["get", "kind"], "violation-span"], paint: { "line-color": VIOLATION_COLOR, "line-width": 5 } },

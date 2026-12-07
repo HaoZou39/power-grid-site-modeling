@@ -1,7 +1,7 @@
 import type { SceneRecord } from "../api";
 import { OptimizationPanel } from "../map/optimization_panel";
 import { formatElapsedTime, jobElapsedSeconds, JOB_STATUS_LABEL } from "../run_status";
-import { ROUTING_FIELD_LABELS } from "./routing_edit";
+import { PRICING_LABELS, ROUTING_FIELD_LABELS } from "./routing_edit";
 import { powerLayerLabel } from "../map/power_lines";
 import { RouteFavoritesList } from "./route_favorite_details";
 import { BuildingClusterPanel } from "./building_cluster_panel";
@@ -26,6 +26,12 @@ export function RoutingControls({ open, onClose, state, scene, landuseBlocked, r
   const shownJobId = reviewJobId ?? jobId;
   const reviewingLines = shownJob?.plugin_id === "routing.reevaluate_routes";
   const elapsed = shownJob ? jobElapsedSeconds(shownJob) : null;
+  const parameterInputs = (pricing: boolean) => (Object.keys(ROUTING_FIELD_LABELS) as RoutingFields[])
+    .filter(name => (name in PRICING_LABELS) === pricing)
+    .map(name => <label key={name}>{ROUTING_FIELD_LABELS[name]}
+      <input aria-label={ROUTING_FIELD_LABELS[name]} value={edit.values[name]}
+        onChange={event => update(edit.copy({ values: { ...edit.values, [name]: event.target.value } }))} />
+    </label>);
   return <OptimizationPanel mode="routing" open={open} onClose={onClose} resizeHandle={resizeHandle} footer={children}>
       <RouteFavoritesList favorites={state.routeFavorites} readOnly={busy || !scene?.ready || scene.read_only === true} />
       <fieldset disabled={busy || !scene?.ready || scene.read_only === true}>
@@ -54,9 +60,7 @@ export function RoutingControls({ open, onClose, state, scene, landuseBlocked, r
         <section className="routing-constraints">
           <strong>工程约束</strong>
           <div className="routing-pair">
-            {(Object.keys(ROUTING_FIELD_LABELS) as RoutingFields[]).map((name) => <label key={name}>{ROUTING_FIELD_LABELS[name]}
-              <input aria-label={ROUTING_FIELD_LABELS[name]} value={edit.values[name]} onChange={(event) => update(edit.copy({ values: { ...edit.values, [name]: event.target.value } }))} />
-            </label>)}
+            {parameterInputs(false)}
           </div>
           <p className="hud-note">道路控制距离同时影响塔基避让与跨越长度。</p>
           <label>建筑净距
@@ -78,6 +82,10 @@ export function RoutingControls({ open, onClose, state, scene, landuseBlocked, r
           </label>
           <p className="hud-note">该距离控制中心线两侧计入跨越长度的范围。绘有既有线路时，搜索也尽量减少与中心线的平面交叉次数，影响距离为 0 m 时仍计次。</p>
         </section>
+        <details className="routing-constraints"><summary>逐塔投资预算</summary>
+          <div className="routing-pair">{parameterInputs(true)}</div>
+          <p className="hud-note">超过覆冰海拔的新增塔按双倍单价计入。</p>
+        </details>
         <div className="routing-adjust">
           <div className="hud-actions"><button type="button" disabled={endpointsLocked} aria-pressed={pick === "adjust-endpoints"} onClick={() => beginPick("adjust-endpoints")}>调整起终点</button></div>
           {endpointsLocked && <p className="hud-note">当前线路已绑定起终点，请先清空线路后再修改。</p>}

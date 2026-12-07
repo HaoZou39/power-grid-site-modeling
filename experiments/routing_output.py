@@ -55,6 +55,7 @@ def evaluated_route_report(problem, route, evaluation, route_id, *, is_pareto, s
     saved = evaluation if saved is None else saved
     points = route.points(problem.start, problem.end)
     objectives = dict(zip(problem.objective_names, saved.objectives, strict=True))
+    objectives["tower_investment_wan"] = evaluation.objectives[0]
     lines = existing_line_report(problem, points, evaluation.elevations)
     if EXISTING_LINE_CROSSINGS in objectives:
         if objectives[EXISTING_LINE_CROSSINGS] != lines[EXISTING_LINE_CROSSINGS]:
@@ -67,6 +68,7 @@ def evaluated_route_report(problem, route, evaluation, route_id, *, is_pareto, s
         **lines,
         **route_geometry_fields(asdict(problem.frame), [
             {"x": x, "y": y, "z": z} for (x, y), z in zip(points, evaluation.elevations, strict=True)]),
+        "tower_costs": evaluation.tower_costs,
         "spans": evaluation.spans, **turn_report(points),
         "tower_slopes_deg": evaluation.tower_slopes_deg, "tower_ranges_m": evaluation.tower_ranges_m})
 

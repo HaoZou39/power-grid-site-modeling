@@ -20,7 +20,7 @@ const noop = () => {};
 const frame: NonNullable<ComponentProps<typeof RoutingResults>["frame"]> = { crs: "EPSG:32651", transform: [1, 0, 221000, 0, -1, 3046000], width: 1000, height: 1000 };
 const routes: RoutingSolution[] = Array.from({ length: 4 }, (_, i) => ({
   id: `r${i}`, is_feasible: true, is_pareto: true, violations: {},
-  objectives: { tower_count: i + 1, length_3d_m: 100 + i, bend_sum_rad: 0, crossing_3d_m: i },
+  objectives: { tower_investment_wan: i + 1, tower_count: i + 1, length_3d_m: 100 + i, bend_sum_rad: 0, crossing_3d_m: i },
   points: [{ x: 0, y: 0, z: 0, role: "start" }, { x: 500, y: i < 2 ? 100 : 700, z: 0, role: "tower" }, { x: 1000, y: 0, z: 0, role: "end" }],
   spans: [], turns_deg: [], tower_slopes_deg: [], tortuosity_k: 1 + i / 10, tortuosity_status: "ok",
 }));
@@ -84,6 +84,12 @@ async function run() {
   check(document.querySelector(".routing-results")!.getBoundingClientRect().right < window.innerWidth - 50, "manual drag can leave right edge before switching");
   await click('[aria-label="返回走廊列表"]');
   check(document.querySelectorAll(".corridor-group-button").length === 2, "return to full overview");
+  const cards = Array.from(document.querySelectorAll(".corridor-group-button"));
+  for (const [i, card] of cards.entries()) {
+    const rep = routes[2 * i];
+    check(card.textContent!.includes(`代表线路 ${2 * i + 1}`) &&
+      card.textContent!.includes(`代表线路曲折系数 K ${rep.tortuosity_k!.toFixed(3)}`), "display designated representative K");
+  }
   check(document.querySelector(".corridor-count-toggle")!.textContent?.includes("筛选后 3 条"), "overview title sums independent corridor filters");
   const overviewRect = document.querySelector(".routing-results")!.getBoundingClientRect();
   const cardsRect = document.querySelector(".corridor-groups")!.getBoundingClientRect();

@@ -19,7 +19,7 @@ def prune_reference(route: Route, result: RouteEvaluation, evaluate: Evaluate, p
         checked = evaluate(shorter)
         if checked is None:
             break
-        if checked.is_feasible and np.all(checked.objectives[1:] <= result.objectives[1:] + 1e-10):
+        if checked.is_feasible and np.all(checked.objectives <= result.objectives + 1e-10):
             route, result = shorter, checked
         else:
             index += 1

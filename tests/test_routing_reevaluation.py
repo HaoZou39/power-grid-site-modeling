@@ -42,7 +42,7 @@ def test_reports_match_the_exact_evaluator_including_infeasible_geometry():
         assert report["points"][0]["role"] == "start" and report["points"][-1]["role"] == "end"
         assert [point["x"] for point in report["points"]] == [point["x"] for point in route["points"]]
         assert report["is_feasible"] is expected.is_feasible
-        assert report["objectives"]["tower_count"] == expected.objectives[0]
+        assert report["objectives"]["tower_investment_wan"] == expected.objectives[0]
         np.testing.assert_allclose(
             [report["objectives"][name] for name in problem.objective_names],
             expected.objectives, rtol=0, atol=1e-8)
@@ -56,7 +56,7 @@ def test_reports_match_the_exact_evaluator_including_infeasible_geometry():
         assert report["tortuosity_status"] in {"ok", "invalid"}
     assert reports[0]["is_feasible"] is True
     assert reports[1]["is_feasible"] is False and reports[1]["violations"]["span_excess_m"] > 0
-    assert reports[2]["objectives"]["tower_count"] == 0 and reports[2]["is_feasible"] is True
+    assert reports[2]["objectives"]["tower_investment_wan"] == 0 and reports[2]["is_feasible"] is True
     assert all(route["is_pareto"] is False for route in reports)
     assert "manual_edit_pending_evaluation" not in reports[1]
 

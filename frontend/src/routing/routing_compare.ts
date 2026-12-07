@@ -4,7 +4,9 @@ import type { RoutingSolution, RoutingSortKey } from "./routing_result.js";
 export { ROUTING_DISPLAY_FIELDS as ROUTING_COMPARE_AXES };
 
 export function routingCompareAxes(routes: readonly RoutingSolution[], existingLines?: unknown) {
-  const axes: { key: RoutingSortKey; label: string }[] = [...ROUTING_DISPLAY_FIELDS];
+  const legacy = routes.length > 0 && routes.every(route => !("tower_investment_wan" in route.objectives) && "tower_count" in route.objectives);
+  const axes: { key: RoutingSortKey; label: string }[] = ROUTING_DISPLAY_FIELDS.map(axis =>
+    legacy && axis.key === "tower_investment_wan" ? { key: "tower_count", label: "新增塔数（历史评价）" } : axis);
   if (routes.some(route => route.objectives?.building_clearance_deficit_m !== undefined)) {
     axes.push({ key: "building_clearance_deficit_m", label: "建筑退距缺口" });
   }

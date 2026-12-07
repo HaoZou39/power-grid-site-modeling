@@ -290,6 +290,9 @@ def _deduplicate_eligible(route_ids, objectives, lines, distance, eligible: list
         if full.shape != (len(route_ids), len(route_ids)):
             raise ValueError("Hausdorff matrix does not match the front")
         sub_distance = full[np.ix_(index, index)]
+    # Similarity matches tower geometry, even when different tower counts cost the same.
+    counts = np.asarray([len(lines[i]) - 2 for i in index])
+    sub_distance[counts[:, None] != counts] = np.inf
     winners = _column_winners(sub_objectives, normalized_sum)
     kept_local, assignment = a5_keep(sub_distance, sub_objectives, list(dict.fromkeys(winners)), building_tolerance, objective_names)
     original = {local: int(index[local]) for local in range(len(index))}

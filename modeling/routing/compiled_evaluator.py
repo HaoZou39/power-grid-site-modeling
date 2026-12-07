@@ -28,6 +28,11 @@ class CompiledRouteEvaluator(RouteEvaluator):
         super().__init__(problem)
         self._blocked_distance = self._missing_distance = None
 
+    def _pricing_args(self):
+        pricing = self.problem.tower_pricing
+        return (self.problem.pricing_terrain, pricing.unit_prices,
+                math.radians(pricing.straight_turn_limit_deg), pricing.icing_elevation_m)
+
     def building_deficit(self, towers):
         p = self.problem
         target = p.building_clearance_target_m
@@ -94,7 +99,7 @@ class CompiledRouteEvaluator(RouteEvaluator):
         p, c = self.problem, self.problem.constraints
         points = route.points(p.start, p.end)
         objectives, values, elevations, spans, hits = evaluate_route(points, p.dem, p.tower_blocked,
-            p.crossing_mask, c.tower_radius_m, c.max_span_m, math.radians(c.max_turn_deg), p.water_query)
+            p.crossing_mask, c.tower_radius_m, c.max_span_m, math.radians(c.max_turn_deg), *self._pricing_args(), p.water_query)
         if p.building_clearance_target_m is not None:
             objectives = np.append(objectives, self.building_deficit(route.towers))
         if p.existing_lines:
@@ -145,7 +150,7 @@ class CompiledRouteEvaluator(RouteEvaluator):
             towers, counts, np.asarray(self.problem.start), np.asarray(self.problem.end),
             np.asarray(self.problem.dem), np.asarray(self.problem.tower_blocked, dtype=bool),
             np.asarray(self.problem.crossing_mask, dtype=bool), self.problem.constraints.tower_radius_m,
-            self.problem.constraints.max_span_m, math.radians(self.problem.constraints.max_turn_deg), self.problem.water_query)
+            self.problem.constraints.max_span_m, math.radians(self.problem.constraints.max_turn_deg), *self._pricing_args(), self.problem.water_query)
         if self.problem.building_clearance_target_m is not None:
             objectives = np.column_stack((objectives, [self.building_deficit(route.towers) for route in routes]))
         if self.problem.existing_lines:

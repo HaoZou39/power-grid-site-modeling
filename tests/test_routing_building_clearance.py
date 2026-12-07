@@ -106,6 +106,7 @@ def test_group_terrain_move_protects_each_towers_distance(target):
     config = replace(load_default_config().routing_result, terrain_step_m=[4], terrain_directions=4,
                      terrain_expansion_stages_m=[])
     route = Route(np.array([[8, 12], [16, 12], [24, 12]]))
+    problem = replace(problem, tower_pricing=replace(problem.tower_pricing, straight_turn_limit_deg=180))
     unprotected, _ = TowerTerrainRefiner(RouteEvaluator(problem), config).refine(route)
     active = replace(problem, building_clearance_target_m=target)
     protected, _ = TowerTerrainRefiner(RouteEvaluator(active), config).refine(route)

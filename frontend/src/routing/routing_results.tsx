@@ -3,7 +3,7 @@ import { captureRoutingWorkspace } from "./routing_filter_snapshot.js";
 import type { RankingStage } from "../results/ranking_pipeline.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useDraggablePanel } from "../map/use_draggable_panel";
-import { ROUTING_DISPLAY_FIELDS, buildingClearanceText, lineCrossingText, showLineCrossings, finiteEntries, routeRankingValue, protectDisplayedRoutes, routeMetricsPending, routingMetricValue, routingViewScope, maxTurnText, formatFinite, routingFlowMatchingNotice, visibleSpanColumns } from "./routing_result";
+import { ROUTING_DISPLAY_FIELDS, investmentText, buildingClearanceText, lineCrossingText, showLineCrossings, finiteEntries, routeRankingValue, protectDisplayedRoutes, routeMetricsPending, routingMetricValue, routingViewScope, maxTurnText, formatFinite, routingFlowMatchingNotice, visibleSpanColumns } from "./routing_result";
 import type { RoutingSolution, RoutingSortKey } from "./routing_result";
 import { FILTERED_EMPTY_MESSAGE, HISTORICAL_FILTER_MESSAGE, LEGACY_PORTFOLIO_MESSAGE, ROUTING_MODES, ROUTING_PAGE_SIZE, routingModeContent } from "./routing_portfolio";
 import type { RoutingDisplayMode, RoutingPortfolio } from "./routing_portfolio";
@@ -58,6 +58,7 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
   if (hasCrossings) fields.push({ key: "existing_line_crossing_count", label: "既有线路交叉次数" });
   fields.push({ key: "min_building_clearance_m", label: "最小建筑净距（m）" });
   const rankingKeys = fields.map(({ key }) => key);
+  if (sourceRoutes.some(route => "tower_count" in route.objectives)) rankingKeys.push("tower_count");
   if (legacy) rankingKeys.push("bend_sum_rad");
   const groupable = sourceRoutes.length > 0;
   // 成员关系属于这次结果。塔位、重评和筛选会换线路对象，但不能因此重新聚类。
@@ -331,15 +332,16 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
           const memberIds = new Set(group.member_route_ids);
           const members = sourceRoutes.filter((route) => memberIds.has(route.id) && retainedSet.has(route.id));
           const metrics = averageCorridorMetrics(members);
+          const representative = sourceRoutes.find(route => route.id === group.representative_route_id);
           const color = corridorColor(index);
           return <div key={group.id} className="corridor-group-card" style={{ "--corridor-color": color } as CSSProperties}>
             <DisplayCheck label={`显示走廊 ${index + 1}`} title="勾选后显示该走廊的线路" scope={group.member_route_ids} shown={shownIds} onToggle={toggleDisplayed} />
             <button type="button" className="corridor-group-button"
-              title={`均值按当前保留方案计算：曲折系数、三维长度、塔数，以及每条线路最大跨越档距的组内平均值。待评价线路不计入长度和跨越平均。成员到代表最大走向差 ${group.max_member_distance_m.toFixed(1)} m`}
+              title={`均值按当前保留方案计算：三维长度、投资预算，以及每条线路最大跨越档距的组内平均值。待评价线路不计入长度和跨越平均。成员到代表最大走向差 ${group.max_member_distance_m.toFixed(1)} m`}
               aria-pressed={activeFocusGroupId === group.id} onClick={() => focusCorridor(group.id)}>
               <span className="corridor-group-label">走廊 {index + 1} · 代表线路 {state.routeNumbers[group.representative_route_id] ?? "—"}</span>
               <span>方案 {group.member_route_ids.length} 条 · 当前保留 {retained} 条</span>
-              <span>平均绕行系数 {formatFinite(metrics.tortuosity, 3) || "—"} · 平均新增塔位 {formatFinite(metrics.towers, 1) || "—"}</span>
+              <span>代表线路曲折系数 K {representative ? tortuosityText(representative) : "—"} · 平均投资预算 {formatFinite(metrics.budget, 2) || "—"} 万元</span>
               <span>平均线路长度 {formatFinite(metrics.length) || "—"} m · 平均单线最大跨越长度 {formatFinite(metrics.maxCrossing) || "—"} m</span>
               <span>成员到代表最大偏差 {formatFinite(group.max_member_distance_m)} m</span>
               {group.max_member_distance_m > corridorResult.snapshot!.config.corridor_similarity_m && <span title="组数上限导致此组包含较宽的线路走向">跨度较大</span>}
@@ -394,7 +396,7 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
               {protectedDisplay.outsideFilter && route.id === selectedId && <span>已超出当前筛选条件</span>}
             </td>
             <td>{tortuosityText(route)}</td>
-            <td>{objectiveText(route.objectives.tower_count, 0)}</td><td>{routeMetricsPending(route) ? "待评价" : objectiveText(route.objectives.length_3d_m)}</td>
+            <td>{investmentText(route)}</td><td>{routeMetricsPending(route) ? "待评价" : objectiveText(route.objectives.length_3d_m)}</td>
             <td>{routeMetricsPending(route) ? "待评价" : objectiveText(route.objectives.crossing_3d_m)}</td>
             {building && <td>{routeMetricsPending(route) ? "待评价" : objectiveText(route.objectives.building_clearance_deficit_m)}</td>}
             {hasCrossings && <td>{lineCrossingText(route)}</td>}
@@ -451,9 +453,8 @@ function averageCorridorMetrics(routes: readonly RoutingSolution[]) {
     return values.length ? Math.max(...values) : null;
   };
   return {
-    tortuosity: average(routes.map((route) => routingMetricValue(route, "tortuosity_k"))),
     length: average(routes.map((route) => routingMetricValue(route, "length_3d_m"))),
-    towers: average(routes.map((route) => routingMetricValue(route, "tower_count"))),
+    budget: average(routes.map((route) => routingMetricValue(route, "tower_investment_wan"))),
     maxCrossing: average(routes.map((route) => routeMetricsPending(route) ? null : maxCrossing(route))),
   };
 }

@@ -3,7 +3,7 @@ import { sameSceneGrid } from "../map/site_frame.js";
 import { changedFavoriteLines, routingEvaluation } from "./routing_evaluation.js";
 export { sameEvaluationValue } from "./routing_evaluation.js";
 
-export type RoutingObjectives = { tower_count: number; length_3d_m: number; crossing_3d_m: number };
+export type RoutingObjectives = { tower_investment_wan?: number | null; length_3d_m: number; crossing_3d_m: number };
 
 /** Filter, sort and corridor focus follow this workspace, not route-object identity. */
 export function routingViewScope(resultLoad: number): number {
@@ -14,10 +14,27 @@ export function routingRouteNumbers(routes: readonly { id: string; number?: numb
   const restored = new Map(originals.map((item) => [item.id, item.original_number]));
   return Object.fromEntries(routes.map((route, index) => [route.id, restored.get(route.id) ?? route.number ?? index + 1]));
 }
+export type TowerCost = {
+  tower_number: number; terrain: "mountain" | "flat" | null; tower_type: "turn" | "straight";
+  iced: boolean | null; turn_deg: number; max_slope_deg: number | null; elevation_m: number | null;
+  base_wan: number | null; investment_wan: number | null;
+};
+
+export function towerName(cost: TowerCost): string {
+  const terrain = cost.terrain === "mountain" ? "山地" : cost.terrain === "flat" ? "平地" : "地形未知";
+  return terrain + (cost.tower_type === "turn" ? "转角塔" : "直线塔") + (cost.iced ? " · 覆冰" : "");
+}
+
+export function investmentText(route: RoutingSolution): string {
+  if (!("tower_investment_wan" in route.objectives) && "tower_count" in route.objectives) return "未按塔型计价";
+  if (routeMetricsPending(route)) return "待评价";
+  return finiteNumber(route.objectives.tower_investment_wan)?.toString() ?? "无法计价";
+}
+
 export type RoutingSolution = {
   id: string;
   number?: number;
-  objectives: RoutingObjectives & { bend_sum_rad?: number; building_clearance_deficit_m?: number; existing_line_crossing_count?: number };
+  objectives: RoutingObjectives & { tower_count?: number; bend_sum_rad?: number; building_clearance_deficit_m?: number; existing_line_crossing_count?: number };
   is_feasible: boolean | null;
   is_pareto: boolean;
   pareto_origin?: "historical";
@@ -29,6 +46,7 @@ export type RoutingSolution = {
   max_turn_tower?: number | null;
   turns_deg: (number | null)[];
   tower_slopes_deg: (number | null)[];
+  tower_costs?: TowerCost[];
   tower_ranges_m?: (number | null)[];
   min_building_clearance_m?: number | null;
   building_clearance?: {
@@ -69,13 +87,13 @@ export type RoutingViolationDetail = {
 };
 export type RoutingBundle = { objective_names?: string[]; screened_routes?: RoutingSolution[]; building_clearance_filter_m?: number | null; schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[]; edited?: boolean };
 
-export type RoutingSortKey = keyof RoutingObjectives | "bend_sum_rad" | "building_clearance_deficit_m" | "tortuosity_k" | "min_building_clearance_m" | "existing_line_crossing_count";
+export type RoutingSortKey = keyof RoutingObjectives | "tower_count" | "bend_sum_rad" | "building_clearance_deficit_m" | "tortuosity_k" | "min_building_clearance_m" | "existing_line_crossing_count";
 export type RoutingSort = { objective: RoutingSortKey; direction: "ascending" | "descending" };
 
 // Display order is shared by the table and comparison; optimizer objectives stay unchanged.
 export const ROUTING_DISPLAY_FIELDS: readonly { key: Exclude<RoutingSortKey, "bend_sum_rad">; label: string }[] = [
-  { key: "tortuosity_k", label: "绕行系数 K" },
-  { key: "tower_count", label: "新增塔位" },
+  { key: "tortuosity_k", label: "线路曲折系数 K" },
+  { key: "tower_investment_wan", label: "投资预算（万元）" },
   { key: "length_3d_m", label: "线路长度 m" },
   { key: "crossing_3d_m", label: "跨越长度 m" },
 ];
@@ -175,7 +193,8 @@ export function parseRoutingResult(text: string | RoutingBundle, sceneName: stri
     if (route.number === undefined) route.number = index + 1;
     if (!Number.isSafeInteger(route.number) || route.number < 1 || numbers.has(route.number)) throw new Error("线路显示编号无效或重复。");
     numbers.add(route.number);
-    if (route.is_feasible && !route.manual_edit_pending_evaluation && ["tower_count", "length_3d_m", "crossing_3d_m"].some(
+    if (route.is_feasible && !route.manual_edit_pending_evaluation && ["tower_investment_wan" in (route.objectives ?? {})
+      ? "tower_investment_wan" : "tower_count", "length_3d_m", "crossing_3d_m"].some(
       (key) => !Number.isFinite(route.objectives?.[key as keyof RoutingObjectives]))) throw new Error("可行线路的目标值无效。");
     if (route.is_feasible && !route.manual_edit_pending_evaluation && "bend_sum_rad" in route.objectives && !Number.isFinite(route.objectives.bend_sum_rad)) throw new Error("可行线路的目标值无效。");
     if (route.max_turn_deg !== undefined || route.max_turn_tower !== undefined) {
@@ -508,7 +527,8 @@ export function routingCandidateRecord(route: RoutingSolution, originalNumber: n
     data: { ...route, number: originalNumber },
     geometry: { points: route.points.map((point) => ({ ...point })) },
     metrics: {
-      tower_count: routingMetricValue(route, "tower_count"),
+      ...(route.objectives.tower_count === undefined ? {} : { tower_count: routingMetricValue(route, "tower_count") }),
+      tower_investment_wan: routingMetricValue(route, "tower_investment_wan"),
       length_3d_m: routingMetricValue(route, "length_3d_m"),
       ...("bend_sum_rad" in route.objectives ? { bend_sum_rad: bend == null ? null : bend * 180 / Math.PI, bend_sum_rad_raw: bend }
         : { max_turn_deg: routeMetricsPending(route) ? null : route.max_turn_deg ?? null }),

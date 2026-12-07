@@ -12,7 +12,7 @@ function dominates(left: RoutingSolution, right: RoutingSolution, keys: Objectiv
   let better = false;
   for (const key of keys) {
     const value = right.objectives[key], other = left.objectives[key];
-    if (value === undefined || other === undefined || other > value) return false;
+    if (value == null || other == null || other > value) return false;
     if (other < value) better = true;
   }
   return better;
@@ -22,6 +22,9 @@ function dominates(left: RoutingSolution, right: RoutingSolution, keys: Objectiv
 export function withPareto(routes: readonly RoutingSolution[]): RoutingSolution[] {
   if (routes.some((route) => routeMetricsPending(route))) return routes.map((route) => ({ ...route, is_pareto: false }));
   const keys = Object.keys(routes[0]?.objectives ?? {}) as Objective[];
+  if (routes.some(route => keys.length !== Object.keys(route.objectives).length || keys.some(key => !(key in route.objectives)))) {
+    return routes.map(route => ({ ...route, is_pareto: false }));
+  }
   return routes.map((route, index) => ({ ...route, is_pareto: route.is_feasible === true && !routes.some((other, otherIndex) =>
     otherIndex !== index && other.is_feasible && dominates(other, route, keys)) }));
 }

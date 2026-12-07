@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.app.main import create_app
+from config.project_config import load_default_config
 from config.routing_task import RoutingRunConfig
 from data_tools.metric_grid import frame_id
 from experiments.routing_table_metrics import routing_table_artifact
@@ -140,7 +141,9 @@ def test_standard_save_can_read_reopened_filter_case(routing_workspace):
     saved = json.loads((root / result.json()["id"] / "routes.json").read_text(encoding="utf-8"))
     assert [item["id"] for item in saved["routes"]] == [route["id"], excluded["id"]]
     assert [item["number"] for item in saved["routes"]] == [4, 9]
-    assert [item["objectives"]["tower_count"] for item in saved["routes"]] == [1, 2]
+    assert [len(item["tower_costs"]) for item in saved["routes"]] == [1, 2]
+    assert all(item["objectives"]["tower_investment_wan"] == sum(c["investment_wan"] for c in item["tower_costs"])
+               for item in saved["routes"])
     for route in saved["routes"]:
         assert route["existing_line_crossing_length_m"] == pytest.approx(4)
         assert route["existing_line_crossing_count"] == 1
@@ -207,12 +210,16 @@ def test_zero_tower_route_is_valid(routing_workspace):
     result = save(client, source.name, task)
     assert result.status_code == 201, result.text
     route = json.loads((root / result.json()["id"] / "routes.json").read_text(encoding="utf-8"))["routes"][0]
-    assert route["is_feasible"] and route["objectives"]["tower_count"] == 0
+    assert route["is_feasible"] and route["objectives"]["tower_investment_wan"] == 0
 
 
 def complete_route(route_id, number, *, pareto=False):
     points = [(2, 8), (10, 8), (28, 8)]
-    return {"id": route_id, "number": number, "objectives": {"tower_count": 1.0, "length_3d_m": 12345.6,
+    price = load_default_config().routing_tower_pricing.flat_straight_wan
+    return {"id": route_id, "number": number,
+        "tower_costs": [{"tower_number": 1, "terrain": "flat", "tower_type": "straight", "iced": False,
+                         "turn_deg": 0., "max_slope_deg": 1., "elevation_m": 4., "base_wan": price, "investment_wan": price}],
+        "objectives": {"tower_investment_wan": price, "length_3d_m": 12345.6,
         "crossing_3d_m": 3.5}, "max_turn_deg": 0., "max_turn_tower": 1, "is_feasible": True, "is_pareto": pareto,
         "violations": {name: 0.0 for name in VIOLATION_NAMES}, "existing_line_crossing_length_m": 1.5,
         "existing_line_crossing_count": 0, "existing_line_crossings": [],
@@ -467,7 +474,7 @@ def test_submitted_workspace_geometry_is_evaluated_and_pending_is_rejected(routi
     assert saved[0]["tortuosity_k"] == pytest.approx((np.hypot(12, 3) + np.hypot(14, 3)) / 26, rel=1e-14)
     with (case / "solutions.csv").open() as table:
         assert float(next(csv.DictReader(table))["tortuosity_k"]) == saved[0]["tortuosity_k"]
-    assert saved[0]["objectives"]["tower_count"] == 1
+    assert saved[0]["objectives"]["tower_investment_wan"] == task["mountain_turn_wan"]
     assert saved[0].get("manual_edit_pending_evaluation") is not True
     assert json.loads((source / "routes.json").read_text())["routes"][0]["points"][1]["x"] == 10
 
@@ -564,7 +571,7 @@ def test_save_uses_submitted_edits_and_rechecks_objective_identity(routing_works
         return json.loads((case / "routes.json").read_text()), json.loads((case / "run_summary.json").read_text())
     result, info = save_edits({"r": [[10, 9], [18, 9]]}, task)
     row = result["routes"][0]
-    assert info["evaluation_path"] == "reevaluation" and row["objectives"]["tower_count"] == 2
+    assert info["evaluation_path"] == "reevaluation" and row["objectives"]["tower_investment_wan"] == 2 * task["flat_turn_wan"]
     assert [(p["x"], p["y"]) for p in row["points"][1:-1]] == [(10, 9), (18, 9)]
     assert row["min_building_clearance_m"] == pytest.approx(12.6)
     assert row["objectives"]["length_3d_m"] != original["objectives"]["length_3d_m"]

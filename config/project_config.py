@@ -637,6 +637,30 @@ class VAELikeMultiheadConfig:
 
 
 @dataclass(frozen=True)
+class TowerPricing:
+    flat_straight_wan: float
+    flat_turn_wan: float
+    mountain_straight_wan: float
+    mountain_turn_wan: float
+    straight_turn_limit_deg: float
+    mountain_slope_deg: float
+    icing_elevation_m: float
+
+    def __post_init__(self):
+        if any(type(v) not in (int, float) or not math.isfinite(v) for v in vars(self).values()):
+            raise ValueError("逐塔计价参数必须为有限数值。")
+        if not (0 <= self.flat_straight_wan < self.flat_turn_wan and
+                0 <= self.mountain_straight_wan < self.mountain_turn_wan):
+            raise ValueError("塔型单价须非负，同地形的转角塔单价须高于直线塔。")
+        if not 0 <= self.straight_turn_limit_deg <= 180 or not 0 <= self.mountain_slope_deg <= 90:
+            raise ValueError("转角分界须在 0–180° 内，坡度分界须在 0–90° 内。")
+
+    @property
+    def unit_prices(self):
+        return tuple(map(float, (self.flat_straight_wan, self.flat_turn_wan, self.mountain_straight_wan, self.mountain_turn_wan)))
+
+
+@dataclass(frozen=True)
 class RoutingConstraintsConfig:
     max_span_m: float
     tower_radius_m: float
@@ -663,6 +687,7 @@ class ProjectConfig:
     cma_es: CMAESConfig
     guided_search: GuidedSearchConfig
     routing: RoutingConfig
+    routing_tower_pricing: TowerPricing
     routing_constraints: RoutingConstraintsConfig
     routing_building_clearance_target_m: float | None
     routing_building_clearance_filter_m: float | None
@@ -738,6 +763,7 @@ def load_project_config(path: str | Path) -> ProjectConfig:
         cma_es=CMAESConfig(**raw["cma_es"]),
         guided_search=GuidedSearchConfig(**raw["guided_search"]),
         routing=RoutingConfig(**raw["routing"]),
+        routing_tower_pricing=TowerPricing(**raw["routing_tower_pricing"]),
         routing_constraints=RoutingConstraintsConfig(**raw["routing_constraints"]),
         routing_building_clearance_target_m=raw["routing_building_clearance_target_m"],
         routing_building_clearance_filter_m=raw["routing_building_clearance_filter_m"],

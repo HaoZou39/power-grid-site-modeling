@@ -1,7 +1,7 @@
 import { siteFrameFromInfo } from "../map/site_frame.js";
 import type { SceneFrameInfo } from "../map/site_frame.js";
 import type { RoutingBundle, RoutingSolution } from "./routing_result.js";
-import { buildingClearanceText, formatFinite, lineCrossingText, routeMetricsPending, routingMetricValue, routingPointLocation, routingRouteNumbers, routingViolationSummary, showLineCrossings } from "./routing_result.js";
+import { investmentText, towerName, buildingClearanceText, formatFinite, lineCrossingText, routeMetricsPending, routingMetricValue, routingPointLocation, routingRouteNumbers, routingViolationSummary, showLineCrossings } from "./routing_result.js";
 import { restoreCorridorMembership } from "./corridor_groups.js";
 import { corridorColor } from "./corridor_colors.js";
 import type { RoutingCorridorView } from "./routing_layer.js";
@@ -71,15 +71,14 @@ export function routingCsv(bundle: RoutingBundle, task?: Record<string, unknown>
   const frame = routingExportFrame(bundle?.frame);
   const crossings = showLineCrossings(bundle.routes, task?.existing_power_lines, bundle.objective_names);
   const deficit = bundle.routes.some((route) => route.objectives && "building_clearance_deficit_m" in route.objectives);
-  const rows: unknown[][] = [["线路编号", "可行性", "新增塔数", "线路三维长度(m)", "绕行系数 K", "最大水平转角(°)", "跨越长度(m)", "最小建筑净距(m)", ...(deficit ? ["建筑退距缺口(m)"] : []), ...(crossings ? ["既有线路交叉次数"] : []), "不可行原因", "线路点(CGCS2000经纬度JSON)"]];
+  const rows: unknown[][] = [["线路编号", "可行性", "投资预算（万元）", "线路三维长度(m)", "线路曲折系数 K", "最大水平转角(°)", "跨越长度(m)", "最小建筑净距(m)", ...(deficit ? ["建筑退距缺口(m)"] : []), ...(crossings ? ["既有线路交叉次数"] : []), "不可行原因", "线路点(CGCS2000经纬度JSON)"]];
   const numbers = routingRouteNumbers(bundle.routes);
   for (const route of bundle.routes) {
     const pending = routeMetricsPending(route);
     const tortuosity = routingMetricValue(route, "tortuosity_k");
-    const towers = routingMetricValue(route, "tower_count");
     rows.push([
       numbers[route.id], pending ? "待评价" : route.is_feasible ? "可行" : "不可行",
-      towers == null ? "" : String(Math.round(towers)),
+      investmentText(route),
       reviewedMeasure(pending, route.objectives?.length_3d_m, 2),
       tortuosity == null ? "" : tortuosity.toFixed(3),
       reviewedMeasure(pending, route.max_turn_deg, 2),
@@ -88,7 +87,13 @@ export function routingCsv(bundle: RoutingBundle, task?: Record<string, unknown>
       ...(deficit ? [reviewedMeasure(pending, route.objectives?.building_clearance_deficit_m, 2)] : []),
       ...(crossings ? [lineCrossingText(route)] : []),
       routingViolationSummary(route, task),
-      JSON.stringify(route.points.map((point) => csvGeographicPoint(frame, point))),
+      JSON.stringify(route.points.map((point, i) => {
+        const cost = !pending && point.role === "tower" ? route.tower_costs?.[i - 1] : null;
+        return { ...csvGeographicPoint(frame, point), ...(cost ? {
+          塔号: cost.tower_number, 塔型: towerName(cost), 覆冰: cost.iced, "水平转角（°）": cost.turn_deg,
+          "最大坡度（°）": cost.max_slope_deg, "地面海拔（m）": cost.elevation_m, "基础单价（万元/基）": cost.base_wan, "计入预算（万元）": cost.investment_wan,
+        } : {}) };
+      })),
     ]);
   }
   return "\ufeff" + rows.map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")).join("\r\n") + "\r\n";

@@ -1,9 +1,9 @@
 import type { RoutingObjectives } from "../routing/routing_result.js";
 
 export type RoutingPreference = Record<keyof RoutingObjectives, number> & { building_clearance_deficit_m?: number; existing_line_crossing_count?: number };
-export const ROUTING_PREFERENCE_KEY = "power-grid.routing-preference.v1";
+export const ROUTING_PREFERENCE_KEY = "power-grid.routing-preference.v2";
 export const ROUTING_PREFERENCE_OBJECTIVES: readonly { key: keyof RoutingObjectives; label: string }[] = [
-  { key: "tower_count", label: "新增塔数" },
+  { key: "tower_investment_wan", label: "投资预算" },
   { key: "length_3d_m", label: "三维长度" },
   { key: "crossing_3d_m", label: "跨越长度" },
 ];
@@ -15,7 +15,7 @@ export function routingPreferenceObjectives(building: boolean, crossings = false
 }
 
 export function defaultRoutingPreference(): RoutingPreference {
-  return { tower_count: 1, length_3d_m: 1, crossing_3d_m: 1 };
+  return { tower_investment_wan: 1, length_3d_m: 1, crossing_3d_m: 1 };
 }
 
 export function readRoutingPreference(storage: Pick<Storage, "getItem">): RoutingPreference | null {

@@ -7,6 +7,7 @@ import numpy as np
 
 from algorithms.routing.three_mode import horizontal_tortuosity
 from modeling.routing.geometry import DISTANCE_TOL_M, sample_dem, turn_angles
+from modeling.routing.pricing import price_towers
 from modeling.routing.terrain import terrain_scorer
 from modeling.routing.types import Route
 
@@ -115,6 +116,14 @@ class TowerTerrainRefiner:
                         allowed &= (other[offsets, 1:] <= other[current[j], 1:]).all(axis=1)
                 groups.append((group, allowed, self.distances[current[group]].sum()))
 
+        problem = self.evaluator.problem
+        slopes = np.array([neighborhood[1][current[j], 0] for j, neighborhood in enumerate(neighborhoods)])
+
+        def budget(line, terrain):
+            return price_towers(problem.tower_pricing, turn_angles(line), terrain,
+                                sample_dem(problem.dem, line[1:-1]))[0]
+
+        current_budget = budget(points, slopes)
         best_relief = least_movement = math.inf
         moves = []
         for rank, offset in enumerate(offsets):
@@ -128,6 +137,10 @@ class TowerTerrainRefiner:
                 indices = group + 1
                 trial[indices] = [neighborhoods[j][0][offset] for j in group]
                 if not self._can_move(trial, indices):
+                    continue
+                trial_slopes = slopes.copy()
+                trial_slopes[group] = [neighborhoods[j][1][offset, 0] for j in group]
+                if budget(trial, trial_slopes) > current_budget:
                     continue
                 count = current_count
                 if crossings is not None:

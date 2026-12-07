@@ -37,6 +37,7 @@ def _objective_tolerances(width, names, building_tolerance):
         if building_tolerance is not None:
             names = (*names, BUILDING_DEFICIT)
     limits = dict(zip(OBJECTIVE_NAMES, A5_TOLERANCE))
+    limits["tower_count"] = 0.
     limits.update({"bend_sum_rad": 3., EXISTING_LINE_CROSSINGS: 0., BUILDING_DEFICIT: building_tolerance})
     if len(names) != width or any(limits.get(key) is None for key in names):
         raise ValueError("A5 tolerances must cover the routing objective layout")

@@ -27,7 +27,7 @@ def test_horizontal_turns_and_local_limit_ignore_dem_rise():
     problem = make_problem(start=(5, 5), end=(15, 15), constraints=RoutingConstraints(20, .4, 89, 0, 0))
     route = Route(np.array([[15, 5]]))
     result = RouteEvaluator(problem).evaluate(route)
-    np.testing.assert_allclose(result.objectives, [1, 20, 0])
+    np.testing.assert_allclose(result.objectives, [problem.tower_pricing.flat_turn_wan, 20, 0])
     report = turn_report(route.points(problem.start, problem.end))
     assert report["max_turn_deg"] == pytest.approx(90) and report["max_turn_tower"] == 1
     assert not result.is_feasible

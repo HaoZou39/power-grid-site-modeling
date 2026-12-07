@@ -7,6 +7,7 @@ from numba import njit, prange
 
 from .building_clearance import point_gap
 from .geometry import DISTANCE_TOL_M
+from .pricing import TURN_TOL_RAD
 
 
 @njit(cache=True, nogil=True)
@@ -18,12 +19,13 @@ def dem_value(dem, x, y):
     col, row = int(x), int(y)
     right, bottom = min(col + 1, width - 1), min(row + 1, height - 1)
     fx, fy = x - col, y - row
+    anchor = float(dem[row, col])
     value = 0.
     for rr, cc, weight in ((row, col, (1 - fx) * (1 - fy)), (row, right, fx * (1 - fy)),
                            (bottom, col, (1 - fx) * fy), (bottom, right, fx * fy)):
         if weight > 0:
-            value += float(dem[rr, cc]) * weight
-    return value
+            value += (float(dem[rr, cc]) - anchor) * weight
+    return anchor + value
 
 
 # A unit square stays within √1/2 of its center. The extra 0.05 covers float32 field rounding.
@@ -262,11 +264,27 @@ def crossing_length(start, end, mask):
 
 
 @njit(cache=True, nogil=True)
-def evaluate_route(points, dem, blocked, crossing, radius, max_span, max_turn, water=None):
+def disk_terrain_class(terrain, x, y, radius):
+    height, width = terrain.shape
+    if not (radius <= x <= width - radius and radius <= y <= height - radius):
+        return 2
+    limit2, top, bottom, left, right = _disk_window(x, y, radius, height, width)
+    peak = 0
+    for row in range(top, bottom):
+        for col in range(left, right):
+            if terrain[row, col] > peak and _disk_hits_cell(x, y, row, col, limit2):
+                peak = int(terrain[row, col])
+    return peak
+
+
+@njit(cache=True, nogil=True)
+def evaluate_route(points, dem, blocked, crossing, radius, max_span, max_turn, terrain, prices, turn_limit, ice_limit, water=None):
     count = len(points) - 2
     values = np.zeros(8)
     elevations = np.empty(len(points))
     spans = np.zeros((len(points) - 1, 3))
+    classes = np.empty(count, np.int64)
+    investment = 0.
     tower_hits = np.zeros(count, dtype=np.bool_)
     for i in range(len(points)):
         elevations[i] = dem_value(dem, points[i, 0], points[i, 1])
@@ -277,7 +295,8 @@ def evaluate_route(points, dem, blocked, crossing, radius, max_span, max_turn, w
             hit |= water_setback_hit(water, points[i, 0], points[i, 1], radius)
             values[1] += outside
             values[2] += hit
-            values[3] += missing
+            classes[i - 1] = disk_terrain_class(terrain, points[i, 0], points[i, 1], radius)
+            values[3] += missing or classes[i - 1] == 2
             tower_hits[i - 1] = hit
     for i in range(1, len(points) - 1):
         for j in range(i + 1, len(points) - 1):
@@ -304,9 +323,14 @@ def evaluate_route(points, dem, blocked, crossing, radius, max_span, max_turn, w
             # A zero span is invalid geometry; signed zero must not add a pi turn.
             angle = 0. if distance == 0 or previous_length == 0 else math.atan2(
                 abs(a[0] * b[1] - a[1] * b[0]), a[0] * b[0] + a[1] * b[1])
+            if classes[i - 1] == 2 or not math.isfinite(elevations[i]):
+                investment = math.inf
+            else:
+                tower_type = 2 * classes[i - 1] + int(angle - turn_limit > TURN_TOL_RAD)
+                investment += prices[tower_type] * (2 if elevations[i] > ice_limit else 1)
             if angle - max_turn > 1e-12:
                 values[6] += angle - max_turn
-    objectives = np.array([float(count), spans[:, 1].sum(), spans[:, 2].sum()])
+    objectives = np.array([investment, spans[:, 1].sum(), spans[:, 2].sum()])
     for i in range(len(objectives)):
         if not math.isfinite(objectives[i]):
             objectives[i] = math.inf
@@ -315,7 +339,7 @@ def evaluate_route(points, dem, blocked, crossing, radius, max_span, max_turn, w
 
 @njit(cache=True, nogil=True, parallel=True)
 def evaluate_routes_compact(towers, counts, start, end, dem, blocked, crossing,
-                            radius, max_span, max_turn, water=None):
+                            radius, max_span, max_turn, terrain, prices, turn_limit, ice_limit, water=None):
     """Evaluate packed variable-length routes in parallel without reports."""
     objectives = np.empty((len(towers), 3), dtype=np.float64)
     values = np.empty((len(towers), 8), dtype=np.float64)
@@ -327,7 +351,7 @@ def evaluate_routes_compact(towers, counts, start, end, dem, blocked, crossing,
             points[tower + 1] = towers[index, tower]
         points[count + 1] = end
         objective, violation, _, _, _ = evaluate_route(
-            points, dem, blocked, crossing, radius, max_span, max_turn, water)
+            points, dem, blocked, crossing, radius, max_span, max_turn, terrain, prices, turn_limit, ice_limit, water)
         objectives[index] = objective
         values[index] = violation
     return objectives, values

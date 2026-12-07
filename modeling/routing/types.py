@@ -13,7 +13,7 @@ from pyproj import CRS
 from config.project_config import load_default_config
 from data_tools.scene_coordinates import local_to_lonlat, lonlat_to_local
 
-OBJECTIVE_NAMES = ("tower_count", "length_3d_m", "crossing_3d_m")
+OBJECTIVE_NAMES = ("tower_investment_wan", "length_3d_m", "crossing_3d_m")
 
 BUILDING_DEFICIT = "building_clearance_deficit_m"
 EXISTING_LINE_CROSSINGS = "existing_line_crossing_count"
@@ -122,6 +122,7 @@ class RouteEvaluation:
     tower_ranges_m: list[float] | None = None
     # Tower numbers start at 1 and skip the fixed endpoints. Span numbers include those connections.
     violation_details: list[dict[str, Any]] = field(default_factory=list)
+    tower_costs: list[dict[str, Any]] = field(default_factory=list)
 
     def compact(self):
         return RouteEvaluation(self.objectives, self.violations, self.violation, np.empty(0), [], [])

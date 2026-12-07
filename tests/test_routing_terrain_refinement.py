@@ -13,10 +13,13 @@ from modeling.routing.types import Route, RoutingConstraints
 from test_routing_context import make_problem
 
 
-def terrain_problem(start, end):
+def terrain_problem(start, end, *, compare_turn_prices=False):
     dem = np.maximum(0., 14 - np.indices((32, 32))[0])
     evaluator = RouteEvaluator(make_problem(dem=dem, start=start, end=end,
         constraints=RoutingConstraints(8, .4, 100, 0, 0)))
+    if not compare_turn_prices:
+        evaluator = RouteEvaluator(replace(evaluator.problem,
+            tower_pricing=replace(evaluator.problem.tower_pricing, straight_turn_limit_deg=180)))
     config = replace(load_default_config().routing_result, terrain_step_m=[4], terrain_directions=4,
                      terrain_expansion_stages_m=[])
     return evaluator, TowerTerrainRefiner(evaluator, config)
@@ -37,12 +40,24 @@ def test_neighbor_move_reaches_flat_ground_when_single_moves_break_span_limit():
     assert report["mean_range_before_m"] > report["mean_range_after_m"] == 0
 
 
+def test_flatter_group_move_that_raises_neighbor_turn_cost_is_rejected():
+    evaluator, refiner = terrain_problem((4, 12), (28, 12), compare_turn_prices=True)
+    route = Route(np.array([[8, 12], [16, 12], [24, 12]]))
+    alternative = Route(route.towers + [0, 4])
+    before = evaluator.evaluate(route, report=True)
+    after = evaluator.evaluate(alternative, report=True)
+    assert after.is_feasible and max(after.tower_ranges_m) < min(before.tower_ranges_m)
+    assert after.objectives[0] > before.objectives[0]
+    np.testing.assert_equal(refiner.refine(route)[0].towers, route.towers)
+
+
 def controlled_terrain(monkeypatch, readings, *, landuse=None, no_cross_zones=()):
     # Isolate candidate choice from the raster kernel. Geometry and engineering checks are real.
     def scorer(evaluator, capacity):
         return lambda sites: np.array([readings.get(tuple(site), (5., 4.)) for site in sites])
     monkeypatch.setattr("algorithms.routing.terrain_refinement.terrain_scorer", scorer)
     problem = make_problem(start=(3, 16), end=(29, 16), landuse=landuse, no_cross_zones=no_cross_zones)
+    problem = replace(problem, tower_pricing=replace(problem.tower_pricing, straight_turn_limit_deg=180))
     config = replace(load_default_config().routing_result, terrain_step_m=[4, 8], terrain_directions=4,
                      terrain_passes=1, terrain_expansion_stages_m=[], terrain_range_tolerance_m=.2)
     return TowerTerrainRefiner(RouteEvaluator(problem), config).refine(Route(np.array([[16., 16.]])))
@@ -121,8 +136,9 @@ def test_no_slack_or_no_towers_preserves_original_geometry():
 
 def test_outer_ring_finds_flat_tower_footprint_beyond_near_ring():
     dem = np.maximum(0., 28 - np.indices((80, 80))[0])
-    evaluator = RouteEvaluator(make_problem(dem=dem, landuse=np.zeros(dem.shape, dtype=int),
-        start=(6, 16), end=(74, 16), constraints=RoutingConstraints(45, 1, 90, 0, 0)))
+    problem = make_problem(dem=dem, landuse=np.zeros(dem.shape, dtype=int),
+        start=(6, 16), end=(74, 16), constraints=RoutingConstraints(45, 1, 90, 0, 0))
+    evaluator = RouteEvaluator(replace(problem, tower_pricing=replace(problem.tower_pricing, straight_turn_limit_deg=180)))
     route = Route(np.array([[40., 16.]]))
     config = replace(load_default_config().routing_result, terrain_directions=4, terrain_step_m=[2],
                      terrain_expansion_stages_m=[], terrain_expansion_directions=4)

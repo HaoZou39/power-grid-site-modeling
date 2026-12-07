@@ -1,7 +1,7 @@
 import type { LocalPoint, SiteFrame } from "../map/site_frame.js";
 import type { Map as MapLibreMap } from "maplibre-gl";
 import type { RoutingMapState } from "./routing_layer.js";
-import { lineCrossingText, routeMetricsPending, finiteNumber, formatFinite, routingMetricValue, routingPointLocation, routeTortuosity } from "./routing_result.js";
+import { investmentText, towerName, lineCrossingText, routeMetricsPending, finiteNumber, formatFinite, routingMetricValue, routingPointLocation, routeTortuosity } from "./routing_result.js";
 import type { RoutingSolution } from "./routing_result.js";
 
 type ScreenPoint = { x: number; y: number };
@@ -42,7 +42,8 @@ export function towerReadings(route: RoutingSolution, pointIndex: number, frame:
   const terrain = pending ? undefined : route.terrain_refinement;
   const generation = terrain ? { before: terrain.tower_ranges_before_m[index], after: terrain.tower_ranges_after_m[index],
     displacement: terrain.tower_displacements_m?.[index] ?? (terrain.moved_towers === 0 ? 0 : null) } : null;
-  return { ...pointReadings(point, frame), number: pointIndex, generation, relief: relief ? `${relief} m` : null, slope: slope ? `${slope}°` : null };
+  const cost = pending ? undefined : route.tower_costs?.[index];
+  return { ...pointReadings(point, frame), cost, name: cost ? `${pointIndex} 号塔 · ${towerName(cost)}` : `塔位 ${pointIndex}`, number: pointIndex, generation, relief: relief ? `${relief} m` : null, slope: slope ? `${slope}°` : null };
 }
 
 export function towerEngineeringDetails(route: RoutingSolution, index: number): string[] {
@@ -93,9 +94,8 @@ export function routingHoverText(properties: Record<string, unknown>, state: Rou
   const label = route && state.routeNumbers?.[route.id] ? `线路 ${state.routeNumbers[route.id]}` : "线路";
   const stale = state.resultStale ? "\n线路指标属于修改前的配置" : "";
   if (properties.kind === "route" && route && routeMetricsPending(route)) {
-    const towers = finiteNumber(route.objectives.tower_count);
     const k = formatFinite(routingMetricValue(route, "tortuosity_k"), 3) || "不可用";
-    return `${label}\n绕行系数 K ${k} · 新增塔位 ${towers === null ? "不可用" : formatFinite(route.objectives.tower_count, 0)} 座\n工程指标待重新评价${stale}`;
+    return `${label}\n线路曲折系数 K ${k} · 投资预算待评价\n工程指标待重新评价${stale}`;
   }
   if (properties.kind === "route" && route) {
     const o = route.objectives;
@@ -104,8 +104,8 @@ export function routingHoverText(properties: Record<string, unknown>, state: Rou
     const detail = spanParts.length ? `\n第 ${spanIndex! + 1} 档：${spanParts.join("，")}` : "";
     const tortuosity = routeTortuosity(route);
     const objectives = [
-      `绕行系数 K ${tortuosity.status === "ok" && tortuosity.k !== null ? formatFinite(tortuosity.k, 3) : "不可用"}`,
-      `新增塔位 ${finiteNumber(o.tower_count) === null ? "不可用" : formatFinite(o.tower_count, 0)} 座`,
+      `线路曲折系数 K ${tortuosity.status === "ok" && tortuosity.k !== null ? formatFinite(tortuosity.k, 3) : "不可用"}`,
+      `投资预算（万元） ${investmentText(route)}`,
       metric("线路长度", o.length_3d_m, " m") || "线路长度不可用",
       metric("跨越长度", o.crossing_3d_m, " m") || "跨越长度不可用",
       ...(o.building_clearance_deficit_m === undefined ? [] : [metric("建筑退距缺口", o.building_clearance_deficit_m, " m")]),
@@ -133,7 +133,7 @@ export function routingHoverText(properties: Record<string, unknown>, state: Rou
   const tower = towerReadings(route, properties.point_index, frame);
   if (!tower) return null;
   const pending = routeMetricsPending(route);
-  const detail = `${label} · 塔位 ${tower.number}\n${pointText(tower, pending)}`;
+  const detail = `${label} · ${tower.name}\n${pointText(tower, pending)}`;
   if (pending) return `${detail}\n工程指标待重新评价`;
   return `${detail}\n塔基高差 ${tower.relief ?? "—"} · 最大坡度 ${tower.slope ?? "—"}${stale}`;
 }

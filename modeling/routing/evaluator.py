@@ -14,6 +14,7 @@ from .line_crossings import reference_crossings
 from .building_clearance import reference_gaps
 from .geometry import DISTANCE_TOL_M, circle_cells, footprint_terrain, mask_intersection_length, sample_dem, turn_angles
 from .building_clearance import reference_gaps
+from .pricing import price_towers
 from .types import Route, RouteEvaluation
 
 
@@ -170,11 +171,12 @@ class RouteEvaluator:
             rows, cols, outside, blocked, missing = self.tower_check(point)
             violations["outside_tower_count"] += int(outside)
             violations["blocked_tower_count"] += int(blocked)
+            relief, slope = footprint_terrain(problem.dem, point, radius, cells=(rows, cols))
+            missing |= not np.isfinite(slope)
             violations["invalid_dem_count"] += int(missing)
+            slopes.append(slope)
             if ranges is not None:
-                relief, slope = footprint_terrain(problem.dem, point, radius, cells=(rows, cols))
                 ranges.append(relief)
-                slopes.append(slope)
                 number = index + 1
                 if blocked:
                     detail = {"kind": "blocked", "tower": number}
@@ -229,7 +231,8 @@ class RouteEvaluator:
             spans.append({"horizontal_m": float(lengths[index]), "length_3d_m": float(spatial[index]), "crossing_3d_m": amount})
         violation = sum(value for key, value in violations.items() if key not in {"tower_overlap_m", "span_excess_m", "turn_excess_rad"})
         violation += violations["tower_overlap_m"] / (2 * radius) + violations["span_excess_m"] / constraints.max_span_m + violations["turn_excess_rad"] / math.pi
-        objectives = np.array([len(towers), spatial.sum(), crossing], dtype=float)
+        investment, costs = price_towers(problem.tower_pricing, angles, slopes, elevations[1:-1], report=report)
+        objectives = np.array([investment, spatial.sum(), crossing], dtype=float)
         target = problem.building_clearance_target_m
         if target is not None:
             gaps = reference_gaps(problem.landuse, towers, radius, target)
@@ -237,8 +240,8 @@ class RouteEvaluator:
         if problem.existing_lines:
             objectives = np.append(objectives, reference_crossings(points, problem.existing_lines))
         objectives[~np.isfinite(objectives)] = math.inf
-        return RouteEvaluation(objectives, violations, float(violation), elevations, spans, slopes,
-                               tower_ranges_m=ranges, violation_details=details or [])
+        return RouteEvaluation(objectives, violations, float(violation), elevations, spans, slopes if report else [],
+                               tower_ranges_m=ranges, violation_details=details or [], tower_costs=costs)
 
     def batch(self, routes: list[Route]) -> tuple[torch.Tensor, torch.Tensor]:
         evaluations = self.evaluate_many(routes)

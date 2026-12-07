@@ -10,8 +10,18 @@ export type RoutingRegion = { kind: RegionKind; points: LocalPoint[] };
 export type ClusterMapRegion = { id: string; kind: "building_cluster"; points: LocalPoint[]; holes: LocalPoint[][]; revision: string };
 export type SavedRoutingRegion = (RoutingRegion & { id: string }) | ClusterMapRegion;
 export type ConnectionInput = { lng: string; lat: string };
-export type RoutingFields = "max_span_m" | "tower_radius_m" | "max_turn_deg" | "road_setback_m" | "highway_setback_m" | "water_setback_m";
-export const ROUTING_FIELD_LABELS: Record<RoutingFields, string> = { max_span_m: "最大档距（m）", tower_radius_m: "塔基控制半径（m）",
+export const PRICING_LABELS = {
+  flat_straight_wan: "平地直线塔（万元/基）",
+  flat_turn_wan: "平地转角塔（万元/基）",
+  mountain_straight_wan: "山地直线塔（万元/基）",
+  mountain_turn_wan: "山地转角塔（万元/基）",
+  straight_turn_limit_deg: "直线塔转角分界（°）",
+  mountain_slope_deg: "山地坡度分界（°）",
+  icing_elevation_m: "覆冰海拔分界（m）",
+} as const;
+
+export type RoutingFields = "max_span_m" | "tower_radius_m" | "max_turn_deg" | "road_setback_m" | "highway_setback_m" | "water_setback_m" | keyof typeof PRICING_LABELS;
+export const ROUTING_FIELD_LABELS: Record<RoutingFields, string> = { ...PRICING_LABELS, max_span_m: "最大档距（m）", tower_radius_m: "塔基控制半径（m）",
   max_turn_deg: "最大允许转角（°）", road_setback_m: "普通道路控制距离（m）", highway_setback_m: "高速及匝道控制距离（m）", water_setback_m: "塔基外缘距水体（m）" };
 export const ROUTING_ALGORITHM_LABELS: Record<string, string> = { seed: "随机种子", popsize: "种群数量", max_generations: "迭代次数",
   search_strategy: "搜索策略",
@@ -49,7 +59,9 @@ function positiveLength(value: unknown): number | null {
 export class RoutingEdit {
   start: ConnectionInput = { lng: "", lat: "" };
   end: ConnectionInput = { lng: "", lat: "" };
-  values: Record<RoutingFields, string> = { max_span_m: "", tower_radius_m: "", max_turn_deg: "", road_setback_m: "", highway_setback_m: "", water_setback_m: "" };
+  values: Record<RoutingFields, string> = { max_span_m: "", tower_radius_m: "", max_turn_deg: "", road_setback_m: "", highway_setback_m: "", water_setback_m: "",
+    flat_straight_wan: "", flat_turn_wan: "", mountain_straight_wan: "", mountain_turn_wan: "",
+    straight_turn_limit_deg: "", mountain_slope_deg: "", icing_elevation_m: "" };
   regions: RoutingRegion[] = [];
   existingLines: ExistingPowerLine[] = [];
   existingLineBuffer = "";
@@ -237,6 +249,12 @@ export class RoutingEdit {
     const values = Object.fromEntries(Object.entries(this.values).map(([name, value]) => [name, number(value, ROUTING_FIELD_LABELS[name as RoutingFields])]));
     if (values.max_span_m <= 0 || values.tower_radius_m <= 0) throw new Error("最大档距和塔基控制半径必须大于零。");
     if (values.max_turn_deg < 0 || values.max_turn_deg > 180) throw new Error("最大允许转角须在 0–180° 内。");
+    if (!(0 <= values.flat_straight_wan && values.flat_straight_wan < values.flat_turn_wan &&
+        0 <= values.mountain_straight_wan && values.mountain_straight_wan < values.mountain_turn_wan)) {
+      throw new Error("塔型单价须非负，同地形的转角塔单价须高于直线塔。");
+    }
+    if (values.straight_turn_limit_deg < 0 || values.straight_turn_limit_deg > 180 ||
+        values.mountain_slope_deg < 0 || values.mountain_slope_deg > 90) throw new Error("转角分界须在 0–180° 内，坡度分界须在 0–90° 内。");
     if (values.water_setback_m < 0) throw new Error("塔基外缘距水体不能小于零。");
     if (values.road_setback_m < 0 || values.highway_setback_m < 0) throw new Error("道路控制距离不能小于零。");
     const input = this.clearanceMode === "off" ? "" : this.buildingClearance?.trim();
@@ -302,7 +320,7 @@ export class RoutingEdit {
       edit[which] = { lng: String(point.lng), lat: String(point.lat) };
     }
     for (const name of Object.keys(edit.values) as RoutingFields[]) {
-      if (name === "water_setback_m" && task[name] === undefined) continue;
+      if ((name === "water_setback_m" || name in PRICING_LABELS) && task[name] === undefined) continue;
       if (typeof task[name] !== "number" || !Number.isFinite(task[name])) throw new Error(`选线配置的${ROUTING_FIELD_LABELS[name]}无效。`);
       edit.values[name] = String(task[name]);
     }

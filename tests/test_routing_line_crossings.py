@@ -98,6 +98,7 @@ def test_count_grouped_front_preserves_duplicates_and_order():
 def test_flattening_cannot_add_crossings(towers, max_span):
     dem = np.maximum(0., 14 - np.indices((32, 32))[0])
     base = make_problem(dem=dem, start=(4, 12), end=(28, 12), constraints=RoutingConstraints(max_span, .4, 100, 0, 0))
+    base = replace(base, tower_pricing=replace(base.tower_pricing, straight_turn_limit_deg=180))
     problem = overlay_existing_lines(base, [{"id": "barrier", "points": [[1, 14], [31, 14]]}], 0)
     config = replace(load_default_config().routing_result, terrain_step_m=[4], terrain_directions=4, terrain_expansion_stages_m=[])
     route = Route(np.asarray(towers))
