@@ -31,6 +31,14 @@ export function syncPowerOverlay(map: maplibregl.Map, features: GeoJSON.FeatureC
     paint: { "line-color": "#82bde8", "line-width": 3, "line-dasharray": [2, 2] } }, before);
   map.addLayer({ id: TOUCH, source: SOURCE, type: "circle", filter: ["==", ["geometry-type"], "Point"],
     paint: { "circle-color": "#f09531", "circle-radius": 3 } }, before);
+  map.addLayer({ id: "power-exclusion-area", source: SOURCE, type: "fill",
+    filter: ["all", ["==", ["get", "kind"], "exclusion-preview"], ["==", ["geometry-type"], "Polygon"]],
+    paint: { "fill-color": "#e23945", "fill-opacity": .48 } });
+  map.addLayer({ id: "power-exclusion-line", source: SOURCE, type: "line", filter: ["==", ["get", "kind"], "exclusion-preview"],
+    paint: { "line-color": "#e23945", "line-width": 7 } });
+  map.addLayer({ id: "power-exclusion-point", source: SOURCE, type: "circle",
+    filter: ["all", ["==", ["get", "kind"], "exclusion-preview"], ["==", ["geometry-type"], "Point"]],
+    paint: { "circle-color": "#e23945", "circle-radius": 5 } });
 }
 
 export function powerFeatureAt(map: maplibregl.Map, point: maplibregl.Point) {
@@ -39,7 +47,8 @@ export function powerFeatureAt(map: maplibregl.Map, point: maplibregl.Point) {
   return map.queryRenderedFeatures(box, { layers: [LINE, CABLE, TOUCH, EDGE] })[0]?.properties;
 }
 
-export function showPowerDetails(map: maplibregl.Map, at: maplibregl.LngLat, props: Record<string, unknown>) {
+export function showPowerDetails(map: maplibregl.Map, at: maplibregl.LngLat, props: Record<string, unknown>,
+  actions?: { whole: () => void; section?: () => void }) {
   const crossing = props.kind === "existing-crossing";
   const title = crossing ? "既有线路交点" : props.kind === "edge" ? "界外架空线影响范围" :
     props.power === "cable" ? "既有电缆 · 仅展示" : "既有架空线 · 参与避让";
@@ -50,5 +59,19 @@ export function showPowerDetails(map: maplibregl.Map, at: maplibregl.LngLat, pro
   const content = document.createElement("div");
   content.className = "power-line-details";
   content.textContent = lines.join("\n");
-  return new maplibregl.Popup({ maxWidth: "320px" }).setLngLat(at).setDOMContent(content).addTo(map);
+  const popup = new maplibregl.Popup({ maxWidth: "320px" }).setLngLat(at).setDOMContent(content).addTo(map);
+  if (actions && !crossing) {
+    const row = document.createElement("div");
+    row.className = "hud-actions";
+    for (const [label, run] of [["排除整条", actions.whole], ["从此处选区段", actions.section]] as const) {
+      if (!run) continue;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.onclick = () => { popup.remove(); run(); };
+      row.append(button);
+    }
+    content.append(row);
+  }
+  return popup;
 }

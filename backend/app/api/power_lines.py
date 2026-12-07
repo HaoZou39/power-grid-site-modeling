@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
+from config.power_line_exclusions import PowerLineSelection
 from data_tools.shapefile_archive import MAX_ZIP_BYTES, ShapefileImportError
 from experiments import power_line_catalog as catalog
 from experiments.scene_files import scene_directory, scenes_root
@@ -60,3 +61,20 @@ def scene_lines(scene_id: str, reach_m: float = Query(ge=0, allow_inf_nan=False)
         scene = scene_directory(scenes_root(), scene_id)
         with scene_write_lock(scene.name, scene.parent, blocking=True):
             return catalog.scene_sources(scene, catalog.scene_grid(scene), reach_m)
+
+
+def _exclusion(scene_id, selection, apply):
+    with import_errors():
+        scene = scene_directory(scenes_root(), scene_id)
+        with scene_write_lock(scene.name, scene.parent, blocking=True):
+            return catalog.edit_scene_exclusion(scene, selection, apply=apply)
+
+
+@router.post("/scenes/{scene_id}/power-line-exclusions/preview")
+def preview_exclusion(scene_id: str, selection: PowerLineSelection):
+    return _exclusion(scene_id, selection, False)
+
+
+@router.post("/scenes/{scene_id}/power-line-exclusions")
+def apply_exclusion(scene_id: str, selection: PowerLineSelection):
+    return _exclusion(scene_id, selection, True)

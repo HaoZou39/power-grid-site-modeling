@@ -133,12 +133,14 @@ def test_illegal_counts_still_fail_before_evaluation():
 
 
 @pytest.mark.skipif(torch.cuda.device_count() < 2, reason="two CUDA devices required")
-@pytest.mark.parametrize("mechanisms", [(), ("ctx_ql",)])
-def test_dual_search_survives_expansion_and_contextual_counts(mechanisms):
+@pytest.mark.parametrize("use_contextual", [False, True])
+def test_dual_search_survives_expansion_and_contextual_counts(use_contextual):
     problem = make_problem()
     config = _config(["cuda:0", "cuda:1"], popsize=8, max_generations=3, expansion_interval=1, reference_count=2)
-    if mechanisms:
-        config = replace(config, pilot=replace(config.pilot, enabled_mechanisms=[*config.pilot.enabled_mechanisms, *mechanisms]))
+    mechanisms = [name for name in config.pilot.enabled_mechanisms if name != "ctx_ql"]
+    if use_contextual:
+        mechanisms.append("ctx_ql")
+    config = replace(config, pilot=replace(config.pilot, enabled_mechanisms=mechanisms))
     result = routing_search(problem, config)
     assert result.generation_count == config.max_generations
     checker = RouteEvaluator(problem)

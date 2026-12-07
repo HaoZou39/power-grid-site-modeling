@@ -3,8 +3,9 @@
 from dataclasses import asdict, fields
 from typing import Annotated, get_type_hints
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, create_model, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, create_model, model_serializer, model_validator
 
+from config.power_line_exclusions import PowerLineExclusion
 from config.project_config import (PilotRoutingConfig, RoutingConfig, RoutingFlowMatchingConfig,
                                    load_default_config, parse_pilot_config)
 
@@ -48,6 +49,12 @@ def _migrate_saved_parameters(cls, value):
     if value.get("search_strategy") == "standard" and "pilot" not in value:
         value = {**value, "pilot": {**asdict(_DEFAULTS.routing.pilot),
                                    "enabled_mechanisms": [], "initialization_mode": "legacy"}}
+    elif value.get("evolution_backend") == "numpy":
+        pilot = value.get("pilot", {})
+        if isinstance(pilot, dict) and "enabled_mechanisms" not in pilot:
+            defaults = _DEFAULTS.routing.pilot.without_tensor_schedulers()
+            value = {**value, "pilot": {**pilot, "enabled_mechanisms": defaults.enabled_mechanisms}
+                     if "pilot" in value else defaults}
     return value
 
 
@@ -120,11 +127,21 @@ class PowerLinePin(BaseModel):
     frame_id: str = Field(pattern=r"^[0-9a-f]{64}$")
     versions: dict[Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")], Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]]
     line_source: str | None
+    exclusions: list[PowerLineExclusion] = Field(default_factory=list)
+
+    @model_serializer(mode="wrap")
+    def serialize_pin(self, serialize):
+        data = serialize(self)
+        if not self.exclusions:
+            data.pop("exclusions", None)  # Preserve the wire format of existing task snapshots.
+        return data
 
     @model_validator(mode="after")
     def known_source(self):
         if not self.versions or (self.line_source is not None and self.line_source not in self.versions):
             raise ValueError("电力线任务版本与所选来源不一致")
+        if any(self.versions.get(rule.dataset_id) != rule.version for rule in self.exclusions):
+            raise ValueError("场景排除与电力线任务版本不一致")
         return self
 
 

@@ -85,7 +85,7 @@ result = run_with_components(problem, config, components)
 
 PILOT 独立 CPU 驱动继续作为参考，完整张量驱动复用公共排序与建模内核；不设置逐组件或功能组的质量收益门槛。执行契约见 `markdown/PILOT_ROUTING_MIGRATION.md`。
 
-PILOT 原机制逐项迁移已获用户授权，完整边界、源码对照、阶段与验收门槛见 `markdown/PILOT_ROUTING_MIGRATION.md`。当前默认选线配置使用完整 PILOT 主线，启用 A*/RRT 初始化、精英局部搜索和条件式全局注入；standard 仍保留为显式对照，不把已完成的加速对照当作质量收益证明。
+PILOT 原机制逐项迁移已获用户授权，完整边界、源码对照、阶段与验收门槛见 `markdown/PILOT_ROUTING_MIGRATION.md`。当前默认选线配置使用完整 PILOT 主线，启用 A*/RRT 初始化、精英局部搜索、条件式全局注入和上下文塔数 Q-learning（CTX-QL）；standard 仍保留为显式对照，不把已完成的加速对照当作质量收益证明。
 
 选线迁移参考 PILOT_v2 的核心路径搜索能力，不迁移偏好反馈闭环。采用独立变长塔位序列与按任务目标名单运行的无权重 NSGA-II，不继承站址专用 `SiteSearch`。所有目标和硬约束服从 `markdown/MODELING_MODULE_SUMMARY.md`「选线建模规格」。修复、演化与最终复核共用选线评价器的严格延伸判断。初始化的 RRT 与 A* 只铺可立塔走廊，完整约束仍由随后的完整评价和演化执行。导线可跨越建筑、道路和水体，不能沿用旧项目将这些地物全部禁跨的生成器。
 

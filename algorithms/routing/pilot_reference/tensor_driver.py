@@ -36,11 +36,8 @@ def _cpu_scoring(budget, evaluator):
 
 def initialize(evaluator, config, rng, budget, report, *, corridor=True):
     cpu = CompiledRouteEvaluator(evaluator.problem)
-    planner_pilot = config.pilot
-    schedulers = PILOT_CORRIDOR_SCHEDULERS.intersection(planner_pilot.enabled_mechanisms)
-    if schedulers:
-        planner_pilot = replace(planner_pilot, enabled_mechanisms=[m for m in planner_pilot.enabled_mechanisms if m not in schedulers])
-    cpu_config = replace(config, pilot=planner_pilot, evolution_backend="numpy", evaluation_backend="compiled_cpu",
+    schedulers = PILOT_CORRIDOR_SCHEDULERS.intersection(config.pilot.enabled_mechanisms)
+    cpu_config = replace(config, pilot=config.pilot.without_tensor_schedulers(), evolution_backend="numpy", evaluation_backend="compiled_cpu",
                          devices=["cpu"], flow_matching=None)
     full_tensor_path = not (set(config.pilot.enabled_mechanisms) <= {"cpu_driver", "rrt", "astar"})
     seed_target = min(config.popsize, TENSOR_INITIAL_SEED_CAP) if full_tensor_path else None

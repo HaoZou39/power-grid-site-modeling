@@ -90,6 +90,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/scenes/{scene_id}/power-line-exclusions/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Exclusion */
+        post: operations["preview_exclusion_api_v1_scenes__scene_id__power_line_exclusions_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scenes/{scene_id}/power-line-exclusions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply Exclusion */
+        post: operations["apply_exclusion_api_v1_scenes__scene_id__power_line_exclusions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/scenes/{scene_id}/building-clusters": {
         parameters: {
             query?: never;
@@ -2182,6 +2216,34 @@ export interface components {
             /** Theta */
             theta: number;
         };
+        /** PowerLineSelection */
+        PowerLineSelection: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Version */
+            version: string;
+            /** Record Id */
+            record_id: number;
+            /** Frame Id */
+            frame_id: string;
+            /** Revision */
+            revision: string;
+            /** Reach M */
+            reach_m: number;
+            /** Part */
+            part?: number | null;
+            /** Points */
+            points?: [
+                [
+                    number,
+                    number
+                ],
+                [
+                    number,
+                    number
+                ]
+            ] | null;
+        };
         /**
          * PreferenceDefaults
          * @description Importance the user set before any choice: 0 (ignore) to 5, one per objective; missing keys count as 1.
@@ -2489,7 +2551,8 @@ export interface components {
              *         "preserve_vns",
              *         "corridor_bispace",
              *         "global_injection",
-             *         "population_dedup"
+             *         "population_dedup",
+             *         "ctx_ql"
              *       ],
              *       "initialization_mode": "hybrid",
              *       "initialization_budget_factor": 16,
@@ -3232,6 +3295,76 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_exclusion_api_v1_scenes__scene_id__power_line_exclusions_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scene_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PowerLineSelection"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_exclusion_api_v1_scenes__scene_id__power_line_exclusions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scene_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PowerLineSelection"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

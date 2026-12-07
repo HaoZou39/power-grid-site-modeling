@@ -3391,6 +3391,13 @@ export function MapWorkspace({ health }: { health: string }) {
           visible: farmlandPreviewUrl !== null || farmlandVisible,
         } : null}
         sharedPowerFeatures={(farmlandImportOpen && powerPreview) || (powerVisible ? mapPower?.features : null) || null}
+        powerEdit={scene && !scene.read_only && powerVisible && !farmlandImportOpen && !running && !routingBusy
+          && interaction.kind === "map" && (interaction.tool === "pan" || interaction.tool === "erase")
+          && mapPower?.pin && mapPower.exclusion_revision ? {
+            scene: scene.id, frame: mapPower.pin.frame_id, revision: mapPower.exclusion_revision,
+            reach: routing.sharedPower.reach, mode: problemType + "/" + interaction.tool,
+            refresh: routing.sharedPower.published, notice: setNotice,
+          } : undefined}
         roadSegments={importPreview?.roads?.segments ?? roadSegments}
         roadKinds={importPreview?.roads?.kinds ?? roadKinds}
         roadsVisible={importPreview?.roads !== null && importPreview?.roads !== undefined || roadsVisible}

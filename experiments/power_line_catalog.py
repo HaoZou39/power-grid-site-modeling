@@ -11,12 +11,14 @@ import shutil
 import tempfile
 from uuid import uuid4
 
+from config.power_line_exclusions import PowerLineExclusion
+from data_tools.power_line_exclusions import add_rule, clipped_records, selection_rule
 from data_tools.io_utils import atomic_json, write_json
 from data_tools.metric_grid import frame_id, grid_from_metadata, matches_frame_id
 from data_tools.power_lines import build_index, extract_records, map_features
 from data_tools.shapefile_archive import MAX_ZIP_BYTES, ShapefileImportError, extract_shapefile_zip
 from experiments.import_retention import preview_directory, preview_lock, prune_previews, release_preview_payload
-from experiments.scene_files import ensure_scene_readable, read_scene_json
+from experiments.scene_files import ensure_scene_readable, ensure_scene_writable, read_scene_json
 from experiments.scene_lock import file_lock
 
 LIBRARY = ".power-lines"
@@ -135,7 +137,7 @@ def _lookup(root, sources, frame, reach):
     return {s["id"]: _records(_version_dir(root, s["id"], s["version"]), grid, reach) for s in sources}
 
 
-def scene_sources(scene: Path, frame: dict, reach: float, *, include_map=True):
+def _scene_selection(scene, frame, reach):
     if not math.isfinite(reach) or reach < 0:
         raise ValueError("检索距离必须是非负有限值")
     # Stable sorting preserves the stored catalog order for pre-existing, unnumbered entries.
@@ -144,11 +146,38 @@ def scene_sources(scene: Path, frame: dict, reach: float, *, include_map=True):
     summaries = [{**{k: s[k] for k in ("id", "name", "version")}, **_counts(rows[s["id"]])} for s in sources]
     selected = next((s["id"] for s in reversed(summaries) if s["line_count"]), None)
     visible = [s for s in summaries if s["id"] == selected or (not s["line_count"] and s["cable_count"])]
-    status = ("ready" if selected else "cable_only" if visible
+    return sources, rows, summaries, selected, visible
+
+
+def _scene_rules(scene, sources):
+    path = scene / "power_line_exclusions.json"
+    rules = [PowerLineExclusion.model_validate(item) for item in read_scene_json(path)["exclusions"]] if path.is_file() else []
+    editions = {s["id"]: (s["version"], s.get("publication_order", 0)) for s in sources}
+    active = [r for r in rules if editions.get(r.dataset_id) == (r.version, r.publication_order)]
+    revision = _digest([editions, [r.model_dump() for r in rules]])
+    return rules, active, revision
+
+
+def _for_source(rules, source):
+    return [rule for rule in rules if rule.dataset_id == source["id"] and rule.version == source["version"]]
+
+
+def scene_sources(scene: Path, frame: dict, reach: float, *, include_map=True):
+    sources, rows, summaries, selected, visible = _scene_selection(scene, frame, reach)
+    rules, active, revision = _scene_rules(scene, sources)
+    versions = {s["id"]: s["version"] for s in (visible or summaries)}
+    pinned = [r.model_dump() for r in active if versions.get(r.dataset_id) == r.version]
+    for s in visible:
+        rows[s["id"]] = clipped_records(rows[s["id"]], _for_source(active, s), frame, reach)
+        s.update(_counts(rows[s["id"]]))
+    status = ("ready" if any(s["line_count"] for s in visible) else "cable_only" if any(s["cable_count"] for s in visible)
               else "no_hits" if summaries else "empty_catalog")
-    pin = {"frame_id": frame_id(frame), "line_source": selected,
-           "versions": {s["id"]: s["version"] for s in (visible or summaries)}} if summaries else None
-    layer = {"status": status, "selected": selected, "sources": summaries, "pin": pin}
+    selected = selected if status == "ready" else None
+    pin = {"frame_id": frame_id(frame), "line_source": selected, "versions": versions} if summaries else None
+    if pinned:
+        pin["exclusions"] = pinned
+    layer = {"status": status, "selected": selected, "sources": summaries, "pin": pin,
+             "exclusion_revision": revision, "active_exclusions": len(active), "stale_exclusions": len(rules) - len(active)}
     if include_map:
         features = []
         for s in visible:
@@ -156,6 +185,39 @@ def scene_sources(scene: Path, frame: dict, reach: float, *, include_map=True):
             features.extend(map_features(rows[s["id"]], source, frame, reach))
         layer["features"] = {"type": "FeatureCollection", "features": features}
     return layer
+
+
+def edit_scene_exclusion(scene, request, *, apply):
+    # The caller holds the scene lock. Publication and confirmation must agree on the same source edition.
+    if apply:
+        ensure_scene_writable(scene)
+    with file_lock(scene.parent / LIBRARY / "catalog.lock", blocking=True):
+        frame = scene_grid(scene)
+        if not matches_frame_id(frame, request.frame_id):
+            raise SourceChanged("场景网格已更新，请重新选择线路")
+        sources, rows, _, _, visible = _scene_selection(scene, frame, request.reach_m)
+        source = next((s for s in visible if s["id"] == request.dataset_id and s["version"] == request.version), None)
+        if source is None:
+            raise SourceChanged("电力线来源已更新，请重新选择线路")
+        rules, active, revision = _scene_rules(scene, sources)
+        record = next((r for r in rows[source["id"]] if r["record_id"] == request.record_id), None)
+        if record is None:
+            raise ValueError("场景内找不到所选线路")
+        order = next(s.get("publication_order", 0) for s in sources if s["id"] == source["id"])
+        new = selection_rule(request, record, frame, order)
+        updated = add_rule(rules, new)
+        if request.revision != revision:
+            if apply and updated == rules:
+                return {"changed": False}
+            raise SourceChanged("场景线路或排除记录已更新，请重新预览")
+        removed = clipped_records([record], _for_source(active, source), frame, request.reach_m, preview=new)
+        if not removed:
+            raise ValueError("选中范围内没有可排除的线路")
+        if apply:
+            atomic_json(scene / "power_line_exclusions.json", {"exclusions": [r.model_dump() for r in updated]})
+            return {"changed": True}
+        info = {k: source[k] for k in ("id", "name", "version")}
+        return {"features": {"type": "FeatureCollection", "features": map_features(removed, info, frame, request.reach_m)}}
 
 
 def current_pin(scene, reach, *, frame=None):
@@ -176,7 +238,7 @@ def extract_snapshot(root, frame, pin, reach):
     rows = _lookup(root, sources, frame, reach)
     features, model, summaries = [], [], []
     for source in sources:
-        records = rows[source["id"]]
+        records = clipped_records(rows[source["id"]], _for_source(pin.exclusions, source), frame, reach)
         summaries.append({**source, **_counts(records)})
         features.extend(map_features(records, source, frame, reach))
         if source["id"] == pin.line_source:
@@ -185,7 +247,7 @@ def extract_snapshot(root, frame, pin, reach):
     layer = {"sources": summaries, "selected": pin.line_source,
              "status": "ready" if model else "cable_only" if features else "no_hits",
              "features": {"type": "FeatureCollection", "features": features}}
-    return {"records": model, "layer": layer, "pin": pin.model_dump()}
+    return {"records": model, "layer": layer, "pin": pin.model_dump(mode="json")}
 
 
 def bind_task(scene, task):
@@ -215,7 +277,7 @@ def snapshot_records(metadata, task):
     snapshot = metadata.get("shared_power_snapshot")
     if snapshot is None and task.shared_power_lines is None:
         return ()
-    if (snapshot is None or task.shared_power_lines is None or snapshot["pin"] != task.shared_power_lines.model_dump()
+    if (snapshot is None or task.shared_power_lines is None or snapshot["pin"] != task.shared_power_lines.model_dump(mode="json")
             or snapshot["reach_m"] != max(task.tower_radius_m, task.existing_line_crossing_buffer_m)
             or not matches_frame_id(grid_from_metadata(metadata), snapshot["pin"]["frame_id"])
             or _digest(snapshot) != metadata.get("shared_power_sha256")):

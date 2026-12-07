@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -306,6 +306,10 @@ class PilotRoutingConfig:
     lookahead: PilotLookaheadConfig | None = None
     q_learning: PilotQLearningConfig | None = None
     contextual_q_learning: PilotContextualQLearningConfig | None = None
+
+    def without_tensor_schedulers(self) -> PilotRoutingConfig:
+        mechanisms = [m for m in self.enabled_mechanisms if m not in PILOT_CORRIDOR_SCHEDULERS]
+        return replace(self, enabled_mechanisms=mechanisms) if mechanisms != self.enabled_mechanisms else self
 
     def __post_init__(self):
         object.__setattr__(self, "lookahead", _parse_pilot_profile(self.lookahead, PilotLookaheadConfig, "lookahead"))

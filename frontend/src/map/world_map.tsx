@@ -23,6 +23,7 @@ import { syncRoutingLayer } from "../routing/routing_layer";
 import type { RoutingCorridorView, RoutingInspection, RoutingMapState } from "../routing/routing_layer";
 import { routingBox, routingLoop } from "../routing/routing_interaction";
 import { showPowerDetails, powerFeatureAt } from "./power_line_overlay";
+import { usePowerLineExclusion, type PowerEditContext } from "./power_line_exclusion";
 import { nearestRoutingSpan, routingHoverText, routingPointAt } from "../routing/routing_hover";
 import { FAVORITE_ROUTE_PREFIX } from "../routing/route_favorites";
 
@@ -63,7 +64,8 @@ export function WorldMap({
   roadSegments,
   roadKinds,
   roadsVisible,
-  sharedPowerFeatures = null,
+  sharedPowerFeatures: publishedPowerFeatures = null,
+  powerEdit,
   adminBoundaries = null,
   adminBoundariesVisible = false,
   regionVisibility,
@@ -126,6 +128,7 @@ export function WorldMap({
   roadKinds: readonly number[];
   roadsVisible: boolean;
   sharedPowerFeatures?: GeoJSON.FeatureCollection | null;
+  powerEdit?: PowerEditContext;
   adminBoundaries?: GeoJSON.FeatureCollection | null;
   adminBoundariesVisible?: boolean;
   regionVisibility: RegionVisibility;
@@ -179,7 +182,7 @@ export function WorldMap({
   const lastCorridorCommand = useRef<RoutingCorridorView["cameraCommand"]>(undefined);
   const [ready, setReady] = useState(false);
   const powerPopup = useRef<maplibregl.Popup | null>(null);
-  useEffect(() => () => { powerPopup.current?.remove(); powerPopup.current = null; }, [ready, sharedPowerFeatures]);
+  useEffect(() => () => { powerPopup.current?.remove(); powerPopup.current = null; }, [ready, publishedPowerFeatures, powerEdit?.revision, powerEdit?.mode]);
   const tool = interaction.kind === "map" ? interaction.tool : "pan";
   const routingTool = interaction.kind === "routing" ? interaction.tool : null;
   const towerEdit = interaction.kind === "tower" ? interaction : null;
@@ -218,8 +221,10 @@ export function WorldMap({
   const schemeProjectionKey = selectedFootprint
     ? `${selectedFootprint.id}:${selectedFootprint.center.x}:${selectedFootprint.center.y}:${selectedFootprint.theta}:${selectedFootprint.widthM}:${selectedFootprint.heightM}`
     : "none";
+  const powerEditor = usePowerLineExclusion(powerEdit, publishedPowerFeatures);
+  const sharedPowerFeatures = powerEditor.features;
   const handlers = useRef({
-    onAddDraftPoint,
+    powerEditor, onAddDraftPoint,
     onPreviewStroke,
     onFinishStroke,
     onPreviewLanduseDraft,
@@ -242,7 +247,7 @@ export function WorldMap({
     onSelectFavorite,
   });
   handlers.current = {
-    onAddDraftPoint,
+    powerEditor, onAddDraftPoint,
     onPreviewStroke,
     onFinishStroke,
     onPreviewLanduseDraft,
@@ -484,11 +489,16 @@ export function WorldMap({
       if (rectSelectingRef.current) return;
       const inspectPower = (props: Record<string, unknown>) => {
         powerPopup.current?.remove();
-        powerPopup.current = showPowerDetails(map, event.lngLat, props);
+        powerPopup.current = showPowerDetails(map, event.lngLat, props,
+          handlers.current.powerEditor?.actions(props, frame.lngLatToLocal(event.lngLat)));
       };
       const action = handlers.current;
       if (gesture.current.skipClick) {
         gesture.current.skipClick = false;
+        return;
+      }
+      if (action.powerEditor?.active) {
+        action.powerEditor.pickEnd(powerFeatureAt(map, event.point), frame.lngLatToLocal(event.lngLat));
         return;
       }
       const currentRouting = routingRef.current;
@@ -585,6 +595,10 @@ export function WorldMap({
         else if (target?.kind === "routing-favorite-line") currentRouting?.onEraseFavoriteRoute?.(target.id);
         else if (target?.kind === "routing-route") currentRouting?.onEraseRoute?.(target.id);
         else if (target?.kind === "routing-existing-line") currentRouting?.onEraseExistingLine?.(target.id);
+        else if (!target && action.powerEditor) {
+          const shared = powerFeatureAt(map, event.point);
+          if (shared) inspectPower(shared);
+        }
         setEraseHover(null);
         return;
       }
@@ -1282,6 +1296,7 @@ export function WorldMap({
   return (
     <div className="map-viewport-shell">
       <div ref={containerRef} className="map-viewport" />
+      {powerEditor.panel}
       {rectSelecting && !rectBox && <div className="map-rect-hint">按住左键拖出场景范围，Esc 取消</div>}
       {rectBox && <div className="map-rect-select" style={rectBox} />}
     </div>

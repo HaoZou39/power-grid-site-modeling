@@ -29,10 +29,11 @@ export function RoutingAlgorithmControls({ edit, update, budget, inventory }: {
       </div>}
       {edit.algorithm.search_strategy === "pilot_reference" && "rrt_goal_bias" in (edit.algorithmDefaults.pilot as Record<string, unknown> ?? {}) && <label className="hud-check"><input type="checkbox" checked={edit.rrtEnabled}
         onChange={(event) => update(edit.toggleRrt(event.target.checked))} />RRT 初始化（默认启用，可关闭）</label>}
-      {edit.algorithm.search_strategy === "pilot_reference" && edit.algorithm.evolution_backend === "tensor"
-        && edit.algorithm.evaluation_backend === "tensor" && Boolean(edit.pilotParameters.contextual_q_learning) &&
+      {edit.tensorPilot && Boolean(edit.pilotParameters.contextual_q_learning) && <>
         <label className="hud-check"><input type="checkbox" checked={edit.contextualQLearningEnabled}
-          onChange={(event) => update(edit.toggleMechanism("ctx_ql", event.target.checked))} />上下文塔数 Q-learning（CTX-QL）</label>}
+          onChange={(event) => update(edit.toggleMechanism("ctx_ql", event.target.checked))} />上下文塔数 Q-learning（CTX-QL）</label>
+        <p className="hud-note">普通选线默认开启。启用 FM 时使用其内置的塔数调度。</p>
+      </>}
       {edit.tensorPilot && <label>FM 自动启用阈值（m）<input className="routing-algorithm-control" type="number" min="0" step="any"
         value={String(flow.min_length_m ?? "")}
         onChange={(event) => update(edit.flowMatchingParameter("min_length_m", event.target.value))} /></label>}

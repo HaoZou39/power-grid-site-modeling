@@ -29,7 +29,15 @@ def test_implicit_cpu_device_for_numpy_tasks(evaluation):
     from config.routing_task import RoutingParameters
 
     config = {"evolution_backend": "numpy", "evaluation_backend": evaluation}
-    assert RoutingParameters.model_validate(config).devices == ["cpu"]
+    default = RoutingParameters.model_validate(config)
+    assert default.devices == ["cpu"]
+    assert "ctx_ql" not in default.pilot.enabled_mechanisms
+    assert default.pilot.initialization_mode == load_default_config().routing.pilot.initialization_mode
+    partial = RoutingParameters.model_validate({**config, "pilot": {"initialization_budget_factor": 3}})
+    assert partial.pilot.initialization_budget_factor == 3
+    assert partial.pilot.enabled_mechanisms == default.pilot.enabled_mechanisms
+    with pytest.raises(ValueError, match="ctx_ql requires tensor"):
+        RoutingParameters.model_validate({**config, "pilot": {"enabled_mechanisms": ["ctx_ql"]}})
     with pytest.raises(ValueError, match="requires NumPy/reference or compiled_cpu on CPU"):
         RoutingParameters.model_validate({**config, "devices": load_default_config().routing.devices})
 
@@ -112,8 +120,8 @@ def test_contextual_scheduler_jobs_replay_and_publish_cpu_checked_front(tmp_path
     if device.startswith("cuda") and not torch.cuda.is_available():
         pytest.skip("CUDA unavailable")
     base = load_default_config().routing
-    pilot = replace(base.pilot, enabled_mechanisms=[*base.pilot.enabled_mechanisms, "ctx_ql"])
-    config = replace(base, pilot=pilot, devices=[device], popsize=16, max_generations=4)
+    assert "ctx_ql" in base.pilot.enabled_mechanisms
+    config = replace(base, devices=[device], popsize=16, max_generations=4)
     task, _ = routing_task(tmp_path, monkeypatch, max_span_m=10, algorithm=asdict(config))
     out = tmp_path / "runs"
     monkeypatch.setenv("EXPERIMENT_OUTPUT_ROOT", str(out))
@@ -144,7 +152,7 @@ def test_contextual_scheduler_jobs_replay_and_publish_cpu_checked_front(tmp_path
     replay = RoutingRunConfig.model_validate({
         **task.model_dump(), "algorithm": saved["algorithm"], "experiment_name": "routing-replay",
     })
-    assert replay.algorithm.pilot == pilot
+    assert replay.algorithm.pilot == config.pilot
     replay_summary, replay_front, _ = run(replay)
     assert replay_summary["evaluation_count"] == summary["evaluation_count"]
     assert replay_front["routes"] == front["routes"]

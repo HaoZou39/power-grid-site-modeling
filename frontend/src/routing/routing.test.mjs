@@ -221,6 +221,8 @@ const qLearning = lookahead.toggleMechanism("cd_ql", true);
 assert.equal(qLearning.lookaheadEnabled, false);
 assert.equal(RoutingEdit.fromTask(qLearning.task("test", "ql", frame)).qLearningEnabled, true);
 assert.equal(qLearning.toggleMechanism("cd_rl", true).qLearningEnabled, false);
+assert.equal(edit.contextualQLearningEnabled, true);
+assert.equal(edit.searchTask("test", "default-contextual", frame).algorithm.pilot.enabled_mechanisms.includes("ctx_ql"), true);
 assert.equal(tensorPilot.contextualQLearningEnabled, false);
 const contextual = qLearning.toggleMechanism("ctx_ql", true);
 assert.equal(contextual.qLearningEnabled, false);
@@ -229,14 +231,18 @@ assert.equal(contextual.toggleMechanism("cd_rl", true).contextualQLearningEnable
 assert.equal(contextual.algorithmParameter("evolution_backend", "numpy").contextualQLearningEnabled, false);
 assert.equal(contextual.algorithmParameter("evaluation_backend", "compiled_cpu").contextualQLearningEnabled, false);
 assert.equal(contextual.algorithmParameter("search_strategy", "standard").contextualQLearningEnabled, false);
-assert.equal(contextual.resetAlgorithm().contextualQLearningEnabled, false);
+assert.equal(contextual.resetAlgorithm().contextualQLearningEnabled, true);
+const disabledTask = contextual.toggleMechanism("ctx_ql", false).searchTask("test", "disabled-contextual", frame);
+assert.equal(disabledTask.algorithm.pilot.enabled_mechanisms.includes("ctx_ql"), false);
+assert.equal(RoutingEdit.fromTask(disabledTask).defaults(schema).contextualQLearningEnabled, false);
 const contextualTask = contextual.task("test", "contextual", frame);
 assert.deepEqual(RoutingEdit.fromTask(contextualTask).task("test", "contextual", frame), contextualTask);
 assert.equal(qLearning.algorithmParameter("evolution_backend", "numpy").qLearningEnabled, false);
 assert.equal(qLearning.resetAlgorithm().qLearningEnabled, false);
 const rrtEdit = referenceEdit.toggleRrt(true);
 assert.equal(rrtEdit.rrtEnabled, true);
-assert.deepEqual(rrtEdit.task("test", "rrt", frame).algorithm.pilot.enabled_mechanisms, defaultMechanisms);
+const cpuMechanisms = defaultMechanisms.filter((item) => item !== "ctx_ql");
+assert.deepEqual(rrtEdit.task("test", "rrt", frame).algorithm.pilot.enabled_mechanisms, cpuMechanisms);
 assert.equal(RoutingEdit.fromTask(rrtEdit.task("test", "rrt", frame)).rrtEnabled, true);
 const standardEdit = rrtEdit.algorithmParameter("search_strategy", "standard");
 assert.equal(standardEdit.rrtEnabled, false);
@@ -1254,9 +1260,9 @@ console.log("routing: coordinate inputs, separate zones, task roundtrip, result 
 
 const hybrid = new RoutingEdit().defaults(schema).algorithmParameter("search_strategy", "pilot_reference")
   .pilotParameter("initialization_mode", "hybrid").toggleRrt(true).toggleRrt(false);
-assert.deepEqual(hybrid.pilotParameters.enabled_mechanisms, defaultMechanisms.filter((item) => item !== "rrt"));
+assert.deepEqual(hybrid.pilotParameters.enabled_mechanisms, cpuMechanisms.filter((item) => item !== "rrt"));
 assert.deepEqual(hybrid.pilotParameter("initialization_mode", "legacy").pilotParameters.enabled_mechanisms,
-  defaultMechanisms.filter((item) => item !== "rrt" && item !== "astar"));
+  cpuMechanisms.filter((item) => item !== "rrt" && item !== "astar"));
 
 const fullEdit = RoutingEdit.fromTask({ ...task, algorithm: { ...referenceEdit.algorithm, pilot: {
   ...referenceEdit.pilotParameters, initialization_mode: "hybrid", enabled_mechanisms: ["astar", "rrt", "elite_local_search", "global_injection"] } } });

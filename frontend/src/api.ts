@@ -67,7 +67,7 @@ export type JobRecord = Omit<GeneratedJobRecord, "status" | "result" | "error"> 
   error: Record<string, unknown> | null;
 };
 
-import type { PowerDataset, PowerPreview, PowerLayer } from "./map/power_lines";
+import type { PowerDataset, PowerPreview, PowerLayer, PowerLineSelection } from "./map/power_lines";
 
 export class ApiRequestError extends Error {
   readonly status: number;
@@ -426,6 +426,16 @@ export const getPowerDatasets = () => request<{ items: PowerDataset[] }>("/api/v
 export const previewPowerDataset = (body: FormData) => request<PowerPreview>("/api/v1/power-line-datasets/preview", { method: "POST", body });
 export const confirmPowerDataset = (token: string) =>
   request<PowerDataset>("/api/v1/power-line-datasets/confirm", { method: "POST", body: JSON.stringify({ token }) });
+export function previewPowerExclusion(scene: string, selection: PowerLineSelection, signal?: AbortSignal) {
+  return request<{ features: GeoJSON.FeatureCollection }>(`/api/v1/scenes/${encodeURIComponent(scene)}/power-line-exclusions/preview`,
+    { method: "POST", body: JSON.stringify(selection), signal });
+}
+
+export function applyPowerExclusion(scene: string, selection: PowerLineSelection) {
+  return request<{ changed: boolean }>(`/api/v1/scenes/${encodeURIComponent(scene)}/power-line-exclusions`,
+    { method: "POST", body: JSON.stringify(selection) });
+}
+
 export function getScenePowerLines(scene: string, reach: number, signal?: AbortSignal) {
   const query = new URLSearchParams({ reach_m: String(reach) });
   return request<PowerLayer>(`/api/v1/scenes/${encodeURIComponent(scene)}/power-lines?${query}`, { signal });

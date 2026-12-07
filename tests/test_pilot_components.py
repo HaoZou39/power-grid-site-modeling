@@ -16,8 +16,10 @@ from test_routing_context import make_problem
 
 def state_for(problem=None, config=None, limit=256):
     problem = make_problem() if problem is None else problem
-    config = replace(load_default_config().routing, search_strategy="pilot_reference", evolution_backend="numpy",
-                     evaluation_backend="compiled_cpu", devices=["cpu"]) if config is None else config
+    if config is None:
+        base = load_default_config().routing
+        config = replace(base, pilot=base.pilot.without_tensor_schedulers(), search_strategy="pilot_reference",
+                         evolution_backend="numpy", evaluation_backend="compiled_cpu", devices=["cpu"])
     evaluator = RouteEvaluator(problem)
     ledger = EvaluationBudget(evaluator, limit, 0.)
     return RunState(PilotAdapter(evaluator, config.seed), config, ledger, lambda *args: None)

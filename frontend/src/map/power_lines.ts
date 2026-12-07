@@ -1,3 +1,9 @@
+import type { components } from "../generated/api";
+
+export type PowerLineSelection = components["schemas"]["PowerLineSelection"];
+
+type PowerLineTarget = Pick<PowerLineSelection, "dataset_id" | "version" | "record_id">;
+
 export interface PowerSource {
   id: string;
   name: string;
@@ -22,6 +28,7 @@ export interface PowerLinePin {
   frame_id: string;
   versions: Record<string, string>;
   line_source: string | null;
+  exclusions?: (PowerLineTarget & { publication_order: number; part?: number | null; interval?: [number, number] | null })[];
 }
 
 export interface PowerLayer {
@@ -29,6 +36,9 @@ export interface PowerLayer {
   selected: string | null;
   sources: ScenePowerSource[];
   pin?: PowerLinePin | null;
+  exclusion_revision?: string;
+  active_exclusions?: number;
+  stale_exclusions?: number;
   features: GeoJSON.FeatureCollection;
 }
 

@@ -687,6 +687,8 @@ Routing workspace save checks cover selecting the recorded filtered-route IDs fr
 
 Run `tests/test_shared_power_lines.py` for ZIP validation, version conflicts, automatic selection by publication order, job admission from an older case, snapshot replay and ordinary case saves. The geometric fixtures cover an outside centerline, disconnected parts, duplicate contacts within one source record, zero-width buffers, voltage labels and cable-only scenes. Compare reference, compiled CPU and tensor evaluators on the same routes. Use the real archive separately to check catalog totals, scene hit counts and map inspection. Use `experiments.validate_routing --repeat` with a fixed task to compare the published routes byte for byte.
 
+`tests/test_power_line_exclusions.py` uses multipart Shapefiles and two scenes to check whole-record and two-point exclusions, conflict handling, map geometry, obstacle evaluation and queued-job replay. It also republishes an updated ZIP and then the original bytes to check that expired rules stay inactive.
+
 `tests/test_building_clusters.py` covers dense patches, isolated sheds, sparse chains, interior holes, barrier separation, non-divisible scene edges, stale review conflicts, pinned job geometry and exact span/tower checks. For a release, compare two real routing jobs with identical endpoints and search settings before and after confirming one candidate. Check every feasible route against the reviewed polygon and inspect the overlay on registered scene imagery.
 
 ## Saved workspace and PNG selection
