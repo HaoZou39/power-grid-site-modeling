@@ -214,9 +214,7 @@ def _compiled_astar(state, step, width, height, start, end, hops, corridor):
     hold_g = np.zeros(1, np.float64)
     stats = np.zeros(2, np.int64)
     exact_nodes = _nodes_needing_exact(problem, px, py)
-    cross_bounds = np.zeros((0, 4), np.float64)
-    if not corridor and problem.no_cross_zones:
-        cross_bounds = np.array([zone.bounds for zone in problem.no_cross_zones], np.float64)
+    cross_bounds = np.empty((0, 4), np.float64) if corridor else problem.span_exclusion_bounds
     profile = getattr(state.adapter, "astar_profile", None)
     if profile is None:
         profile = {"kernel_s": 0.0, "exact_tower_s": 0.0, "exact_span_s": 0.0,

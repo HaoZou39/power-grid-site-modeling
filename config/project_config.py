@@ -671,12 +671,16 @@ class RoutingConstraintsConfig:
     road_setback_m: float
     highway_setback_m: float
     water_setback_m: float
+    parallel_line_clearance_m: float
+    parallel_line_angle_deg: float
 
     def __post_init__(self) -> None:
-        for name in ("max_span_m", "tower_radius_m", "max_turn_deg", "road_setback_m", "highway_setback_m", "water_setback_m"):
+        for name in self.__dataclass_fields__:
             value = getattr(self, name)
             if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
                 raise ValueError(f"routing_constraints.{name} must be finite and nonnegative")
+        if self.parallel_line_angle_deg > 90:
+            raise ValueError("parallel_line_angle_deg must be in [0, 90]")
         if self.max_span_m == 0 or self.tower_radius_m == 0 or self.max_turn_deg > 180:
             raise ValueError("routing_constraints requires positive span/radius and turn <= 180")
 

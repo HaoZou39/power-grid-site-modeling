@@ -117,7 +117,8 @@ def test_reference_compiled_and_tensor_agree(device):
 def test_boundary_centerline_is_enforced_by_tensor_queries_and_evaluation(device, points, towers):
     if device.startswith("cuda") and not torch.cuda.is_available():
         pytest.skip("CUDA unavailable")
-    base = make_problem(constraints=RADIUS)
+    # Isolate the tower-circle rule; this fixture also makes a shallow crossing.
+    base = make_problem(constraints=replace(RADIUS, parallel_line_clearance_m=0))
     problem = overlay(base, [LINE, {"id": "boundary", "points": points}], 0)
     routes = [Route(np.array([tower])) for tower in towers]
     reference = RouteEvaluator(problem)

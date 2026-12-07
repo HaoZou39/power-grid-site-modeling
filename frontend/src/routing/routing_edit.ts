@@ -21,9 +21,10 @@ export const PRICING_LABELS = {
   icing_elevation_m: "覆冰海拔分界（m）",
 } as const;
 
-export type RoutingFields = "max_span_m" | "tower_radius_m" | "max_turn_deg" | "road_setback_m" | "highway_setback_m" | "water_setback_m" | keyof typeof PRICING_LABELS;
+export type RoutingFields = "max_span_m" | "tower_radius_m" | "max_turn_deg" | "road_setback_m" | "highway_setback_m" | "water_setback_m" | "parallel_line_clearance_m" | "parallel_line_angle_deg" | keyof typeof PRICING_LABELS;
 export const ROUTING_FIELD_LABELS: Record<RoutingFields, string> = { ...PRICING_LABELS, max_span_m: "最大档距（m）", tower_radius_m: "塔基控制半径（m）",
-  max_turn_deg: "最大允许转角（°）", road_setback_m: "普通道路控制距离（m）", highway_setback_m: "高速及匝道控制距离（m）", water_setback_m: "塔基外缘距水体（m）" };
+  max_turn_deg: "最大允许转角（°）", road_setback_m: "普通道路控制距离（m）", highway_setback_m: "高速及匝道控制距离（m）", water_setback_m: "塔基外缘距水体（m）",
+  parallel_line_clearance_m: "既有线路并行退距（m）", parallel_line_angle_deg: "并行判定夹角（°）" };
 export const ROUTING_ALGORITHM_LABELS: Record<string, string> = { seed: "随机种子", popsize: "种群数量", max_generations: "迭代次数",
   search_strategy: "搜索策略",
   evolution_backend: "演化后端", evaluation_backend: "评价后端", devices: "计算设备", cpu_threads: "CPU计算线程数",
@@ -61,6 +62,7 @@ export class RoutingEdit {
   start: ConnectionInput = { lng: "", lat: "" };
   end: ConnectionInput = { lng: "", lat: "" };
   values: Record<RoutingFields, string> = { max_span_m: "", tower_radius_m: "", max_turn_deg: "", road_setback_m: "", highway_setback_m: "", water_setback_m: "",
+    parallel_line_clearance_m: "", parallel_line_angle_deg: "",
     flat_straight_wan: "", flat_turn_wan: "", mountain_straight_wan: "", mountain_turn_wan: "", steel_pipe_wan: "",
     straight_turn_limit_deg: "", mountain_slope_deg: "", icing_elevation_m: "" };
   regions: RoutingRegion[] = [];
@@ -257,6 +259,8 @@ export class RoutingEdit {
     }
     if (values.straight_turn_limit_deg < 0 || values.straight_turn_limit_deg > 180 ||
         values.mountain_slope_deg < 0 || values.mountain_slope_deg > 90) throw new Error("转角分界须在 0–180° 内，坡度分界须在 0–90° 内。");
+    if (values.parallel_line_clearance_m < 0) throw new Error("既有线路并行退距不能小于零。");
+    if (values.parallel_line_angle_deg < 0 || values.parallel_line_angle_deg > 90) throw new Error("并行判定夹角须在 0–90° 内。");
     if (values.water_setback_m < 0) throw new Error("塔基外缘距水体不能小于零。");
     if (values.road_setback_m < 0 || values.highway_setback_m < 0) throw new Error("道路控制距离不能小于零。");
     const input = this.clearanceMode === "off" ? "" : this.buildingClearance?.trim();
@@ -322,7 +326,7 @@ export class RoutingEdit {
       edit[which] = { lng: String(point.lng), lat: String(point.lat) };
     }
     for (const name of Object.keys(edit.values) as RoutingFields[]) {
-      if ((name === "water_setback_m" || name in PRICING_LABELS) && task[name] === undefined) continue;
+      if ((["water_setback_m", "parallel_line_clearance_m", "parallel_line_angle_deg"].includes(name) || name in PRICING_LABELS) && task[name] === undefined) continue;
       if (typeof task[name] !== "number" || !Number.isFinite(task[name])) throw new Error(`选线配置的${ROUTING_FIELD_LABELS[name]}无效。`);
       edit.values[name] = String(task[name]);
     }

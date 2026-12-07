@@ -202,6 +202,16 @@ assert.deepEqual(savedThreads.task("test", "threads", frame).algorithm.devices, 
 assert.throws(() => edit.copy({ algorithm: { ...edit.algorithm, cpu_threads: "0" } }).task("test", "threads", frame), /CPU计算线程数/);
 const savedCase = RoutingEdit.fromTask({ ...task, algorithm: { ...task.algorithm } });
 assert.equal(task.water_setback_m, defaults.routing_constraints.water_setback_m);
+const {parallel_line_clearance_m, parallel_line_angle_deg, ...legacyLineTask} = task;
+const restoredLines = RoutingEdit.fromTask(legacyLineTask).defaults(schema);
+assert.equal(restoredLines.values.parallel_line_angle_deg, String(defaults.routing_constraints.parallel_line_angle_deg));
+assert.equal(restoredLines.values.parallel_line_clearance_m, String(defaults.routing_constraints.parallel_line_clearance_m));
+for (const [key, bad] of [["parallel_line_clearance_m", "-1"], ["parallel_line_angle_deg", "91"]]) {
+  assert.throws(() => edit.copy({ values: { ...edit.values, [key]: bad } }).task("test", "invalid", frame), /并行/);
+}
+const parallelTask = edit.copy({ values: { ...edit.values, parallel_line_clearance_m: "0", parallel_line_angle_deg: "45" } }).task("test", "parallel", frame);
+assert.equal(parallelTask.parallel_line_clearance_m, 0);
+assert.equal(parallelTask.parallel_line_angle_deg, 45);
 const {water_setback_m: _previousSetback, ...legacyWaterTask} = task;
 assert.equal(RoutingEdit.fromTask(legacyWaterTask).defaults(schema).values.water_setback_m, String(defaults.routing_constraints.water_setback_m));
 assert.equal(RoutingEdit.fromTask({...task, water_setback_m: 0}).defaults(schema).task("test", "no-buffer", frame).water_setback_m, 0);
@@ -811,6 +821,9 @@ assert.equal(routingEvaluation({ ...saveTask, existing_power_lines: [{ id: "favo
 assert.equal(routingSaveNeedsReevaluation({ ...saveTask, building_cluster_zones: { digest: "review-a" } }, saveTask, saveVersion, saveVersion), true);
 assert.equal(routingSaveNeedsReevaluation({ ...saveTask, building_cluster_zones: null }, saveTask, saveVersion, saveVersion), false);
 assert.equal(routingSaveNeedsReevaluation({ ...saveTask, algorithm: { popsize: 8, cpu_threads: 1, devices: ["cuda"], max_generations: 3 } }, saveTask, saveVersion, saveVersion), false);
+for (const key of ["parallel_line_clearance_m", "parallel_line_angle_deg"]) {
+  assert.equal(routingSaveNeedsReevaluation({ ...saveTask, [key]: 15 }, { ...saveTask, [key]: 14 }, saveVersion, saveVersion), true);
+}
 assert.equal(routingSaveNeedsReevaluation({ ...saveTask, no_cross_zones: [[[0, 0], [1, 0], [1, 1]]] }, saveTask, saveVersion, saveVersion), true);
 assert.equal(routingSaveNeedsReevaluation(saveTask, saveTask, saveVersion, { frame_id: "frame", scene_revision: "edited-landuse" }), true);
 assert.equal(routingSaveNeedsReevaluation(saveTask, saveTask, {}, saveVersion), true);
@@ -1245,6 +1258,10 @@ for (const [span, endpoints] of [[1, "起点到1号塔"], [2, "1号塔到2号塔
   const single = { ...violationRoute, points: threeSpans, violation_details: [{ kind: "forbidden_crossing", span }] };
   assert.deepEqual(routingViolationLines(single), [`第${span}档（${endpoints}）的线路触及禁跨区。`]);
 }
+const parallelDetail = {kind: "parallel_clearance", span: 2, gap_m: 4.99, limit_m: 5, angle_deg: 10, limit_deg: 30};
+const parallelReport = {...violationRoute, points: threeSpans, violation_details: [parallelDetail]};
+assert.match(routingViolationLines(parallelReport)[0], /第2档.*夹角.*10.*4.99.*5 m/);
+assert.match(routingViolationLines({...parallelReport, violation_details: [{...parallelDetail, gap_m: 4.99999}]})[0], /略低于/);
 const directCrossing = { ...violationRoute, points: [threeSpans[0], threeSpans[3]], violation_details: [{ kind: "forbidden_crossing", span: 1 }] };
 assert.deepEqual(routingViolationLines(directCrossing), ["第1档（起点到终点）的线路触及禁跨区。"]);
 assert.equal(routingViolationLines(violationRoute).some((line) => line.includes("累计") || line.includes("存在")), false);

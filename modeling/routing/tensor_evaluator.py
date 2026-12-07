@@ -70,7 +70,7 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         self.device_crossings = None
         if self.device.type == "cuda" and problem.existing_lines:
             index = problem.line_crossings
-            estimated += index.segments.nbytes + index.blocks.nbytes
+            estimated += index.segments.nbytes + index.blocks.nbytes + problem.span_exclusion_bounds.nbytes
         if problem.existing_line_distance is not None:
             estimated += problem.existing_line_distance.nbytes
         if problem.no_tower_zones:
@@ -108,7 +108,7 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         self.missing_distance = self._distance_tensor(problem.missing_distance)
         self.tower_zone_distance = self._distance_tensor(problem.tower_zone_distance) if problem.no_tower_zones else None
         self.no_tower_bounds = self._zone_bounds(problem.no_tower_zones, problem.constraints.tower_radius_m + DISTANCE_TOL_M)
-        self.no_cross_bounds = self._zone_bounds(problem.no_cross_zones)
+        self.no_cross_bounds = torch.as_tensor(problem.span_exclusion_bounds, device=self.device)
         self.existing_line_distance = self._distance_tensor(problem.existing_line_distance)
 
     def _zone_bounds(self, zones, padding=0.):
@@ -275,7 +275,7 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
             zone_hit = torch.zeros_like(tower_valid)
             zone_hit[tower_valid] = ~missed & possible
             near |= zone_hit.any(1)
-        if p.no_cross_zones:
+        if len(p.span_exclusion_bounds):
             # Count a touched span here. A raster length of zero still includes boundary contact,
             # and that contact must not send the rest of the route through a full evaluation.
             active = spans_valid & (horizontal > 0) & within[:, :-1] & within[:, 1:]
@@ -291,7 +291,7 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
                     spans_in_tile = span_ids[start:start + tile]
                     a = points[rows_in_tile, spans_in_tile].detach().cpu().numpy()
                     b = points[rows_in_tile, spans_in_tile + 1].detach().cpu().numpy()
-                    hits = p.zone_index.span_hits(a, b)
+                    hits = p.span_hits(a, b)
                     added[rows_in_tile, spans_in_tile] = torch.as_tensor(hits, device=xy.device, dtype=xy.dtype)
                 values[:, 7] += added.sum(1)
         objectives = torch.stack((investment.sum(1), torch.where(spans_valid, spatial, 0).sum(1),

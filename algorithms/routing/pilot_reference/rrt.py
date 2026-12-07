@@ -442,9 +442,9 @@ def compiled_rrt_path(adapter, upper, *, max_iters, goal_bias, min_step, max_ste
     phase_state = np.zeros(7, np.int64)
     hold = np.empty(4, dtype=float)
     zone_bounds = np.array([zone.bounds for zone in problem.no_tower_zones], dtype=np.float64).reshape(-1, 4)
-    cross_source = () if corridor else problem.no_cross_zones
-    cross_bounds = np.array([zone.bounds for zone in cross_source], dtype=np.float64).reshape(-1, 4)
-    span_field = problem.span_zone_distance if cross_source else None
+    cross_bounds = np.empty((0, 4), np.float64) if corridor else problem.span_exclusion_bounds
+    # A polygon-only distance field cannot certify the clearance to an existing wire.
+    span_field = problem.span_zone_distance if not corridor and not problem.check_parallel_lines else None
     span_geometry = (cross_bounds, np.empty((0, 0), np.float32) if span_field is None else span_field)
     field = problem.existing_line_distance
     force_line = bool(problem.existing_lines) and not (getattr(field, "ndim", 0) == 2)

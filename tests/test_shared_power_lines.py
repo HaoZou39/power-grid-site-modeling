@@ -104,6 +104,19 @@ def test_openapi_describes_power_line_responses_and_scene_images(source_scene):
         assert content == {"image/png": {"schema": {"type": "string", "format": "binary"}}}
 
 
+def test_parallel_clearance_loads_an_overhead_line_outside_the_map(source_scene):
+    client, scene, frame, task = source_scene
+    outside = ("line", "", [[(-6, 3), (-6, 28)]])
+    assert confirm(client, preview(client, scene, archive(frame, [outside]))).status_code == 200
+    metadata = json.loads((scene / "data_metadata.json").read_text())
+    for gap, active in [(4., False), (10., True)]:
+        bound = catalog.bind_task(scene, task.model_copy(update={"parallel_line_clearance_m": gap}))
+        snapshot = {**metadata, **catalog.snapshot_for_task(scene, bound, metadata)}
+        p = problem_from_snapshot(scene, bound, snapshot)
+        assert bool(p.existing_lines) == active
+        assert p.span_hit(np.array([2., 4.]), np.array([2., 27.])) == active
+
+
 def test_import_preview_types_versions_and_invalid_inputs(source_scene):
     client, scene, frame, task = source_scene
     url = f"/api/v1/scenes/{scene.name}/power-lines"

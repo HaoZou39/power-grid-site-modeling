@@ -65,7 +65,8 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   const edit = useMemo(() => storedEdit.copy({ regions: manualRouting, existingLines: [
     ...storedEdit.existingLines.filter(line => !line.id.startsWith(FAVORITE_ROUTE_PREFIX)), ...routeFavorites.lines,
   ] }), [storedEdit, manualRouting, routeFavorites.lines]);
-  const reach = Math.max(Number(edit.values.tower_radius_m) || 0, Number(edit.existingLineBuffer || defaultConfig.routing.existing_line_crossing_buffer_m) || 0, 0);
+  const reach = Math.max(Number(edit.values.tower_radius_m) || 0, Number(edit.values.parallel_line_clearance_m || defaultConfig.routing_constraints.parallel_line_clearance_m) || 0,
+    Number(edit.existingLineBuffer || defaultConfig.routing.existing_line_crossing_buffer_m) || 0, 0);
   const sharedPower = usePowerLines(scene?.ready ? scene.id : null, scene?.frame?.frame_id, Number.isFinite(reach) ? reach : 0);
   const refreshPower = sharedPower.refresh;
   const [computeInventory, setComputeInventory] = useState<ComputeInventory | null>(null);

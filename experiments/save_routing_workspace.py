@@ -321,7 +321,7 @@ def _trusted_scene_version(metadata: dict) -> dict | None:
 
 def _same_evaluation(saved: dict, task) -> bool:
     current = task.model_dump()
-    return all(saved.get(key) == current.get(key) if key in TowerPricing.__dataclass_fields__
+    return all(saved.get(key) == current.get(key) if key in TowerPricing.__dataclass_fields__ or key in {"parallel_line_clearance_m", "parallel_line_angle_deg"}
                else _canonical(saved.get(key)) == _canonical(current.get(key)) for key in _EVALUATION_FIELDS)
 
 

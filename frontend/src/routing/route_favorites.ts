@@ -14,7 +14,7 @@ export type RouteFavoriteDetail = RouteFavorite & {snapshot: FavoriteSnapshot | 
 export function snapshotRoute(route: RoutingSolution, task?: Record<string, unknown> | null, version?: Record<string, unknown> | null): FavoriteSnapshot {
   const {baseline_points: _original, terrain_variant: _variant, ...report} = route as RoutingSolution & {terrain_variant?: unknown};
   const parameters: FavoriteSnapshot["parameters"] = {};
-  for (const key of [...Object.keys(PRICING_LABELS), "tower_radius_m", "max_span_m", "max_turn_deg", "road_setback_m", "highway_setback_m", "water_setback_m",
+  for (const key of [...Object.keys(PRICING_LABELS), "tower_radius_m", "max_span_m", "max_turn_deg", "road_setback_m", "highway_setback_m", "water_setback_m", "parallel_line_clearance_m", "parallel_line_angle_deg",
     "existing_line_crossing_buffer_m", "building_clearance_filter_m", "building_clearance_target_m"]) {
     const value = task?.[key];
     if (value === null || typeof value === "number") parameters[key] = value;

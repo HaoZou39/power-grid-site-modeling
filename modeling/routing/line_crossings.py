@@ -1,5 +1,7 @@
 """Unique planar contacts with each existing-line record, independent of its raster buffer."""
 
+import math
+
 import numpy as np
 from numba import njit
 from shapely.geometry import LineString, MultiLineString, Point
@@ -131,6 +133,62 @@ def _batch_counts(points, tower_counts, segments, blocks, simple):
     return result
 
 
+@njit(cache=True)
+def _point_segment_gap(px, py, ax, ay, bx, by):
+    dx, dy = bx - ax, by - ay
+    if (px - ax) * dx + (py - ay) * dy <= 0:
+        return math.hypot(px - ax, py - ay)
+    if (px - bx) * dx + (py - by) * dy >= 0:
+        return math.hypot(px - bx, py - by)
+    return abs(dx * (py - ay) - dy * (px - ax)) / math.hypot(dx, dy)
+
+
+@njit(cache=True)
+def _parallel_conflict(start, end, segments, blocks, clearance, angle_limit):
+    """Return the closest offending gap and its acute angle, or infinity."""
+    ax, ay = start
+    bx, by = end
+    ux, uy = bx - ax, by - ay
+    nearest, angle_at_nearest = math.inf, 0.
+    if (ux == 0 and uy == 0) or clearance == 0:
+        return nearest, angle_at_nearest
+    xmin, ymin = min(ax, bx) - clearance, min(ay, by) - clearance
+    xmax, ymax = max(ax, bx) + clearance, max(ay, by) + clearance
+    for group in range(len(blocks)):
+        if not _meets(blocks[group], xmin, ymin, xmax, ymax):
+            continue
+        for j in range(group * BLOCK, min((group + 1) * BLOCK, len(segments))):
+            segment = segments[j]
+            if not _meets(segment, xmin, ymin, xmax, ymax):
+                continue
+            cx, cy, dx, dy = segment[4:]
+            vx, vy = dx - cx, dy - cy
+            if vx == 0 and vy == 0:
+                continue
+            angle = math.degrees(math.atan2(abs(ux * vy - uy * vx), abs(ux * vx + uy * vy)))
+            if angle > angle_limit + 8 * np.spacing(angle_limit):
+                continue
+            # A proper intersection can be closer than all four endpoint projections.
+            if (_side(ax, ay, bx, by, cx, cy) * _side(ax, ay, bx, by, dx, dy) < 0
+                    and _side(cx, cy, dx, dy, ax, ay) * _side(cx, cy, dx, dy, bx, by) < 0):
+                gap = 0.
+            else:
+                gap = min(_point_segment_gap(ax, ay, cx, cy, dx, dy), _point_segment_gap(bx, by, cx, cy, dx, dy),
+                          _point_segment_gap(cx, cy, ax, ay, bx, by), _point_segment_gap(dx, dy, ax, ay, bx, by))
+            if gap < clearance and gap < nearest:
+                nearest, angle_at_nearest = gap, angle
+    return nearest, angle_at_nearest
+
+
+@njit(cache=True)
+def _parallel_hits(starts, ends, segments, blocks, clearance, angle_limit):
+    hits = np.empty(len(starts), np.bool_)
+    for i in range(len(starts)):
+        gap, _ = _parallel_conflict(starts[i], ends[i], segments, blocks, clearance, angle_limit)
+        hits[i] = math.isfinite(gap)
+    return hits
+
+
 class LineCrossingIndex:
     def __init__(self, lines):
         self.lines = lines
@@ -146,6 +204,14 @@ class LineCrossingIndex:
         starts = np.arange(0, len(order), BLOCK)
         self.blocks = np.column_stack((np.minimum.reduceat(lo[order], starts, axis=0),
                                        np.maximum.reduceat(hi[order], starts, axis=0)))
+
+    def parallel_conflict(self, start, end, constraints):
+        return _parallel_conflict(start, end, self.segments, self.blocks,
+                                  constraints.parallel_line_clearance_m, constraints.parallel_line_angle_deg)
+
+    def parallel_hits(self, starts, ends, constraints):
+        return _parallel_hits(starts, ends, self.segments, self.blocks,
+                              constraints.parallel_line_clearance_m, constraints.parallel_line_angle_deg)
 
     def count(self, points):
         n = _route_count(points, self.segments, self.blocks, self.simple)

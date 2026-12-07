@@ -253,7 +253,7 @@ def extract_snapshot(root, frame, pin, reach):
 
 def bind_task(scene, task):
     from config.routing_task import PowerLinePin
-    value = current_pin(scene, max(task.tower_radius_m, task.existing_line_crossing_buffer_m))
+    value = current_pin(scene, task.power_line_reach_m)
     pin = PowerLinePin.model_validate(value) if value is not None else None
     if task.shared_power_lines and pin and task.shared_power_lines.frame_id != pin.frame_id and not matches_frame_id(scene_grid(scene), task.shared_power_lines.frame_id):
         raise SourceChanged("场景坐标网格已变化，请刷新后重试")
@@ -268,7 +268,7 @@ def _digest(payload):
 def snapshot_for_task(scene, task, metadata):
     if task.shared_power_lines is None:
         return {}
-    reach = max(task.tower_radius_m, task.existing_line_crossing_buffer_m)
+    reach = task.power_line_reach_m
     payload = extract_snapshot(scene.parent, grid_from_metadata(metadata), task.shared_power_lines, reach)
     payload["reach_m"] = reach
     return {"shared_power_snapshot": payload, "shared_power_sha256": _digest(payload)}
@@ -279,7 +279,7 @@ def snapshot_records(metadata, task):
     if snapshot is None and task.shared_power_lines is None:
         return ()
     if (snapshot is None or task.shared_power_lines is None or snapshot["pin"] != task.shared_power_lines.model_dump(mode="json")
-            or snapshot["reach_m"] != max(task.tower_radius_m, task.existing_line_crossing_buffer_m)
+            or snapshot["reach_m"] != task.power_line_reach_m
             or not matches_frame_id(grid_from_metadata(metadata), snapshot["pin"]["frame_id"])
             or _digest(snapshot) != metadata.get("shared_power_sha256")):
         raise ValueError("共享电力线快照与任务或网格不一致")

@@ -101,6 +101,7 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
       </> : <>
         <p className="hud-kicker">{target.kind === "endpoint" ? "接入点信息" : "线路信息"}</p>
         {detail && <p className="routing-inspection-text">{detail}</p>}
+        {!pending && (route.existing_line_crossing_count ?? 0) > 0 && <p className="hud-note">与既有线路的平面交叉处仍需校核垂直净空。</p>}
         {target.kind === "route" && !pending && route.points.length > 2 && (worst
           ? <div className="hud-actions" aria-label="线路塔基高差"><span>{worst.partial ? "已评价塔位中最大高差" : "最大塔基高差"} {formatFinite(worst.rangeM, 2)} m</span>
             <button type="button" disabled={towerEdit} onClick={() => state.onSelect(route.id, { kind: "tower", pointIndex: worst.number })}>查看 {worst.number} 号塔</button>

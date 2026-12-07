@@ -6,7 +6,7 @@ import math
 from collections import OrderedDict
 import numpy as np
 import torch
-from shapely.geometry import LineString, Point
+from shapely.geometry import Point
 
 from .context import RoutingProblem
 from .existing_lines import tower_hits_existing_line
@@ -110,10 +110,7 @@ class RouteEvaluator:
         max_length = self.problem.constraints.max_span_m + DISTANCE_TOL_M
         if not (0 < length2 <= max_length * max_length):
             return False
-        if not self.problem.no_cross_zones:
-            return True
-        points = np.vstack((start, end))
-        return not any(LineString(points).intersects(zone) for zone in self.problem.no_cross_zones)
+        return not self.problem.span_hit(start, end)
 
     def extension_allowed(self, points, target, *, fixed_endpoint=False) -> bool:
         """Check one extension of an already valid prefix, including its last turn."""
@@ -221,12 +218,18 @@ class RouteEvaluator:
             if lengths[index] > 0 and within[index:index + 2].all():
                 horizontal = self.crossing_length(start, end)
                 amount = float(spatial[index] * horizontal / lengths[index])
-                if problem.no_cross_zones:
-                    segment = LineString([start, end])
-                    crossed = any(segment.intersects(zone) for zone in problem.no_cross_zones)
-                    violations["forbidden_crossing_count"] += int(crossed)
-                    if report and crossed:
-                        details.append({"kind": "forbidden_crossing", "span": index + 1})
+                crossed = bool(problem.no_cross_zones) and problem.zone_index.span_hit(start, end)
+                if report and crossed:
+                    details.append({"kind": "forbidden_crossing", "span": index + 1})
+                if problem.check_parallel_lines:
+                    gap, angle = problem.line_crossings.parallel_conflict(start, end, constraints)
+                    if math.isfinite(gap):
+                        crossed = True
+                        if report:
+                            details.append({"kind": "parallel_clearance", "span": index + 1, "gap_m": gap,
+                                            "angle_deg": angle, "limit_m": constraints.parallel_line_clearance_m,
+                                            "limit_deg": constraints.parallel_line_angle_deg})
+                violations["forbidden_crossing_count"] += int(crossed)
             crossing += amount
             spans.append({"horizontal_m": float(lengths[index]), "length_3d_m": float(spatial[index]), "crossing_3d_m": amount})
         violation = sum(value for key, value in violations.items() if key not in {"tower_overlap_m", "span_excess_m", "turn_excess_rad"})

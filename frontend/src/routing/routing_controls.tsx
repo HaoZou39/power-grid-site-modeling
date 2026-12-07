@@ -63,6 +63,7 @@ export function RoutingControls({ open, onClose, state, scene, landuseBlocked, r
             {parameterInputs(false)}
           </div>
           <p className="hud-note">道路控制距离同时影响塔基避让与跨越长度。</p>
+          <p className="hud-note">夹角不大于设定值时，两线水平间距须达到并行退距；退距填 0 可关闭。较大夹角允许交叉。</p>
           <label>建筑净距
             <select value={edit.clearanceMode} onChange={event => update(edit.copy({
               buildingClearanceMode: event.target.value as "off" | "objective" | "filter",

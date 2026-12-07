@@ -82,7 +82,7 @@ class TensorRouteGeometry:
         maximum = self.problem.constraints.max_span_m
         result = finite & within & (length > 0) & (length <= maximum + DISTANCE_TOL_M)
         near = (length - maximum - DISTANCE_TOL_M).abs() <= 128 * torch.finfo(starts.dtype).eps * length.clamp_min(maximum)
-        if self.problem.no_cross_zones:
+        if len(self.problem.span_exclusion_bounds):
             bounds = self.evaluator.no_cross_bounds
             lo, hi = starts.minimum(ends), starts.maximum(ends)
             # A zero raster length does not prove the span misses the polygon.

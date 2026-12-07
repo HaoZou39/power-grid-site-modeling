@@ -80,17 +80,17 @@ class CompiledRouteEvaluator(RouteEvaluator):
         return within & (length2 > 0) & (length2 <= maximum * maximum)
 
     def span_allowed(self, start, end):
-        if not self.problem.no_cross_zones:
+        if not len(self.problem.span_exclusion_bounds):
             return super().span_allowed(start, end)
         a, b = np.asarray(start, dtype=float), np.asarray(end, dtype=float)
         if a.shape != (2,) or b.shape != (2,):
             raise ValueError("span endpoints must be [2, 2]")
-        return bool(self._spans_in_range(a, b)) and not self.problem.zone_index.span_hit(a, b)
+        return bool(self._spans_in_range(a, b)) and not self.problem.span_hit(a, b)
 
     def spans_allowed(self, starts, ends):
         allowed = self._spans_in_range(starts, ends)
-        if self.problem.no_cross_zones:
-            allowed[allowed] = ~self.problem.zone_index.span_hits(starts[allowed], ends[allowed])
+        if len(self.problem.span_exclusion_bounds):
+            allowed[allowed] = ~self.problem.span_hits(starts[allowed], ends[allowed])
         return allowed
 
     def evaluate(self, route, *, report=False, details=True, tower_types=None):
@@ -135,10 +135,10 @@ class CompiledRouteEvaluator(RouteEvaluator):
                 # Compact raster evaluation retains only the total. Count each blocked tower once.
                 hits[hits] = ~batch_tower_flags(towers[hits], p.dem, p.tower_blocked, radius, p.water_query)[:, 1]
             values[2] += hits.sum()
-        if p.no_cross_zones:
+        if len(p.span_exclusion_bounds):
             within = ((points >= 0) & (points <= [p.frame.width, p.frame.height])).all(axis=1)
             active = within[:-1] & within[1:] & (np.linalg.norm(np.diff(points, axis=0), axis=1) > 0)
-            values[7] += p.zone_index.span_hits(points[:-1][active], points[1:][active]).sum()
+            values[7] += p.span_hits(points[:-1][active], points[1:][active]).sum()
 
     def _evaluate_many_compact(self, routes):
         capacity = max((len(route.towers) for route in routes), default=0)

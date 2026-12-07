@@ -5,7 +5,6 @@ import math
 from typing import Callable
 
 import numpy as np
-from shapely.geometry import LineString
 
 from modeling.routing.evaluator import RouteEvaluator
 from modeling.routing.geometry import DISTANCE_TOL_M
@@ -24,8 +23,7 @@ def tower_navigation_route(evaluator: RouteEvaluator, step_m: float,
         return np.array(node) * step + radius
 
     def clear(left, right):
-        return not problem.no_cross_zones or not any(
-            LineString([left, right]).intersects(zone) for zone in problem.no_cross_zones)
+        return not problem.span_hit(left, right)
 
     if checkpoint:
         checkpoint()

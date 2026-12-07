@@ -192,6 +192,8 @@ class RoutingRunConfig(BaseModel):
     road_setback_m: float = Field(default=_DEFAULTS.routing_constraints.road_setback_m, ge=0, title="普通道路控制距离（m）")
     highway_setback_m: float = Field(default=_DEFAULTS.routing_constraints.highway_setback_m, ge=0, title="高速及匝道控制距离（m）")
     water_setback_m: float = Field(default=_DEFAULTS.routing_constraints.water_setback_m, ge=0, strict=True, title="塔基外缘距水体（m）")
+    parallel_line_clearance_m: float = Field(default=_DEFAULTS.routing_constraints.parallel_line_clearance_m, ge=0, allow_inf_nan=False, strict=True, title="既有线路并行退距（m）")
+    parallel_line_angle_deg: float = Field(default=_DEFAULTS.routing_constraints.parallel_line_angle_deg, ge=0, le=90, strict=True, title="并行判定夹角（°）")
     flat_straight_wan: float = Field(default=_DEFAULTS.routing_tower_pricing.flat_straight_wan, strict=True, title="平地直线塔（万元/基）")
     flat_turn_wan: float = Field(default=_DEFAULTS.routing_tower_pricing.flat_turn_wan, strict=True, title="平地转角塔（万元/基）")
     mountain_straight_wan: float = Field(default=_DEFAULTS.routing_tower_pricing.mountain_straight_wan, strict=True, title="山地直线塔（万元/基）")
@@ -209,6 +211,10 @@ class RoutingRunConfig(BaseModel):
     existing_line_crossing_buffer_m: float = Field(
         default=_DEFAULTS.routing.existing_line_crossing_buffer_m, ge=0, strict=True,
         title="既有线路跨越影响距离（m）")
+
+    @property
+    def power_line_reach_m(self) -> float:
+        return max(self.tower_radius_m, self.existing_line_crossing_buffer_m, self.parallel_line_clearance_m)
 
     @property
     def tower_pricing(self) -> TowerPricing:

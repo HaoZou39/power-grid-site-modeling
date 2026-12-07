@@ -8,7 +8,6 @@ import math
 from typing import Callable
 
 import numpy as np
-from shapely.geometry import LineString
 
 from config.project_config import RoutingConfig
 from modeling.routing.context import RoutingProblem
@@ -33,7 +32,7 @@ def distribute_towers(path: np.ndarray, max_span_m: float) -> Route:
 
 
 def navigation_path(problem: RoutingProblem, step: int) -> np.ndarray | None:
-    if not problem.no_cross_zones:
+    if not len(problem.span_exclusion_bounds):
         return None
     width, height = math.ceil(problem.frame.width / step), math.ceil(problem.frame.height / step)
 
@@ -41,7 +40,7 @@ def navigation_path(problem: RoutingProblem, step: int) -> np.ndarray | None:
         return np.minimum(np.array(node, dtype=float) * step, [problem.frame.width, problem.frame.height])
 
     def clear(left, right):
-        return not any(LineString([left, right]).intersects(zone) for zone in problem.no_cross_zones)
+        return not problem.span_hit(left, right)
 
     start = tuple(np.rint(problem.start / step).astype(int))
     end = tuple(np.rint(problem.end / step).astype(int))

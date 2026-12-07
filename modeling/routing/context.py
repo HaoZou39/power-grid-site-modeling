@@ -112,6 +112,32 @@ class RoutingProblem:
         return LineCrossingIndex(self.existing_lines) if self.existing_lines else None
 
     @cached_property
+    def check_parallel_lines(self):
+        return bool(self.existing_lines) and self.constraints.parallel_line_clearance_m > 0
+
+    @cached_property
+    def span_exclusion_bounds(self):
+        bounds = np.array([zone.bounds for zone in self.no_cross_zones], dtype=np.float64).reshape(-1, 4)
+        if self.check_parallel_lines:
+            blocks = self.line_crossings.blocks
+            gap = self.constraints.parallel_line_clearance_m
+            expanded = np.column_stack((np.nextafter(blocks[:, :2] - gap, -np.inf),
+                                        np.nextafter(blocks[:, 2:] + gap, np.inf)))
+            bounds = np.concatenate((bounds, expanded))
+        return bounds
+
+    def span_hit(self, start, end):
+        if self.no_cross_zones and self.zone_index.span_hit(start, end):
+            return True
+        return self.check_parallel_lines and math.isfinite(self.line_crossings.parallel_conflict(start, end, self.constraints)[0])
+
+    def span_hits(self, starts, ends):
+        hits = self.zone_index.span_hits(starts, ends)
+        if self.check_parallel_lines:
+            hits |= self.line_crossings.parallel_hits(starts, ends, self.constraints)
+        return hits
+
+    @cached_property
     def zone_index(self):
         return RouteZoneIndex(self.no_tower_zones, self.existing_lines, self.no_cross_zones)
 

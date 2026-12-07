@@ -75,7 +75,7 @@ export type RoutingSolution = {
 };
 
 export type RoutingViolationDetail = {
-  kind: "blocked" | "forbidden_crossing" | "span_excess" | "turn_excess" | "tower_overlap" | "outside" | "invalid_dem" | "invalid_geometry";
+  kind: "blocked" | "parallel_clearance" | "forbidden_crossing" | "span_excess" | "turn_excess" | "tower_overlap" | "outside" | "invalid_dem" | "invalid_geometry";
   tower?: number;
   towers?: number[];
   span?: number;
@@ -85,6 +85,7 @@ export type RoutingViolationDetail = {
   angle_deg?: number;
   limit_deg?: number;
   overlap_m?: number;
+  gap_m?: number;
   water_gap_m?: number;
 };
 export type RoutingBundle = { objective_names?: string[]; screened_routes?: RoutingSolution[]; building_clearance_filter_m?: number | null; schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[]; edited?: boolean };
@@ -296,6 +297,7 @@ function readViolationDetails(route: RoutingSolution) {
       : item.kind === "tower_overlap" ? Array.isArray(towers) && towers.length === 2 && towers.every(towerOk)
       : item.kind === "blocked" || item.kind === "outside" ? towerOk(item.tower)
       : item.kind === "turn_excess" ? towerOk(item.tower) && Number.isFinite(item.angle_deg) && Number.isFinite(item.limit_deg)
+      : item.kind === "parallel_clearance" ? spanOk(item.span) && [item.gap_m, item.limit_m, item.angle_deg, item.limit_deg].every(Number.isFinite)
       : item.kind === "span_excess" ? spanOk(item.span) && Number.isFinite(item.length_m) && Number.isFinite(item.limit_m)
       : (item.kind === "forbidden_crossing" || item.kind === "invalid_geometry") && spanOk(item.span);
     if (!located) throw new Error("线路约束违反明细无效。");
@@ -416,6 +418,11 @@ function formatViolationDetails(details: readonly RoutingViolationDetail[], span
   }
   const blocked = detailNumbers(barred.filter(item => item.water_gap_m == null || item.limit_m == null), "tower");
   if (blocked.length) lines.push(`禁止落塔：第${blocked.join("、")}基塔的塔基与不可建区域冲突。`);
+  for (const item of grouped.get("parallel_clearance") ?? []) {
+    const gap = formatFinite(item.gap_m!, 3);
+    const distance = Number(gap) < item.limit_m! ? `水平间距 ${gap} m，小于要求的 ${item.limit_m} m` : `水平间距略低于要求的 ${item.limit_m} m`;
+    lines.push(`第${item.span}档与既有线路夹角 ${formatFinite(item.angle_deg!, 2)}°，${distance}。`);
+  }
   const crossings = detailNumbers(grouped.get("forbidden_crossing") ?? [], "span");
   if (crossings.length === 1 && crossings[0] >= 1 && crossings[0] <= spanCount) {
     const span = crossings[0];
@@ -493,7 +500,7 @@ export function violationHighlight(route: RoutingSolution): { towers: number[]; 
       if (typeof item.tower === "number") towers.add(item.tower);
     } else if (item.kind === "tower_overlap") {
       for (const tower of item.towers ?? []) if (typeof tower === "number") towers.add(tower);
-    } else if (item.kind === "span_excess" || item.kind === "forbidden_crossing" || item.kind === "invalid_geometry") {
+    } else if (item.kind === "span_excess" || item.kind === "parallel_clearance" || item.kind === "forbidden_crossing" || item.kind === "invalid_geometry") {
       if (typeof item.span === "number") spans.add(item.span);
     }
   }

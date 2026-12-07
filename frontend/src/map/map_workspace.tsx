@@ -3254,10 +3254,11 @@ export function MapWorkspace({ health }: { health: string }) {
     return routingSearchState(current.edit, sceneFrame, current.endpointsLocked, blocked);
   }
   const routingProposalRevision = useMemo(() => agentOpen && problemType === "routing" ? JSON.stringify([
-    dataVersion, routing.edit.existingLines, routing.edit.existingLineBuffer, routing.clusters.data?.pin?.digest,
+    dataVersion, routing.edit.existingLines, routing.edit.existingLineBuffer, routing.edit.values.parallel_line_clearance_m,
+    routing.edit.values.parallel_line_angle_deg, routing.clusters.data?.pin?.digest,
     routing.sharedPower.layer?.pin, landuseState.dirty ? landuseState.draftItems : null,
   ]) : "", [agentOpen, problemType, dataVersion, routing.edit.existingLines, routing.edit.existingLineBuffer,
-    routing.clusters.data?.pin?.digest, routing.sharedPower.layer?.pin, landuseState.dirty, landuseState.draftItems]);
+    routing.edit.values.parallel_line_clearance_m, routing.edit.values.parallel_line_angle_deg, routing.clusters.data?.pin?.digest, routing.sharedPower.layer?.pin, landuseState.dirty, landuseState.draftItems]);
   const filterSourceRef = useRef(activeFilterSource);
   filterSourceRef.current = activeFilterSource;
   const routingAction = useRef(false);

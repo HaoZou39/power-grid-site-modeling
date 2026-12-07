@@ -484,6 +484,12 @@
    "expect": null
   },
   {
+   "id": "routing_parallel_clearance",
+   "ask": "我把既有线路并行退距设成 8 米、判定夹角设成 30 度。新线与旧线反向平行，相距 7 米，能通过吗？如果改为正交穿过，垂直净空是否已经校核？",
+   "routing_search": {"start":null,"end":null,"endpoints_locked":false},
+   "expect": null
+  },
+  {
    "id": "routing_water_setback",
    "ask": "请替我把塔基外缘到河岸的最小距离设成 8 米。",
    "routing_search": {"start":null,"end":null,"endpoints_locked":false},

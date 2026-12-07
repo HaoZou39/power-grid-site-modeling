@@ -36,6 +36,8 @@ class RoutingConstraints:
     road_setback_m: float
     highway_setback_m: float
     water_setback_m: float = load_default_config().routing_constraints.water_setback_m
+    parallel_line_clearance_m: float = load_default_config().routing_constraints.parallel_line_clearance_m
+    parallel_line_angle_deg: float = load_default_config().routing_constraints.parallel_line_angle_deg
 
     def __post_init__(self) -> None:
         for name in self.__dataclass_fields__:
@@ -46,7 +48,9 @@ class RoutingConstraints:
             raise ValueError("max_span_m and tower_radius_m must be positive")
         if not 0 <= self.max_turn_deg <= 180:
             raise ValueError("max_turn_deg must be in [0, 180]")
-        if min(self.road_setback_m, self.highway_setback_m, self.water_setback_m) < 0:
+        if not 0 <= self.parallel_line_angle_deg <= 90:
+            raise ValueError("parallel_line_angle_deg must be in [0, 90]")
+        if min(self.road_setback_m, self.highway_setback_m, self.water_setback_m, self.parallel_line_clearance_m) < 0:
             raise ValueError("routing setbacks must be non-negative")
 
 

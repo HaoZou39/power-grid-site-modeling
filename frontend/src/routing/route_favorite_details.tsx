@@ -33,6 +33,8 @@ function EngineeringReport({snapshot}: {snapshot: FavoriteSnapshot}) {
         ? value(report.min_building_clearance_m, "m") : buildingClearanceText(report)}</dd>
       {parameters.tower_radius_m != null && <><dt>塔基控制半径</dt><dd>{value(parameters.tower_radius_m, "m")}</dd></>}
       {parameters.water_setback_m != null && <><dt>塔基外缘要求的水体退距</dt><dd>{value(parameters.water_setback_m, "m")}</dd></>}
+      {parameters.parallel_line_clearance_m != null && <><dt>既有线路并行退距</dt><dd>{value(parameters.parallel_line_clearance_m, "m")}</dd></>}
+      {parameters.parallel_line_angle_deg != null && <><dt>并行判定夹角</dt><dd>{value(parameters.parallel_line_angle_deg, "°")}</dd></>}
     </dl>
     {turn && <p>{turn}</p>}
     {worst && <p>{worst.partial ? "已评价塔位中最大高差" : "最大塔基高差"} {value(worst.rangeM, "m")}（第 {worst.number} 基塔）</p>}

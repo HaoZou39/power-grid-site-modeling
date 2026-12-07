@@ -42,7 +42,8 @@ def test_routing_config_rejects_bad_fields(tmp_path, change):
 
 @pytest.mark.parametrize("field,value", [("max_span_m", 0), ("tower_radius_m", -1),
     ("max_turn_deg", 181), ("road_setback_m", -1), ("water_setback_m", -1), ("water_setback_m", float("nan")), ("highway_setback_m", float("inf")),
-    ("max_span_m", True)])
+    ("parallel_line_clearance_m", -1), ("parallel_line_clearance_m", float("inf")),
+    ("parallel_line_angle_deg", -1), ("parallel_line_angle_deg", 91), ("max_span_m", True)])
 def test_constraints_are_explicit_and_finite(field, value):
     valid = RoutingConstraints(100, 2, 60, 0, 0)
     with pytest.raises(ValueError):
