@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from algorithms.common.nsga2 import Individual
-from algorithms.routing import components, initial_recovery
+from algorithms.routing import components, global_recovery, initial_recovery
 from algorithms.routing.initial_population import InitialPopulation
 from algorithms.routing.pilot_reference.adapter import PilotAdapter
 from algorithms.routing.pilot_reference.driver import PilotInitialPopulation
@@ -54,6 +54,7 @@ def test_normal_initialization_skips_the_planner(monkeypatch):
         pytest.fail("a qualified original route should bypass strict search")
 
     monkeypatch.setattr(initial_recovery, "recover_strict_seed", unexpected)
+    monkeypatch.setattr(global_recovery, "recover_global_seed", unexpected)
     result = routing_search(make_problem(), small_config())
     assert result.execution["initialization_recovery"]["status"] == "skipped"
     assert result.execution["phase_evaluations"].get("initialization_recovery", 0) == 0
@@ -68,8 +69,13 @@ def test_recovered_route_reaches_real_evolution_and_exact_archive(monkeypatch, b
     observed = fixed_initial_route(monkeypatch, initial_route)
     config = (full_config(["cpu"], generations=1) if backend == "pilot_tensor"
               else replace(small_config(), evolution_backend=backend, max_generations=1))
+    def unexpected(*args, **kwargs):
+        pytest.fail("successful ordinary recovery should bypass whole-map search")
+
+    monkeypatch.setattr(global_recovery, "recover_global_seed", unexpected)
     result = routing_search(p, config)
     recovery = result.execution["initialization_recovery"]
+    assert recovery["selected_stage"] == "default" and "global_recovery" not in recovery
     assert recovery["status"] == "found" and recovery["tower_count"] > 0
     assert result.initialization_evaluations == 2
     assert result.execution["phase_evaluations"]["initialization_recovery"] == 1
@@ -125,3 +131,41 @@ def test_recovery_preserves_job_cancellation(monkeypatch):
 
     with pytest.raises(JobCancelled, match="cancel recovery"):
         routing_search(p, small_config(), cancel)
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_cascade_after_default_miss(monkeypatch, enabled):
+    p = make_problem(no_cross_zones=[[[12, 4], [18, 4], [18, 14], [12, 14]]])
+    observed = fixed_initial_route(monkeypatch, Route(np.empty((0, 2))))
+    settings = initial_recovery.load_default_config()
+    settings = replace(settings, routing_global_recovery=replace(settings.routing_global_recovery, enabled=enabled))
+    monkeypatch.setattr(initial_recovery, "load_default_config", lambda: settings)
+    calls = []
+
+    def miss(evaluator, **kwargs):
+        calls.append("default")
+        return None, {"status": "no_candidate"}
+
+    monkeypatch.setattr(initial_recovery, "recover_strict_seed", miss)
+    global_search = global_recovery.recover_global_seed
+
+    def observe(evaluator, **kwargs):
+        calls.append("global")
+        return global_search(evaluator, **kwargs)
+
+    monkeypatch.setattr(global_recovery, "recover_global_seed", observe)
+    result = routing_search(p, replace(small_config(), max_generations=1))
+    stats = result.execution["initialization_recovery"]
+    assert result.generation_count == 1
+    if enabled:
+        assert calls == ["default", "global"]
+        assert stats["default_recovery"]["status"] == "no_candidate"
+        assert stats["global_recovery"]["status"] == "found"
+        assert stats["selected_stage"] == "global" and stats["tower_count"] > 0
+        seed, checked = observed["records"][1]
+        assert checked.is_feasible and RouteEvaluator(p).evaluate(seed).is_feasible
+        assert any(np.array_equal(ind.genes, seed.towers) for ind in observed["initial"].population)
+        assert result.execution["phase_evaluations"]["initialization_recovery"] == 1
+    else:
+        assert calls == ["default"] and stats["status"] == "no_candidate"
+        assert stats["selected_stage"] is None and "global_recovery" not in stats

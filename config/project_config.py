@@ -503,6 +503,55 @@ class RoutingRecoveryConfig:
 
 
 @dataclass(frozen=True)
+class RoutingGlobalRecoveryConfig:
+    """Extra CPU search budget after ordinary initialization recovery is exhausted."""
+
+    enabled: bool
+    grid_steps_m: list[float]
+    max_seconds: float
+    max_grid_cells: int
+    max_raster_cells: int
+    max_graph_pairs: int
+    max_landings: int
+    sampling_windows: list[list[float]]
+    sampling_jitter_fraction: float
+    nearest_landing_fraction: float
+    sampling_seed: int
+    heading_bins: int
+    max_layer_jump: int
+    max_span_checks: int
+    max_route_towers: int
+
+    def __post_init__(self):
+        def positive(value):
+            return type(value) in (int, float) and math.isfinite(value) and value > 0
+
+        if type(self.enabled) is not bool:
+            raise ValueError("routing_global_recovery.enabled must be boolean")
+        if not positive(self.max_seconds):
+            raise ValueError("routing_global_recovery.max_seconds must be positive and finite")
+        steps = self.grid_steps_m
+        if (not isinstance(steps, list) or not steps or not all(positive(s) for s in steps)
+                or any(s != 2 * finer for s, finer in zip(steps, steps[1:]))):
+            raise ValueError("routing_global_recovery.grid_steps_m must contain successive positive half-steps")
+        windows = self.sampling_windows
+        if (not isinstance(windows, list) or not windows
+                or not all(isinstance(w, list) and len(w) == 2 and all(positive(v) for v in w) for w in windows)):
+            raise ValueError("routing_global_recovery.sampling_windows requires positive radius/step pairs")
+        for name in ("max_grid_cells", "max_raster_cells", "max_graph_pairs", "max_landings", "heading_bins",
+                     "max_layer_jump", "max_span_checks", "max_route_towers"):
+            value = getattr(self, name)
+            if type(value) is not int or value < 1:
+                raise ValueError(f"routing_global_recovery.{name} must be a positive integer")
+        if type(self.sampling_seed) is not int or self.sampling_seed < 0:
+            raise ValueError("routing_global_recovery.sampling_seed must be a nonnegative integer")
+        for name, limit in (("sampling_jitter_fraction", 0.5), ("nearest_landing_fraction", 1.0)):
+            value = getattr(self, name)
+            if type(value) not in (float, int) or not 0 <= value <= limit:
+                raise ValueError(f"routing_global_recovery.{name} must be in [0, {limit}]")
+
+
+@dataclass(frozen=True)
 class RoutingDetourConfig:
     enabled: bool
     failed_rrt_attempts: int
@@ -699,6 +748,7 @@ class ProjectConfig:
     routing_building_clearance_target_m: float | None
     routing_building_clearance_filter_m: float | None
     routing_recovery: RoutingRecoveryConfig
+    routing_global_recovery: RoutingGlobalRecoveryConfig
     routing_detour: RoutingDetourConfig
     routing_result: RoutingResultConfig
     multistart_adam: MultiStartAdamConfig
@@ -775,6 +825,7 @@ def load_project_config(path: str | Path) -> ProjectConfig:
         routing_building_clearance_target_m=raw["routing_building_clearance_target_m"],
         routing_building_clearance_filter_m=raw["routing_building_clearance_filter_m"],
         routing_recovery=RoutingRecoveryConfig(**raw["routing_recovery"]),
+        routing_global_recovery=RoutingGlobalRecoveryConfig(**raw["routing_global_recovery"]),
         routing_detour=RoutingDetourConfig(**raw["routing_detour"]),
         routing_result=RoutingResultConfig(**raw["routing_result"]),
         multistart_adam=MultiStartAdamConfig(**raw["multistart_adam"]),

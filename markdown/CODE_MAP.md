@@ -289,7 +289,7 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 
 `algorithms/routing/initial_population.py` 编排初代并隔离填充依赖；`initialization.py` 生成参考线路并按水平档距布塔，`repair.py` 修复塔基/档段，`postprocess.py` 做带预算删塔，`ranges.py` 维护下界/扩展状态；`tests/test_routing_initialization.py` 保护可跨水体、人工禁跨区、冗余塔取舍、失败修复和固定 seed。
 
-`algorithms/routing/strict_seed.py` 提供有界网格绕行搜索，`initial_recovery.py` 将整线补搜接入初始化，`local_detour.py` 只替换局部冲突档段。演化阶段的候选选择、尝试配额与记账在 `algorithms/routing/pilot_reference/global_detour.py` 和同目录的 `hybrid.py`。
+`algorithms/routing/strict_seed.py` 提供有界网格绕行搜索，`initial_recovery.py` 在初始化失败时依次调度常规与全图补搜，`recovery_corridors.py` 在长度允许范围内搜索候选走廊，`global_recovery.py` 连接严格合法的落塔点并复核整线，`local_detour.py` 只替换局部冲突档段。演化阶段的候选选择、尝试配额与记账在 `algorithms/routing/pilot_reference/global_detour.py` 和同目录的 `hybrid.py`。
 
 `markdown/PILOT_ROUTING_MIGRATION.md` 是 PILOT 原机制迁移的权威规格。`tests/reference/pilot_v2/` 冻结原文件及来源哈希，`tests/pilot_reference.py` 只在测试中提取原函数执行，不导入旧应用；`tests/test_pilot_source.py` 检查来源与受控行为。
 

@@ -13,8 +13,20 @@ def test_default_routing_values_have_one_source():
     raw = json.loads(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))
     assert asdict(load_default_config().routing) == raw["routing"]
     assert asdict(load_default_config().routing_recovery) == raw["routing_recovery"]
+    assert asdict(load_default_config().routing_global_recovery) == raw["routing_global_recovery"]
     assert asdict(load_default_config().routing_detour) == raw["routing_detour"]
     assert OBJECTIVE_NAMES == ("tower_investment_wan", "length_3d_m", "crossing_3d_m")
+
+
+@pytest.mark.parametrize("change", [
+    {"enabled": 1}, {"grid_steps_m": []}, {"grid_steps_m": [8, 3]},
+    {"sampling_windows": [[10, 0]]}, {"max_seconds": float("nan")},
+    {"max_graph_pairs": 0}, {"max_span_checks": True}, {"max_layer_jump": 0},
+    {"nearest_landing_fraction": 1.01}, {"sampling_jitter_fraction": float("nan")},
+])
+def test_global_recovery_rejects_invalid_budgets(change):
+    with pytest.raises(ValueError, match="routing_global_recovery"):
+        replace(load_default_config().routing_global_recovery, **change)
 
 
 @pytest.mark.parametrize("change", [{"devices": []}, {"devices": ["cpu", "cuda:0"]},

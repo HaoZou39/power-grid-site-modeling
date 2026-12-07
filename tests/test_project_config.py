@@ -52,7 +52,7 @@ def test_target_grid_is_explicit_metric_utm(tmp_path,damage):
         load_project_config(_write(tmp_path,mutate))
 
 
-@pytest.mark.parametrize("section", ["modeling", "common", "cma_es", "guided_search", "multistart_adam", "vae_like_multihead", "routing_recovery", "routing_detour"])
+@pytest.mark.parametrize("section", ["modeling", "common", "cma_es", "guided_search", "multistart_adam", "vae_like_multihead", "routing_recovery", "routing_global_recovery", "routing_detour"])
 def test_missing_or_unknown_parameters_are_rejected(tmp_path, section) -> None:
     def drop(raw):
         raw[section].pop(next(iter(raw[section])))

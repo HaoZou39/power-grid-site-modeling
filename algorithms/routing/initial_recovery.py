@@ -1,6 +1,7 @@
 """Seed the normal evolution and archive from a bounded strict search when needed."""
 
 from dataclasses import asdict
+from time import perf_counter
 
 from algorithms.common.nsga2 import Individual
 from config.project_config import load_default_config
@@ -20,13 +21,29 @@ def recover_initial_population(initial, evaluator, budget, report):
         return {"status": "skipped", "reason": "eligible_seed", "max_tortuosity": limit}
 
     def checkpoint():
-        report("initialization", "初始线路均未达标，正在补充搜索可落塔且可跨越的绕行路线")
+        report("initialization", progress_message)
 
+    started = perf_counter()
+    progress_message = "初始线路均未达标，正在常规补搜可落塔且可跨越的绕行路线"
     checkpoint()
-    route, stats = recover_strict_seed(state.evaluator if state is not None else evaluator,
+    search_evaluator = state.evaluator if state is not None else evaluator
+    route, stats = recover_strict_seed(search_evaluator,
                                       max_tortuosity=limit, limits=settings.routing_recovery,
                                       checkpoint=checkpoint)
-    stats.update(max_tortuosity=limit, limits=asdict(settings.routing_recovery))
+    stats.update(limits=asdict(settings.routing_recovery))
+    selected_stage = "default" if route is not None else None
+    if route is None and settings.routing_global_recovery.enabled:
+        from .global_recovery import recover_global_seed
+
+        progress_message = "常规补搜未找到合格线路，正在全图搜索其他走廊和可落塔位置"
+        checkpoint()
+        route, global_stats = recover_global_seed(search_evaluator, max_tortuosity=limit,
+                                                 limits=settings.routing_global_recovery, checkpoint=checkpoint)
+        global_stats["limits"] = asdict(settings.routing_global_recovery)
+        stats = {"status": global_stats["status"], "default_recovery": stats, "global_recovery": global_stats}
+        if route is not None:
+            selected_stage = "global"
+    stats.update(max_tortuosity=limit, selected_stage=selected_stage, elapsed_s=perf_counter() - started)
     if route is None:
         message = "补充搜索已达到预算上限" if stats["status"] == "budget_exhausted" else "补充搜索未找到合格的初始线路"
         report("initialization", message + "，继续使用原种群优化")
