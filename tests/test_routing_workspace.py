@@ -479,6 +479,27 @@ def test_submitted_workspace_geometry_is_evaluated_and_pending_is_rejected(routi
     assert json.loads((source / "routes.json").read_text())["routes"][0]["points"][1]["x"] == 10
 
 
+def test_save_reprices_a_changed_type_at_identical_coordinates(routing_workspace):
+    client, root, scene, source, task = routing_workspace
+    original = complete_route("r", 1)
+    install_trusted(scene, source, task, [original])
+    original["points"][1]["tower_type_override"] = "steel_pipe"
+    response = client.post("/api/v1/routing-experiments", json={"name": "钢管塔", "source_experiment_id": source.name,
+        "task": task, "routes": [original]})
+    assert response.status_code == 201, response.text
+    case = root / response.json()["id"]
+    route, = json.loads((case / "routes.json").read_text())["routes"]
+    assert route["points"][1]["tower_type_override"] == "steel_pipe"
+    assert route["objectives"]["tower_investment_wan"] == task["steel_pipe_wan"]
+    assert route["tower_costs"][0]["tower_type"] == "steel_pipe"
+    response = client.post("/api/v1/routing-experiments", json={"name": "调整钢管塔", "source_experiment_id": case.name,
+        "task": {**task, "steel_pipe_wan": 30}, "edited_towers": {"r": [[11, 9]]}})
+    assert response.status_code == 201, response.text
+    copied, = json.loads((root / response.json()["id"] / "routes.json").read_text())["routes"]
+    assert copied["points"][1]["tower_type_override"] == "steel_pipe"
+    assert copied["objectives"]["tower_investment_wan"] == 30
+
+
 def test_edited_geometry_flag_is_rechecked_not_copied(routing_workspace):
     client, root, scene, source, task = routing_workspace
     route = complete_route("route-1", 1)

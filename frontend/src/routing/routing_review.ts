@@ -2,8 +2,8 @@ import type { RoutingSolution } from "./routing_result.js";
 import { routeMetricsPending } from "./routing_result.js";
 import { changedFavoriteLines, type RoutingEvaluation } from "./routing_evaluation.js";
 
-export function routeGeometryKey(route: { points: readonly { x: number; y: number; role: string }[] }): string {
-  return JSON.stringify(route.points.map((point) => [point.x, point.y, point.role]));
+export function routeGeometryKey(route: { points: readonly { x: number; y: number; role: string; tower_type_override?: string | null }[] }): string {
+  return JSON.stringify(route.points.map((point) => [point.x, point.y, point.role, point.tower_type_override ?? null]));
 }
 
 type Objective = keyof RoutingSolution["objectives"];

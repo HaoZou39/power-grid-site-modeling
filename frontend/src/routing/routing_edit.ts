@@ -15,6 +15,7 @@ export const PRICING_LABELS = {
   flat_turn_wan: "平地转角塔（万元/基）",
   mountain_straight_wan: "山地直线塔（万元/基）",
   mountain_turn_wan: "山地转角塔（万元/基）",
+  steel_pipe_wan: "钢管塔（万元/基）",
   straight_turn_limit_deg: "直线塔转角分界（°）",
   mountain_slope_deg: "山地坡度分界（°）",
   icing_elevation_m: "覆冰海拔分界（m）",
@@ -60,7 +61,7 @@ export class RoutingEdit {
   start: ConnectionInput = { lng: "", lat: "" };
   end: ConnectionInput = { lng: "", lat: "" };
   values: Record<RoutingFields, string> = { max_span_m: "", tower_radius_m: "", max_turn_deg: "", road_setback_m: "", highway_setback_m: "", water_setback_m: "",
-    flat_straight_wan: "", flat_turn_wan: "", mountain_straight_wan: "", mountain_turn_wan: "",
+    flat_straight_wan: "", flat_turn_wan: "", mountain_straight_wan: "", mountain_turn_wan: "", steel_pipe_wan: "",
     straight_turn_limit_deg: "", mountain_slope_deg: "", icing_elevation_m: "" };
   regions: RoutingRegion[] = [];
   existingLines: ExistingPowerLine[] = [];
@@ -247,6 +248,7 @@ export class RoutingEdit {
   task(sceneName: string, experimentName: string, frame: SiteFrame): Record<string, unknown> {
     const { start, end } = this.connectionPoints(frame);
     const values = Object.fromEntries(Object.entries(this.values).map(([name, value]) => [name, number(value, ROUTING_FIELD_LABELS[name as RoutingFields])]));
+    if (values.steel_pipe_wan < 0) throw new Error("钢管塔单价须非负。");
     if (values.max_span_m <= 0 || values.tower_radius_m <= 0) throw new Error("最大档距和塔基控制半径必须大于零。");
     if (values.max_turn_deg < 0 || values.max_turn_deg > 180) throw new Error("最大允许转角须在 0–180° 内。");
     if (!(0 <= values.flat_straight_wan && values.flat_straight_wan < values.flat_turn_wan &&

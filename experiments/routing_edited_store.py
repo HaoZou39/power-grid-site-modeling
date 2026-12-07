@@ -159,17 +159,21 @@ def commit_route_reports(output_root: Path, experiment_id: str, *, scene_name: s
         if favorite_edits is not None:
             favorite_edits.finish(directory, current)
         bindings = favorite_bindings or {}
+        manual_types = {key: [p.get("tower_type_override") for p in row["report"]["points"]]
+                        for key, row in stored.items() if any(p.get("tower_type_override") for p in row["report"]["points"])}
         if bindings:
             edit_key = evaluation_digest({
                 "revision": expected_revision, "frame": frame_id, "scene_revision": scene_revision,
                 "evaluation": evaluation_hash, "routes": {key: row["geometry_hash"] for key, row in stored.items()},
+                **({"tower_types": manual_types} if manual_types else {}),
                 "favorites": {key: binding["favorite_id"] for key, binding in bindings.items()},
             })
             # A retry can arrive after the worker committed both halves but before it acknowledged the job.
             if current and current.get("favorite_edit_key") == edit_key and current["workspace_revision"] == expected_revision + 1:
                 return {**current, "synced_favorites": favorite_edits.synced_routes(experiment_id, scene_name, bindings, stored)}
         legacy = current.get("pending_favorite_sync") if current else None
-        if (legacy and expected_revision + 1 == current["workspace_revision"] and set(legacy) == stored.keys()
+        if (legacy and not manual_types
+                and expected_revision + 1 == current["workspace_revision"] and set(legacy) == stored.keys()
                 and all(all(current["routes"][key].get(field) == stored[key][field]
                             for field in ("geometry_hash", "evaluation_hash", "scene_revision")) for key in stored)):
             document = {**current, "pending_favorite_sync": []}

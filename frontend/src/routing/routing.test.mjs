@@ -4,7 +4,7 @@ import { validateStyleMin } from "@maplibre/maplibre-gl-style-spec";
 import { existsSync, readFileSync } from "node:fs";
 import { RoutingEdit, commitExistingLine, workerAlgorithmDefaults, defaultCpuThreads, deviceChoices, nextExistingLineId, routingRunCheck } from "../../.tmp-routing/routing/routing_edit.js";
 import { investmentText, buildingClearanceText, lineCrossingText, showLineCrossings, routeRankingValue, dropRouteReview, finiteEntries, formatFinite, horizontalTortuosity, nextRoutingSort, parseRoutingResult, protectDisplayedRoutes, rememberRouteReviews, retainedRoutingChoices, routingCandidateRecord, routingEndpointNotice, routingFilterCaseBlocked, routingFlowMatchingNotice, routingGeometryPending, routingMetricValue, routingOrdinarySaveStatus, routingRouteNumbers, routingSaveNeedsReevaluation, routingViewScope, routingViolationLines, routingViolationSummary, violationHighlight, ROUTING_REEVALUATE_STATUS, ROUTING_SAVE_STATUS, routeTortuosity, sortRoutingSolutions, visibleSpanColumns } from "../../.tmp-routing/routing/routing_result.js";
-import { addTower, moveTower, restoreInitialGeometry } from "../../.tmp-routing/routing/routing_manual_edit.js";
+import { addTower, deleteTower, moveTower, setTowerType, restoreInitialGeometry } from "../../.tmp-routing/routing/routing_manual_edit.js";
 import { ROUTING_CORRIDOR_COLOR, routingFeatures, syncRoutingLayer } from "../../.tmp-routing/routing/routing_layer.js";
 import { activateSiteFrame, siteFrame, siteFrameFromInfo } from "../../.tmp-routing/map/site_frame.js";
 import { SolutionGeneration } from "../../.tmp-routing/map/solution_generation.js";
@@ -1070,6 +1070,14 @@ const locatedRoute = { ...hoverRoute, points: hoverRoute.points.map((p, i) => ({
 const towerText = route => routingHoverText(towerFeature.properties, { ...hoverState, routes: [route] }, frame);
 assert.match(towerText(locatedRoute), /经度 120\.0100000° · 纬度 27\.1000000°\n地面海拔 -3\.25 m/);
 assert.match(towerText({ ...locatedRoute, constraint_review_pending: true }), /地面海拔 -3\.25 m[\s\S]*待重新评价/);
+const steelRoute = setTowerType(locatedRoute, 1, "steel_pipe");
+assert.notEqual(routeGeometryKey(steelRoute), routeGeometryKey(locatedRoute));
+assert.equal(steelRoute.objectives.tower_investment_wan, null);
+assert.equal(moveTower(steelRoute, 1, {x: 10, y: 12}).points[1].tower_type_override, "steel_pipe");
+const insertedType = addTower(steelRoute, {x: locatedRoute.points[0].x, y: locatedRoute.points[0].y});
+assert.equal(insertedType.points[2].tower_type_override, "steel_pipe");
+assert.equal(deleteTower(insertedType, 1).points[1].tower_type_override, "steel_pipe");
+assert.equal(routeGeometryKey(setTowerType(steelRoute, 1, null)), routeGeometryKey(locatedRoute));
 const movedTowerRoute = moveTower(locatedRoute, 1, { x: 10, y: 12 });
 assert.equal(movedTowerRoute.points[1].longitude_deg, undefined);
 assert.equal(movedTowerRoute.points[1].latitude_deg, undefined);
@@ -1130,7 +1138,7 @@ const fakeMap = {
   getSource() { return source; },
   getLayer(id) { return mapLayers.get(id); },
   addLayer(layer, before) {
-    const anchor = ["routing-violation-lines", "routing-iced-towers", "routing-turn-towers"].includes(layer.id) ? "routing-points"
+    const anchor = ["routing-violation-lines", "routing-iced-towers", "routing-turn-towers", "routing-steel-towers"].includes(layer.id) ? "routing-points"
       : layer.id === "routing-existing-highlight" ? "routing-lines" : "routing-boundaries";
     assert.equal(before, anchor);
     mapLayers.set(layer.id, layer);
@@ -1145,6 +1153,7 @@ const measuredFrame = { localToLngLat(point) { projections++; return frame.local
 const visible = { ...state, routes: unsortedRoutes, selectedId: "route-1", towerRouteIds: unsortedRoutes.map(({ id }) => id) };
 syncRoutingLayer(fakeMap, measuredFrame, visible);
 assert.equal(painted.features.filter((item) => item.properties.kind === "route").length, unsortedRoutes.length);
+assert.deepEqual(fakeMap.getFilter("routing-steel-towers"), ["==", ["get", "tower_type"], "steel_pipe"]);
 const firstProjection = projections;
 const firstUpload = uploads;
 const firstFootprint = painted.features.find(({ properties }) => properties.kind === "footprint").geometry;

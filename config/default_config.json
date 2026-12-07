@@ -4,6 +4,7 @@
         "flat_turn_wan": 15.0,
         "mountain_straight_wan": 13.0,
         "mountain_turn_wan": 19.5,
+        "steel_pipe_wan": 20.0,
         "straight_turn_limit_deg": 0.0,
         "mountain_slope_deg": 15.0,
         "icing_elevation_m": 800.0

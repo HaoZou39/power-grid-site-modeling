@@ -7,6 +7,7 @@ import numpy as np
 
 from experiments.routing_output import evaluated_route_report
 from modeling.routing.evaluator import RouteEvaluator
+from modeling.routing.pricing import TOWER_TYPES
 from modeling.routing.types import Route, routing_objective_names
 
 # Population, generations, threads and devices do not change a stored evaluation.
@@ -41,6 +42,10 @@ def validate_submitted_routes(frame, task, routes) -> None:
         roles = [point.get("role") if isinstance(point, dict) else None for point in points]
         if roles != ["start", *["tower"] * (len(points) - 2), "end"]:
             raise ValueError("线路接点顺序或角色无效。")
+        for point in points:
+            override = point.get("tower_type_override")
+            if override is not None and (point["role"] != "tower" or override not in TOWER_TYPES):
+                raise ValueError("只有新增塔可以指定普通直塔、转角塔或钢管塔。")
         try:
             coords = np.asarray([[float(point["x"]), float(point["y"])] for point in points], dtype=float)
             for point in coords:
@@ -66,8 +71,12 @@ def evaluate_submitted_routes(problem, routes, *, reporter=None) -> tuple[list[d
         if not (np.array_equal(coords[0], evaluator.problem.start) and np.array_equal(coords[-1], evaluator.problem.end)):
             evaluator = RouteEvaluator(replace(problem, start=coords[0], end=coords[-1]))
         route = Route(coords[1:-1])
-        evaluation = evaluator.evaluate(route, report=True)
+        overrides = [p.get("tower_type_override") for p in item["points"][1:-1]]
+        evaluation = evaluator.evaluate(route, report=True, tower_types=overrides if any(overrides) else None)
         record = evaluated_route_report(evaluator.problem, route, evaluation, item["id"], is_pareto=False)
+        for point, override in zip(record["points"][1:-1], overrides, strict=True):
+            if override is not None:
+                point["tower_type_override"] = override
         record["number"] = item["number"]
         if "terrain_refinement" in item and not item.get("manual_edit_pending_evaluation"):
             record["terrain_refinement"] = item["terrain_refinement"]

@@ -196,6 +196,7 @@ class RoutingRunConfig(BaseModel):
     flat_turn_wan: float = Field(default=_DEFAULTS.routing_tower_pricing.flat_turn_wan, strict=True, title="平地转角塔（万元/基）")
     mountain_straight_wan: float = Field(default=_DEFAULTS.routing_tower_pricing.mountain_straight_wan, strict=True, title="山地直线塔（万元/基）")
     mountain_turn_wan: float = Field(default=_DEFAULTS.routing_tower_pricing.mountain_turn_wan, strict=True, title="山地转角塔（万元/基）")
+    steel_pipe_wan: float = Field(default=_DEFAULTS.routing_tower_pricing.steel_pipe_wan, ge=0, strict=True, title="钢管塔（万元/基）")
     straight_turn_limit_deg: float = Field(default=_DEFAULTS.routing_tower_pricing.straight_turn_limit_deg, strict=True, title="直线塔转角分界（°）")
     mountain_slope_deg: float = Field(default=_DEFAULTS.routing_tower_pricing.mountain_slope_deg, strict=True, title="山地坡度分界（°）")
     icing_elevation_m: float = Field(default=_DEFAULTS.routing_tower_pricing.icing_elevation_m, strict=True, title="覆冰海拔分界（m）")

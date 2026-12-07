@@ -1,10 +1,18 @@
 import type { LocalPoint } from "../map/site_frame.js";
-import type { RoutingSolution } from "./routing_result.js";
+import type { RoutingSolution, TowerType } from "./routing_result.js";
+
+export function setTowerType(route: RoutingSolution, index: number, type: TowerType | null): RoutingSolution {
+  const point = route.points[index];
+  if (point?.role !== "tower" || (point.tower_type_override ?? null) === type) return route;
+  const points = route.points.map((p, i) => i === index ? { ...p, tower_type_override: type } : p);
+  return { ...route, points, tower_costs: undefined, objectives: { ...route.objectives, tower_investment_wan: null },
+    manual_edit_pending_evaluation: true, is_pareto: false, evaluation_error: undefined };
+}
 
 export function moveTower(route: RoutingSolution, index: number, point: LocalPoint): RoutingSolution {
   if (route.points[index]?.role !== "tower") return route;
   return edited(route, route.points.map((item, itemIndex) => itemIndex === index
-    ? { role: item.role, x: point.x, y: point.y, z: null } : item));
+    ? { role: item.role, x: point.x, y: point.y, z: null, ...(item.tower_type_override ? { tower_type_override: item.tower_type_override } : {}) } : item));
 }
 
 export function addTower(route: RoutingSolution, point: LocalPoint): RoutingSolution {

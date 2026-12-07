@@ -642,6 +642,7 @@ class TowerPricing:
     flat_turn_wan: float
     mountain_straight_wan: float
     mountain_turn_wan: float
+    steel_pipe_wan: float
     straight_turn_limit_deg: float
     mountain_slope_deg: float
     icing_elevation_m: float
@@ -649,6 +650,8 @@ class TowerPricing:
     def __post_init__(self):
         if any(type(v) not in (int, float) or not math.isfinite(v) for v in vars(self).values()):
             raise ValueError("逐塔计价参数必须为有限数值。")
+        if self.steel_pipe_wan < 0:
+            raise ValueError("钢管塔单价须非负。")
         if not (0 <= self.flat_straight_wan < self.flat_turn_wan and
                 0 <= self.mountain_straight_wan < self.mountain_turn_wan):
             raise ValueError("塔型单价须非负，同地形的转角塔单价须高于直线塔。")

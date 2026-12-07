@@ -142,7 +142,7 @@ class RouteEvaluator:
                 return False
         return True
 
-    def evaluate(self, route: Route, *, report: bool = False) -> RouteEvaluation:
+    def evaluate(self, route: Route, *, report: bool = False, tower_types=None) -> RouteEvaluation:
         problem, towers = self.problem, route.towers
         constraints = problem.constraints
         radius = constraints.tower_radius_m
@@ -231,7 +231,7 @@ class RouteEvaluator:
             spans.append({"horizontal_m": float(lengths[index]), "length_3d_m": float(spatial[index]), "crossing_3d_m": amount})
         violation = sum(value for key, value in violations.items() if key not in {"tower_overlap_m", "span_excess_m", "turn_excess_rad"})
         violation += violations["tower_overlap_m"] / (2 * radius) + violations["span_excess_m"] / constraints.max_span_m + violations["turn_excess_rad"] / math.pi
-        investment, costs = price_towers(problem.tower_pricing, angles, slopes, elevations[1:-1], report=report)
+        investment, costs = price_towers(problem.tower_pricing, angles, slopes, elevations[1:-1], report=report, tower_types=tower_types)
         objectives = np.array([investment, spatial.sum(), crossing], dtype=float)
         target = problem.building_clearance_target_m
         if target is not None:

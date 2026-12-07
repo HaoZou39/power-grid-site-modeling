@@ -46,6 +46,8 @@ export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: Routing
       onDragTower={() => { state.setAddingTowerRouteId(null); state.setDeletingTowerRouteId(null); }}
       onAddTower={() => { state.setDeletingTowerRouteId(null); state.setAddingTowerRouteId(state.selected!.id); }}
       onDeleteTower={() => { state.setAddingTowerRouteId(null); state.setDeletingTowerRouteId(state.selected!.id); }}
+      towerTypeDisabled={!!props.scene?.read_only || props.landuseBlocked || !props.scene?.ready}
+      onChangeTowerType={(index, type) => void state.changeTowerType(index, type)}
       onRestore={() => void state.restoreSelected()}
       onRetry={() => void state.reviewRoutes([state.selected!])}
       onReview={() => void state.reviewRoutes(state.catalog)}

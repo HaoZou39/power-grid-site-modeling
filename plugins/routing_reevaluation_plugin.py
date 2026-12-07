@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from backend.app.domain.plugins import PluginResult, PluginSpec
 from config.routing_task import RoutingRunConfig
 from plugins.schema import plugin_schema
+from modeling.routing.pricing import TowerType
 
 
 class SubmittedPoint(BaseModel):
@@ -19,6 +20,13 @@ class SubmittedPoint(BaseModel):
     longitude_deg: float | None = Field(default=None, ge=-180, le=180)
     latitude_deg: float | None = Field(default=None, ge=-90, le=90)
     role: Literal["start", "tower", "end"]
+    tower_type_override: TowerType | None = None
+
+    @model_validator(mode="after")
+    def valid_tower_type(self):
+        if self.tower_type_override is not None and self.role != "tower":
+            raise ValueError("只有新增塔可以指定塔型。")
+        return self
 
 
 class SubmittedRoute(BaseModel):

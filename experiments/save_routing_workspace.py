@@ -85,8 +85,10 @@ def read_workspace_routes(source: Path) -> dict:
     return {**original, **{k: v for k, v in complete.items() if k not in ("routes", "screened_routes")}, "routes": chosen}
 
 
-def _same_xy(left: dict, right: dict) -> bool:
-    return [[point["x"], point["y"]] for point in left["points"]] == [[point["x"], point["y"]] for point in right["points"]]
+def _same_route_input(left: dict, right: dict) -> bool:
+    def inputs(route):
+        return [(p["x"], p["y"], p.get("tower_type_override")) for p in route["points"]]
+    return inputs(left) == inputs(right)
 
 
 def _reports_by_id(trusted, live, task, metadata) -> dict[str, list[dict]]:
@@ -139,7 +141,7 @@ def save_submitted_routes(output_root: Path, name: str, task, source: Path, subm
         def reusable_review(route, submitted):
             # Older reviews did not record whether they ignored a favorite.
             return (route is not None and (not has_favorites or "excluded_favorite_line_id" in route)
-                    and _same_xy(route, submitted) and _complete_route(route, names, distance))
+                    and _same_route_input(route, submitted) and _complete_route(route, names, distance))
 
         chosen, missing = {}, []
         for item in submitted:
@@ -149,9 +151,7 @@ def save_submitted_routes(output_root: Path, name: str, task, source: Path, subm
                 (route for route in reversed(trusted_by_id.get(item["id"], [])) if reusable_review(route, item)), None)
             if reviewed is not None:
                 chosen[item["id"]] = {**reviewed, "number": item["number"], "is_pareto": False, "pareto_origin": "historical"}
-                if stored and "terrain_refinement" in stored and _same_xy(stored, reviewed):
-                    chosen[item["id"]]["terrain_refinement"] = stored["terrain_refinement"]
-            elif source_ok and stored and _same_xy(stored, item):
+            elif source_ok and stored and _same_route_input(stored, item):
                 chosen[item["id"]] = {**stored, "number": item["number"], "is_pareto": False, "pareto_origin": "historical"}
             else:
                 missing.append({key: item[key] for key in ("id", "number", "points")})
@@ -162,6 +162,11 @@ def save_submitted_routes(output_root: Path, name: str, task, source: Path, subm
             for route in evaluated:
                 chosen[route["id"]] = {**route, "is_pareto": False, "pareto_origin": "historical"}
         ordered = [chosen[item["id"]] for item in submitted]
+        for route in ordered:
+            stored = source_by_id.get(route["id"])
+            if stored and "terrain_refinement" in stored and (
+                    [(p["x"], p["y"]) for p in route["points"]] == [(p["x"], p["y"]) for p in stored["points"]]):
+                route["terrain_refinement"] = stored["terrain_refinement"]
         fill_missing_clearances(ordered, task.tower_radius_m, lambda: np.load(scene / "landuse_1m.npy", allow_pickle=False))
         version = original["data_version"] if source_ok and not missing and isinstance(original.get("data_version"), dict) else scene_data_version(scene, metadata)
         summary = _summary(name, task, source, version, ordered, "fast_save" if not missing else "reevaluation")
@@ -195,7 +200,16 @@ def save_routing_workspace(output_root: Path, name: str, task, source: Path, edi
                 raise ValueError("待评价线路超出当前保存范围。")
             for key, towers in edited_towers.items():
                 row = by_id[key]
-                row["points"] = [row["points"][0], *({"x": x, "y": y, "role": "tower"} for x, y in towers), row["points"][-1]]
+                previous = row["points"][1:-1]
+                by_xy = {(p["x"], p["y"]): p for p in previous}
+                points = []
+                for i, (x, y) in enumerate(towers):
+                    prior = previous[i] if len(previous) == len(towers) else by_xy.get((x, y), {})
+                    point = {"x": x, "y": y, "role": "tower"}
+                    if prior.get("tower_type_override"):
+                        point["tower_type_override"] = prior["tower_type_override"]
+                    points.append(point)
+                row["points"] = [row["points"][0], *points, row["points"][-1]]
                 row["manual_edit_pending_evaluation"] = True
             _require_routes(routes)
         scene = scene_directory(scenes_root(), task.scene_name)

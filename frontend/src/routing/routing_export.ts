@@ -54,7 +54,7 @@ const CSV_ROLE = { start: "起点", tower: "塔位", end: "终点" } as const;
 
 function geographicPoint(frame: ReturnType<typeof siteFrameFromInfo>, point: RoutingSolution["points"][number]) {
   const { lng, lat } = routingPointLocation(point, frame);
-  return { longitude_deg: Number(lng.toFixed(6)), latitude_deg: Number(lat.toFixed(6)), z: point.z, role: point.role };
+  return { longitude_deg: Number(lng.toFixed(6)), latitude_deg: Number(lat.toFixed(6)), z: point.z, role: point.role, ...(point.tower_type_override ? { tower_type_override: point.tower_type_override } : {}) };
 }
 
 function csvGeographicPoint(frame: ReturnType<typeof siteFrameFromInfo>, point: RoutingSolution["points"][number]) {
@@ -90,7 +90,7 @@ export function routingCsv(bundle: RoutingBundle, task?: Record<string, unknown>
       JSON.stringify(route.points.map((point, i) => {
         const cost = !pending && point.role === "tower" ? route.tower_costs?.[i - 1] : null;
         return { ...csvGeographicPoint(frame, point), ...(cost ? {
-          塔号: cost.tower_number, 塔型: towerName(cost), 覆冰: cost.iced, "水平转角（°）": cost.turn_deg,
+          塔号: cost.tower_number, 塔型: towerName(cost), 判型方式: point.tower_type_override ? "人工指定" : "自动判定", 覆冰: cost.iced, "水平转角（°）": cost.turn_deg,
           "最大坡度（°）": cost.max_slope_deg, "地面海拔（m）": cost.elevation_m, "基础单价（万元/基）": cost.base_wan, "计入预算（万元）": cost.investment_wan,
         } : {}) };
       })),

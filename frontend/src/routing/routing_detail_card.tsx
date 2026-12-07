@@ -10,12 +10,12 @@ import { useSchemePanel } from "../map/use_scheme_panel";
 import { routingHoverText, towerEngineeringDetails, towerReadings, worstTowerRelief } from "./routing_hover";
 import type { RoutingInspection, RoutingMapState } from "./routing_layer";
 import { formatFinite, maxTurnText, routeMetricsPending, routingViolationLines, visibleSpanColumns } from "./routing_result";
-import type { RoutingSolution } from "./routing_result";
+import type { RoutingSolution, TowerType } from "./routing_result";
 import { RoutingSpanTable } from "./routing_span_table";
 import { RoutingFavoriteAction } from "./routing_favorite_action";
 
 export function RoutingDetailCard({ positionRef, obstacles, projection, workspaceBounds, selectionKey, route, target, state, frame, busy, towerEdit, addingTower, deletingTower, canRestore, task, outsideFilter = false, comparisonFrozen = false,
-  onToggleTowerEdit, onDragTower, onAddTower, onDeleteTower, onRestore, onRetry, onReview, compared, onToggleCompare, onAsk, onClose, zIndex, onBringToFront, onFavorite, onRemoveFavorite, favoriteSaving, favoriteId, favoriteDisabled, favoriteError }: {
+  onChangeTowerType, towerTypeDisabled, onToggleTowerEdit, onDragTower, onAddTower, onDeleteTower, onRestore, onRetry, onReview, compared, onToggleCompare, onAsk, onClose, zIndex, onBringToFront, onFavorite, onRemoveFavorite, favoriteSaving, favoriteId, favoriteDisabled, favoriteError }: {
   onFavorite: () => void; onRemoveFavorite: (id: string) => void; favoriteSaving: boolean; favoriteId: string | null; favoriteDisabled: boolean; favoriteError: string;
   positionRef: RefObject<SchemePanelPlacement | null>;
   obstacles: readonly SchemeScreenRect[] | null;
@@ -23,6 +23,7 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
   selectionKey: string;
   route: RoutingSolution; target: RoutingInspection; state: RoutingMapState; frame: SiteFrame;
   busy: boolean; towerEdit: boolean; addingTower: boolean; deletingTower: boolean; canRestore: boolean; task?: Record<string, unknown> | null; outsideFilter?: boolean; comparisonFrozen?: boolean; onToggleTowerEdit: () => void; onDragTower: () => void; onAddTower: () => void; onDeleteTower: () => void; onRestore: () => void;
+  onChangeTowerType: (index: number, type: TowerType | null) => void; towerTypeDisabled: boolean;
   onRetry: () => void; onReview: () => void;
   compared: boolean; onToggleCompare: () => void; onAsk: () => void; onClose: () => void;
   zIndex: number; onBringToFront: () => void;
@@ -71,12 +72,19 @@ export function RoutingDetailCard({ positionRef, obstacles, projection, workspac
           : <p>这份评价报告没有记录具体原因。</p>}
       </section>}
       {tower ? <>
+        <label>计价塔型 <select aria-label="计价塔型" disabled={busy || towerEdit || towerTypeDisabled}
+          value={route.points[tower.number].tower_type_override ?? ""}
+          onChange={event => onChangeTowerType(tower.number, event.target.value as TowerType || null)}>
+          <option value="">自动判定</option><option value="straight">普通直塔</option>
+          <option value="turn">转角塔</option><option value="steel_pipe">钢管塔</option>
+        </select></label>
         <dl className="tower-terrain" aria-label="塔基地形">
           <div><dt>地面海拔</dt><dd>{tower.elevation ?? "—"}{pending && tower.elevation && <small>上次评价</small>}</dd></div>
           <div><dt title="塔基范围内最高与最低地面的高差，越小越平坦">塔基高差</dt><dd>{tower.relief ?? "—"}</dd></div>
           <div><dt title="塔基范围内最陡处的地形坡度">最大坡度</dt><dd>{tower.slope ?? "—"}</dd></div>
         </dl>
         {tower.cost && <p>水平转角 {formatFinite(tower.cost.turn_deg, 2)}° · 基础单价 {tower.cost.base_wan ?? "—"} 万元/基 · 计入预算 {tower.cost.investment_wan ?? "—"} 万元</p>}
+        {tower.cost && <p>整线投资预算 {route.objectives.tower_investment_wan ?? "—"} 万元</p>}
         <p className="hud-note">塔基高差取{footprint}最高点与最低点的高度差。</p>
         {tower.generation && <p className="hud-note" aria-label="生成时塔位微调">
           生成时塔基高差 {formatFinite(tower.generation.before, 2)} → {formatFinite(tower.generation.after, 2)} m

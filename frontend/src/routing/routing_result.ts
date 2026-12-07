@@ -14,15 +14,17 @@ export function routingRouteNumbers(routes: readonly { id: string; number?: numb
   const restored = new Map(originals.map((item) => [item.id, item.original_number]));
   return Object.fromEntries(routes.map((route, index) => [route.id, restored.get(route.id) ?? route.number ?? index + 1]));
 }
+export type TowerType = "straight" | "turn" | "steel_pipe";
 export type TowerCost = {
-  tower_number: number; terrain: "mountain" | "flat" | null; tower_type: "turn" | "straight";
+  tower_number: number; terrain: "mountain" | "flat" | null; tower_type: TowerType;
   iced: boolean | null; turn_deg: number; max_slope_deg: number | null; elevation_m: number | null;
   base_wan: number | null; investment_wan: number | null;
 };
 
 export function towerName(cost: TowerCost): string {
   const terrain = cost.terrain === "mountain" ? "山地" : cost.terrain === "flat" ? "平地" : "地形未知";
-  return terrain + (cost.tower_type === "turn" ? "转角塔" : "直线塔") + (cost.iced ? " · 覆冰" : "");
+  const name = cost.tower_type === "steel_pipe" ? "钢管塔" : terrain + (cost.tower_type === "turn" ? "转角塔" : "直线塔");
+  return name + (cost.iced ? " · 覆冰" : "");
 }
 
 export function investmentText(route: RoutingSolution): string {
@@ -39,7 +41,7 @@ export type RoutingSolution = {
   is_pareto: boolean;
   pareto_origin?: "historical";
   violations: Record<string, number>;
-  points: { x: number; y: number; z: number | null; role: "start" | "tower" | "end"; longitude_deg?: number; latitude_deg?: number }[];
+  points: { x: number; y: number; z: number | null; role: "start" | "tower" | "end"; tower_type_override?: TowerType | null; longitude_deg?: number; latitude_deg?: number }[];
   baseline_points?: RoutingSolution["points"];
   spans: { horizontal_m: number | null; length_3d_m: number | null; crossing_3d_m: number | null }[];
   max_turn_deg?: number;

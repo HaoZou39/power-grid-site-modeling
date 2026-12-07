@@ -316,6 +316,9 @@ export function syncRoutingLayer(map: Map, frame: SiteFrame, state: RoutingMapSt
   if (!map.getLayer("routing-turn-towers")) map.addLayer({ id: "routing-turn-towers", source: "routing", type: "circle",
     filter: ["==", ["get", "tower_type"], "turn"], paint: { "circle-radius": 7, "circle-color": "#ffcd75",
       "circle-stroke-color": "#42331f", "circle-stroke-width": 1 } }, "routing-points");
+  if (!map.getLayer("routing-steel-towers")) map.addLayer({ id: "routing-steel-towers", source: "routing", type: "circle",
+    filter: ["==", ["get", "tower_type"], "steel_pipe"], paint: { "circle-radius": 7, "circle-color": "#dce4ed",
+      "circle-stroke-color": "#435261", "circle-stroke-width": 1 } }, "routing-points");
   if (!map.getLayer("routing-iced-towers")) map.addLayer({ id: "routing-iced-towers", source: "routing", type: "circle",
     filter: ["==", ["get", "iced"], true], paint: { "circle-radius": 10, "circle-opacity": 0,
       "circle-stroke-color": "#48e9ff", "circle-stroke-width": 2, "circle-stroke-opacity": 1 } }, "routing-points");

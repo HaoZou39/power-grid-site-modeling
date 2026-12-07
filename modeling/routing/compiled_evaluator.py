@@ -93,9 +93,10 @@ class CompiledRouteEvaluator(RouteEvaluator):
             allowed[allowed] = ~self.problem.zone_index.span_hits(starts[allowed], ends[allowed])
         return allowed
 
-    def evaluate(self, route, *, report=False, details=True):
-        if report:
-            return super().evaluate(route, report=True)
+    def evaluate(self, route, *, report=False, details=True, tower_types=None):
+        if report or tower_types is not None:
+            checked = super().evaluate(route, report=report, tower_types=tower_types)
+            return checked if details or report else checked.compact()
         p, c = self.problem, self.problem.constraints
         points = route.points(p.start, p.end)
         objectives, values, elevations, spans, hits = evaluate_route(points, p.dem, p.tower_blocked,

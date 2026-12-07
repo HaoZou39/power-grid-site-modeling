@@ -472,6 +472,12 @@
    ]
   },
   {
+   "id": "routing_manual_steel_tower",
+   "ask": "我想把方案里一基塔换成钢管塔。在哪里改？单价在哪里设？换完怎么知道本线投资预算？",
+   "routing_search": {"start":null,"end":null,"endpoints_locked":false},
+   "expect": null
+  },
+  {
    "id": "routing_tower_investment",
    "ask": "按选线默认单价，一条线路有一基平地直线塔和一基覆冰山地转角塔，两端是固定接入点。投资预算是多少万元？请列出逐塔金额。",
    "routing_search": {"start":null,"end":null,"endpoints_locked":false},

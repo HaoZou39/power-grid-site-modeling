@@ -113,6 +113,34 @@ def test_budget_front_and_neighbor_repricing_after_manual_move():
     assert after["objectives"]["tower_investment_wan"] == 3 * p.tower_pricing.flat_turn_wan
 
 
+def test_manual_type_changes_only_tower_prices_and_survives_review():
+    dem = np.zeros((32, 32))
+    dem[:, 13:] = 900. + np.arange(19)
+    p = make_problem(dem=dem, start=(2.5, 8.5), end=(24.5, 16.5))
+    points = [{"x": x, "y": y} for x, y in route((8.5, 8.5), (16.5, 8.5)).points(p.start, p.end)]
+    def review(points, problem=p):
+        return evaluate_submitted_routes(problem, [{"id": "line", "number": 1, "points": points}])[0][0]
+
+    original = review(points)
+    points[1]["tower_type_override"] = "turn"
+    points[2]["tower_type_override"] = "straight"
+    selected = review(points)
+    assert selected["objectives"]["tower_investment_wan"] == p.tower_pricing.flat_turn_wan + 2 * p.tower_pricing.mountain_straight_wan
+    for point in points[1:-1]:
+        point["tower_type_override"] = "steel_pipe"
+    selected = review(points)
+    unit = p.tower_pricing.steel_pipe_wan
+    assert [c["investment_wan"] for c in selected["tower_costs"]] == [unit, 2 * unit]
+    assert [c["tower_type"] for c in selected["tower_costs"]] == ["steel_pipe", "steel_pipe"]
+    assert selected["objectives"]["tower_investment_wan"] == 3 * unit
+    assert selected["violations"] == original["violations"] and selected["turns_deg"] == original["turns_deg"]
+    changed = replace(p, tower_pricing=replace(p.tower_pricing, steel_pipe_wan=27.5))
+    assert review(selected["points"], changed)["objectives"]["tower_investment_wan"] == 82.5
+    for point in selected["points"][1:-1]:
+        del point["tower_type_override"]
+    assert review(selected["points"])["objectives"] == original["objectives"]
+
+
 def test_pricing_parameters_round_trip_and_reject_equal_prices():
     task = dict(experiment_name="pricing", start=dict(lng=120., lat=27.), end=dict(lng=120.1, lat=27.))
     defaults = load_default_config().routing_tower_pricing
