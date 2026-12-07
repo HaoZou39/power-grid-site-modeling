@@ -128,7 +128,7 @@ class PilotTensorGeometry:
             points[:, 0].detach().cpu().numpy(), points[:, 1].detach().cpu().numpy(), rings.detach().cpu().numpy(),
             blocked_distance, missing_distance, dem, blocked, self._score_distance(),
             float(self.scale), float(self.problem.constraints.tower_radius_m), float(prefer_clearance),
-            float(self.problem.frame.width), float(self.problem.frame.height))
+            float(self.problem.frame.width), float(self.problem.frame.height), self.problem.water_query)
         result[:, 0] = torch.as_tensor(xs, device=points.device, dtype=points.dtype)
         result[:, 1] = torch.as_tensor(ys, device=points.device, dtype=points.dtype)
         return result

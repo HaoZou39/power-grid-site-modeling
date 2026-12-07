@@ -1,4 +1,4 @@
-"""Tower-edge clearance to closed 1 m building cells. Only class 2 is indexed."""
+"""Exact tower-edge clearance to closed cells of a mapped land-use class."""
 
 import math
 
@@ -13,7 +13,7 @@ _BIT_LENGTH = np.array([i.bit_length() for i in range(65536)], dtype=np.int8)
 
 
 @njit(cache=True)
-def _pack(land):
+def _pack(land, land_class):
     height, width = land.shape
     words = np.zeros((height, (width + 15) // 16), np.int32)
     occupied = np.zeros(((height + 15) // 16, words.shape[1]), np.bool_)
@@ -21,7 +21,7 @@ def _pack(land):
         for block in range(words.shape[1]):
             bits = 0
             for col in range(block * 16, min(width, block * 16 + 16)):
-                if land[row, col] == 2:
+                if land[row, col] == land_class:
                     bits |= 1 << (col % 16)
             words[row, block] = bits
             if bits:
@@ -30,47 +30,53 @@ def _pack(land):
 
 
 @njit(cache=True)
-def _capped_gaps(xy, words, occupied, tile_distance, radius, target):
-    result = np.full(len(xy), target, dtype=np.float64)
+def point_gap(x, y, words, occupied, tile_distance, radius, target):
     limit = radius + target
-    for i, (x, y) in enumerate(xy):
-        reach = limit
-        if 0 <= x < 16 * occupied.shape[1] and 0 <= y < len(words):
-            center = tile_distance[int(y) // 16, int(x) // 16]
-            if center - TILE_SLACK >= limit:
+    reach = limit
+    if 0 <= x < 16 * occupied.shape[1] and 0 <= y < len(words):
+        center = tile_distance[int(y) // 16, int(x) // 16]
+        if center - TILE_SLACK >= limit:
+            return target
+        reach = min(limit, center + TILE_SLACK + 1)
+    best = limit * limit
+    left = int(max(0., min(words.shape[1], math.floor((x - reach - 1) / 16))))
+    right = int(max(0., min(words.shape[1], math.floor((x + reach) / 16) + 1)))
+    top = int(max(0., min(len(words), math.floor(y - reach) - 1)))
+    bottom = int(max(0., min(len(words), math.floor(y + reach) + 1)))
+    for by in range(top // 16, (bottom + 15) // 16):
+        for bx in range(left, right):
+            if not occupied[by, bx]:
                 continue
-            reach = min(limit, center + TILE_SLACK + 1)
-        best = limit * limit
-        left = int(max(0., min(words.shape[1], math.floor((x - reach - 1) / 16))))
-        right = int(max(0., min(words.shape[1], math.floor((x + reach) / 16) + 1)))
-        top = int(max(0., min(len(words), math.floor(y - reach) - 1)))
-        bottom = int(max(0., min(len(words), math.floor(y + reach) + 1)))
-        for by in range(top // 16, (bottom + 15) // 16):
-            for bx in range(left, right):
-                if not occupied[by, bx]:
+            for row in range(max(top, 16 * by), min(bottom, 16 * by + 16)):
+                dy = max(row - y, y - row - 1, 0.)
+                bits = words[row, bx]
+                if not bits or dy * dy >= best:
                     continue
-                for row in range(max(top, 16 * by), min(bottom, 16 * by + 16)):
-                    dy = max(row - y, y - row - 1, 0.)
-                    bits = words[row, bx]
-                    if not bits or dy * dy >= best:
-                        continue
-                    col = 16 * bx
-                    split = min(16, max(0, math.floor(x) - col))
-                    mask = (1 << split) - 1
-                    lo, hi = bits & mask, bits & ~mask
-                    dx = math.inf
-                    if lo:
-                        dx = x - (col + _BIT_LENGTH[lo])
-                    if hi:
-                        dx = min(dx, col + _BIT_LENGTH[hi & -hi] - 1 - x)
-                    dx = max(dx, 0.)
-                    best = min(best, dx * dx + dy * dy)
-        if best < limit * limit:
-            result[i] = min(target, max(0., math.sqrt(best) - radius))
+                col = 16 * bx
+                split = min(16, max(0, math.floor(x) - col))
+                mask = (1 << split) - 1
+                lo, hi = bits & mask, bits & ~mask
+                dx = math.inf
+                if lo:
+                    dx = x - (col + _BIT_LENGTH[lo])
+                if hi:
+                    dx = min(dx, col + _BIT_LENGTH[hi & -hi] - 1 - x)
+                dx = max(dx, 0.)
+                best = min(best, dx * dx + dy * dy)
+    if best < limit * limit:
+        return min(target, max(0., math.sqrt(best) - radius))
+    return target
+
+
+@njit(cache=True)
+def capped_gaps(xy, words, occupied, tile_distance, radius, target):
+    result = np.empty(len(xy), dtype=np.float64)
+    for i, (x, y) in enumerate(xy):
+        result[i] = point_gap(x, y, words, occupied, tile_distance, radius, target)
     return result
 
 
-def reference_gaps(land, xy, radius, target):
+def reference_gaps(land, xy, radius, target, land_class=2):
     """Independent float64 oracle used for final CPU validation."""
     result = np.full(len(xy), target, dtype=float)
     reach = radius + target
@@ -79,7 +85,7 @@ def reference_gaps(land, xy, radius, target):
         right, bottom = min(land.shape[1], math.ceil(x+reach)+1), min(len(land), math.ceil(y+reach)+1)
         if top >= bottom or left >= right:
             continue
-        rows, cols = np.where(land[top:bottom, left:right] == 2)
+        rows, cols = np.where(land[top:bottom, left:right] == land_class)
         if len(rows):
             rows += top
             cols += left
@@ -91,10 +97,10 @@ def reference_gaps(land, xy, radius, target):
     return result
 
 
-class BuildingIndex:
-    def __init__(self, landuse):
+class LanduseCellIndex:
+    def __init__(self, landuse, land_class):
         self.landuse = landuse
-        self.words, self.occupied = _pack(landuse)
+        self.words, self.occupied = _pack(landuse, land_class)
         self.empty = not self.occupied.any()
         self.tile_distance = (None if self.empty else
                               np.floor(16 * distance_transform_edt(~self.occupied)).astype(np.int32))
@@ -106,7 +112,7 @@ class BuildingIndex:
     def gaps(self, xy, radius, target):
         if self.empty:
             return np.full(len(xy), target, dtype=float)
-        return _capped_gaps(xy, self.words, self.occupied, self.tile_distance, radius, target)
+        return capped_gaps(xy, self.words, self.occupied, self.tile_distance, radius, target)
 
 
     def minimum_gap(self, xy, radius):
@@ -117,6 +123,11 @@ class BuildingIndex:
         max_x, max_y = np.max(np.abs(xy), axis=0)
         reach = math.hypot(width + max_x, height + max_y) + 1.0
         return float(self.gaps(xy, radius, reach).min())
+
+
+class BuildingIndex(LanduseCellIndex):
+    def __init__(self, landuse):
+        super().__init__(landuse, 2)
 
 
 def clearance_report(problem, towers):

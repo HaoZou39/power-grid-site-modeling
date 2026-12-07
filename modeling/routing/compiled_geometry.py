@@ -5,6 +5,7 @@ import math
 import numpy as np
 from numba import njit, prange
 
+from .building_clearance import point_gap
 from .geometry import DISTANCE_TOL_M
 
 
@@ -87,16 +88,24 @@ def clearance_tower_flags(blocked_distance, missing_distance, dem, blocked, x, y
 
 
 @njit(cache=True, nogil=True)
-def _placeable(blocked_distance, missing_distance, dem, blocked, x, y, radius):
-    outside, hit, missing = clearance_tower_flags(blocked_distance, missing_distance, dem, blocked, x, y, radius)
-    return not (outside or hit or missing)
+def water_setback_hit(water, x, y, radius):
+    if water is None:
+        return False
+    words, occupied, tiles, setback = water
+    return point_gap(x, y, words, occupied, tiles, radius, setback) < setback
 
 
 @njit(cache=True, nogil=True)
-def placeable_points(points, blocked_distance, missing_distance, dem, blocked, radius):
+def _placeable(blocked_distance, missing_distance, dem, blocked, x, y, radius, water=None):
+    outside, hit, missing = clearance_tower_flags(blocked_distance, missing_distance, dem, blocked, x, y, radius)
+    return not (outside or hit or missing or water_setback_hit(water, x, y, radius))
+
+
+@njit(cache=True, nogil=True)
+def placeable_points(points, blocked_distance, missing_distance, dem, blocked, radius, water=None):
     allowed = np.empty(len(points), dtype=np.bool_)
     for i, (x, y) in enumerate(points):
-        allowed[i] = _placeable(blocked_distance, missing_distance, dem, blocked, x, y, radius)
+        allowed[i] = _placeable(blocked_distance, missing_distance, dem, blocked, x, y, radius, water)
     return allowed
 
 
@@ -112,7 +121,7 @@ def _score_clearance(field, x, y, radius, width, height):
 
 @njit(cache=True, nogil=True)
 def project_clearance_points(xs, ys, rings, blocked_distance, missing_distance, dem, blocked, score_field,
-                             scale, tower_radius, prefer, width, height):
+                             scale, tower_radius, prefer, width, height, water=None):
     """Same first-ring and (score, squared offset, clearance) winner as the tensor ring walk.
 
     Also returns the ring that supplied the winner: 0 when the point is already placeable, ring + 1 when none did.
@@ -121,7 +130,7 @@ def project_clearance_points(xs, ys, rings, blocked_distance, missing_distance, 
     found_rings = np.zeros(len(xs), np.int64)
     for i in range(len(xs)):
         x, y, ring = xs[i], ys[i], rings[i]
-        if _placeable(blocked_distance, missing_distance, dem, blocked, x, y, tower_radius):
+        if _placeable(blocked_distance, missing_distance, dem, blocked, x, y, tower_radius, water):
             continue
         nearest = ring + 1
         for dy in range(-ring, ring + 1):
@@ -129,7 +138,7 @@ def project_clearance_points(xs, ys, rings, blocked_distance, missing_distance, 
                 chebyshev = max(abs(dx), abs(dy))
                 if chebyshev == 0 or chebyshev >= nearest:
                     continue
-                if _placeable(blocked_distance, missing_distance, dem, blocked, x + scale * dx, y + scale * dy, tower_radius):
+                if _placeable(blocked_distance, missing_distance, dem, blocked, x + scale * dx, y + scale * dy, tower_radius, water):
                     nearest = chebyshev
         found_rings[i] = nearest
         if nearest > ring:
@@ -139,7 +148,7 @@ def project_clearance_points(xs, ys, rings, blocked_distance, missing_distance, 
         for dy in range(-nearest, nearest + 1):
             for dx in range(-nearest, nearest + 1):
                 cx, cy = x + scale * dx, y + scale * dy
-                if not _placeable(blocked_distance, missing_distance, dem, blocked, cx, cy, tower_radius):
+                if not _placeable(blocked_distance, missing_distance, dem, blocked, cx, cy, tower_radius, water):
                     continue
                 d2 = float(dx * dx + dy * dy)
                 clear = _score_clearance(score_field, cx, cy, tower_radius, width, height)
@@ -182,10 +191,11 @@ def tower_flags(dem, blocked, x, y, radius):
 
 
 @njit(cache=True, nogil=True)
-def batch_tower_flags(points, dem, blocked, radius):
+def batch_tower_flags(points, dem, blocked, radius, water=None):
     flags = np.empty((len(points), 3), dtype=np.bool_)
     for i, (x, y) in enumerate(points):
         flags[i, 0], flags[i, 1], flags[i, 2] = tower_flags(dem, blocked, x, y, radius)
+        flags[i, 1] |= water_setback_hit(water, x, y, radius)
     return flags
 
 
@@ -252,7 +262,7 @@ def crossing_length(start, end, mask):
 
 
 @njit(cache=True, nogil=True)
-def evaluate_route(points, dem, blocked, crossing, radius, max_span, max_turn):
+def evaluate_route(points, dem, blocked, crossing, radius, max_span, max_turn, water=None):
     count = len(points) - 2
     values = np.zeros(8)
     elevations = np.empty(len(points))
@@ -264,6 +274,7 @@ def evaluate_route(points, dem, blocked, crossing, radius, max_span, max_turn):
             values[3] += not math.isfinite(elevations[i])
         else:
             outside, hit, missing = tower_flags(dem, blocked, points[i, 0], points[i, 1], radius)
+            hit |= water_setback_hit(water, points[i, 0], points[i, 1], radius)
             values[1] += outside
             values[2] += hit
             values[3] += missing
@@ -304,7 +315,7 @@ def evaluate_route(points, dem, blocked, crossing, radius, max_span, max_turn):
 
 @njit(cache=True, nogil=True, parallel=True)
 def evaluate_routes_compact(towers, counts, start, end, dem, blocked, crossing,
-                            radius, max_span, max_turn):
+                            radius, max_span, max_turn, water=None):
     """Evaluate packed variable-length routes in parallel without reports."""
     objectives = np.empty((len(towers), 3), dtype=np.float64)
     values = np.empty((len(towers), 8), dtype=np.float64)
@@ -316,7 +327,7 @@ def evaluate_routes_compact(towers, counts, start, end, dem, blocked, crossing,
             points[tower + 1] = towers[index, tower]
         points[count + 1] = end
         objective, violation, _, _, _ = evaluate_route(
-            points, dem, blocked, crossing, radius, max_span, max_turn)
+            points, dem, blocked, crossing, radius, max_span, max_turn, water)
         objectives[index] = objective
         values[index] = violation
     return objectives, values

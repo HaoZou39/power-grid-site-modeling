@@ -5,6 +5,7 @@ import math
 import numpy as np
 import torch
 
+from .building_clearance import capped_gaps
 from .tensor_types import TowerBatch, connected_points
 from .compiled_evaluator import CompiledRouteEvaluator, VIOLATION_NAMES, total_violation
 from .evaluator import RouteEvaluator, tower_cache_budget
@@ -60,6 +61,10 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
             words = problem.building_index.words
             tiles = problem.building_index.tile_distance
             estimated += words.nbytes + tiles.nbytes
+        water = problem.water_query
+        self.water_words = self.water_tiles = None
+        if self.device.type == "cuda" and water is not None:
+            estimated += water[0].nbytes + water[2].nbytes
         self.device_crossings = None
         if self.device.type == "cuda" and problem.existing_lines:
             index = problem.line_crossings
@@ -78,6 +83,9 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         if self.device.type == "cuda" and problem.existing_lines:
             from .line_crossings_cuda import DeviceLineCrossings
             self.device_crossings = DeviceLineCrossings(problem.line_crossings, self.device)
+        if self.device.type == "cuda" and water is not None:
+            self.water_words = torch.as_tensor(water[0], device=self.device)
+            self.water_tiles = torch.as_tensor(water[2], device=self.device)
         self.building_words = torch.as_tensor(words, device=self.device) if words is not None else None
         self.building_tiles = torch.as_tensor(tiles, device=self.device) if tiles is not None else None
         dem = np.array(problem.dem)
@@ -125,6 +133,7 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         self.dem = self.blocked = self.crossing = self.building_words = self.building_tiles = None
         self.blocked_distance = self.missing_distance = self.tower_zone_distance = None
         self.no_tower_bounds = self.no_cross_bounds = self.existing_line_distance = None
+        self.water_words = self.water_tiles = None
         self._index_cache.clear()
         if self.device.type == "cuda":
             with torch.cuda.device(self.device):
@@ -145,6 +154,22 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         if len(self._index_cache) > 8:
             self._index_cache.pop(next(iter(self._index_cache)))
         return cached
+
+    def tower_flags(self, points, workspace_bytes=None):
+        radius = self.problem.constraints.tower_radius_m
+        outside, hit, missing, critical = tower_flags(
+            self.dem, self.blocked, points, radius, workspace_bytes or self.workspace_bytes,
+            self.blocked_distance, self.missing_distance)
+        water = self.problem.water_query
+        if water is not None:
+            words, occupied, tiles, setback = water
+            if self.device.type == "cuda":
+                from .building_clearance_cuda import water_hits
+                hit |= water_hits(points, self.water_words, self.water_tiles, radius, setback)
+            else:
+                gaps = capped_gaps(points.detach().numpy(), words, occupied, tiles, radius, setback)
+                hit |= torch.from_numpy(gaps < setback)
+        return outside, hit, missing, critical
 
     @torch.no_grad()
     def numeric(self, batch, *, with_details=True):
@@ -178,9 +203,7 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         values[:, 0] = ((horizontal == 0) & spans_valid).sum(1)
         values[:, 3] = (~torch.isfinite(elevations[rows, 0])).long() + (~torch.isfinite(elevations[rows, counts + 1])).long()
         near = torch.zeros(len(xy), device=xy.device, dtype=torch.bool)
-        outside, hit, missing, critical = tower_flags(
-            self.dem, self.blocked, xy[tower_valid], c.tower_radius_m, self.workspace_bytes,
-            self.blocked_distance, self.missing_distance)
+        outside, hit, missing, critical = self.tower_flags(xy[tower_valid])
         for column, flags in ((1, outside), (2, hit), (3, missing)):
             work = xy.new_zeros((len(xy), k)); work[tower_valid] = flags.double()
             values[:, column] += work.sum(1)

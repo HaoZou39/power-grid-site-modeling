@@ -65,6 +65,7 @@ export type RoutingViolationDetail = {
   angle_deg?: number;
   limit_deg?: number;
   overlap_m?: number;
+  water_gap_m?: number;
 };
 export type RoutingBundle = { objective_names?: string[]; screened_routes?: RoutingSolution[]; building_clearance_filter_m?: number | null; schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[]; edited?: boolean };
 
@@ -384,7 +385,15 @@ function formatViolationDetails(details: readonly RoutingViolationDetail[], span
     grouped.set(item.kind, rows);
   }
   const lines: string[] = [];
-  const blocked = detailNumbers(grouped.get("blocked") ?? [], "tower");
+  const barred = grouped.get("blocked") ?? [];
+  for (const item of barred) {
+    if (item.water_gap_m != null && item.limit_m != null) {
+      const rounded = formatFinite(item.water_gap_m, 3);
+      const gap = Number(rounded) < item.limit_m ? `${rounded} m，低于要求的` : "略低于";
+      lines.push(`第${item.tower}基塔的外缘距水体 ${gap} ${item.limit_m} m。`);
+    }
+  }
+  const blocked = detailNumbers(barred.filter(item => item.water_gap_m == null || item.limit_m == null), "tower");
   if (blocked.length) lines.push(`禁止落塔：第${blocked.join("、")}基塔的塔基与不可建区域冲突。`);
   const crossings = detailNumbers(grouped.get("forbidden_crossing") ?? [], "span");
   if (crossings.length === 1 && crossings[0] >= 1 && crossings[0] <= spanCount) {

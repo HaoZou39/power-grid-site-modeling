@@ -7,7 +7,7 @@ import torch
 from .device_memory import require_workspace
 from .evaluator import RouteEvaluator
 from .geometry import DISTANCE_TOL_M
-from .tensor_geometry import boxes_meet_zones, clearance_miss, tower_flags
+from .tensor_geometry import boxes_meet_zones, clearance_miss
 from .tensor_types import TowerBatch, connected_points
 from .zone_index import zone_query_rows
 
@@ -48,9 +48,7 @@ class TensorRouteGeometry:
             xy = points[begin:begin + tile]
             finite = torch.isfinite(xy).all(-1)
             safe = torch.where(finite[:, None], xy, 0)
-            outside, hit, missing, near = tower_flags(
-                self.evaluator.dem, self.evaluator.blocked, safe, radius, self.workspace_bytes,
-                self.evaluator.blocked_distance, self.evaluator.missing_distance)
+            outside, hit, missing, near = self.evaluator.tower_flags(safe, self.workspace_bytes)
             allowed = finite & ~(outside | hit | missing)
             if self.problem.existing_lines:
                 near |= self.evaluator.possible_existing_line(safe)

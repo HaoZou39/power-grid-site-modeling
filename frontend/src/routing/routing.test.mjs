@@ -201,6 +201,11 @@ assert.equal(savedThreads.task("test", "threads", frame).algorithm.cpu_threads, 
 assert.deepEqual(savedThreads.task("test", "threads", frame).algorithm.devices, ["cuda:0", "cuda:1"]);
 assert.throws(() => edit.copy({ algorithm: { ...edit.algorithm, cpu_threads: "0" } }).task("test", "threads", frame), /CPU计算线程数/);
 const savedCase = RoutingEdit.fromTask({ ...task, algorithm: { ...task.algorithm } });
+assert.equal(task.water_setback_m, defaults.routing_constraints.water_setback_m);
+const {water_setback_m: _previousSetback, ...legacyWaterTask} = task;
+assert.equal(RoutingEdit.fromTask(legacyWaterTask).defaults(schema).values.water_setback_m, String(defaults.routing_constraints.water_setback_m));
+assert.equal(RoutingEdit.fromTask({...task, water_setback_m: 0}).defaults(schema).task("test", "no-buffer", frame).water_setback_m, 0);
+assert.throws(() => edit.copy({values: {...edit.values, water_setback_m: "-1"}}).task("test", "invalid", frame), /水体/);
 delete savedCase.algorithm.cpu_threads;
 savedCase.algorithm.devices = ["cuda:3"];
 const reopened = savedCase.defaults(schema);
@@ -1233,6 +1238,10 @@ assert.deepEqual(routingViolationLines({ ...violationRoute, manual_edit_pending_
 assert.deepEqual(routingViolationLines({ ...violationRoute, constraint_review_pending: true }), []);
 assert.deepEqual(routingViolationLines({ ...violationRoute, evaluation_error: "失败" }), []);
 assert.deepEqual(routingViolationLines({ ...solution, is_feasible: true, violation_details: [] }), []);
+for (const [water_gap_m, text] of [[4.999, "4.999 m，低于要求的 5 m"], [4.9999, "略低于 5 m"]]) {
+  const detail = {kind: "blocked", tower: 1, water_gap_m, limit_m: 5};
+  assert.deepEqual(routingViolationLines({...violationRoute, violation_details: [detail]}), [`第1基塔的外缘距水体 ${text}。`]);
+}
 const legacyRoute = { ...solution, is_feasible: false, violations: { blocked_tower_count: 2, span_excess_m: 12.5 },
   spans: [{ horizontal_m: 450, length_3d_m: 450, crossing_3d_m: 0 }], turns_deg: [95.6] };
 const legacyLimits = { max_span_m: 400, max_turn_deg: 90 };

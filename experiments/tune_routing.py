@@ -121,15 +121,13 @@ def _scene_problem(scene, scene_root=None):
 def run_job(job):
     import torch
     import algorithms.routing.search as search
-    from modeling.routing.types import RoutingConstraints
 
     torch.set_num_threads(1)
     instance, candidate, seed, limit_s = job["instance"], job["candidate"], job["seed"], job["search_seconds"]
     base = _scene_problem(instance["scene"], job.get("scene_root"))
     c = base.constraints
     problem = replace(base, start=np.asarray(instance["start"]), end=np.asarray(instance["end"]),
-                      constraints=RoutingConstraints(float(instance["span_m"]), c.tower_radius_m, c.max_turn_deg,
-                                                     c.road_setback_m, c.highway_setback_m))
+                      constraints=replace(c, max_span_m=float(instance["span_m"])))
     fixed = job.get("fixed_generations", False)
     config = candidate_config(candidate["routing"], seed, _device, fixed_generations=fixed)
     budgets = []

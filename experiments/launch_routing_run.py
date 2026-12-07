@@ -87,7 +87,7 @@ def problem_from_snapshot(directory: Path, task, metadata: dict, *, cache_report
     from experiments.routing_disk_cache import ALGORITHM, FORMAT, build_lock, cache_scene, discard_derived, load_derived, save_derived
     frame = RoutingFrame.from_metadata(metadata)
     farmland = directory / "protected_farmland_mask_1m.npy"
-    constraints = RoutingConstraints(task.max_span_m, task.tower_radius_m, task.max_turn_deg, task.road_setback_m, task.highway_setback_m)
+    constraints = RoutingConstraints(task.max_span_m, task.tower_radius_m, task.max_turn_deg, task.road_setback_m, task.highway_setback_m, task.water_setback_m)
     start, end = frame.to_local(task.start.lng, task.start.lat), frame.to_local(task.end.lng, task.end.lat)
     if np.array_equal(start, end):
         raise ValueError("start and end connection points must be different")

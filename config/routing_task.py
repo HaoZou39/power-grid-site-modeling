@@ -191,6 +191,7 @@ class RoutingRunConfig(BaseModel):
         gt=0, strict=True, title="搜索后的建筑净距门槛（m）")
     road_setback_m: float = Field(default=_DEFAULTS.routing_constraints.road_setback_m, ge=0, title="普通道路控制距离（m）")
     highway_setback_m: float = Field(default=_DEFAULTS.routing_constraints.highway_setback_m, ge=0, title="高速及匝道控制距离（m）")
+    water_setback_m: float = Field(default=_DEFAULTS.routing_constraints.water_setback_m, ge=0, strict=True, title="塔基外缘距水体（m）")
     algorithm: RoutingParameters = Field(default_factory=RoutingParameters, title="算法配置")
     no_tower_zones: list[list[tuple[float, float]]] = Field(default_factory=list, title="禁止落塔区域（局部米坐标）")
     no_cross_zones: list[list[tuple[float, float]]] = Field(default_factory=list, title="禁止跨越区域（局部米坐标）")

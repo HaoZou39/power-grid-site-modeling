@@ -116,13 +116,13 @@ def _mt_random(state):
 
 @njit(cache=True, nogil=True)
 def _extension_allowed(nodes, parents, last, tx, ty, fixed, corridor, max_span, frame_w, frame_h, min_gap,
-                       max_turn, blocked_distance, missing_distance, dem, blocked, radius):
+                       max_turn, blocked_distance, missing_distance, dem, blocked, radius, water):
     """corridor_extension_allowed or RouteEvaluator.extension_allowed for the tree chain ending at `last`."""
     ax, ay = nodes[last, 0], nodes[last, 1]
     if corridor:
         length = _norm2(tx - ax, ty - ay)
         return 0 < length <= max_span and (fixed or _placeable(
-            blocked_distance, missing_distance, dem, blocked, tx, ty, radius))
+            blocked_distance, missing_distance, dem, blocked, tx, ty, radius, water))
     if not (math.isfinite(ax) and math.isfinite(ay) and math.isfinite(tx) and math.isfinite(ty)
             and ax >= 0 and ay >= 0 and tx >= 0 and ty >= 0
             and ax <= frame_w and ay <= frame_h and tx <= frame_w and ty <= frame_h):
@@ -130,7 +130,7 @@ def _extension_allowed(nodes, parents, last, tx, ty, fixed, corridor, max_span, 
     if not 0 < _length2(tx - ax, ty - ay) <= max_span * max_span:
         return False
     if not fixed:
-        if not _placeable(blocked_distance, missing_distance, dem, blocked, tx, ty, radius):
+        if not _placeable(blocked_distance, missing_distance, dem, blocked, tx, ty, radius, water):
             return False
         if min_gap > 0:
             index = last
@@ -237,7 +237,7 @@ def _steer(nodes, counts, numpy_state, tx, ty, hold, phase_state, min_step, max_
 
 @njit(cache=True, nogil=True)
 def _queue_extension(nodes, parents, counts, last, tx, ty, fixed, corridor, max_span, frame_w, frame_h, min_gap,
-                     max_turn, blocked_distance, missing_distance, dem, blocked, radius, zone_bounds, span_geometry,
+                     max_turn, blocked_distance, missing_distance, dem, blocked, radius, water, zone_bounds, span_geometry,
                      line_field, cell_slack, line_margin, force_line, phase_state, hold, trace, cursor, waiting):
     """1 pauses for an exact answer, 2 rejects, 3 accepts. Edge checks follow adapter.extension_allowed."""
     ax, ay = nodes[last, 0], nodes[last, 1]
@@ -246,13 +246,13 @@ def _queue_extension(nodes, parents, counts, last, tx, ty, fixed, corridor, max_
     cross_bounds, span_field = span_geometry
     span_exact = (not corridor) and _span_needs_exact(ax, ay, tx, ty, cross_bounds)
     tower_exact = (not fixed) and _point_needs_exact(tx, ty, zone_bounds, line_field, radius, cell_slack, line_margin, force_line)
-    if not span_exact and not fixed and not _placeable(blocked_distance, missing_distance, dem, blocked, tx, ty, radius):
+    if not span_exact and not fixed and not _placeable(blocked_distance, missing_distance, dem, blocked, tx, ty, radius, water):
         _trace(trace, cursor, 2, tx, ty, 0, ax, ay, 0)
         return 2
     proven_clear = False
     if span_exact:
         if not _extension_allowed(nodes, parents, last, tx, ty, fixed, corridor, max_span, frame_w, frame_h,
-                                  min_gap, max_turn, blocked_distance, missing_distance, dem, blocked, radius):
+                                  min_gap, max_turn, blocked_distance, missing_distance, dem, blocked, radius, water):
             _trace(trace, cursor, 2, tx, ty, 0, ax, ay, 1 if fixed else 0)
             return 2
         proven_clear = span_misses_zones(span_field, ax, ay, tx, ty)
@@ -264,7 +264,7 @@ def _queue_extension(nodes, parents, counts, last, tx, ty, fixed, corridor, max_
         phase_state[6] = int(tower_exact) + 2 * int(span_exact) + 4 * int(proven_clear)
         return 1
     ok = proven_clear or _extension_allowed(nodes, parents, last, tx, ty, fixed, corridor, max_span, frame_w, frame_h, min_gap,
-                            max_turn, blocked_distance, missing_distance, dem, blocked, radius)
+                            max_turn, blocked_distance, missing_distance, dem, blocked, radius, water)
     _trace(trace, cursor, 2, tx, ty, 1 if ok else 0, ax, ay, 1 if fixed else 0)
     return 3 if ok else 2
 
@@ -272,7 +272,7 @@ def _queue_extension(nodes, parents, counts, last, tx, ty, fixed, corridor, max_
 @njit(cache=True, nogil=True)
 def _rrt_kernel(nodes, parents, counts, python_state, numpy_state, phase_state, hold, verdict, stop, end, upper,
                 goal_bias, min_step, max_step, free_attempts, corridor, max_span, min_gap, max_turn,
-                blocked_distance, missing_distance, dem, blocked, radius, zone_bounds, span_geometry, line_field,
+                blocked_distance, missing_distance, dem, blocked, radius, water, zone_bounds, span_geometry, line_field,
                 cell_slack, line_margin, force_line, trace, cursor):
     """Continue rrt_path until `stop`, a path, or an exact-check pause.
 
@@ -299,7 +299,7 @@ def _rrt_kernel(nodes, parents, counts, python_state, numpy_state, phase_state, 
             phase_state[4] = new
             if _norm2(hold[2] - ex, hold[3] - ey) <= max_step:
                 goal = _queue_extension(nodes, parents, counts, new, ex, ey, True, corridor, max_span, frame_w,
-                    frame_h, min_gap, max_turn, blocked_distance, missing_distance, dem, blocked, radius,
+                    frame_h, min_gap, max_turn, blocked_distance, missing_distance, dem, blocked, radius, water,
                     zone_bounds, span_geometry, line_field, cell_slack, line_margin, force_line, phase_state, hold,
                     trace, cursor, 21)
                 if goal == 1:
@@ -322,7 +322,7 @@ def _rrt_kernel(nodes, parents, counts, python_state, numpy_state, phase_state, 
                 ty = frame_h * _mt_random(python_state)
                 counts[1] += 1
                 attempt = phase_state[2]
-                if not _placeable(blocked_distance, missing_distance, dem, blocked, tx, ty, radius):
+                if not _placeable(blocked_distance, missing_distance, dem, blocked, tx, ty, radius, water):
                     _trace(trace, cursor, 1, tx, ty, 0, np.nan, np.nan, 0)
                     phase_state[2] = attempt + 1
                     continue
@@ -347,7 +347,7 @@ def _rrt_kernel(nodes, parents, counts, python_state, numpy_state, phase_state, 
                 continue
             fixed = hold[2] == ex and hold[3] == ey
             result = _queue_extension(nodes, parents, counts, phase_state[3], hold[2], hold[3], fixed, corridor,
-                max_span, frame_w, frame_h, min_gap, max_turn, blocked_distance, missing_distance, dem, blocked, radius,
+                max_span, frame_w, frame_h, min_gap, max_turn, blocked_distance, missing_distance, dem, blocked, radius, water,
                 zone_bounds, span_geometry, line_field, cell_slack, line_margin, force_line, phase_state, hold, trace,
                 cursor, 12 if corridor else 11)
             if result == 1:
@@ -365,7 +365,7 @@ def _rrt_kernel(nodes, parents, counts, python_state, numpy_state, phase_state, 
             phase_state[4] = new
             if _norm2(hold[2] - ex, hold[3] - ey) <= max_step:
                 goal = _queue_extension(nodes, parents, counts, new, ex, ey, True, corridor, max_span, frame_w,
-                    frame_h, min_gap, max_turn, blocked_distance, missing_distance, dem, blocked, radius,
+                    frame_h, min_gap, max_turn, blocked_distance, missing_distance, dem, blocked, radius, water,
                     zone_bounds, span_geometry, line_field, cell_slack, line_margin, force_line, phase_state, hold,
                     trace, cursor, 21)
                 if goal == 1:
@@ -468,7 +468,7 @@ def compiled_rrt_path(adapter, upper, *, max_iters, goal_bias, min_step, max_ste
                 np.asarray(problem.end, dtype=float), np.asarray(upper, dtype=float), goal_bias, min_step, max_step,
                 free_attempts, corridor, constraints.max_span_m + DISTANCE_TOL_M,
                 2 * constraints.tower_radius_m - DISTANCE_TOL_M, math.radians(constraints.max_turn_deg),
-                blocked_distance, missing_distance, evaluator._dem, evaluator._blocked, float(constraints.tower_radius_m),
+                blocked_distance, missing_distance, evaluator._dem, evaluator._blocked, float(constraints.tower_radius_m), problem.water_query,
                 zone_bounds, span_geometry, line_field, cell_slack, line_margin, force_line, trace, cursor)
             profile["kernel_s"] += time.perf_counter() - started_at
             started_total += int(started)

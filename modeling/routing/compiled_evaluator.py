@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 
-from .compiled_geometry import batch_tower_flags, clearance_tower_flags, evaluate_route, evaluate_routes_compact, placeable_points
+from .compiled_geometry import batch_tower_flags, clearance_tower_flags, evaluate_route, evaluate_routes_compact, placeable_points, water_setback_hit
 from .context import needs_exact_tower
 from .evaluator import RouteEvaluator
 from .geometry import DISTANCE_TOL_M
@@ -49,7 +49,7 @@ class CompiledRouteEvaluator(RouteEvaluator):
         blocked_distance, missing_distance = self._distance_fields()
         outside, hit, missing = clearance_tower_flags(
             blocked_distance, missing_distance, self._dem, self._blocked, x, y, radius)
-        if outside or hit or missing:
+        if outside or hit or missing or water_setback_hit(p.water_query, x, y, radius):
             return False
         return not (needs_exact_tower(p) and p.zone_index.tower_hit(x, y, radius + DISTANCE_TOL_M))
 
@@ -58,7 +58,7 @@ class CompiledRouteEvaluator(RouteEvaluator):
         p = self.problem
         radius = p.constraints.tower_radius_m
         blocked_distance, missing_distance = self._distance_fields()
-        allowed = placeable_points(points, blocked_distance, missing_distance, self._dem, self._blocked, radius)
+        allowed = placeable_points(points, blocked_distance, missing_distance, self._dem, self._blocked, radius, p.water_query)
         if needs_exact_tower(p):
             allowed[allowed] = ~p.zone_index.tower_hits(points[allowed], radius + DISTANCE_TOL_M)
         return allowed
@@ -94,7 +94,7 @@ class CompiledRouteEvaluator(RouteEvaluator):
         p, c = self.problem, self.problem.constraints
         points = route.points(p.start, p.end)
         objectives, values, elevations, spans, hits = evaluate_route(points, p.dem, p.tower_blocked,
-            p.crossing_mask, c.tower_radius_m, c.max_span_m, math.radians(c.max_turn_deg))
+            p.crossing_mask, c.tower_radius_m, c.max_span_m, math.radians(c.max_turn_deg), p.water_query)
         if p.building_clearance_target_m is not None:
             objectives = np.append(objectives, self.building_deficit(route.towers))
         if p.existing_lines:
@@ -127,7 +127,7 @@ class CompiledRouteEvaluator(RouteEvaluator):
             hits = p.zone_index.tower_hits(towers, radius + DISTANCE_TOL_M)
             if blocked is None and hits.any():
                 # Compact raster evaluation retains only the total. Count each blocked tower once.
-                hits[hits] = ~batch_tower_flags(towers[hits], p.dem, p.tower_blocked, radius)[:, 1]
+                hits[hits] = ~batch_tower_flags(towers[hits], p.dem, p.tower_blocked, radius, p.water_query)[:, 1]
             values[2] += hits.sum()
         if p.no_cross_zones:
             within = ((points >= 0) & (points <= [p.frame.width, p.frame.height])).all(axis=1)
@@ -145,7 +145,7 @@ class CompiledRouteEvaluator(RouteEvaluator):
             towers, counts, np.asarray(self.problem.start), np.asarray(self.problem.end),
             np.asarray(self.problem.dem), np.asarray(self.problem.tower_blocked, dtype=bool),
             np.asarray(self.problem.crossing_mask, dtype=bool), self.problem.constraints.tower_radius_m,
-            self.problem.constraints.max_span_m, math.radians(self.problem.constraints.max_turn_deg))
+            self.problem.constraints.max_span_m, math.radians(self.problem.constraints.max_turn_deg), self.problem.water_query)
         if self.problem.building_clearance_target_m is not None:
             objectives = np.column_stack((objectives, [self.building_deficit(route.towers) for route in routes]))
         if self.problem.existing_lines:

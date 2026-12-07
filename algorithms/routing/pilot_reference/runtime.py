@@ -198,7 +198,7 @@ class RunState:
             blocked_distance, missing_distance, evaluator._dem, evaluator._blocked,
             np.zeros(1) if field is None else field, float(self.scale),
             float(self.problem.constraints.tower_radius_m), float(prefer_clearance),
-            float(self.problem.frame.width), float(self.problem.frame.height))
+            float(self.problem.frame.width), float(self.problem.frame.height), self.problem.water_query)
         # _project checks the origin, then only the new cells of rings 1..k.
         walked = np.minimum(found, ring)
         self.adapter.node_checks += int(len(points) + (4 * walked * (walked + 1)).sum())

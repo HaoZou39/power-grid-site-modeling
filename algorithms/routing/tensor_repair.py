@@ -3,7 +3,6 @@
 import torch
 
 from modeling.routing.context import needs_exact_tower
-from modeling.routing.tensor_geometry import tower_flags
 
 
 def supports_tensor_repair(evaluator):
@@ -11,8 +10,7 @@ def supports_tensor_repair(evaluator):
     problem = getattr(evaluator, "problem", None)
     device = getattr(evaluator, "device", None)
     return (problem is not None and getattr(device, "type", None) == "cuda" and not needs_exact_tower(problem)
-            and all(hasattr(evaluator, name) for name in
-                    ("dem", "blocked", "blocked_distance", "missing_distance", "workspace_bytes")))
+            and hasattr(evaluator, "tower_flags"))
 
 
 @torch.no_grad()
@@ -29,9 +27,7 @@ def repair_towers_batch(batch, evaluator, config, generator):
             or config.repair_attempts <= 0):
         return batch.clone()
     valid = batch.valid
-    outside, hit, missing, _ = tower_flags(
-        evaluator.dem, evaluator.blocked, batch.xy[valid], radius, evaluator.workspace_bytes,
-        evaluator.blocked_distance, evaluator.missing_distance)
+    outside, hit, missing, _ = evaluator.tower_flags(batch.xy[valid])
     allowed = torch.ones_like(valid)
     allowed[valid] = ~(outside | hit | missing)
     pending = valid & ~allowed
@@ -40,9 +36,7 @@ def repair_towers_batch(batch, evaluator, config, generator):
     for _ in range(config.repair_attempts):
         normal = torch.randn(batch.xy.shape, device=batch.xy.device, dtype=batch.xy.dtype, generator=generator)
         candidate = (batch.xy + sigma * normal).clamp_min(radius).minimum(upper)
-        outside, hit, missing, _ = tower_flags(
-            evaluator.dem, evaluator.blocked, candidate[pending], radius, evaluator.workspace_bytes,
-            evaluator.blocked_distance, evaluator.missing_distance)
+        outside, hit, missing, _ = evaluator.tower_flags(candidate[pending])
         accepted = torch.zeros_like(pending)
         accepted[pending] = ~(outside | hit | missing)
         result.xy[accepted] = candidate[accepted]

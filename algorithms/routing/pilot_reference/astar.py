@@ -61,7 +61,7 @@ def _segment_meets_bounds(ax, ay, bx, by, bounds):
 
 @njit(cache=True, nogil=True)
 def _astar_kernel(px, py, pz, start, end, hops, corridor, max_span, frame_w, frame_h,
-                  blocked_distance, missing_distance, dem, blocked, radius,
+                  blocked_distance, missing_distance, dem, blocked, radius, water,
                   allowed, costs, visited, prev_x, prev_y, heap, exact_nodes, cross_bounds, edge_cache,
                   phase, hold_g, stats):
     """Heap order (f, g, x, y). phase: 0 pop, 1 resume neighbours; 1–4 are x, y, direction, hop."""
@@ -108,7 +108,7 @@ def _astar_kernel(px, py, pz, start, end, hops, corridor, max_span, frame_w, fra
                             return [(sx, sy)][:0], np.int64(2)
                         stats[1] += 1
                         allowed[ny, nx] = _placeable(blocked_distance, missing_distance, dem, blocked,
-                                                     px[ny, nx], py[ny, nx], radius)
+                                                     px[ny, nx], py[ny, nx], radius, water)
                     if allowed[ny, nx] == 0:
                         hop += 1
                         continue
@@ -229,7 +229,7 @@ def _compiled_astar(state, step, width, height, start, end, hops, corridor):
         path, status = _astar_kernel(
             px, py, pz, np.array(start, np.int64), np.array(end, np.int64), hops, corridor,
             problem.constraints.max_span_m + DISTANCE_TOL_M, float(problem.frame.width), float(problem.frame.height),
-            blocked_distance, missing_distance, evaluator._dem, evaluator._blocked, float(problem.constraints.tower_radius_m),
+            blocked_distance, missing_distance, evaluator._dem, evaluator._blocked, float(problem.constraints.tower_radius_m), problem.water_query,
             allowed, costs, visited, prev_x, prev_y, heap, exact_nodes, cross_bounds,
             edge_cache, phase, hold_g, stats)
         profile["kernel_s"] += time.perf_counter() - started

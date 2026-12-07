@@ -211,7 +211,9 @@ def test_endpoints_and_nonbuilding_layers_do_not_contribute_to_the_deficit():
     for xy, status in [(np.empty((0, 2)), "no_towers"), (np.array([[21., 9.]]), "met")]:
         route = Route(xy)
         value = RouteEvaluator(p).evaluate(route)
-        assert value.is_feasible and value.objectives[-1] == 0
+        assert value.objectives[-1] == 0
+        assert value.violations["blocked_tower_count"] == len(xy)  # The added tower is too close to water.
+        assert value.is_feasible == (len(xy) == 0)
         report = clearance_report(p, route.towers)["building_clearance"]
         assert report["status"] == status and report["nearest_tower"] is None and report["nearest_tower_gap_m"] is None
 

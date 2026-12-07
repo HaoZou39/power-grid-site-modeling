@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 from pyproj import CRS
 
+from config.project_config import load_default_config
 from data_tools.scene_coordinates import local_to_lonlat, lonlat_to_local
 
 OBJECTIVE_NAMES = ("tower_count", "length_3d_m", "crossing_3d_m")
@@ -34,6 +35,7 @@ class RoutingConstraints:
     max_turn_deg: float
     road_setback_m: float
     highway_setback_m: float
+    water_setback_m: float = load_default_config().routing_constraints.water_setback_m
 
     def __post_init__(self) -> None:
         for name in self.__dataclass_fields__:
@@ -44,8 +46,8 @@ class RoutingConstraints:
             raise ValueError("max_span_m and tower_radius_m must be positive")
         if not 0 <= self.max_turn_deg <= 180:
             raise ValueError("max_turn_deg must be in [0, 180]")
-        if min(self.road_setback_m, self.highway_setback_m) < 0:
-            raise ValueError("road setbacks must be non-negative")
+        if min(self.road_setback_m, self.highway_setback_m, self.water_setback_m) < 0:
+            raise ValueError("routing setbacks must be non-negative")
 
 
 @dataclass(frozen=True)

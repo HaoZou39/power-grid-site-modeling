@@ -11,7 +11,7 @@ import numpy as np
 from shapely.geometry import Polygon
 
 from modeling.road_control import highway_building_buffer, rasterize_osm_centerlines, road_building_buffer
-from .building_clearance import BuildingIndex
+from .building_clearance import BuildingIndex, LanduseCellIndex
 from .clearance import center_distance, covered_zone_mask
 from .line_crossings import LineCrossingIndex
 from .types import RoutingConstraints, RoutingFrame, routing_objective_names
@@ -113,6 +113,17 @@ class RoutingProblem:
         if self.no_cross_zones == self.no_tower_zones or set(self.no_cross_zones) == set(self.no_tower_zones):
             return self.tower_zone_distance
         return mask_distance(covered_zone_mask(self.no_cross_zones, self.dem.shape))
+
+    @cached_property
+    def water_query(self):
+        """Packed water cells and the task setback for compiled CPU and device queries."""
+        setback = self.constraints.water_setback_m
+        if setback == 0:
+            return None
+        index = LanduseCellIndex(self.landuse, 5)
+        if index.empty:
+            return None
+        return index.words, index.occupied, index.tile_distance, setback
 
     @property
     def building_index(self):

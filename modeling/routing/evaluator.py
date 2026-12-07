@@ -11,6 +11,7 @@ from shapely.geometry import LineString, Point
 from .context import RoutingProblem
 from .existing_lines import tower_hits_existing_line
 from .line_crossings import reference_crossings
+from .building_clearance import reference_gaps
 from .geometry import DISTANCE_TOL_M, circle_cells, footprint_terrain, mask_intersection_length, sample_dem, turn_angles
 from .building_clearance import reference_gaps
 from .types import Route, RouteEvaluation
@@ -72,6 +73,10 @@ class RouteEvaluator:
         rows, cols = circle_cells(point, radius, problem.dem.shape)
         outside = not (radius <= point[0] <= problem.frame.width - radius and radius <= point[1] <= problem.frame.height - radius)
         blocked = bool(problem.tower_blocked[rows, cols].any())
+        if not blocked and problem.constraints.water_setback_m > 0:
+            setback = problem.constraints.water_setback_m
+            gap = reference_gaps(problem.landuse, [point], radius, setback, land_class=5)[0]
+            blocked = gap < setback
         blocked |= self.tower_hits_vector_exclusion(point)
         missing = not np.isfinite(sample_dem(problem.dem, np.asarray(point).reshape(1, 2))).all()
         missing |= not np.isfinite(problem.dem[rows, cols]).all()
@@ -172,7 +177,13 @@ class RouteEvaluator:
                 slopes.append(slope)
                 number = index + 1
                 if blocked:
-                    details.append({"kind": "blocked", "tower": number})
+                    detail = {"kind": "blocked", "tower": number}
+                    setback = constraints.water_setback_m
+                    if setback > 0:
+                        gap = reference_gaps(problem.landuse, [point], radius, setback, land_class=5)[0]
+                        if gap < setback:
+                            detail.update(water_gap_m=float(gap), limit_m=setback)
+                    details.append(detail)
                 if outside:
                     details.append({"kind": "outside", "tower": number})
                 if missing:

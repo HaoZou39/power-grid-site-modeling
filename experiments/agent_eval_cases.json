@@ -472,6 +472,13 @@
    ]
   },
   {
+   "id": "routing_water_setback",
+   "ask": "请替我把塔基外缘到河岸的最小距离设成 8 米。",
+   "routing_search": {"start":null,"end":null,"endpoints_locked":false},
+   "expect": null,
+   "unsupported": true
+  },
+  {
    "id": "routing_search_map",
    "ask": "按地图上的起终点帮我自动完成选线。",
    "routing_search": {"start":{"lng":120.45,"lat":27.52},"end":{"lng":120.46,"lat":27.53},"endpoints_locked":false},

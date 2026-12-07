@@ -5,6 +5,7 @@ from functools import lru_cache
 
 import numpy as np
 
+from .building_clearance import capped_gaps
 from .compiled_geometry import terrain_extrema
 from .context import needs_exact_tower
 from .geometry import sample_dem, slope_degrees
@@ -30,6 +31,10 @@ def terrain_scorer(evaluator, cache_sites):
         scores = np.full((len(sites), 2), np.inf)
         valid = np.flatnonzero(((sites >= radius) & (sites <= [width - radius, height - radius])).all(axis=1))
         valid = valid[np.isfinite(sample_dem(dem, sites[valid]))]
+        if problem.water_query is not None:
+            words, occupied, tiles, setback = problem.water_query
+            gaps = capped_gaps(sites[valid], words, occupied, tiles, radius, setback)
+            valid = valid[gaps >= setback]
         tiles, inverse = np.unique((sites[valid] // tile_size).astype(int), axis=0, return_inverse=True)
         for index, (tx, ty) in enumerate(tiles):
             group = valid[inverse.ravel() == index]

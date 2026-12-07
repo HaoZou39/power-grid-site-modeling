@@ -643,9 +643,10 @@ class RoutingConstraintsConfig:
     max_turn_deg: float
     road_setback_m: float
     highway_setback_m: float
+    water_setback_m: float
 
     def __post_init__(self) -> None:
-        for name in ("max_span_m", "tower_radius_m", "max_turn_deg", "road_setback_m", "highway_setback_m"):
+        for name in ("max_span_m", "tower_radius_m", "max_turn_deg", "road_setback_m", "highway_setback_m", "water_setback_m"):
             value = getattr(self, name)
             if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
                 raise ValueError(f"routing_constraints.{name} must be finite and nonnegative")

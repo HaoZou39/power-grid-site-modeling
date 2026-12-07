@@ -12,9 +12,10 @@ from .building_clearance import TILE_SLACK
 def _gaps(XY, COUNTS, WORDS, TILES, OUT, H: tl.constexpr, W: tl.constexpr, K,
           R: tl.constexpr, D: tl.constexpr, N: tl.constexpr, SLACK: tl.constexpr):
     i = tl.program_id(0)
-    if i % K >= tl.load(COUNTS + i // K):
-        tl.store(OUT + i, 0.)
-        return
+    if COUNTS is not None:
+        if i % K >= tl.load(COUNTS + i // K):
+            tl.store(OUT + i, 0.)
+            return
     x = tl.load(XY + 2 * i)
     y = tl.load(XY + 2 * i + 1)
     reach = tl.full((), R + D, tl.float64)
@@ -50,6 +51,15 @@ def _gaps(XY, COUNTS, WORDS, TILES, OUT, H: tl.constexpr, W: tl.constexpr, K,
     minimum = tl.min(best, 0)
     gap = tl.where(minimum >= (R + D) * (R + D), D, tl.minimum(D, tl.maximum(0., libdevice.sqrt_rn(minimum) - R)))
     tl.store(OUT + i, D - gap)
+
+
+def water_hits(xy, words, tiles, radius, setback):
+    deficits = xy.new_empty(len(xy))
+    if len(xy):
+        with torch.cuda.device(xy.device):
+            _gaps[(len(xy),)](xy.contiguous(), None, words, tiles, deficits,
+                *words.shape, 1, radius, setback, 128, TILE_SLACK, enable_fp_fusion=False)
+    return deficits > 0
 
 
 def route_deficits(xy, counts, words, tiles, radius, target):
