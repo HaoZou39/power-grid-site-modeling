@@ -230,7 +230,7 @@ def build_filtered_portfolio(
     objectives_deg: np.ndarray,
     lines: list[np.ndarray],
     distance: np.ndarray | None = None,
-    max_tortuosity: float = 1.5,
+    max_tortuosity: float | None = None,
     building_tolerance: float | None = None,
     objective_names=(),
 ) -> dict:
@@ -239,7 +239,8 @@ def build_filtered_portfolio(
     This does not call the recommendation algorithm. Routes that fail K, and routes
     whose K cannot be computed, stay in the full front and out of the filtered list.
     """
-    if isinstance(max_tortuosity, bool) or not isinstance(max_tortuosity, (int, float)) or not math.isfinite(max_tortuosity) or max_tortuosity <= 0:
+    if max_tortuosity is not None and (isinstance(max_tortuosity, bool) or not isinstance(max_tortuosity, (int, float))
+                                       or not math.isfinite(max_tortuosity) or max_tortuosity <= 0):
         raise ValueError("max_tortuosity must be a finite number > 0")
     if len(route_ids) != len(objectives_deg) or len(route_ids) != len(lines):
         raise ValueError("route ids, objectives and lines must describe the same front")
@@ -247,8 +248,8 @@ def build_filtered_portfolio(
         raise ValueError("route ids must be unique")
     objectives = np.asarray(objectives_deg, dtype=float)
     tortuosity = [horizontal_tortuosity(line) for line in lines]
-    eligible = [index for index, value in enumerate(tortuosity) if value is not None and value <= max_tortuosity]
-    rejected = [index for index, value in enumerate(tortuosity) if value is not None and value > max_tortuosity]
+    eligible = [index for index, value in enumerate(tortuosity) if value is not None and (max_tortuosity is None or value <= max_tortuosity)]
+    rejected = [index for index, value in enumerate(tortuosity) if value is not None and max_tortuosity is not None and value > max_tortuosity]
     invalid = [index for index, value in enumerate(tortuosity) if value is None]
     if len(eligible) + len(rejected) + len(invalid) != len(route_ids):
         raise RuntimeError("tortuosity split does not cover the front")
@@ -265,7 +266,7 @@ def build_filtered_portfolio(
         "recommendations": [],
         "filtered_route_ids": filtered,
         "tortuosity_k": tortuosity,
-        "max_tortuosity": float(max_tortuosity),
+        "max_tortuosity": max_tortuosity,
         "counts": {
             "all_pareto": len(route_ids),
             "a5_groups": len(groups),

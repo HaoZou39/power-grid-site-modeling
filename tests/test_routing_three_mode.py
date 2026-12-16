@@ -265,3 +265,12 @@ def _historical_portfolios():
         ids = [f"s{seed}-{int(index)}" for index in archive["route_index"]]
         distance = np.load(hausdorff / f"hausdorff_s{seed}.npy")
         yield _historical_case(count_name, ids, objectives, lines, distance)
+
+
+def test_new_portfolio_keeps_detours_and_rejects_invalid_geometry():
+    lines = [np.array([[0., 0.], [0., 6.], [10., 6.], [10., 0.]]), np.zeros((2, 2))]
+    result = build_filtered_portfolio(["long", "invalid"], np.ones((2, 3)), lines)
+    assert result["max_tortuosity"] is None
+    assert result["filtered_route_ids"] == ["long"]
+    assert result["counts"]["tortuosity_invalid"] == 1
+    assert result["counts"]["tortuosity_rejected"] == 0

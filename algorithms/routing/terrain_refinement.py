@@ -57,8 +57,7 @@ class TowerTerrainRefiner:
         local = points[max(first - 2, 0):last + 3]
         if np.any(turn_angles(local) > math.radians(problem.constraints.max_turn_deg) + 1e-12):
             return False
-        k = horizontal_tortuosity(points)
-        return k is not None and k <= self.config.max_tortuosity
+        return horizontal_tortuosity(points) is not None
 
     def refine(self, route):
         problem = self.evaluator.problem

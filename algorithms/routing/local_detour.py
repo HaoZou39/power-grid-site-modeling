@@ -126,7 +126,7 @@ def repair_local_detour(evaluator, route, *, limits, max_tortuosity, max_towers,
         if now >= deadline:
             raise SearchBudgetExhausted("time")
 
-    if not math.isfinite(max_tortuosity) or max_tortuosity <= 0:
+    if max_tortuosity is not None and (not math.isfinite(max_tortuosity) or max_tortuosity <= 0):
         raise ValueError("max_tortuosity must be positive and finite")
     p = evaluator.problem
     grid_limits = load_default_config().routing_recovery
@@ -148,7 +148,7 @@ def repair_local_detour(evaluator, route, *, limits, max_tortuosity, max_towers,
         stats["windows"] = window
         lengths = np.linalg.norm(np.diff(points, axis=0), axis=1)
         outside_length = lengths.sum() - sum(lengths[l:r].sum() for l, r in window)
-        allowance = max_tortuosity * np.linalg.norm(p.end - p.start) - outside_length
+        allowance = math.inf if max_tortuosity is None else max_tortuosity * np.linalg.norm(p.end - p.start) - outside_length
         chords = [np.linalg.norm(points[r] - points[l]) for l, r in window]
         preserved = len(route.towers) - sum(r - l - 1 for l, r in window)
         capacity = min(max_towers, grid_limits.max_route_towers) - preserved

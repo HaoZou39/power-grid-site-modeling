@@ -202,6 +202,19 @@ async function verifyRouting() {
     check(corridorView, "Corridor overview was not published");
     check(groups().length >= 2 && corridorView.bands.length === groups().length, "Saved routes lost their corridor overview");
     check(displayed.ids.length === routes.length && document.querySelector<HTMLInputElement>('input[aria-label="全选线路"]')!.checked, "Overview starts with every route selected");
+    const kInput = document.querySelector<HTMLInputElement>('input[aria-label="全局曲折系数上限"]')!;
+    await change(kInput, 1.5);
+    check(displayed.ids.length === 6 && displayed.ids.includes("route-6"), "Global K did not use a closed upper bound");
+    await change(document.querySelector<HTMLInputElement>('input[aria-label="全局曲折系数滑条"]')!, 2000);
+    check(displayed.ids.length === 11, "Global slider did not restore hidden routes");
+    button("文件").click(); await settle(); button("另存当前实验…").click(); await settle();
+    button("保存实验").click(); await settle();
+    check(saved && saved.scope.max_tortuosity === 2 && saved.candidates.length === 60 && saved.retained_ids.length === 11,
+      "Global K snapshot lost hidden candidates or the upper bound");
+    restore(saved); await settle(); await settle();
+    check(displayed.ids.length === 11, "Restoring a global K filter lost the retained routes");
+    button("重置", document.querySelector(".routing-k-limit")!).click(); await settle();
+    check(displayed.ids.length === routes.length, "Reset lost routes");
     const index = 1, band = corridorView.bands[index];
     const showGroup = document.querySelector<HTMLInputElement>('input[aria-label="显示走廊 2"]')!;
     check(showGroup && !showGroup.closest("button"), "A corridor checkbox must be a separate interactive control");

@@ -21,7 +21,6 @@ class DetourPool:
 
     def update(self, state, fallback, bounds, limits):
         cap = limits.candidate_scan_limit
-        maximum_k = state.detour_settings.routing_result.max_tortuosity
         records = state.budget.records
         # Each newly recorded evaluation is visited once. Use the existing key
         # index to keep just the last scoring of identical tower coordinates.
@@ -29,7 +28,7 @@ class DetourPool:
             for i in range(self.next_record, len(records)):
                 route, ev = records[i]
                 if ev.is_feasible:
-                    if len(self.guides) < cap and eligible(state.problem, route, ev, maximum_k):
+                    if len(self.guides) < cap and eligible(state.problem, route, ev):
                         self.guides.setdefault(route.towers.tobytes(), route)
                     continue
                 hit = ev.violations["forbidden_crossing_count"]
@@ -73,7 +72,6 @@ def detour_trials(state, fallback, bounds, window):
     remaining = min(limits.max_attempts_per_generation, released - len(pool.tried))
     if remaining <= 0:
         return
-    maximum_k = state.detour_settings.routing_result.max_tortuosity
     started = perf_counter()
     inputs, guides = pool.update(state, fallback, bounds, limits)
     next_checkpoint = 0.
@@ -89,7 +87,7 @@ def detour_trials(state, fallback, bounds, window):
         if sections is None:
             state.count("local_detour_screened")
             sections = local_conflict_windows(state.evaluator, points, limits.max_window_spans,
-                                             max_tortuosity=maximum_k, max_towers=bounds.upper)
+                                             max_tortuosity=None, max_towers=bounds.upper)
         if not sections:
             pool.pending.pop(source.key)
             pool.unsuitable[source.key] = bounds.upper
@@ -116,7 +114,7 @@ def detour_trials(state, fallback, bounds, window):
         pool.tried.add(source.key)
         state.count("local_detour_attempts")
         route, stats = repair_local_detour(state.evaluator, source.route, limits=limits,
-            max_tortuosity=maximum_k, max_towers=bounds.upper, checkpoint=state.checkpoint, guides=guides, window=sections)
+            max_tortuosity=None, max_towers=bounds.upper, checkpoint=state.checkpoint, guides=guides, window=sections)
         state.count("local_detour_seconds", stats["elapsed_s"])
         status = stats["status"]
         candidate = None

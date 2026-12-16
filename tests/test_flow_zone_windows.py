@@ -68,7 +68,7 @@ def test_precise_conflict_located_even_after_parent_left_population(kind):
     assert fm.stats["fm_zone_conflict_routes"] == fm.stats["fm_zone_targets_selected"] == 1
 
 
-@pytest.mark.parametrize("proposed_y,qualified", [(238., True), (224., False), (315., False)])
+@pytest.mark.parametrize("proposed_y,qualified", [(238., True), (224., False), (315., True)])
 def test_zone_candidate_must_pass_complete_line_and_publication_gates(monkeypatch, proposed_y, qualified):
     fm, state = setup_flow(max_span=128)
     score(state, line(224))
@@ -80,7 +80,7 @@ def test_zone_candidate_must_pass_complete_line_and_publication_gates(monkeypatc
     else:
         assert ev.is_feasible
         assert (horizontal_tortuosity(proposed.points(state.problem.start, state.problem.end))
-                <= load_default_config().routing_result.max_tortuosity) == qualified
+                > load_default_config().routing_result.max_tortuosity) == (proposed_y == 315.)
 
     def sample(_model, _scene, patches, counts, conditions, a, b, span, profile, generator, *, parent_uv, zone_rows):
         assert zone_rows.tolist() == [True]

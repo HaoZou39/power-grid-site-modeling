@@ -1,5 +1,5 @@
 import { captureFilterSnapshot, type FilterCaseContext, type FilterSnapshot } from "../results/filter_snapshot.js";
-import { rankThroughThresholds, sortRankingRows, type RankingDisplaySort, type RankingStage } from "../results/ranking_pipeline.js";
+import { type RankingRow, rankThroughThresholds, sortRankingRows, type RankingDisplaySort, type RankingStage } from "../results/ranking_pipeline.js";
 import { routeGeometryKey } from "./routing_review.js";
 import { routeMetricsPending, routeRankingValue, routingCandidateRecord, type RoutingSolution, type RoutingSortKey } from "./routing_result.js";
 
@@ -7,6 +7,15 @@ export type CorridorRanking = {
   id: string; routes: RoutingSolution[]; stages: RankingStage<RoutingSortKey>[];
   sort: RankingDisplaySort<RoutingSortKey>;
 };
+
+export function applyGlobalLimit(rows: RankingRow<RoutingSolution>[], limit: unknown) {
+  if (typeof limit !== "number") return rows;
+  return rows.map(row => {
+    if (row.state !== "active") return row;
+    const k = routeRankingValue(row.item, "tortuosity_k");
+    return k !== null && k <= limit ? row : { ...row, state: "filtered" as const, filteredAt: null };
+  });
+}
 
 /** Save the whole workspace; each corridor owns its rules and ordering. */
 export function captureRoutingWorkspace(context: FilterCaseContext, routes: RoutingSolution[],
@@ -18,7 +27,7 @@ export function captureRoutingWorkspace(context: FilterCaseContext, routes: Rout
     const result = rankThroughThresholds(scope.routes, scope.stages, routeRankingValue);
     const rows = sortRankingRows(result.rows, scope.sort?.key ?? null, scope.sort?.direction ?? "ascending", routeRankingValue);
     return [scope.id, { candidate_ids: scope.routes.map(route => route.id),
-      retained_ids: rows.filter(row => row.state === "active").map(row => row.item.id),
+      retained_ids: applyGlobalLimit(rows, context.scope.max_tortuosity).filter(row => row.state === "active").map(row => row.item.id),
       stages: scope.stages.map((stage, index) => ({ ...stage, retained_count: result.retainedByStage[index] })),
       display_sort: scope.sort ? { ...scope.sort } : null }];
   }));

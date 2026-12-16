@@ -6,7 +6,6 @@ import time
 import numpy as np
 import torch
 
-from config.project_config import load_default_config
 from modeling.routing.evaluator import RouteEvaluator
 from modeling.routing.tensor_types import TowerBatch
 from ..strict_seed import eligible
@@ -266,13 +265,12 @@ class FlowRewriter:
         if not len(indices):
             return
         checked = RouteEvaluator(state.problem)
-        max_k = load_default_config().routing_result.max_tortuosity
         seen = set()
         valid = []
         for route in clean.take(indices).routes():
             key = route.towers.tobytes()
             accepted = (key not in seen and key not in state.host.candidates and
-                        eligible(state.problem, route, checked.evaluate(route), max_k))
+                        eligible(state.problem, route, checked.evaluate(route)))
             valid.append(accepted)
             if accepted:
                 seen.add(key)

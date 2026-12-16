@@ -94,7 +94,7 @@ def test_recovered_route_reaches_real_evolution_and_exact_archive(monkeypatch, b
 
 
 @pytest.mark.parametrize("gate", ["tortuosity", "building_clearance"])
-def test_hard_feasible_seed_failing_publication_filter_still_triggers_recovery(monkeypatch, gate):
+def test_only_clearance_filter_triggers_recovery_for_hard_feasible_seed(monkeypatch, gate):
     landuse = np.zeros((32, 32), dtype=np.int32)
     if gate == "building_clearance":
         landuse[10, 15] = 2
@@ -106,6 +106,10 @@ def test_hard_feasible_seed_failing_publication_filter_still_triggers_recovery(m
     assert RouteEvaluator(p).evaluate(route).is_feasible
     fixed_initial_route(monkeypatch, route)
     result = routing_search(p, small_config())
+    if gate == "tortuosity":
+        assert result.execution["initialization_recovery"]["status"] == "skipped"
+        assert result.evaluations[0].is_feasible
+        return
     assert result.execution["initialization_recovery"]["status"] == "found"
     assert result.execution["phase_evaluations"]["initialization_recovery"] == 1
 

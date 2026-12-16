@@ -89,6 +89,7 @@ def write_three_mode_documents(directory: Path, header: dict, geometries: list[d
     })
     counts = portfolio["counts"]
     limit = portfolio["max_tortuosity"]
+    rule = "manual-k" if limit is None else f"tortuosity<={limit:g}-before-a5"
     legacy_bend = "bend3-" if geometries and "bend_sum_rad" in geometries[0]["objectives"] else ""
     building_rule = ""
     if portfolio.get("building_clearance_merge_tolerance_m") is not None:
@@ -100,7 +101,7 @@ def write_three_mode_documents(directory: Path, header: dict, geometries: list[d
         "scene_id": header.get("scene_name"),
         "experiment_id": experiment_id,
         "data_version": header.get("data_version"),
-        "algorithm_version": f"A5-hausdorff20-tower0-length30-{legacy_bend}crossing10{building_rule}{count_rule}+tortuosity<={limit:g}-before-a5",
+        "algorithm_version": f"A5-hausdorff20-tower0-length30-{legacy_bend}crossing10{building_rule}{count_rule}+{rule}",
         "source_revision": provenance.get("source_revision"),
         "all_pareto_count": len(geometries),
         **({"clearance_screen": portfolio["clearance_screen"]} if screened is not None else {}),
@@ -108,6 +109,7 @@ def write_three_mode_documents(directory: Path, header: dict, geometries: list[d
         "filtered_route_ids": filtered,
         **({"terrain_refinement": portfolio["terrain_refinement"]} if "terrain_refinement" in portfolio else {}),
         "max_tortuosity": limit,
+        "search_preferred_k": portfolio.get("search_preferred_k"),
         "tortuosity_eligible_count": counts["tortuosity_eligible"],
         "tortuosity_rejected_count": counts["tortuosity_rejected"],
         "tortuosity_invalid_count": counts["tortuosity_invalid"],
@@ -115,7 +117,7 @@ def write_three_mode_documents(directory: Path, header: dict, geometries: list[d
         "recommended_count": None,
         "files": {
             "all_pareto": {"name": ALL_PARETO_NAME, "source": "result.pareto_indices"},
-            "groups": {"name": GROUPS_NAME, "source": "A5 after the tortuosity limit, trace only"},
+            "groups": {"name": GROUPS_NAME, "source": "A5 after geometry validation, trace only"},
             "recommendations": {"name": RECOMMENDATIONS_NAME, "source": "unused by the two-mode display"},
             "published": {"name": "routes.json", "source": "result.published_indices"},
         },
@@ -257,7 +259,7 @@ def build_from_result(problem: RoutingProblem, result: RoutingResult, form: dict
         candidates = [evaluated_route_report(problem, result.routes[i], evaluations[i], f"route-{i + 1:06d}", is_pareto=True)
                       for i in front]
     tolerance = config.building_clearance_merge_tolerance_m if problem.building_clearance_target_m is not None else None
-    portfolio = _portfolio(candidates, problem.objective_names, config.max_tortuosity, tolerance)
+    portfolio = _portfolio(candidates, problem.objective_names, None, tolerance)
     if tolerance is not None:
         portfolio["building_clearance_merge_tolerance_m"] = tolerance
     started = time.perf_counter()
@@ -267,10 +269,11 @@ def build_from_result(problem: RoutingProblem, result: RoutingResult, form: dict
     screened = None
     if threshold is not None:
         screened = _screened_refined_front(problem, candidates, geometries)
-        portfolio = _portfolio([row["terrain_variant"] for row in screened], problem.objective_names, config.max_tortuosity)
+        portfolio = _portfolio([row["terrain_variant"] for row in screened], problem.objective_names, None)
         counts = {"qualified": qualified, "qualified_front": len(candidates), "refined": len(representatives), "refined_front": len(screened)}
         portfolio["clearance_screen"] = {"threshold_m": threshold, **counts}
         portfolio["counts"].update(all_pareto=len(geometries), **counts)
+    portfolio["search_preferred_k"] = config.max_tortuosity
     portfolio["terrain_refinement"] = {"seconds": elapsed, "reevaluated_routes": reevaluated,
         "criterion": "tower_footprint_range_m", "range_tolerance_m": config.terrain_range_tolerance_m,
         "step_m": config.terrain_step_m, "directions": config.terrain_directions, "passes": config.terrain_passes,
@@ -334,8 +337,8 @@ def refine_display_routes(geometries, filtered_ids, evaluator, config, reporter=
             raise RuntimeError(f"塔位微调增加了既有线路交叉次数：{route_id}")
         points = improved.points(evaluator.problem.start, evaluator.problem.end)
         k = horizontal_tortuosity(points)
-        if k is None or k > config.max_tortuosity:
-            raise RuntimeError(f"塔位微调超出曲折系数上限：{route_id}")
+        if k is None:
+            raise RuntimeError(f"塔位微调后的曲折系数无效：{route_id}")
         for key in ("length_3d_m", "crossing_3d_m"):
             metrics[key + "_delta"] = variant["objectives"][key] - source["objectives"][key]
         variant.update(terrain_refinement=metrics, tortuosity_k=k, tortuosity_status="ok")

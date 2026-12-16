@@ -1,5 +1,6 @@
 import { useFilterCaseSource, type FilterCaseSource } from "../results/use_filter_case_source.js";
-import { captureRoutingWorkspace } from "./routing_filter_snapshot.js";
+import { TortuosityLimit } from "./tortuosity_limit.js";
+import { applyGlobalLimit, captureRoutingWorkspace } from "./routing_filter_snapshot.js";
 import type { RankingStage } from "../results/ranking_pipeline.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useDraggablePanel } from "../map/use_draggable_panel";
@@ -84,6 +85,9 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
   if (!holding) frozenVisibleIds.current = null;
   // 工作区身份是 resultLoad。塔位、重评和约束会换 bundle 引用，不能据此清空筛选。
   const resultKey = routingViewScope(state.resultLoad);
+  const savedLimit = state.filterSnapshot?.scope.max_tortuosity;
+  const [{ limit }, changeLimit] = useScopedState<{ limit: number | null }>(resultKey, "global-k",
+    { limit: typeof savedLimit === "number" ? savedLimit : null });
   const [{ mapMode, focusGroupId, focusMemberIds, cameraCommand, showAllCorridorRoutes, manualRouteIds }, updateView] = useScopedState<{
     mapMode: RankingMapMode; focusGroupId: string | null; focusMemberIds: string[];
     cameraCommand: RoutingCorridorView["cameraCommand"]; showAllCorridorRoutes: boolean; manualRouteIds: string[] | null;
@@ -123,8 +127,8 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
     `${state.displayMode}:${activeFocusGroupId ?? "all"}`);
   const hiddenTurnStageIndex = ranking.stages.findIndex(({ key }) => key === "bend_sum_rad");
   const hasHiddenTurnCondition = hiddenTurnStageIndex >= 0 || displaySort?.key === "bend_sum_rad";
-  const displayRows = useMemo(() => sortRankingRows(ranking.result.rows, displaySort?.key ?? null,
-    displaySort?.direction ?? "ascending", routeRankingValue), [ranking.result.rows, displaySort]);
+  const displayRows = useMemo(() => sortRankingRows(applyGlobalLimit(ranking.result.rows, limit), displaySort?.key ?? null,
+    displaySort?.direction ?? "ascending", routeRankingValue), [ranking.result.rows, displaySort, limit]);
   const workspaceScopes = (groups.length ? groups.map(group => ({ id: group.id,
     routes: sourceRoutes.filter(route => group.member_route_ids.includes(route.id)) })) : [{ id: "all", routes: sourceRoutes }]).map(scope => {
     const key = `${state.displayMode}:${scope.id}`;
@@ -139,16 +143,18 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
   const captureFilter = state.bundle && state.resultTask ? () => captureRoutingWorkspace({
     problem_type: "routing", scene_name: state.bundle!.scene_name, source_experiment_id: state.loadedExperimentId,
     scene_version: { ...(state.filterSnapshot?.scene_version ?? {}), ...(state.bundle!.data_version ?? {}) },
-    scope: { display_mode: "filtered", corridor_id: activeFocusGroupId, save_all_candidates: true },
+    scope: { display_mode: "filtered", corridor_id: activeFocusGroupId, save_all_candidates: true, max_tortuosity: limit },
     context: { frame: state.bundle!.frame, task: state.resultTask, objective_names: state.bundle!.objective_names,
       metric_units: { min_building_clearance_m: "m", existing_line_crossing_count: "次", bend_sum_rad: "degree", max_turn_deg: "degree" },
       ...(corridorResult.snapshot ? { corridor_grouping: corridorResult.snapshot } : {}) },
   }, sourceRoutes, state.routeNumbers, workspaceScopes) : undefined;
-  const workspaceRows = workspaceScopes.flatMap(scope => rankThroughThresholds(scope.routes, scope.stages, routeRankingValue).rows);
+  const localRows = workspaceScopes.flatMap(scope => rankThroughThresholds(scope.routes, scope.stages, routeRankingValue).rows);
+  const workspaceRows = applyGlobalLimit(localRows, limit);
+  const excludedByLimit = new Set(workspaceRows.filter(row => row.state === "filtered" && row.filteredAt === null).map(row => row.item.id));
   const workspaceRetainedIds = workspaceRows.filter(row => row.state === "active").map(row => row.item.id);
   const filteredSelection = workspaceRows.some(row => row.item.id === selectedId && row.state === "filtered") ? selectedId : null;
   useFilterCaseSource(String(resultKey), captureFilter ? { total: sourceRoutes.length, retained: workspaceRetainedIds.length,
-    hasFilter: workspaceScopes.some(scope => hasRankingFilter(scope.routes, scope.stages, routeRankingValue)), capture: captureFilter } : null, onFilterSourceChange);
+    hasFilter: limit !== null || workspaceScopes.some(scope => hasRankingFilter(scope.routes, scope.stages, routeRankingValue)), capture: captureFilter } : null, onFilterSourceChange);
   function changeColumnSort(field: RoutingSortKey) {
     const next = nextRankingDisplaySort(displaySort, field);
     setDisplaySort(next);
@@ -208,7 +214,8 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
     : effectiveMapMode === "grouped" && groups.length
       ? groupedMemberRouteIds(groups, activeIds, compared, activeFocusGroupId)
       : rankingMapIds(displayRows, routeId, effectiveMapMode);
-  const rankedVisibleRouteIds = manualShownIds?.filter((id) => corridorIds.has(id)) ?? autoRankedIds;
+  const rankedVisibleRouteIds = (manualShownIds?.filter((id) => corridorIds.has(id)) ?? autoRankedIds)
+    .filter(id => showAllCorridorRoutes || !excludedByLimit.has(id));
   const computedVisibleIds = effectiveMapMode === "grouped" && manualRouteIds === null
     ? [...new Set([...rankedVisibleRouteIds, ...pendingRouteIds])]
     : rankedVisibleRouteIds;
@@ -299,7 +306,7 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
   useEffect(() => { onCorridorViewChange(corridorView); }, [corridorView, onCorridorViewChange]);
   useEffect(() => () => onCorridorViewChange(null), [onCorridorViewChange]);
   const countText = focusedGroup
-    ? `走廊 ${groups.findIndex((group) => group.id === activeFocusGroupId) + 1} · ${rankingRoutes.length} 条 · 筛选后 ${ranking.result.active.length} 条`
+    ? `走廊 ${groups.findIndex((group) => group.id === activeFocusGroupId) + 1} · ${rankingRoutes.length} 条 · 筛选后 ${activeIds.length} 条`
     : `${sourceRoutes.length} 条 · 筛选后 ${workspaceRetainedIds.length} 条`;
   function toggleCorridorRoutes() {
     updateView((current) => ({ ...current, mapMode: "grouped", showAllCorridorRoutes: !current.showAllCorridorRoutes, manualRouteIds: null }));
@@ -320,6 +327,13 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
       {!activeFocusGroupId && <div className="routing-scene-brief" title="当前场景信息">
         <strong>{sceneName}</strong>{frame && <span>{frame.width} × {frame.height} 格 · {Math.abs(frame.transform[0]).toFixed(2)} m/格 · {frame.crs}</span>}
       </div>}
+      {portfolio?.maxTortuosity != null && <p>旧版结果已按 K ≤ {portfolio.maxTortuosity} 筛选，仅显示原清单保存的方案。</p>}
+      {groups.length > 0 && (!activeFocusGroupId || limit !== null) && <TortuosityLimit
+        routes={sourceRoutes} value={limit} remaining={workspaceRetainedIds.length}
+        onChange={next => {
+          changeLimit(() => ({ limit: next }));
+          updateView(current => ({ ...current, showAllCorridorRoutes: false }));
+        }} />}
       {(resultStale || state.constraintsPending) && <p role="status">{state.constraintsPending
         ? "当前工程约束已更新，线路指标待重新评价。" : "当前输入已变化，线路指标来自上次评价。"}</p>}
       {groups.length > 0 && !activeFocusGroupId && <section className="corridor-groups" aria-label="线路走廊分组">
@@ -332,14 +346,14 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
           const memberIds = new Set(group.member_route_ids);
           const members = sourceRoutes.filter((route) => memberIds.has(route.id) && retainedSet.has(route.id));
           const metrics = averageCorridorMetrics(members);
-          const representative = sourceRoutes.find(route => route.id === group.representative_route_id);
+          const representative = members.find(route => route.id === group.representative_route_id) ?? members[0];
           const color = corridorColor(index);
           return <div key={group.id} className="corridor-group-card" style={{ "--corridor-color": color } as CSSProperties}>
             <DisplayCheck label={`显示走廊 ${index + 1}`} title="勾选后显示该走廊的线路" scope={group.member_route_ids} shown={shownIds} onToggle={toggleDisplayed} />
             <button type="button" className="corridor-group-button"
               title={`均值按当前保留方案计算：三维长度、投资预算，以及每条线路最大跨越档距的组内平均值。待评价线路不计入长度和跨越平均。成员到代表最大走向差 ${group.max_member_distance_m.toFixed(1)} m`}
               aria-pressed={activeFocusGroupId === group.id} onClick={() => focusCorridor(group.id)}>
-              <span className="corridor-group-label">走廊 {index + 1} · 代表线路 {state.routeNumbers[group.representative_route_id] ?? "—"}</span>
+              <span className="corridor-group-label">走廊 {index + 1} · 代表线路 {representative ? state.routeNumbers[representative.id] : "—"}</span>
               <span>方案 {group.member_route_ids.length} 条 · 当前保留 {retained} 条</span>
               <span>代表线路曲折系数 K {representative ? tortuosityText(representative) : "—"} · 平均投资预算 {formatFinite(metrics.budget, 2) || "—"} 万元</span>
               <span>平均线路长度 {formatFinite(metrics.length) || "—"} m · 平均单线最大跨越长度 {formatFinite(metrics.maxCrossing) || "—"} m</span>
@@ -390,7 +404,7 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
           return <tr key={route.id} className={rowState === "filtered" ? "ranking-filtered" : rowState === "unavailable" ? "ranking-unavailable" : undefined} aria-selected={route.id === selectedId}>
             <td><input type="checkbox" disabled={comparisonFrozen || comparisonDisabled(route.is_feasible === true && !routeMetricsPending(route), rowState === "filtered", compared.includes(route.id))} aria-label={`对比线路 ${number}`} checked={compared.includes(route.id)} onChange={() => toggleCompared(route.id)} /></td>
             <td><span className="routing-route-id"><DisplayCheck label={`显示线路 ${number}`} scope={[route.id]} shown={shownIds} onToggle={toggleDisplayed} /><button type="button" aria-label={`线路 ${number}`} onClick={() => selectRoute(route.id)}>{number}{routeMetricsPending(route) ? " · 待评价" : route.is_feasible ? "" : " · 不可行"}</button></span>
-              {rowState === "filtered" && <span>已筛除·第{filteredAt}轮</span>}
+              {rowState === "filtered" && <span>{filteredAt === null ? "超出全局 K 上限" : `已筛除·第${filteredAt}轮`}</span>}
               {rowState === "unavailable" && <span>指标不可用</span>}
               {routeMetricsPending(route) && <span>待评价</span>}
               {protectedDisplay.outsideFilter && route.id === selectedId && <span>已超出当前筛选条件</span>}

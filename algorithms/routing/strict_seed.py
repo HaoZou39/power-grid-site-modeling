@@ -16,12 +16,12 @@ class SearchBudgetExhausted(Exception):
     pass
 
 
-def eligible(problem, route, evaluation, max_tortuosity):
-    """Apply the same hard, horizontal-length and optional clearance gates as publication."""
+def eligible(problem, route, evaluation, max_tortuosity=None):
+    """Apply engineering and clearance checks, optionally within a short-path search."""
     if not evaluation.is_feasible:
         return False
     k = horizontal_tortuosity(route.points(problem.start, problem.end))
-    if k is None or k > max_tortuosity:
+    if k is None or (max_tortuosity is not None and k > max_tortuosity):
         return False
     clearance = problem.building_clearance_filter_m
     return clearance is None or bool((problem.building_index.gaps(

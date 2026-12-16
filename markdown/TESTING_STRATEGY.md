@@ -715,3 +715,7 @@ The route favorites browser fixture reopens reports from two evaluation contexts
 Routing browser regressions also verify failed land-use publication prevents job submission, successful publication completes before submission, and removed scheduling/FM mode controls and explanatory blocks stay absent. Routing task tests distinguish current UI search settings from historical task roundtrips; Jobs regression tests cover cancellation and terminal-state protection.
 
 `tests/test_adjustments.py` covers final geometry differences, concurrent retries, matching evaluator results, case inheritance and assistant queries in both modes. The routing frontend regression also checks tower identity across insertion, movement and deletion.
+
+## Routing corridor qualification
+
+Freeze archived inputs and seed triples. Generate independent feasible witnesses on the same real maps using a separate sampled visibility graph. Store the witness geometry apart from the endpoint manifest. Select cases by baseline failures only, before examining experimental results. Distinguish newly visible routes from newly found routes and verify every displayed variant with the reference evaluator. A local solver failure or a length-bounded cut cannot prove engineering infeasibility.

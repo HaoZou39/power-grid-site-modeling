@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Literal
@@ -86,6 +87,10 @@ class FilterSnapshot(SnapshotModel):
         return self
 
     def verify_rankings(self, metrics: dict[str, dict[str, float | None]]) -> None:
+        limit = self.scope.get("max_tortuosity")
+        if limit is not None and (self.ranking_scopes is None or type(limit) not in (int, float)
+                                  or limit < 1 or limit > 1e308 or not math.isfinite(limit)):
+            raise ValueError("走廊曲折系数上限须为不小于 1 的有限数")
         if self.ranking_scopes is None:
             _verify_ranking(list(metrics), metrics, self.stages, self.display_sort, self.retained_ids)
             return
@@ -96,13 +101,13 @@ class FilterSnapshot(SnapshotModel):
         if len(scoped_ids) != len(metrics) or set(scoped_ids) != metrics.keys():
             raise ValueError("走廊范围必须完整且不重复地覆盖全部候选")
         for scope in scopes:
-            _verify_ranking(scope.candidate_ids, metrics, scope.stages, scope.display_sort, scope.retained_ids)
+            _verify_ranking(scope.candidate_ids, metrics, scope.stages, scope.display_sort, scope.retained_ids, limit)
         if self.retained_ids != [key for scope in scopes for key in scope.retained_ids]:
             raise ValueError("最终保留顺序与各走廊筛选记录不一致")
 
 
 def _verify_ranking(ids: list[str], metrics: dict[str, dict[str, float | None]], stages: list[FilterStage],
-                    display_sort: FilterSort | None, retained_ids: list[str]) -> None:
+                    display_sort: FilterSort | None, retained_ids: list[str], limit: float | None = None) -> None:
     if not ids:
         raise ValueError("筛选范围必须包含候选")
     if len({stage.key for stage in stages}) != len(stages):
@@ -128,6 +133,8 @@ def _verify_ranking(ids: list[str], metrics: dict[str, dict[str, float | None]],
             raise ValueError("轮次保留数量与候选快照不一致")
     if display_sort:
         active = sort(active, display_sort)
+    if limit is not None:
+        active = [key for key in active if (k := metrics[key].get("tortuosity_k")) is not None and k <= limit]
     if active != retained_ids:
         raise ValueError("最终保留顺序与筛选记录不一致")
 

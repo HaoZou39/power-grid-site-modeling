@@ -211,3 +211,22 @@ def test_edited_geometry_is_preserved_without_counting_it_as_feasible(tmp_path):
     saved = json.loads((directory / "routes.json").read_text(encoding="utf-8"))["routes"][-1]
     assert saved["id"] == row["id"] and [(p["x"], p["y"]) for p in saved["points"]] == [(p["x"], p["y"]) for p in row["points"]]
     assert saved["is_feasible"] is None and saved["manual_edit_pending_evaluation"] is True
+
+
+def test_global_upper_bound_applies_after_local_rounds_and_is_reversible():
+    data = snapshot()
+    ids = [item["id"] for item in data["candidates"]]
+    for i, item in enumerate(data["candidates"]):
+        item["metrics"]["tortuosity_k"] = 1 + i / 10
+    scope = dict(candidate_ids=ids, retained_ids=ids[:3], display_sort=None,
+                 stages=[dict(key="length", lower=0, upper=8, direction="ascending", retained_count=8)])
+    data.update(stages=[], display_sort=None, ranking_scopes={"a": scope}, retained_ids=ids[:3])
+    data["scope"]["max_tortuosity"] = 1.2
+    assert FilterSnapshot.model_validate(data).scope["max_tortuosity"] == 1.2
+    for invalid in (True, "1.2", 0, float("inf"), 3):
+        data["scope"]["max_tortuosity"] = invalid
+        with pytest.raises(ValueError):
+            FilterSnapshot.model_validate(data)
+    data["scope"]["max_tortuosity"] = None
+    data["retained_ids"] = scope["retained_ids"] = ids[:8]
+    assert FilterSnapshot.model_validate(data).retained_ids == ids[:8]

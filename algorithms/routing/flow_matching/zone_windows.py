@@ -4,7 +4,6 @@ from heapq import nsmallest
 
 import numpy as np
 
-from config.project_config import load_default_config
 from modeling.routing.compiled_evaluator import CompiledRouteEvaluator
 from modeling.routing.geometry import DISTANCE_TOL_M
 from .model import TOWER_COUNTS
@@ -71,7 +70,6 @@ class ZoneWindowPool:
             index = problem.zone_index
 
         records = state.budget.records
-        max_length = load_default_config().routing_result.max_tortuosity * np.linalg.norm(problem.end - problem.start)
         def candidates():
             for idx in range(self.cursor, len(records)):
                 route, ev = records[idx]
@@ -124,7 +122,7 @@ class ZoneWindowPool:
                 angles = np.arctan2(np.abs(cross), np.sum(delta[:-1] * delta[1:], axis=1))
                 turns = np.flatnonzero(angles > np.deg2rad(problem.constraints.max_turn_deg) + 1e-12)
             window = conflict_window(points, tower_hits, span_hits, problem.constraints.max_span_m,
-                                     geometry_valid, turns=turns, max_length=max_length)
+                                     geometry_valid, turns=turns)
             if window is None or anchor_key(window) in seen:
                 continue
             seen.add(anchor_key(window))

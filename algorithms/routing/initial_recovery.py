@@ -17,7 +17,7 @@ def recover_initial_population(initial, evaluator, budget, report):
             and "global_injection" in state.config.pilot.enabled_mechanisms):
         state.detour_settings = settings
         state.diagnostics["local_detour_limits"] = asdict(settings.routing_detour)
-    if any(eligible(problem, route, checked, limit) for route, checked in budget.records):
+    if any(eligible(problem, route, checked) for route, checked in budget.records):
         return {"status": "skipped", "reason": "eligible_seed", "max_tortuosity": limit}
 
     def checkpoint():
@@ -55,7 +55,7 @@ def recover_initial_population(initial, evaluator, budget, report):
     else:
         candidate = state.score(route, window)
         checked = candidate.evaluation if candidate is not None else None
-    if checked is None or not eligible(problem, route, checked, limit):
+    if checked is None or not eligible(problem, route, checked):
         stats["status"] = "evaluation_rejected"
         report("initialization", "补充路线未通过搜索评价，继续使用原种群优化")
         return stats
