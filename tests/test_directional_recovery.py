@@ -3,7 +3,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from algorithms.routing import global_recovery as recovery
+from algorithms.routing import global_recovery as recovery, recovery_links as links
 from config.project_config import load_default_config
 from modeling.routing.compiled_evaluator import CompiledRouteEvaluator
 from test_routing_context import make_problem
@@ -12,10 +12,10 @@ from test_routing_context import make_problem
 def test_incoming_direction_and_remaining_distance_precede_expensive_checks(monkeypatch):
     limits = load_default_config().routing_global_recovery
     ev = CompiledRouteEvaluator(make_problem())
-    source = recovery._HeadingLayer(1, np.array([[10., 8.]]), limits.heading_bins)
+    source = links._HeadingLayer(1, np.array([[10., 8.]]), limits.heading_bins)
     source.costs[0, :2] = [8, 10]
     source.directions[0, :2] = [[1, 0], [0, 1]]
-    target = recovery._HeadingLayer(2, np.array([[9., 9.], [9., 7.], [6., 8.], [11., 7.]]),
+    target = links._HeadingLayer(2, np.array([[9., 9.], [9., 7.], [6., 8.], [11., 7.]]),
                                     limits.heading_bins)
     calls = []
     check = ev.spans_allowed
@@ -26,7 +26,7 @@ def test_incoming_direction_and_remaining_distance_precede_expensive_checks(monk
 
     monkeypatch.setattr(ev, "spans_allowed", record)
     audit = dict(span_checks=0, allowed_spans=0)
-    recovery._extend_heading_paths(source, target, False, ev, limits, 32., dict(span_checks=0), audit, lambda: None)
+    links._extend_heading_paths(source, target, False, ev, limits, 32., dict(span_checks=0), audit, lambda: None)
     assert calls == [[9., 9.], [11., 7.]]
     assert audit["turn_rejected"] == audit["length_rejected"] == 1
     assert target.costs[0].min() == pytest.approx(10 + np.sqrt(2))
@@ -38,8 +38,8 @@ def test_prefilter_matches_exhaustive_shortest_prefix_per_heading():
     ev = CompiledRouteEvaluator(make_problem(no_cross_zones=[[[13, 7], [18, 3], [19, 9]]]))
     limits = load_default_config().routing_global_recovery
     rng = np.random.default_rng(402)
-    prev = recovery._HeadingLayer(1, rng.uniform(2, 20, (20, 2)), limits.heading_bins)
-    next_layer = recovery._HeadingLayer(2, rng.uniform(5, 28, (30, 2)), limits.heading_bins)
+    prev = links._HeadingLayer(1, rng.uniform(2, 20, (20, 2)), limits.heading_bins)
+    next_layer = links._HeadingLayer(2, rng.uniform(5, 28, (30, 2)), limits.heading_bins)
     for i in range(len(prev.xy)):
         for j in range(4):
             angle = rng.uniform(-np.pi, np.pi)
@@ -58,7 +58,7 @@ def test_prefilter_matches_exhaustive_shortest_prefix_per_heading():
                 cost = prev.costs[i, k] + dist
                 if unit @ prev.directions[i, k] >= 0 and cost + np.linalg.norm(ev.problem.end - b) <= cap:
                     expected[j, h] = min(expected[j, h], cost)
-    recovery._extend_heading_paths(prev, next_layer, False, ev, limits, cap, dict(span_checks=0),
+    links._extend_heading_paths(prev, next_layer, False, ev, limits, cap, dict(span_checks=0),
                                    dict(span_checks=0, allowed_spans=0), lambda: None)
     np.testing.assert_allclose(next_layer.costs, expected)
 
@@ -124,11 +124,44 @@ def test_interior_mask_never_skips_a_legal_span():
 def test_lookahead_prefers_open_exit_but_retains_the_other_arrival(depth):
     ev = CompiledRouteEvaluator(make_problem(no_cross_zones=[[[14, 3], [17, 3], [17, 10], [14, 10]]]))
     limits = replace(load_default_config().routing_global_recovery, lookahead_layers=depth)
-    layer = recovery._HeadingLayer(1, np.array([[9., 6.], [9., 15.]]), limits.heading_bins)
+    layer = links._HeadingLayer(1, np.array([[9., 6.], [9., 15.]]), limits.heading_bins)
     layer.directions[:, 0] = [1, 0]
     layer.costs[:, 0] = [8, 12]
     pools = [ev.problem.start[None], layer.xy, np.array([[21., 11.]]), ev.problem.end[None]]
     audit = dict(span_checks=0, allowed_spans=0)
-    recovery._prioritize(layer, pools, ev, limits, 45, dict(span_checks=0), audit, lambda: None)
+    links._prioritize(layer, pools, ev, limits, 45, dict(span_checks=0), audit, lambda: None)
     assert layer.order.tolist() == [1, 0]
     assert audit["preview_exits"] == depth
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_join_requires_a_valid_turn_on_both_sides(side):
+    ev = CompiledRouteEvaluator(make_problem())
+    limits = load_default_config().routing_global_recovery
+    left = [links._start(ev.problem.start[None], limits), links._HeadingLayer(1, np.array([[9., 8.]]), 1)]
+    right = [links._start(ev.problem.end[None], limits), links._HeadingLayer(1, np.array([[19., 8.]]), 1)]
+    for layer, dx in [(left[-1], 1), (right[-1], -1)]:
+        layer.costs[0, 0] = 10.
+        layer.directions[0, 0] = [dx, 0.]
+        layer.parents[0, 0] = 0
+    def candidates():
+        return list(links._join(left, right, ev, limits, 45., dict(span_checks=0),
+                                dict(span_checks=0, allowed_spans=0), lambda: None))
+    route, = candidates()
+    np.testing.assert_array_equal(route.towers, [[9, 8], [19, 8]])
+    (left if side == "left" else right)[-1].directions *= -1
+    assert not candidates()
+
+
+def test_reverse_search_preserves_a_longer_approach_hidden_by_heading_bin():
+    p = make_problem(end=(13, 22))
+    ev = CompiledRouteEvaluator(p)
+    limits = replace(load_default_config().routing_global_recovery, max_layer_jump=1)
+    pools = [p.start[None], np.array([[9., 7.], [9., 6.5]]), np.array([[14., 8.]]),
+             np.array([[12.55, 14.]]), p.end[None]]
+    attempt = dict(span_checks=0, allowed_spans=0, over_tower_limit=0)
+    args = (pools, ev, limits, 40., dict(span_checks=0), attempt, lambda: None)
+    assert not list(links._connect_landings(*args))
+    routes = list(links.meet_in_middle(*args))
+    assert routes and ev.evaluate(routes[0]).is_feasible
+    np.testing.assert_array_equal(routes[0].towers[0], [9, 6.5])

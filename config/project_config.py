@@ -521,6 +521,8 @@ class RoutingGlobalRecoveryConfig:
     guidance_strength: float
     lookahead_layers: int
     probe_width: int
+    bidirectional: bool
+    join_width: int
     max_landings: int
     sampling_windows: list[list[float]]
     sampling_jitter_fraction: float
@@ -547,6 +549,10 @@ class RoutingGlobalRecoveryConfig:
             raise ValueError("routing_global_recovery.lookahead_layers must be 0, 1 or 2")
         if type(self.probe_width) is not int or self.probe_width < 1:
             raise ValueError("routing_global_recovery.probe_width must be a positive integer")
+        if type(self.bidirectional) is not bool:
+            raise ValueError("routing_global_recovery.bidirectional must be boolean")
+        if type(self.join_width) is not int or not 1 <= self.join_width <= 256:
+            raise ValueError("routing_global_recovery.join_width must be an integer in [1, 256]")
         if not positive(self.distinct_distance_m) or not positive(self.guidance_strength):
             raise ValueError("routing_global_recovery requires positive separation and guidance strength")
         if not positive(self.duplicate_fraction) or self.duplicate_fraction > 1:
