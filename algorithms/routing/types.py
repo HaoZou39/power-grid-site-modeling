@@ -5,6 +5,8 @@ import numpy as np
 from modeling.routing.types import Route, RouteEvaluation
 
 ENDPOINT_UNREACHABLE = "endpoint_unreachable"
+ENGINEERING_DISCONNECTED = "engineering_disconnected"
+EARLY_STOPS = (ENDPOINT_UNREACHABLE, ENGINEERING_DISCONNECTED)
 
 @dataclass
 class RoutingResult:

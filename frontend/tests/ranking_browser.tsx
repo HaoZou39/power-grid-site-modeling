@@ -207,6 +207,12 @@ async function verifyRouting() {
     check(displayed.ids.length === 6 && displayed.ids.includes("route-6"), "Global K did not use a closed upper bound");
     await change(document.querySelector<HTMLInputElement>('input[aria-label="全局曲折系数滑条"]')!, 2000);
     check(displayed.ids.length === 11, "Global slider did not restore hidden routes");
+    const checkAll = document.querySelector<HTMLInputElement>('input[aria-label="全选线路"]')!;
+    check(checkAll.checked && !checkAll.indeterminate, "All eligible routes should count as selected");
+    checkAll.click(); await settle();
+    check(displayed.ids.length === 0, "Select all could not hide the routes below the K limit");
+    checkAll.click(); await settle();
+    check(displayed.ids.length === 11, "Select all bypassed the global K limit");
     button("文件").click(); await settle(); button("另存当前实验…").click(); await settle();
     button("保存实验").click(); await settle();
     check(saved && saved.scope.max_tortuosity === 2 && saved.candidates.length === 60 && saved.retained_ids.length === 11,

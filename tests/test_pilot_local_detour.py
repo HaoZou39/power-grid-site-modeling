@@ -39,10 +39,11 @@ def build(state, parent):
                                    include_astar=False, include_rrt=True, fallback=[parent])
 
 
-def test_repair_replaces_tree_attempts_and_scores_exact_towers_once(monkeypatch):
+@pytest.mark.parametrize("towers", [((7, 8), (14, 12), (24, 8)), ((2, 24), (28, 24))])
+def test_repair_replaces_tree_attempts_and_scores_exact_towers_once(monkeypatch, towers):
     from algorithms.routing import local_detour
     state, crossing, guide = prepared()
-    expected = route((7, 8), (14, 12), (24, 8))
+    expected = route(*towers)
     actual = []
     monkeypatch.setattr(hybrid, "rrt_seed", lambda *_args, **kwargs: actual.append("rrt"))
 

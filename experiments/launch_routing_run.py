@@ -208,7 +208,10 @@ def _launch_routing_run(task, reporter, output_root, routing_search, thread_repo
     from experiments.auto_result_retention import retain_published_auto_result
     from experiments.routing_three_mode_output import display_completion_message
     retain_published_auto_result(output_dir, "routing")
-    if result.unreachable_endpoints:
+    from algorithms.routing.types import ENGINEERING_DISCONNECTED
+    if result.stop_reason == ENGINEERING_DISCONNECTED:
+        message = "当前工程约束下起终点无法连通。全场景放宽检查仍不连通，已提前结束选线。"
+    elif result.unreachable_endpoints:
         labels = {"start": "起点", "end": "终点"}
         endpoints = "和".join(labels[name] for name in result.unreachable_endpoints)
         message = f"{endpoints}在最大档距内无可落塔位置，已保存空结果。"

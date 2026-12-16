@@ -337,7 +337,7 @@ Worker 的每个进度检查点通过一次带 running 状态条件的原子更�
 
 ## 筛选案例接口
 
-`POST /api/v1/filter-cases` 接收命名的筛选快照，经 `backend/app/infrastructure/filter_cases.py` 校验轮次数量和最终顺序后独立归档。复用实验目录、产物读取、案例列表与删除接口；不依赖来源目录，不调用插件、评价器或优化器。保存时统一校验候选身份，各走廊独立检查筛选轮次与计数，再应用 scope.max_tortuosity（缺省或 null 表示不限），复核各组与全局保留顺序。新清单 max_tortuosity 为 null，search_preferred_k 记录搜索参考值，旧清单沿用所存上限。按几何补齐绕行系数后再次核对实际归档指标。完整数据和交互口径见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`「筛选案例快照」。
+`POST /api/v1/filter-cases` 接收命名的筛选快照，经 `backend/app/infrastructure/filter_cases.py` 校验轮次数量和最终顺序后独立归档。复用实验目录、产物读取、案例列表与删除接口；不依赖来源目录，不调用插件、评价器或优化器。保存时统一校验候选身份，各走廊独立检查筛选轮次与计数，再应用 scope.max_tortuosity（缺省或 null 表示不限），复核各组与全局保留顺序。任务摘要中 stop_reason 为 engineering_disconnected 时表示全图放宽检查已证明断连，正常保存空结果并标记 optimizer_executed 为 false。阶段诊断记入 execution_details.initialization_recovery。新清单 max_tortuosity 为 null，search_preferred_k 记录搜索参考值，min_display_k 记录微调后代表中的最小有效 K，二者同步写到任务摘要，旧清单沿用所存上限。按几何补齐绕行系数后再次核对实际归档指标。完整数据和交互口径见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`「筛选案例快照」。
 
 ## 共享电力线导入
 

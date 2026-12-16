@@ -101,7 +101,7 @@ def _try_corridor(problem, fast, reference, corridor, limits, cap, max_tortuosit
     return None
 
 
-def recover_global_seed(evaluator, *, max_tortuosity, limits, checkpoint=None):
+def recover_global_seed(evaluator, *, max_tortuosity, limits, checkpoint=None, guides=None):
     """Supply one independently verified whole-map seed under the configured work limits."""
     start = perf_counter()
     stats = dict(cover={}, attempts=[], span_checks=0)
@@ -152,13 +152,15 @@ def recover_global_seed(evaluator, *, max_tortuosity, limits, checkpoint=None):
             if guide is None:
                 stats["cover"] = cover
                 if cover["levels"] and cover["levels"][-1]["status"] == "no_corridor":
-                    stats["proven_infeasible"] = True
+                    stats["length_limited_disconnected"] = True
                     return finish("no_candidate")
                 queue.extend(options.pop("alternatives", []))
                 stats["strategies"] = [name for name, _ in queue]
             else:
                 stats.setdefault("alternative_covers", {})[strategy] = cover
             stats["_screen"] = options.pop("screen", None)
+            if guides is not None and corridors:
+                guides.append(corridors[0])
             for corridor in corridors:
                 check()
                 attempt = dict(strategy=strategy, layers=len(corridor) - 2, landings=[], empty_after_clearance=0,

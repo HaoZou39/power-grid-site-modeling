@@ -125,7 +125,7 @@ def detour_trials(state, fallback, bounds, window):
                 status = "duplicate"
             else:
                 scored = state.score(route, window)
-                if scored is not None and eligible(state.problem, route, scored.evaluation, maximum_k):
+                if scored is not None and eligible(state.problem, route, scored.evaluation):
                     candidate = scored
                     state.mark(candidate, "global_local_detour")
                     state.count("local_detour_accepted")

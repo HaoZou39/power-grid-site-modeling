@@ -2,7 +2,7 @@ import type { components } from "../generated/api.js";
 import type { JobStatusName } from "../run_status.js";
 import type { LngLat, SiteFrame } from "../map/site_frame.js";
 import type { RoutingEdit } from "../routing/routing_edit.js";
-import { routingEndpointNotice } from "../routing/routing_result.js";
+import { routingOutcomeNotice } from "../routing/routing_result.js";
 import { JOB_STATUS_LABEL, submittedExperimentId } from "../run_status.js";
 import type { EditOp } from "./edit_ops.js";
 
@@ -50,10 +50,10 @@ export function routingJobFeedback(state: {
   if (state.resultRead === "failed") return feedback(`计算已结束，读取选线结果失败。${state.error}`, true);
   const resultId = submittedExperimentId(job.result);
   if (!resultId || state.resultRead !== "ready" || state.loadedExperimentId !== resultId) return feedback("计算已结束，正在读取本次选线结果。");
-  const unreachable = routingEndpointNotice(state.resultSummary);
-  if (unreachable) return feedback(unreachable, true);
+  const outcome = routingOutcomeNotice(state.resultSummary);
   if (state.portfolioError) return feedback(`选线计算已结束，筛选方案生成失败。${state.portfolioError}`, true);
-  if (state.candidateCount) return feedback(`选线完成，地图已加载 ${state.candidateCount} 条候选线路，可在「方案展示」中查看。`, true);
+  if (state.candidateCount) return feedback(`选线完成，地图已加载 ${state.candidateCount} 条候选线路，可在「方案展示」中查看。${outcome}`, true);
+  if (outcome) return feedback(outcome, true);
   return feedback(state.resultSummary?.n_feasible === 0 ? "选线计算已完成，本次搜索没有找到可行线路。"
     : "选线计算已完成，本次没有可展示的筛选线路。", true);
 }

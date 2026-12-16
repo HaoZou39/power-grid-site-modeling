@@ -110,6 +110,7 @@ def write_three_mode_documents(directory: Path, header: dict, geometries: list[d
         **({"terrain_refinement": portfolio["terrain_refinement"]} if "terrain_refinement" in portfolio else {}),
         "max_tortuosity": limit,
         "search_preferred_k": portfolio.get("search_preferred_k"),
+        "min_display_k": portfolio.get("min_display_k"),
         "tortuosity_eligible_count": counts["tortuosity_eligible"],
         "tortuosity_rejected_count": counts["tortuosity_rejected"],
         "tortuosity_invalid_count": counts["tortuosity_invalid"],
@@ -152,7 +153,8 @@ def display_completion_message(outcome: dict | None) -> str:
 
 def _record_display_stages(directory: Path, *, all_pareto_saved: bool, filtered_saved: bool,
                            seconds: float, output_evaluations: int,
-                           message: str | None = None, counts: dict | None = None, terrain: dict | None = None) -> None:
+                           message: str | None = None, counts: dict | None = None, terrain: dict | None = None,
+                           display_k: dict | None = None) -> None:
     summary_path = directory / "run_summary.json"
     if not summary_path.is_file():
         return
@@ -174,6 +176,8 @@ def _record_display_stages(directory: Path, *, all_pareto_saved: bool, filtered_
         summary["output_evaluations"] += terrain["reevaluated_routes"]
     if counts is not None:
         summary["three_mode_counts"] = counts
+    if display_k:
+        summary.update(display_k)
     if message:
         summary["three_mode_message"] = message
     write_routing_json(summary_path, summary)
@@ -224,6 +228,7 @@ def write_three_mode_outputs(directory: Path, problem: RoutingProblem, result: R
     _record_display_stages(
         directory, all_pareto_saved=True, filtered_saved=True, seconds=seconds, output_evaluations=len(reports),
         counts=portfolio["counts"], terrain=portfolio.get("terrain_refinement"),
+        display_k={key: portfolio[key] for key in ("search_preferred_k", "min_display_k")},
     )
     return {"status": "complete", "seconds": seconds, "counts": portfolio["counts"]}
 
@@ -273,6 +278,9 @@ def build_from_result(problem: RoutingProblem, result: RoutingResult, form: dict
         counts = {"qualified": qualified, "qualified_front": len(candidates), "refined": len(representatives), "refined_front": len(screened)}
         portfolio["clearance_screen"] = {"threshold_m": threshold, **counts}
         portfolio["counts"].update(all_pareto=len(geometries), **counts)
+    ids = set(portfolio["filtered_route_ids"])
+    portfolio["min_display_k"] = min((row["terrain_variant"]["tortuosity_k"]
+                                      for row in candidates if row["id"] in ids), default=None)
     portfolio["search_preferred_k"] = config.max_tortuosity
     portfolio["terrain_refinement"] = {"seconds": elapsed, "reevaluated_routes": reevaluated,
         "criterion": "tower_footprint_range_m", "range_tolerance_m": config.terrain_range_tolerance_m,
@@ -311,18 +319,45 @@ def _portfolio(rows, names, limit, tolerance=None):
                                     max_tortuosity=limit, building_tolerance=tolerance, objective_names=names)
 
 
-def refine_display_routes(geometries, filtered_ids, evaluator, config, reporter=None):
-    """Attach the refined geometry only to representatives. Parent records are the original search front."""
-    by_id = {r["id"]: r for r in geometries}
+def _refine_representatives(by_id, filtered_ids, evaluator, config, reporter):
     refiner = TowerTerrainRefiner(evaluator, config)
-    variants = []
-    reevaluated = 0
+    problem = evaluator.problem
+
+    def ratio(route):
+        k = horizontal_tortuosity(route.points(problem.start, problem.end))
+        if k is None:
+            raise RuntimeError("塔位微调的线路曲折系数无效")
+        return k
+
+    prepared = []
+    shortest = None
     for pos, route_id in enumerate(filtered_ids):
         if reporter is not None:
             reporter(0.98, "report", f"正在优化塔基地形 {pos + 1}/{len(filtered_ids)}")
+        points = by_id[route_id]["points"]
+        route = Route(np.asarray([[p["x"], p["y"]] for p in points[1:-1]], dtype=float).reshape(-1, 2))
+        k = ratio(route)
+        if k <= config.max_tortuosity and (shortest is None or k < shortest[0]):
+            shortest = k, pos, route
+        improved, metrics = refiner.refine(route)
+        prepared.append((improved, metrics, ratio(improved)))
+
+    # Only one original representative is reconsidered if all short options would disappear.
+    if shortest is not None and all(k > config.max_tortuosity for _, _, k in prepared):
+        _, pos, route = shortest
+        improved, metrics = refiner.refine(route, max_tortuosity=config.max_tortuosity)
+        prepared[pos] = improved, metrics, ratio(improved)
+    return prepared
+
+
+def refine_display_routes(geometries, filtered_ids, evaluator, config, reporter=None):
+    """Attach the refined geometry only to representatives. Parent records are the original search front."""
+    by_id = {r["id"]: r for r in geometries}
+    prepared = _refine_representatives(by_id, filtered_ids, evaluator, config, reporter)
+    variants = []
+    reevaluated = 0
+    for route_id, (improved, metrics, k) in zip(filtered_ids, prepared, strict=True):
         source = by_id[route_id]
-        towers = np.asarray([[p["x"], p["y"]] for p in source["points"][1:-1]], dtype=float).reshape(-1, 2)
-        improved, metrics = refiner.refine(Route(towers))
         if metrics["moved_towers"]:
             reevaluated += 1
             checked = evaluator.evaluate(improved, report=True)
@@ -335,10 +370,6 @@ def refine_display_routes(geometries, filtered_ids, evaluator, config, reporter=
             raise RuntimeError(f"塔位微调增加了整线投资预算：{route_id}")
         if evaluator.problem.existing_lines and variant["existing_line_crossing_count"] > source["existing_line_crossing_count"]:
             raise RuntimeError(f"塔位微调增加了既有线路交叉次数：{route_id}")
-        points = improved.points(evaluator.problem.start, evaluator.problem.end)
-        k = horizontal_tortuosity(points)
-        if k is None:
-            raise RuntimeError(f"塔位微调后的曲折系数无效：{route_id}")
         for key in ("length_3d_m", "crossing_3d_m"):
             metrics[key + "_delta"] = variant["objectives"][key] - source["objectives"][key]
         variant.update(terrain_refinement=metrics, tortuosity_k=k, tortuosity_status="ok")

@@ -15,7 +15,7 @@ from modeling.routing.endpoint_preflight import unreachable_endpoints
 from modeling.routing.evaluator import RouteEvaluator
 from .evaluation_budget import EvaluationBudget
 from .ranges import minimum_towers
-from .types import ENDPOINT_UNREACHABLE, RoutingResult
+from .types import EARLY_STOPS, ENDPOINT_UNREACHABLE, ENGINEERING_DISCONNECTED, RoutingResult
 from .archive import archive_result
 
 
@@ -41,8 +41,8 @@ def routing_search(problem: RoutingProblem, config: RoutingConfig,
                                 conflicts_only=selection.reason == "pending_cluster_conflict")
         components = replace(components, driver=partial(components.driver, local_rewrite=rewriter))
     result = run_with_components(problem, config, components, reporter, recover_initialization=True)
-    if result.stop_reason == ENDPOINT_UNREACHABLE:
-        selection = selection.skipped("endpoint_unreachable")
+    if result.stop_reason in EARLY_STOPS:
+        selection = selection.skipped(result.stop_reason)
     if rewriter is not None and selection.reason == "pending_cluster_conflict":
         if rewriter.model is not None:
             selection = replace(selection, reason="cluster_conflict")
@@ -50,7 +50,7 @@ def routing_search(problem: RoutingProblem, config: RoutingConfig,
             reason = "no_supported_cluster_window" if rewriter.stats["fm_zone_conflict_routes"] else "no_cluster_conflict"
             selection = selection.skipped(reason)
     details = asdict(selection)
-    if rewriter is not None and result.stop_reason != ENDPOINT_UNREACHABLE:
+    if rewriter is not None and result.stop_reason not in EARLY_STOPS:
         from .flow_matching.model import MODEL_SHA256, MODEL_VERSION
         details.update(model_version=MODEL_VERSION, model_sha256=MODEL_SHA256,
                        tower_scheduler="configured" if rewriter.conflicts_only else "ctx_onpolicy",
@@ -117,7 +117,7 @@ def _routing_search(problem, config, reporter, evaluator, search_started, prefli
             execution.update(evolution_device=config.devices[0], geometry_device=config.devices[0],
                              planner_device="cpu", initialization_evaluation_backend="compiled_cpu",
                              global_seed_evaluation_backend="compiled_cpu", final_validation_device="cpu")
-    if population:
+    if population and budget.stop_reason != ENGINEERING_DISCONNECTED:
         expansions, driver_times, generation = components.driver(evaluator, config, initial, budget, rng, report)
         stage_times.update({name: value for name, value in driver_times.items() if name != "evaluation_s"})
     stage_times["evaluation_s"] = budget.evaluation_s

@@ -18,7 +18,7 @@ import { readRoutingExperiment } from "./routing_experiment";
 import type { FilterSnapshot } from "../results/filter_snapshot";
 import type { FilterCaseSource } from "../results/use_filter_case_source";
 import type { RoutingBundle, RoutingSolution, TowerType } from "./routing_result";
-import { retainedRoutingChoices, routingEndpointNotice, routingRouteNumbers, sameEvaluationValue } from "./routing_result";
+import { retainedRoutingChoices, routingOutcomeNotice, routingRouteNumbers, sameEvaluationValue } from "./routing_result";
 import { DEFAULT_ROUTING_MODE, mergePortfolioEdits, readRoutingPortfolio, routingModeContent, routingFileRoutes } from "./routing_portfolio";
 import type { RoutingDisplayMode, RoutingPortfolio } from "./routing_portfolio";
 import type { RoutingCorridorView, RoutingInspection, RoutingMapState } from "./routing_layer";
@@ -233,7 +233,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
       setError("当前线路已绑定起终点，请先清空线路后再修改。"); return;
     }
     setEdit(next); setError("");
-    if (routingEndpointNotice(resultSummary)) setNotice("");
+    if (routingOutcomeNotice(resultSummary)) setNotice("");
   }, [edit, endpointsLocked, resultSummary]);
   function selectVoltage(value: Voltage) {
     try {
@@ -562,7 +562,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     setError("");
     const restoredNotice = snapshot
       ? `已恢复筛选案例：${snapshot.candidates.length} 个候选，保留 ${snapshot.retained_ids.length} 个。`
-      : routingEndpointNotice(record.summary);
+      : routingOutcomeNotice(record.summary);
     const current = sceneRegions.snapshot();
     const regionChanged = current.ready && ["no_tower", "no_cross"].some(kind => {
       const rings = (items: RoutingEdit["regions"]) => items.filter(r => r.kind === kind).map(r => r.points);

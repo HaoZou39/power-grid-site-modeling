@@ -103,7 +103,7 @@ def test_visits_towers_by_their_own_footprint_range(monkeypatch):
 
     visits = []
 
-    def visit(i, neighborhoods, current, points, end, crossings, count):
+    def visit(i, neighborhoods, current, points, end, crossings, count, max_tortuosity):
         visits.append(i)
         return False, count
     monkeypatch.setattr(refiner, "neighborhood", neighborhood)
@@ -182,3 +182,30 @@ def test_tiled_terrain_matches_individual_disk_checks(dtype):
 def test_invalid_expansion_config(changes):
     with pytest.raises(ValueError, match="terrain"):
         replace(load_default_config().routing_result, **changes)
+
+
+def test_last_short_representative_survives_but_others_still_move():
+    from experiments.routing_output import evaluated_route_report
+    from experiments.routing_three_mode_output import refine_display_routes
+
+    evaluator, refiner = terrain_problem((4, 12), (28, 12))
+    config = replace(refiner.config, max_tortuosity=1.05)
+    line = Route(np.array([[8., 12.], [16., 12.], [24., 12.]]))
+    checked = evaluator.evaluate(line, report=True)
+    original = evaluated_route_report(evaluator.problem, line, checked, "a", is_pareto=True)
+    rows = [original, dict(original, id="b")]
+    refine_display_routes(rows, ["a", "b"], evaluator, config)
+    first, second = [r["terrain_variant"] for r in rows]
+    assert first["tortuosity_k"] <= config.max_tortuosity < second["tortuosity_k"]
+    assert first["terrain_refinement"]["moved_towers"] == 0
+    assert second["terrain_refinement"]["moved_towers"] == 3
+    assert first["is_feasible"] and second["is_feasible"]
+
+    # With an existing straight connection, the companion is free to move to the flatter shelf.
+    direct = Route(np.empty((0, 2)))
+    wide = RouteEvaluator(replace(evaluator.problem, constraints=replace(evaluator.problem.constraints, max_span_m=28)))
+    straight = evaluated_route_report(wide.problem, direct, wide.evaluate(direct, report=True), "c", is_pareto=True)
+    fresh = {k: v for k, v in original.items() if k != "terrain_variant"}
+    refine_display_routes([fresh, straight], ["a", "c"], wide, config)
+    assert fresh["terrain_variant"]["tortuosity_k"] > config.max_tortuosity
+    assert straight["terrain_variant"]["tortuosity_k"] == 1

@@ -113,11 +113,27 @@ export const ROUTING_DISPLAY_FIELDS: readonly { key: Exclude<RoutingSortKey, "be
 ];
 
 export function routingEndpointNotice(summary: Record<string, unknown> | null): string {
+  if (summary?.stop_reason === "engineering_disconnected")
+    return "当前工程约束下起终点无法连通。全场景放宽检查仍不连通，已提前结束选线。";
   const names = summary?.unreachable_endpoints;
   if (summary?.stop_reason !== "endpoint_unreachable" || !Array.isArray(names)) return "";
   const endpoints = (["start", "end"] as const).filter(which => names.includes(which));
   const label = endpoints.map(which => which === "start" ? "起点" : "终点").join("和");
   return label ? `${label}在最大档距内无可落塔位置。本次选线已完成，线路结果为空。` : "";
+}
+
+export function routingOutcomeNotice(summary: Record<string, unknown> | null): string {
+  const early = routingEndpointNotice(summary);
+  if (early) return early;
+  if (!summary || summary.three_mode_status !== "complete") return "";
+  if (summary.n_feasible === 0) return "本次搜索预算内没有找到可行线路，尚不能判断整个场景无解。";
+  const counts = summary.three_mode_counts as Record<string, unknown> | undefined;
+  if (counts?.qualified === 0 && typeof summary.building_clearance_filter_m === "number")
+    return `已找到工程可行线路，但没有达到本次 ${summary.building_clearance_filter_m} m 建筑净距筛选条件的方案。`;
+  const k = summary.min_display_k;
+  if (typeof k === "number" && typeof summary.search_preferred_k === "number" && k > summary.search_preferred_k)
+    return `本次找到的代表线路需要绕行，最小曲折系数 K 为 ${k.toFixed(3)}，可在走廊总览调整上限。`;
+  return "";
 }
 
 export function routingFlowMatchingNotice(summary: Record<string, unknown> | null): string {

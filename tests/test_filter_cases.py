@@ -223,7 +223,7 @@ def test_global_upper_bound_applies_after_local_rounds_and_is_reversible():
     data.update(stages=[], display_sort=None, ranking_scopes={"a": scope}, retained_ids=ids[:3])
     data["scope"]["max_tortuosity"] = 1.2
     assert FilterSnapshot.model_validate(data).scope["max_tortuosity"] == 1.2
-    for invalid in (True, "1.2", 0, float("inf"), 3):
+    for invalid in (True, "1.2", 0, float("inf"), 10**400, 3):
         data["scope"]["max_tortuosity"] = invalid
         with pytest.raises(ValueError):
             FilterSnapshot.model_validate(data)

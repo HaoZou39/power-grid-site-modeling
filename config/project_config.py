@@ -583,6 +583,36 @@ class RoutingGlobalRecoveryConfig:
 
 
 @dataclass(frozen=True)
+class RoutingSafeCorridorConfig:
+    mode: str
+    precheck: str
+    max_seconds: float
+    precheck_seconds: float
+    landing_steps_m: list[float]
+    max_nodes: int
+    max_chains: int
+    neighborhood_m: float
+    length_tolerance_m: float
+
+    def __post_init__(self):
+        if self.mode not in ("off", "expanded", "discrete", "continuous"):
+            raise ValueError("invalid routing_safe_corridor.mode")
+        if self.precheck not in ("off", "observe", "stop"):
+            raise ValueError("invalid routing_safe_corridor.precheck")
+        for key in ("max_nodes", "max_chains"):
+            if type(getattr(self, key)) is not int or getattr(self, key) < 1:
+                raise ValueError(f"routing_safe_corridor.{key} must be a positive integer")
+        if not isinstance(self.landing_steps_m, list) or not self.landing_steps_m:
+            raise ValueError("routing_safe_corridor.landing_steps_m requires grid steps")
+        values = (self.max_seconds, self.precheck_seconds, self.neighborhood_m,
+                  self.length_tolerance_m, *self.landing_steps_m)
+        if any(type(x) not in (int, float) or not math.isfinite(x) or x <= 0 for x in values):
+            raise ValueError("routing_safe_corridor limits and steps must be positive and finite")
+        if any(a <= b for a, b in zip(self.landing_steps_m, self.landing_steps_m[1:])):
+            raise ValueError("routing_safe_corridor.landing_steps_m must decrease")
+
+
+@dataclass(frozen=True)
 class RoutingDetourConfig:
     enabled: bool
     failed_rrt_attempts: int
@@ -781,6 +811,7 @@ class ProjectConfig:
     routing_building_clearance_filter_m: float | None
     routing_recovery: RoutingRecoveryConfig
     routing_global_recovery: RoutingGlobalRecoveryConfig
+    routing_safe_corridor: RoutingSafeCorridorConfig
     routing_detour: RoutingDetourConfig
     routing_result: RoutingResultConfig
     multistart_adam: MultiStartAdamConfig
@@ -859,6 +890,7 @@ def load_project_config(path: str | Path) -> ProjectConfig:
         routing_building_clearance_filter_m=raw["routing_building_clearance_filter_m"],
         routing_recovery=RoutingRecoveryConfig(**raw["routing_recovery"]),
         routing_global_recovery=RoutingGlobalRecoveryConfig(**raw["routing_global_recovery"]),
+        routing_safe_corridor=RoutingSafeCorridorConfig(**raw["routing_safe_corridor"]),
         routing_detour=RoutingDetourConfig(**raw["routing_detour"]),
         routing_result=RoutingResultConfig(**raw["routing_result"]),
         multistart_adam=MultiStartAdamConfig(**raw["multistart_adam"]),

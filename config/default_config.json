@@ -361,6 +361,17 @@
         "max_span_checks": 24000000,
         "max_route_towers": 256
     },
+    "routing_safe_corridor": {
+        "mode": "continuous",
+        "precheck": "stop",
+        "max_seconds": 120,
+        "precheck_seconds": 5,
+        "landing_steps_m": [12, 6, 3, 1],
+        "max_nodes": 3200,
+        "max_chains": 32,
+        "neighborhood_m": 12,
+        "length_tolerance_m": 0.01
+    },
     "routing_detour": {
         "enabled": true,
         "failed_rrt_attempts": 8,

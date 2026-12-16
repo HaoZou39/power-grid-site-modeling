@@ -227,3 +227,22 @@ def test_registered_farmland_cannot_silently_disappear(tmp_path, monkeypatch):
     (scene / META_NAME).write_text("{}", encoding="utf-8")
     with pytest.raises(FileNotFoundError, match="protected_farmland_mask"):
         launch_routing_run(task, lambda *_: None, output_root=tmp_path / "runs")
+
+
+@pytest.mark.parametrize("wall_height", [26, 32])
+def test_full_width_barrier_and_unrestricted_bypass(tmp_path, monkeypatch, wall_height):
+    wall = [[12, 0], [18, 0], [18, wall_height], [12, wall_height]]
+    task, _ = routing_task(tmp_path, monkeypatch, no_cross_zones=[wall])
+    output = launch_routing_run(task, lambda *_: None, output_root=tmp_path / "runs")
+    summary = json.loads((output / "run_summary.json").read_bytes())
+    manifest = json.loads((output / "routing_portfolio_manifest.json").read_bytes())
+    assert manifest["status"] == "complete"
+    assert manifest["max_tortuosity"] is None and manifest["tortuosity_rejected_count"] == 0
+    if wall_height == 32:
+        assert summary["stop_reason"] == "engineering_disconnected"
+        assert summary["generation_count"] == manifest["filtered_count"] == 0
+        assert summary["min_display_k"] is None
+    else:
+        assert summary["generation_count"] == task.algorithm.max_generations
+        assert manifest["filtered_count"] > 0
+        assert summary["min_display_k"] == manifest["min_display_k"] > summary["search_preferred_k"]

@@ -138,7 +138,7 @@ def grid_path_between(evaluator, start, end, *, step, max_length, limits, stats,
     return route
 
 
-def recover_strict_seed(evaluator, *, max_tortuosity: float, limits: RoutingRecoveryConfig, checkpoint=None):
+def recover_strict_seed(evaluator, *, max_tortuosity: float | None, limits: RoutingRecoveryConfig, checkpoint=None):
     """Return one independently eligible route and counters. A miss is not an infeasibility proof.
 
     One incoming direction is retained per tower during A*. Alternative directions
@@ -152,15 +152,15 @@ def recover_strict_seed(evaluator, *, max_tortuosity: float, limits: RoutingReco
         stats.update(status=status, elapsed_s=perf_counter() - started)
         return route, stats
 
-    if not math.isfinite(max_tortuosity) or max_tortuosity <= 0:
+    if max_tortuosity is not None and (not math.isfinite(max_tortuosity) or max_tortuosity <= 0):
         raise ValueError("max_tortuosity must be positive and finite")
-    if max_tortuosity < 1:
+    if max_tortuosity is not None and max_tortuosity < 1:
         return finish("no_candidate")
     p = evaluator.problem
     direct = float(np.linalg.norm(p.end - p.start))
     if not direct:
         raise ValueError("endpoints must be distinct")
-    max_length = direct * max_tortuosity
+    max_length = math.inf if max_tortuosity is None else direct * max_tortuosity
 
     # Bound CPU work between checks; job notifications are independently throttled.
     next_notification = started

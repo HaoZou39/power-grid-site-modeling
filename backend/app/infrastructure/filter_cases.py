@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import math
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Literal
@@ -89,7 +90,7 @@ class FilterSnapshot(SnapshotModel):
     def verify_rankings(self, metrics: dict[str, dict[str, float | None]]) -> None:
         limit = self.scope.get("max_tortuosity")
         if limit is not None and (self.ranking_scopes is None or type(limit) not in (int, float)
-                                  or limit < 1 or limit > 1e308 or not math.isfinite(limit)):
+                                  or limit < 1 or limit > sys.float_info.max or not math.isfinite(limit)):
             raise ValueError("走廊曲折系数上限须为不小于 1 的有限数")
         if self.ranking_scopes is None:
             _verify_ranking(list(metrics), metrics, self.stages, self.display_sort, self.retained_ids)

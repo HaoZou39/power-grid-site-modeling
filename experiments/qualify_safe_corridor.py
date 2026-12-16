@@ -97,6 +97,7 @@ def main():
     cli.add_argument("--count", type=int, default=4)
     cli.add_argument("--jobs", type=int, default=4)
     cli.add_argument("--small", action="store_true")
+    cli.add_argument("--resume", action="store_true", help="Reuse successful audits of the same frozen build")
     args = cli.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     if args.action == "freeze":
@@ -114,6 +115,8 @@ def main():
     else:
         def worker(job):
             case, seed = job
+            if args.resume and (args.out / case / str(seed) / "audit.json").is_file():
+                return 0
             cmd = [sys.executable, __file__, "single", "--root", str(args.root), "--out", str(args.out),
                    "--cases", case, "--seeds", str(seed)]
             if args.manifest:

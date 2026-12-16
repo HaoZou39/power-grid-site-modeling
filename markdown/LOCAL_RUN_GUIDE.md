@@ -12,6 +12,18 @@ conda run -n torch311 python -m pytest -q
 
 Do not run those commands with the base Conda interpreter (`python` or `python3` while the base environment is active). That interpreter does not have this repository's packages. `ModuleNotFoundError: No module named 'shapely'` means the command used the base interpreter. Activate `torch311`, or keep the `conda run -n torch311` prefix. Node.js commands for the decision map stay outside this environment.
 
+## Safe corridor experiment
+
+The experimental branch uses Clarabel for continuous tower placement. Install its binary in the worktree only. From the repository root run the following commands for the API, worker, test or replay process in the same shell.
+
+```bash
+conda run -n torch311 python -m pip install --no-deps --target outputs/solver clarabel==0.11.1
+export PYTHONPATH="$PWD:$PWD/outputs/solver"
+conda run -n torch311 python -m pytest -q tests/test_safe_corridor.py
+```
+
+NumPy, SciPy and CFFI must already be available in torch311. The `routing_safe_corridor` section of the default configuration selects `off`, `expanded`, `discrete` or `continuous`. Only continuous mode requires the solver. Restart the isolated process after changing configuration. The independent precheck settings are `off`, `observe` and `stop`. Observe records evidence without early termination.
+
 ## Environment for collaborators
 
 ### CAD feasible zones

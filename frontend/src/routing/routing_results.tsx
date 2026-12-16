@@ -1,10 +1,10 @@
 import { useFilterCaseSource, type FilterCaseSource } from "../results/use_filter_case_source.js";
 import { TortuosityLimit } from "./tortuosity_limit.js";
-import { applyGlobalLimit, captureRoutingWorkspace } from "./routing_filter_snapshot.js";
+import { applyGlobalLimit, captureRoutingWorkspace, withinGlobalLimit } from "./routing_filter_snapshot.js";
 import type { RankingStage } from "../results/ranking_pipeline.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useDraggablePanel } from "../map/use_draggable_panel";
-import { ROUTING_DISPLAY_FIELDS, investmentText, buildingClearanceText, lineCrossingText, showLineCrossings, finiteEntries, routeRankingValue, protectDisplayedRoutes, routeMetricsPending, routingMetricValue, routingViewScope, maxTurnText, formatFinite, routingFlowMatchingNotice, visibleSpanColumns } from "./routing_result";
+import { ROUTING_DISPLAY_FIELDS, investmentText, buildingClearanceText, lineCrossingText, showLineCrossings, finiteEntries, routeRankingValue, protectDisplayedRoutes, routeMetricsPending, routingMetricValue, routingViewScope, maxTurnText, formatFinite, routingOutcomeNotice, routingFlowMatchingNotice, visibleSpanColumns } from "./routing_result";
 import type { RoutingSolution, RoutingSortKey } from "./routing_result";
 import { FILTERED_EMPTY_MESSAGE, HISTORICAL_FILTER_MESSAGE, LEGACY_PORTFOLIO_MESSAGE, ROUTING_MODES, ROUTING_PAGE_SIZE, routingModeContent } from "./routing_portfolio";
 import type { RoutingDisplayMode, RoutingPortfolio } from "./routing_portfolio";
@@ -43,6 +43,7 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
 }) {
   const { front, resultSummary, resultStale, selected, selectedId, compared, toggleCompared, selectRoute } = state;
   const flowNotice = routingFlowMatchingNotice(resultSummary);
+  const outcome = routingOutcomeNotice(resultSummary);
   const portfolio = state.portfolio?.status === "complete" ? state.portfolio : null;
   const content = useMemo(() => portfolio ? routingModeContent(portfolio, state.displayMode, {
     query: "", page: 0, sort: null, pinnedIds: [],
@@ -150,7 +151,8 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
   }, sourceRoutes, state.routeNumbers, workspaceScopes) : undefined;
   const localRows = workspaceScopes.flatMap(scope => rankThroughThresholds(scope.routes, scope.stages, routeRankingValue).rows);
   const workspaceRows = applyGlobalLimit(localRows, limit);
-  const excludedByLimit = new Set(workspaceRows.filter(row => row.state === "filtered" && row.filteredAt === null).map(row => row.item.id));
+  const excludedByLimit = new Set(sourceRoutes.filter(route => !withinGlobalLimit(route, limit)).map(routeId));
+  const selectable = (ids: readonly string[]) => showAllCorridorRoutes ? ids : ids.filter(id => !excludedByLimit.has(id));
   const workspaceRetainedIds = workspaceRows.filter(row => row.state === "active").map(row => row.item.id);
   const filteredSelection = workspaceRows.some(row => row.item.id === selectedId && row.state === "filtered") ? selectedId : null;
   useFilterCaseSource(String(resultKey), captureFilter ? { total: sourceRoutes.length, retained: workspaceRetainedIds.length,
@@ -235,7 +237,7 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
     const otherCorridors = focusedGroup && !manualShownIds
       ? groupedMemberRouteIds(groups, workspaceRetainedIds, compared, null).filter((id) => !corridorIds.has(id))
       : [];
-    const shown = new Set(manualShownIds ?? [...shownIds, ...otherCorridors]);
+    const shown = new Set(manualShownIds ?? [...shownIds, ...otherCorridors, ...excludedByLimit]);
     const allOn = scope.length > 0 && scope.every((id) => shown.has(id));
     if (allOn) for (const id of scope) shown.delete(id);
     else for (const id of scope) shown.add(id);
@@ -339,7 +341,7 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
       {groups.length > 0 && !activeFocusGroupId && <section className="corridor-groups" aria-label="线路走廊分组">
         <div className="corridor-groups-head">
           <strong>走廊概览 · {groups.length} 组</strong>
-          <label className="corridor-display-all"><DisplayCheck label="全选线路" title="取消后地图不再显示这些线路，再勾选要看的走廊或线路" scope={sourceRoutes.map(routeId)} shown={shownIds} onToggle={toggleDisplayed} />全选</label>
+          <label className="corridor-display-all"><DisplayCheck label="全选线路" title="取消后地图不再显示这些线路，再勾选要看的走廊或线路" scope={selectable(sourceRoutes.map(routeId))} shown={shownIds} onToggle={toggleDisplayed} />全选</label>
         </div>
         <div className="corridor-group-list">{groups.map((group, index) => {
           const retained = group.member_route_ids.filter((id) => retainedSet.has(id)).length;
@@ -349,7 +351,7 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
           const representative = members.find(route => route.id === group.representative_route_id) ?? members[0];
           const color = corridorColor(index);
           return <div key={group.id} className="corridor-group-card" style={{ "--corridor-color": color } as CSSProperties}>
-            <DisplayCheck label={`显示走廊 ${index + 1}`} title="勾选后显示该走廊的线路" scope={group.member_route_ids} shown={shownIds} onToggle={toggleDisplayed} />
+            <DisplayCheck label={`显示走廊 ${index + 1}`} title="勾选后显示该走廊的线路" scope={selectable(group.member_route_ids)} shown={shownIds} onToggle={toggleDisplayed} />
             <button type="button" className="corridor-group-button"
               title={`均值按当前保留方案计算：三维长度、投资预算，以及每条线路最大跨越档距的组内平均值。待评价线路不计入长度和跨越平均。成员到代表最大走向差 ${group.max_member_distance_m.toFixed(1)} m`}
               aria-pressed={activeFocusGroupId === group.id} onClick={() => focusCorridor(group.id)}>
@@ -388,7 +390,7 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
       <colgroup><col style={{ width: 26 }} /><col style={{ width: 76 }} />{fields.map(({ key }) => <col key={key} />)}</colgroup>
       <thead>
       <tr><th scope="col">对比</th><th scope="col"><div className="routing-number-header"><span>编号</span>
-        <label title="取消后地图不再显示当前列表中的线路，再勾选要看的线路"><DisplayCheck label="全选线路" scope={rankingRoutes.map(routeId)} shown={shownIds} onToggle={toggleDisplayed} />全选</label>
+        <label title="取消后地图不再显示当前列表中的线路，再勾选要看的线路"><DisplayCheck label="全选线路" scope={selectable(rankingRoutes.map(routeId))} shown={shownIds} onToggle={toggleDisplayed} />全选</label>
         <label title="地图只显示当前排序结果的前十条，少于十条时按实际条数显示"><input type="checkbox" checked={mapMode === "top-ten"}
           onChange={(event) => updateView((current) => ({ ...current, manualRouteIds: null, mapMode: event.target.checked ? "top-ten" : groups.length ? "grouped" : "retained" }))} />只看前十</label></div></th>
         {fields.map(({ key, label }) => <th key={key} scope="col"><div className="ranking-header-stack">
@@ -403,7 +405,7 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
           const number = state.routeNumbers[route.id];
           return <tr key={route.id} className={rowState === "filtered" ? "ranking-filtered" : rowState === "unavailable" ? "ranking-unavailable" : undefined} aria-selected={route.id === selectedId}>
             <td><input type="checkbox" disabled={comparisonFrozen || comparisonDisabled(route.is_feasible === true && !routeMetricsPending(route), rowState === "filtered", compared.includes(route.id))} aria-label={`对比线路 ${number}`} checked={compared.includes(route.id)} onChange={() => toggleCompared(route.id)} /></td>
-            <td><span className="routing-route-id"><DisplayCheck label={`显示线路 ${number}`} scope={[route.id]} shown={shownIds} onToggle={toggleDisplayed} /><button type="button" aria-label={`线路 ${number}`} onClick={() => selectRoute(route.id)}>{number}{routeMetricsPending(route) ? " · 待评价" : route.is_feasible ? "" : " · 不可行"}</button></span>
+            <td><span className="routing-route-id"><DisplayCheck label={`显示线路 ${number}`} scope={selectable([route.id])} shown={shownIds} onToggle={toggleDisplayed} /><button type="button" aria-label={`线路 ${number}`} onClick={() => selectRoute(route.id)}>{number}{routeMetricsPending(route) ? " · 待评价" : route.is_feasible ? "" : " · 不可行"}</button></span>
               {rowState === "filtered" && <span>{filteredAt === null ? "超出全局 K 上限" : `已筛除·第${filteredAt}轮`}</span>}
               {rowState === "unavailable" && <span>指标不可用</span>}
               {routeMetricsPending(route) && <span>待评价</span>}
@@ -423,8 +425,11 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
         <span>第 {page + 1} / {pageCount} 页，共 {tableRows.length} 条</span>
         <button type="button" disabled={page + 1 >= pageCount} onClick={() => state.setParetoPage(page + 1)}>下一页</button>
       </div>}
-      {!rows.length && portfolio && state.displayMode === "filtered" && portfolio.counts.filtered === 0 && <p>{state.resultTask?.building_clearance_filter_m != null ? `没有通过 ${state.resultTask.building_clearance_filter_m} m 建筑净距门槛和线路筛选的方案。` : FILTERED_EMPTY_MESSAGE}</p>}
-      {!rows.length && !portfolio && <p>本次预算内未找到可行线路。可调整约束或计算预算后重试。</p>}
+      {!rows.length && portfolio && state.displayMode === "filtered" && portfolio.counts.filtered === 0 && <p>
+        {outcome || FILTERED_EMPTY_MESSAGE}
+        {!outcome && state.resultTask?.building_clearance_filter_m != null && `。该任务设置了 ${state.resultTask.building_clearance_filter_m} m 建筑净距筛选。`}
+      </p>}
+      {!rows.length && !portfolio && <p>{outcome || "本次预算内未找到可行线路。可调整约束或计算预算后重试。"}</p>}
       {selected?.building_clearance && <p>建筑期望退距 {selected.building_clearance.target_m} m。
         {selected.building_clearance.status === "no_towers" ? "线路没有中间塔。" :
           selected.building_clearance.status === "no_buildings" ? "场景中没有已识别建筑。" :
@@ -498,7 +503,7 @@ function DisplayCheck({ label, title, scope, shown, onToggle }: {
   onToggle: (ids: readonly string[]) => void;
 }) {
   const count = scope.reduce((sum, id) => sum + (shown.has(id) ? 1 : 0), 0);
-  return <input type="checkbox" aria-label={label} title={title} checked={scope.length > 0 && count === scope.length}
+  return <input type="checkbox" aria-label={label} title={title} disabled={!scope.length} checked={scope.length > 0 && count === scope.length}
     ref={(node) => { if (node) node.indeterminate = count > 0 && count < scope.length; }}
     onPointerDown={(event) => event.stopPropagation()}
     onClick={(event) => event.stopPropagation()}

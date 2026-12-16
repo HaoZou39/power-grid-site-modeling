@@ -3,7 +3,7 @@
 import json
 import time
 
-from algorithms.routing.types import ENDPOINT_UNREACHABLE
+from algorithms.routing.types import EARLY_STOPS
 from backend.app.domain.plugins import PluginResult, PluginSpec
 from config.project_config import load_default_config
 from config.routing_task import ConnectionPoint, RoutingParameters, RoutingRunConfig
@@ -41,5 +41,5 @@ class RoutingPlugin:
         summary = json.loads((directory / "run_summary.json").read_text(encoding="utf-8"))
         return PluginResult("succeeded", {}, {"experiment_id": directory.name, "problem_type": "routing",
             "task_elapsed_s": time.perf_counter() - started,
-            "optimizer_executed": summary["stop_reason"] != ENDPOINT_UNREACHABLE,
+            "optimizer_executed": summary["stop_reason"] not in EARLY_STOPS,
             "expected_artifacts": ["routes.json", "run_summary.json", "solutions.csv", "pareto_solutions.csv"]})

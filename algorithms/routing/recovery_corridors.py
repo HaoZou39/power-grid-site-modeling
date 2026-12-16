@@ -194,11 +194,15 @@ def find_recovery_corridors(problem, max_tortuosity, limits, check, options=None
     check()
     start, end = problem.start, problem.end
     direct = float(np.linalg.norm(end - start))
-    if not direct or max_tortuosity < 1:
+    if not direct or (max_tortuosity is not None and max_tortuosity < 1):
         return [], info
-    cap = direct * max_tortuosity
+    cap = math.inf if max_tortuosity is None else direct * max_tortuosity
     coarsest = limits.grid_steps_m[0]
-    first, stop = _grid_window(problem, cap, coarsest)
+    if max_tortuosity is None:
+        first = np.zeros(2, dtype=int)
+        stop = np.ceil(np.array([problem.frame.width, problem.frame.height]) / coarsest).astype(int)
+    else:
+        first, stop = _grid_window(problem, cap, coarsest)
     width, height = stop - first
     if int(width) * int(height) > limits.max_grid_cells:
         info['budget'] = 'grid_cells'

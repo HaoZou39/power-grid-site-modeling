@@ -94,7 +94,7 @@ def test_recovered_route_reaches_real_evolution_and_exact_archive(monkeypatch, b
 
 
 @pytest.mark.parametrize("gate", ["tortuosity", "building_clearance"])
-def test_only_clearance_filter_triggers_recovery_for_hard_feasible_seed(monkeypatch, gate):
+def test_try_short_seed_while_retaining_the_eligible_detour(monkeypatch, gate):
     landuse = np.zeros((32, 32), dtype=np.int32)
     if gate == "building_clearance":
         landuse[10, 15] = 2
@@ -107,14 +107,16 @@ def test_only_clearance_filter_triggers_recovery_for_hard_feasible_seed(monkeypa
     fixed_initial_route(monkeypatch, route)
     result = routing_search(p, small_config())
     if gate == "tortuosity":
-        assert result.execution["initialization_recovery"]["status"] == "skipped"
+        assert result.execution["initialization_recovery"]["retained_detour"]
         assert result.evaluations[0].is_feasible
-        return
     assert result.execution["initialization_recovery"]["status"] == "found"
     assert result.execution["phase_evaluations"]["initialization_recovery"] == 1
 
 
-def test_search_continues_after_unsuccessful_recovery():
+def test_search_continues_after_unsuccessful_recovery(monkeypatch):
+    cfg = initial_recovery.load_default_config()
+    monkeypatch.setattr(initial_recovery, "load_default_config", lambda: replace(
+        cfg, routing_safe_corridor=replace(cfg.routing_safe_corridor, precheck="observe")))
     p = make_problem(no_cross_zones=[[[12, 0], [18, 0], [18, 32], [12, 32]]])
     config = small_config()
     result = routing_search(p, config)

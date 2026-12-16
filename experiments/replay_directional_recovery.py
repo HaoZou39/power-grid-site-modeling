@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import time
+import sys
 
 import numpy as np
 from algorithms.routing.search import routing_search
@@ -79,7 +80,10 @@ def verify(folder, p):
         route = Route(xy[1:-1])
         ev = reference.evaluate(route, report=True)
         assert eligible(p, route, ev, manifest["max_tortuosity"]) and not any(ev.violations.values())
-        checks.append(dict(id=rid, cost=ev.objectives[0], k=horizontal_tortuosity(xy),
+        k = horizontal_tortuosity(xy)
+        np.testing.assert_allclose(chosen["tortuosity_k"], k, atol=1e-10, rtol=0)
+        np.testing.assert_allclose([chosen["objectives"][key] for key in p.objective_names], ev.objectives)
+        checks.append(dict(id=rid, cost=ev.objectives[0], k=k,
                            length_m=ev.objectives[1], towers=len(route.towers),
                            xy_sha256=hashlib.sha256(xy.astype("<f8").tobytes()).hexdigest()))
     assert len(checks) == manifest["filtered_count"]
@@ -106,7 +110,13 @@ def run(args):
     audit = dict(case=args.case, seed=args.seed, fingerprint=fingerprint, recovery=recovery,
                  seconds=time.perf_counter() - started, search_s=elapsed, generations=result.generation_count,
                  evaluations=result.evaluation_count, filtered=len(checks), checks=checks,
+                 stop_reason=result.stop_reason, feasible=sum(ev.is_feasible for ev in result.evaluations),
+                 first_feasible_s=min((float(t) for ev, t in zip(result.evaluations, result.evaluation_times_s)
+                                       if ev.is_feasible), default=None),
                  best=min((c["cost"] for c in checks), default=None))
+    if sys.platform.startswith("linux"):
+        import resource
+        audit["peak_rss_mib"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
     (folder / "audit.json").write_text(json.dumps(audit, ensure_ascii=False, allow_nan=False, indent=2))
     print(args.case, args.seed, recovery.get("status"), len(checks), audit["best"], round(audit["seconds"], 2))
 

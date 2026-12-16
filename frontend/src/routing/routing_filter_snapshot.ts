@@ -8,13 +8,16 @@ export type CorridorRanking = {
   sort: RankingDisplaySort<RoutingSortKey>;
 };
 
+export function withinGlobalLimit(route: RoutingSolution, limit: unknown) {
+  if (typeof limit !== "number") return true;
+  const k = routeRankingValue(route, "tortuosity_k");
+  return k !== null && k <= limit;
+}
+
 export function applyGlobalLimit(rows: RankingRow<RoutingSolution>[], limit: unknown) {
   if (typeof limit !== "number") return rows;
-  return rows.map(row => {
-    if (row.state !== "active") return row;
-    const k = routeRankingValue(row.item, "tortuosity_k");
-    return k !== null && k <= limit ? row : { ...row, state: "filtered" as const, filteredAt: null };
-  });
+  return rows.map(row => row.state !== "active" || withinGlobalLimit(row.item, limit)
+    ? row : { ...row, state: "filtered" as const, filteredAt: null });
 }
 
 /** Save the whole workspace; each corridor owns its rules and ordering. */

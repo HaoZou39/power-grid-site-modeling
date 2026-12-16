@@ -42,7 +42,7 @@ class TowerTerrainRefiner:
         order = np.argsort(scores[:, 1], kind="stable")
         return sites, scores, order
 
-    def _can_move(self, points, indices):
+    def _can_move(self, points, indices, max_tortuosity):
         problem = self.evaluator.problem
         radius = problem.constraints.tower_radius_m
         first, last = indices[0], indices[-1]
@@ -57,9 +57,10 @@ class TowerTerrainRefiner:
         local = points[max(first - 2, 0):last + 3]
         if np.any(turn_angles(local) > math.radians(problem.constraints.max_turn_deg) + 1e-12):
             return False
-        return horizontal_tortuosity(points) is not None
+        k = horizontal_tortuosity(points)
+        return k is not None and (max_tortuosity is None or k <= max_tortuosity)
 
-    def refine(self, route):
+    def refine(self, route, *, max_tortuosity=None):
         problem = self.evaluator.problem
         points = route.points(problem.start, problem.end).copy()
         neighborhoods = [self.neighborhood(float(x), float(y)) for x, y in route.towers]
@@ -73,7 +74,8 @@ class TowerTerrainRefiner:
                 changed = False
                 ranges = [scores[current[i], 1] for i, (_, scores, _) in enumerate(neighborhoods)]
                 for i in np.argsort(-np.asarray(ranges), kind="stable"):
-                    moved, current_count = self._visit(int(i), neighborhoods, current, points, end, crossings, current_count)
+                    moved, current_count = self._visit(int(i), neighborhoods, current, points, end,
+                                                       crossings, current_count, max_tortuosity)
                     changed |= moved
                 if not changed:
                     break
@@ -90,7 +92,7 @@ class TowerTerrainRefiner:
             "tower_ranges_after_m": after[:, 1].tolist(),
         }
 
-    def _visit(self, i, neighborhoods, current, points, end, crossings, current_count):
+    def _visit(self, i, neighborhoods, current, points, end, crossings, current_count, max_tortuosity):
         _, scores, order = neighborhoods[i]
         relief = scores[:, 1]
         tolerance = self.config.terrain_range_tolerance_m
@@ -136,7 +138,7 @@ class TowerTerrainRefiner:
                 trial = points.copy()
                 indices = group + 1
                 trial[indices] = [neighborhoods[j][0][offset] for j in group]
-                if not self._can_move(trial, indices):
+                if not self._can_move(trial, indices, max_tortuosity):
                     continue
                 trial_slopes = slopes.copy()
                 trial_slopes[group] = [neighborhoods[j][1][offset, 0] for j in group]
