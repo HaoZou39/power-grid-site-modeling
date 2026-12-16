@@ -61,3 +61,60 @@ def test_prefilter_matches_exhaustive_shortest_prefix_per_heading():
     recovery._extend_heading_paths(prev, next_layer, False, ev, limits, cap, dict(span_checks=0),
                                    dict(span_checks=0, allowed_spans=0), lambda: None)
     np.testing.assert_allclose(next_layer.costs, expected)
+
+
+def test_coarse_diversity_includes_two_sides_and_shared_entrances():
+    from scipy.sparse import csr_matrix
+    from algorithms.routing.recovery_corridors import _CorridorRaster
+    from algorithms.routing.recovery_guidance import diversify, similar
+
+    p = make_problem(start=(2, 16), end=(30, 16))
+    limits = replace(load_default_config().routing_global_recovery, distinct_distance_m=1., duplicate_fraction=.8)
+    nodes = np.array([p.start, p.end, [5, 16], [27, 16], [16, 16], [16, 9], [16, 23]])
+    a = [0, 1, 2, 2, 2, 3, 3, 3]
+    b = [2, 3, 4, 5, 6, 4, 5, 6]
+    graph = csr_matrix((np.linalg.norm(nodes[a] - nodes[b], axis=1), (a, b)), shape=(7, 7))
+    saved = graph.data.copy()
+    raster = _CorridorRaster(p, np.zeros(2, int), np.full(2, 32))
+    primary = nodes[[0, 2, 4, 3, 1]]
+    options = diversify(graph, nodes, primary, raster, limits, lambda: None)
+    assert [name for name, path in options] == ["left", "right"]
+    assert options[0][1][2, 1] < 16 < options[1][1][2, 1]
+    assert similar(primary + .01, [primary], limits)
+    assert not similar(options[0][1], [options[1][1]], limits)
+    np.testing.assert_array_equal(graph.data, saved)
+
+
+def test_alternative_is_refined_only_after_primary_failed(monkeypatch):
+    p = make_problem(no_cross_zones=[[[12, 4], [18, 4], [18, 14], [12, 14]]])
+    ev = CompiledRouteEvaluator(p)
+    limits = replace(load_default_config().routing_global_recovery, sampling_windows=[[.02, .02]],
+                     max_landings=3, max_layer_jump=1)
+    alternative = np.array([p.start, (11, 16), (20, 16), p.end])
+    calls = []
+
+    def search(problem, k, limits, check, options, guide):
+        calls.append(guide)
+        if guide is None:
+            options["alternatives"] = [("left", alternative), ("right", alternative)]
+            return [np.array([p.start, p.end])], {"levels": [], "budget": None}
+        return [guide], {"levels": [], "budget": "corridor_band"}
+
+    monkeypatch.setattr(recovery, "find_recovery_corridors", search)
+    route, report = recovery.recover_global_seed(ev, max_tortuosity=1.5, limits=limits)
+    assert len(calls) == 2 and report["selected_strategy"] == "left"
+    assert ev.evaluate(route).is_feasible
+
+
+def test_interior_mask_never_skips_a_legal_span():
+    from algorithms.routing.recovery_corridors import _CorridorRaster
+    from algorithms.routing.recovery_guidance import crosses_core
+
+    p = make_problem(no_cross_zones=[[[10, 2], [16, 8], [10, 20]]])
+    ev = CompiledRouteEvaluator(p)
+    r = _CorridorRaster(p, np.array([2, 1]), np.array([24, 24]))
+    core, _ = r.forbidden_core(1, lambda: None)
+    a, b = np.random.default_rng(512).uniform(1, 30, (2, 1000, 2))
+    blocked = crosses_core(a, b, r.origin, core)
+    assert blocked.any()
+    assert not ev.spans_allowed(a[blocked], b[blocked]).any()

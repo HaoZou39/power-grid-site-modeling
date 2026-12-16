@@ -10,6 +10,8 @@ from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 from scipy.spatial import cKDTree
 
+from .recovery_guidance import diversify, trace
+
 
 _TOL = 1e-5
 
@@ -176,7 +178,7 @@ def _cell_graph(problem, nodes, step, forward, reverse, cap, raster, pair_limit,
     return csr_matrix((weights[:written], columns[:written], indptr), shape=(len(nodes), len(nodes)))
 
 
-def find_recovery_corridors(problem, max_tortuosity, limits, check):
+def find_recovery_corridors(problem, max_tortuosity, limits, check, options=None, guide=None):
     """Return optimistic centerlines (finest first). Every constructed route still needs strict evaluation."""
     levels = []
     info = {'levels': levels, 'budget': None}
@@ -210,7 +212,12 @@ def find_recovery_corridors(problem, max_tortuosity, limits, check):
     reverse = np.zeros(len(xy))
     quadrants = np.array([[-1, -1], [-1, 1], [1, -1], [1, 1]])
     corridors = []
-    banded = False
+    banded = guide is not None
+    if banded:
+        info["budget"] = "corridor_band"
+        corridors.append(guide)
+    if options is not None:
+        options["screen"] = (raster.origin, raster.core)
 
     def in_band(points):
         line = shapely.LineString(corridors[-1])
@@ -226,6 +233,17 @@ def find_recovery_corridors(problem, max_tortuosity, limits, check):
             check()
             indices = eligible[offset : offset + 4096]
             keep[indices] = raster.possible(problem, xy[indices], step)
+        if guide is not None and index == 0:
+            # Subdivide the alternative's coarse band without rebuilding the coarse graph.
+            kept = np.flatnonzero(keep)
+            parent = kept[in_band(xy[kept])]
+            if len(parent) * 4 > limits.max_grid_cells:
+                info['budget'] = 'grid_cells'
+                break
+            xy = (xy[parent, None, :] + quadrants * (step / 4)).reshape(-1, 2)
+            forward = np.repeat(forward[parent], 4)
+            reverse = np.repeat(reverse[parent], 4)
+            continue
         row = {'step_m': step}
         levels.append(row)
         while True:
@@ -250,17 +268,16 @@ def find_recovery_corridors(problem, max_tortuosity, limits, check):
             break
         check()
         dist, parents = dijkstra(graph, directed=False, indices=[0, 1], return_predecessors=True)
-        del graph
         check()
         lower = dist[0, 1]
         row['lower_bound_m'] = float(lower) if np.isfinite(lower) else None
         if not np.isfinite(lower) or lower > cap + 1e-4:
             row['status'] = 'no_corridor_in_band' if banded else 'no_corridor'
             break
-        path = [1]
-        while path[-1] != 0:
-            path.append(parents[0, path[-1]])
-        corridors.append(nodes[path[::-1]])
+        corridors.append(trace(nodes, parents[0]))
+        if index == 0 and options is not None:
+            options["alternatives"] = diversify(graph, nodes, corridors[0], raster, limits, check)
+        del graph
         row['status'] = 'corridor'
         # Only tower cells subdivide. Graph nodes 0 and 1 are the fixed endpoints at every scale.
         tower_cells = nodes[2:]
@@ -286,4 +303,6 @@ def find_recovery_corridors(problem, max_tortuosity, limits, check):
         xy = (parent_centers[:, None, :] + child_offsets).reshape(-1, 2)
         forward = np.repeat(tower_forward[retained], 4)
         reverse = np.repeat(tower_reverse[retained], 4)
+    if options is not None and not raster.core.any():
+        options["screen"] = None
     return corridors[::-1], info

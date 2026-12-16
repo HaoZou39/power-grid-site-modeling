@@ -10,6 +10,7 @@ from modeling.routing.evaluator import RouteEvaluator
 from modeling.routing.geometry import DISTANCE_TOL_M
 from modeling.routing.types import Route
 from .recovery_corridors import find_recovery_corridors
+from .recovery_guidance import crosses_core
 from .strict_seed import SearchBudgetExhausted, eligible
 
 
@@ -73,12 +74,25 @@ def _count(attempt, key, n):
 
 
 def _allowed(evaluator, starts, ends, limits, stats, attempt):
+    screen = stats.get("_screen")
+    blocked = crosses_core(starts, ends, *screen) if screen is not None else None
+    if blocked is not None and blocked.any():
+        _count(attempt, "interior_rejected", blocked.sum())
+        result = ~blocked
+        if not result.any():
+            return result
+        starts, ends = starts[result], ends[result]
+    else:
+        result = None
     if stats["span_checks"] + len(ends) > limits.max_span_checks:
         raise SearchBudgetExhausted("span_checks")
     stats["span_checks"] += len(ends)
     attempt["span_checks"] += len(ends)
     allowed = evaluator.spans_allowed(starts, ends)
     attempt["allowed_spans"] += int(allowed.sum())
+    if result is not None:
+        result[result] = allowed
+        return result
     return allowed
 
 
@@ -215,6 +229,7 @@ def recover_global_seed(evaluator, *, max_tortuosity, limits, checkpoint=None):
     next_notification = start
 
     def finish(status, route=None):
+        stats.pop("_screen", None)
         stats.update(status=status, elapsed_s=perf_counter() - start)
         return route, stats
 
@@ -241,23 +256,40 @@ def recover_global_seed(evaluator, *, max_tortuosity, limits, checkpoint=None):
         return finish("no_candidate")
     try:
         check()
-        started = perf_counter()
-        try:
-            corridors, stats["cover"] = find_recovery_corridors(problem, max_tortuosity, limits, check)
-        finally:
-            stats["cover_s"] = perf_counter() - started
-        if corridors:
-            fast = evaluator if isinstance(evaluator, CompiledRouteEvaluator) else CompiledRouteEvaluator(problem)
-            reference = RouteEvaluator(problem)
-        for corridor in corridors:
+        fast = evaluator if isinstance(evaluator, CompiledRouteEvaluator) else CompiledRouteEvaluator(problem)
+        reference = RouteEvaluator(problem)
+        options = {}
+        queue = [("shortest", None)]
+        stats["cover_s"] = 0.
+        for strategy, guide in queue:
             check()
-            attempt = dict(layers=len(corridor) - 2, landings=[], empty_after_clearance=0, span_checks=0,
-                           allowed_spans=0, tested_routes=0, over_tower_limit=0, sampling_s=0., connection_s=0.)
-            stats["attempts"].append(attempt)
-            route = _try_corridor(problem, fast, reference, corridor, limits, direct * max_tortuosity,
-                                  max_tortuosity, stats, attempt, check)
-            if route is not None:
-                return finish("found", route)
+            stats.pop("_screen", None)
+            started = perf_counter()
+            try:
+                corridors, cover = find_recovery_corridors(problem, max_tortuosity, limits, check, options, guide)
+            finally:
+                stats["cover_s"] += perf_counter() - started
+            if guide is None:
+                stats["cover"] = cover
+                if cover["levels"] and cover["levels"][-1]["status"] == "no_corridor":
+                    stats["proven_infeasible"] = True
+                    return finish("no_candidate")
+                queue.extend(options.pop("alternatives", []))
+                stats["strategies"] = [name for name, _ in queue]
+            else:
+                stats.setdefault("alternative_covers", {})[strategy] = cover
+            stats["_screen"] = options.pop("screen", None)
+            for corridor in corridors:
+                check()
+                attempt = dict(strategy=strategy, layers=len(corridor) - 2, landings=[], empty_after_clearance=0,
+                               span_checks=0, allowed_spans=0, tested_routes=0, over_tower_limit=0,
+                               sampling_s=0., connection_s=0.)
+                stats["attempts"].append(attempt)
+                route = _try_corridor(problem, fast, reference, corridor, limits, direct * max_tortuosity,
+                                      max_tortuosity, stats, attempt, check)
+                if route is not None:
+                    stats["selected_strategy"] = strategy
+                    return finish("found", route)
         check()
     except SearchBudgetExhausted as error:
         stats["budget"] = str(error)
@@ -265,6 +297,8 @@ def recover_global_seed(evaluator, *, max_tortuosity, limits, checkpoint=None):
             stats["attempts"][-1]["status"] = "budget_exhausted"
         return finish("budget_exhausted")
     stats["budget"] = stats["cover"].get("budget")
+    if stats.get("alternative_covers") and not stats["budget"]:
+        stats["budget"] = "corridor_band"
     if stats["budget"] is None and any(a["status"] == "route_tower_limit" for a in stats["attempts"]):
         stats["budget"] = "route_towers"
     return finish("budget_exhausted" if stats["budget"] else "no_candidate")
