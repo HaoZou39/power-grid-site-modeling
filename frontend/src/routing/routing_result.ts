@@ -17,6 +17,8 @@ export function routingRouteNumbers(routes: readonly { id: string; number?: numb
 export type TowerType = "straight" | "turn" | "steel_pipe";
 export type TowerCost = {
   tower_number: number; terrain: "mountain" | "flat" | null; tower_type: TowerType;
+  icing_region?: "south" | "central" | null; icing_region_status?: "inferred" | "needs_review";
+  icing_return_period_years?: number | null; icing_map_version?: string | null; icing_thickness_mm?: [number, number] | null;
   iced: boolean | null; turn_deg: number; max_slope_deg: number | null; elevation_m: number | null;
   base_wan: number | null; investment_wan: number | null;
 };
@@ -44,7 +46,7 @@ export type RoutingSolution = {
   points: { x: number; y: number; z: number | null; role: "start" | "tower" | "end"; tower_type_override?: TowerType | null; longitude_deg?: number; latitude_deg?: number }[];
   baseline_points?: RoutingSolution["points"];
   adjustment_point_ids?: string[];
-  spans: { horizontal_m: number | null; length_3d_m: number | null; crossing_3d_m: number | null }[];
+  spans: { highrise_clearance?: { gap_m: number | null; limit_m: number; cluster_id: string | null }; horizontal_m: number | null; length_3d_m: number | null; crossing_3d_m: number | null }[];
   max_turn_deg?: number;
   max_turn_tower?: number | null;
   turns_deg: (number | null)[];
@@ -76,7 +78,7 @@ export type RoutingSolution = {
 };
 
 export type RoutingViolationDetail = {
-  kind: "blocked" | "parallel_clearance" | "forbidden_crossing" | "span_excess" | "turn_excess" | "tower_overlap" | "outside" | "invalid_dem" | "invalid_geometry";
+  kind: "blocked" | "highrise_clearance" | "parallel_clearance" | "forbidden_crossing" | "span_excess" | "turn_excess" | "tower_overlap" | "outside" | "invalid_dem" | "invalid_geometry";
   tower?: number;
   towers?: number[];
   span?: number;
@@ -88,6 +90,7 @@ export type RoutingViolationDetail = {
   overlap_m?: number;
   gap_m?: number;
   water_gap_m?: number;
+  cluster_id?: string;
 };
 export type RoutingBundle = { objective_names?: string[]; screened_routes?: RoutingSolution[]; building_clearance_filter_m?: number | null; schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[]; edited?: boolean };
 
@@ -298,6 +301,7 @@ function readViolationDetails(route: RoutingSolution) {
       : item.kind === "tower_overlap" ? Array.isArray(towers) && towers.length === 2 && towers.every(towerOk)
       : item.kind === "blocked" || item.kind === "outside" ? towerOk(item.tower)
       : item.kind === "turn_excess" ? towerOk(item.tower) && Number.isFinite(item.angle_deg) && Number.isFinite(item.limit_deg)
+      : item.kind === "highrise_clearance" ? spanOk(item.span) && [item.gap_m, item.limit_m].every(Number.isFinite) && typeof item.cluster_id === "string"
       : item.kind === "parallel_clearance" ? spanOk(item.span) && [item.gap_m, item.limit_m, item.angle_deg, item.limit_deg].every(Number.isFinite)
       : item.kind === "span_excess" ? spanOk(item.span) && Number.isFinite(item.length_m) && Number.isFinite(item.limit_m)
       : (item.kind === "forbidden_crossing" || item.kind === "invalid_geometry") && spanOk(item.span);
@@ -424,6 +428,12 @@ function formatViolationDetails(details: readonly RoutingViolationDetail[], span
     const distance = Number(gap) < item.limit_m! ? `水平间距 ${gap} m，小于要求的 ${item.limit_m} m` : `水平间距略低于要求的 ${item.limit_m} m`;
     lines.push(`第${item.span}档与既有线路夹角 ${formatFinite(item.angle_deg!, 2)}°，${distance}。`);
   }
+  for (const item of grouped.get("highrise_clearance") ?? []) {
+    if (item.gap_m === 0) { lines.push(`第${item.span}档接触已确认高层楼群 ${item.cluster_id}，实测净距 0 m，要求避开楼群并满足 ${item.limit_m} m 退距。`); continue; }
+    const distance = formatFinite(item.gap_m!, 3);
+    const measured = Number(distance) < item.limit_m! ? `实测 ${distance} m` : "实测略低于要求";
+    lines.push(`第${item.span}档距已确认高层楼群 ${item.cluster_id} 退距不足，${measured}，要求 ${item.limit_m} m。`);
+  }
   const crossings = detailNumbers(grouped.get("forbidden_crossing") ?? [], "span");
   if (crossings.length === 1 && crossings[0] >= 1 && crossings[0] <= spanCount) {
     const span = crossings[0];
@@ -501,7 +511,7 @@ export function violationHighlight(route: RoutingSolution): { towers: number[]; 
       if (typeof item.tower === "number") towers.add(item.tower);
     } else if (item.kind === "tower_overlap") {
       for (const tower of item.towers ?? []) if (typeof tower === "number") towers.add(tower);
-    } else if (item.kind === "span_excess" || item.kind === "parallel_clearance" || item.kind === "forbidden_crossing" || item.kind === "invalid_geometry") {
+    } else if (item.kind === "span_excess" || item.kind === "highrise_clearance" || item.kind === "parallel_clearance" || item.kind === "forbidden_crossing" || item.kind === "invalid_geometry") {
       if (typeof item.span === "number") spans.add(item.span);
     }
   }

@@ -148,7 +148,7 @@ def test_proven_clear_span_still_checks_target_on_an_existing_line():
     from shapely.geometry import Polygon, box
 
     p = make_problem(landuse=np.zeros((64, 64), dtype=np.int32), start=(16, 20), end=(48, 20),
-                     constraints=RoutingConstraints(15, 1, 90, 0, 0))
+                     constraints=RoutingConstraints(15, 1, 90, 0, 0, parallel_line_clearance_m=0.))
     courtyard = Polygon(box(1, 1, 62, 62).exterior.coords, holes=[box(5, 5, 58, 58).exterior.coords])
     p = _line(replace(p, no_cross_zones=(courtyard,)), [[28, 10], [28, 38]])
     ran = _assert_same(p, corridor=False, seed=3, max_iters=8, goal_bias=1.0,

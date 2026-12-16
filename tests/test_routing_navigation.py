@@ -14,7 +14,9 @@ from test_routing_context import make_problem
 def test_navigation_crosses_water_between_legal_towers():
     landuse = np.zeros((32, 32), dtype=np.int32)
     landuse[:, 14:17] = 5
-    evaluator = RouteEvaluator(make_problem(landuse=landuse, constraints=RoutingConstraints(8, .4, 100, 0, 0)))
+    # The 3 m river plus both setbacks and tower radii must fit within one span.
+    constraints = RoutingConstraints(8, .4, 100, 0, 0, water_setback_m=1.)
+    evaluator = RouteEvaluator(make_problem(landuse=landuse, constraints=constraints))
     route = tower_navigation_route(evaluator, 2)
     assert route is not None
     result = evaluator.evaluate(route)

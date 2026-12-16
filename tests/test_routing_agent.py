@@ -36,7 +36,7 @@ END = {"lng": 120.460002, "lat": 27.532002}
 
 def _routing_context(**changes):
     context = _context()
-    state = RoutingSearchState.model_validate({"start": START, "end": END, "endpoints_locked": False, **changes})
+    state = RoutingSearchState.model_validate({"start": START, "end": END, "endpoints_locked": False, "voltage_kv": 110, "icing_return_period_years": 30, **changes})
     return replace(context, snapshot=context.snapshot.model_copy(update={"problem_type": "routing", "routing_search": state}))
 
 
@@ -111,3 +111,35 @@ def test_pilot_tensor_explanation_and_execution_limits_are_in_the_local_prompt()
     assert "保留各目标的最优代表" in text
     assert "第四个目标为最不利中间塔的退距缺口" in text and "所有塔达标即为零" in text
     assert "运行状态随现有轮询显示从任务提交起计算的已用时" in text
+
+
+@pytest.mark.parametrize("message, suggested, accepted", [
+    ("按 220 kV 布线", 220, True),
+    ("按 220 kV 布线", 110, False),
+    ("按地图端点布线", 220, False),
+    ("选线时要避开已有 220 kV 线路", 220, False),
+    ("开始选线\n【界面提供的当前选线信息】220 kV", 220, False),
+])
+def test_voltage_override_requires_the_users_planning_voltage(message, suggested, accepted):
+    context = _routing_context()
+    args = {"rationale": "按规划电压选线", "ops": [{"kind": "run_routing", "voltage_kv": suggested}]}
+    model = _ScriptModel([ModelTurn("", [ToolCall("voltage", "propose_changes", args)]),
+                          ModelTurn("请确认本次规划线路的电压。", [])])
+    reply = run_turn(model, build_tools(context), [ChatTurn("user", message)], context.snapshot, 2)
+    assert (reply.proposal is not None) == accepted
+
+
+def test_panel_requires_period_and_a_voltage_for_new_proposal():
+    for changes, message in [({"icing_return_period_years": None}, "重现期"), ({"voltage_kv": None}, "电压")]:
+        with pytest.raises(ValueError, match=message):
+            validate_ops(_routing_context(**changes).snapshot, [RunRouting(kind="run_routing")])
+
+
+def test_voltage_survives_an_explicitly_requested_endpoint_reply():
+    context = _routing_context(voltage_kv=None, start=None)
+    args = {"rationale": "使用指定的规划电压和起点", "ops": [{"kind": "run_routing", "voltage_kv": 220, "start": START}]}
+    model = _ScriptModel([ModelTurn("", [ToolCall("route", "propose_changes", args)])])
+    messages = [ChatTurn("user", "按 220 kV 选线"), ChatTurn("assistant", "请提供起点坐标。"),
+                ChatTurn("user", "起点为 120.450001，27.523001")]
+    reply = run_turn(model, build_tools(context), messages, context.snapshot, 2)
+    assert reply.proposal.ops[0].voltage_kv == 220

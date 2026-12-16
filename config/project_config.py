@@ -8,6 +8,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from config.routing_engineering import RoutingEngineeringDefaults
+
 # API 镜像不装 PyTorch，只读配置时不能导入它。
 if TYPE_CHECKING:
     import torch
@@ -736,6 +738,7 @@ class RoutingConstraintsConfig:
 
 @dataclass(frozen=True)
 class ProjectConfig:
+    routing_engineering: RoutingEngineeringDefaults
     default_scene: str
     data: DataConfig
     modeling: ModelingConfig
@@ -812,6 +815,7 @@ def load_project_config(path: str | Path) -> ProjectConfig:
     if type(quick) is not int or not 1 <= quick < raw["routing"]["max_generations"]:
         raise ValueError("routing_quick_generations must be positive and below the default generation count")
     return ProjectConfig(
+        routing_engineering=RoutingEngineeringDefaults(**raw['routing_engineering']),
         routing_quick_generations=quick,
         default_scene=raw["default_scene"],
         data=DataConfig(**data_raw),

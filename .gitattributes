@@ -3,3 +3,5 @@
 .githooks/* text eol=lf
 # Preserve the exact input bytes recorded in SOURCES.json on every platform.
 data/sites/cangnan-utm-v2/* -text
+# Published planning map editions are verified by SHA-256.
+data/reference/*.geojson -text

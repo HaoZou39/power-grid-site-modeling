@@ -64,7 +64,7 @@ def test_historical_parameters_resolve_for_editing_and_job_submission(
     if saved_backends:
         raw.update(zip(("evolution_backend", "evaluation_backend"), saved_backends))
         raw["devices"] = ["cpu"]
-    config = {**task.model_dump(), "algorithm": raw}
+    config = {**task.model_dump(), "voltage_kv": 110, "icing_return_period_years": 30, "algorithm": raw}
     direct = RoutingRunConfig.model_validate(config).algorithm.model_dump(mode="json")
     assert direct["max_generations"] == generations
     assert direct["search_strategy"] == "standard"
@@ -93,7 +93,7 @@ def test_malformed_nested_routing_profiles_are_rejected_before_queueing(tmp_path
     from backend.app.main import create_app
 
     task, _ = routing_task(tmp_path, monkeypatch)
-    config = task.model_dump()
+    config = {**task.model_dump(), "voltage_kv": 110, "icing_return_period_years": 30}
     config["algorithm"]["pilot"][profile] = overrides
     client = TestClient(create_app("sqlite://:memory:", ""), raise_server_exceptions=False)
     assert client.post("/api/v1/routing/resolve-parameters", json=config["algorithm"]).status_code == 422
@@ -106,7 +106,7 @@ def test_registered_job_runs_through_existing_service(tmp_path, monkeypatch):
     task, _ = routing_task(tmp_path, monkeypatch)
     monkeypatch.setenv("EXPERIMENT_OUTPUT_ROOT", str(tmp_path / "runs"))
     service = JobService(SQLiteJobRepository(":memory:"), InMemoryTaskQueue(), build_registry())
-    created = service.create_job("routing.nsga2", task.model_dump())
+    created = service.create_job("routing.nsga2", {**task.model_dump(), "voltage_kv": 110, "icing_return_period_years": 30})
     final = service.execute_job(created.id)
     assert final.status.value == "succeeded"
     assert final.result["data"]["problem_type"] == "routing"
@@ -132,7 +132,7 @@ def test_contextual_scheduler_jobs_replay_and_publish_cpu_checked_front(tmp_path
     service = JobService(SQLiteJobRepository(":memory:"), InMemoryTaskQueue(), build_registry())
 
     def run(job_task):
-        created = service.create_job("routing.nsga2", job_task.model_dump())
+        created = service.create_job("routing.nsga2", {**job_task.model_dump(), "voltage_kv": 110, "icing_return_period_years": 30})
         final = service.execute_job(created.id)
         assert final.status.value == "succeeded", final.error
         directory = out / job_task.experiment_name
@@ -175,7 +175,7 @@ def test_queued_routing_job_blocks_scene_import_changes(tmp_path, monkeypatch):
     from backend.app.main import create_app
     task, _ = routing_task(tmp_path, monkeypatch)
     client = TestClient(create_app("sqlite://:memory:", ""))
-    response = client.post("/api/v1/jobs", json={"plugin_id": "routing.nsga2", "config": task.model_dump()})
+    response = client.post("/api/v1/jobs", json={"plugin_id": "routing.nsga2", "config": {**task.model_dump(), "voltage_kv": 110, "icing_return_period_years": 30}})
     assert response.status_code == 202
     assert client.delete(f"/api/v1/scenes/{task.scene_name}/protected-farmland").status_code == 409
 
@@ -188,7 +188,7 @@ def test_jobs_freezes_worker_defaults_before_queueing(tmp_path, monkeypatch, gpu
     inventory = {"cuda": bool(gpus), "gpus": gpus, "available_cpus": 2}
     monkeypatch.setattr("experiments.compute_resources.compute_inventory", lambda: inventory)
     client = TestClient(create_app("sqlite://:memory:", ""))
-    body = {**task.model_dump(), "algorithm": {}}
+    body = {**task.model_dump(), "algorithm": {}, "voltage_kv": 110, "icing_return_period_years": 30}
     response = client.post("/api/v1/jobs", json={"plugin_id": "routing.nsga2", "config": body})
     assert response.status_code == 202, response.text
     assert response.json()["config"]["algorithm"] == {"devices": [device], "cpu_threads": 2}

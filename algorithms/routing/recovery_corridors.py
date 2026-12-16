@@ -45,7 +45,7 @@ class _CorridorRaster:
         blocked = np.asarray(problem.tower_blocked[y:bottom, x:right], dtype=bool)
         self.tower_distance = distance_transform_edt(~blocked) if blocked.any() else None
         self.tower_zones = shapely.union_all(problem.no_tower_zones)
-        self.cross_zones = shapely.union_all(problem.no_cross_zones)
+        self.cross_zones = shapely.union_all(getattr(problem, "span_guidance_zones", problem.no_cross_zones))
         shapely.prepare(self.cross_zones)
         self.core = np.zeros(blocked.shape, dtype=bool)
 

@@ -280,7 +280,7 @@ def test_frozen_fm_runs_via_registered_cpu_job_and_publishes(tmp_path, monkeypat
     output = tmp_path / "runs"
     monkeypatch.setenv("EXPERIMENT_OUTPUT_ROOT", str(output))
     service = JobService(SQLiteJobRepository(":memory:"), InMemoryTaskQueue(), build_registry())
-    job = service.create_job("routing.nsga2", task.model_dump())
+    job = service.create_job("routing.nsga2", {**task.model_dump(), "voltage_kv": 110, "icing_return_period_years": 30})
     threads = torch.get_num_threads()
     try:
         torch.set_num_threads(1)

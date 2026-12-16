@@ -1,7 +1,7 @@
 import { PRICING_LABELS } from "./routing_edit.js";
 import { FAVORITE_ROUTE_PREFIX } from "./route_favorites.js";
 
-const FIELDS = ["scene_name", "start", "end", "max_span_m", ...Object.keys(PRICING_LABELS), "tower_radius_m", "max_turn_deg",
+const FIELDS = ["engineering_rules_version", "icing_map_version", "icing_thresholds_m", "voltage_kv", "icing_return_period_years", "highrise_clearance_m", "scene_name", "start", "end", "max_span_m", ...Object.keys(PRICING_LABELS), "tower_radius_m", "max_turn_deg",
   "road_setback_m", "highway_setback_m", "water_setback_m", "parallel_line_clearance_m", "parallel_line_angle_deg", "no_tower_zones", "no_cross_zones", "existing_power_lines",
   "existing_line_crossing_buffer_m", "shared_power_lines", "building_cluster_zones", "building_clearance_target_m", "building_clearance_filter_m"] as const;
 
@@ -38,7 +38,7 @@ export function routingEvaluation(task: Record<string, unknown> | null, version:
       } else manual.push(line);
     }
   }
-  const fields = FIELDS.map(key => (key in PRICING_LABELS || key === "parallel_line_clearance_m" || key === "parallel_line_angle_deg") ? task[key] ?? null : canonical(key === "existing_power_lines" && Array.isArray(existing) ? manual : task[key] ?? null));
+  const fields = FIELDS.map(key => key === "engineering_rules_version" ? task[key] ?? 0 : (key in PRICING_LABELS || key === "parallel_line_clearance_m" || key === "parallel_line_angle_deg") ? task[key] ?? null : canonical(key === "existing_power_lines" && Array.isArray(existing) ? manual : task[key] ?? null));
   return { settings: JSON.stringify([version.frame_id, version.scene_revision, ...fields]), favorites };
 }
 

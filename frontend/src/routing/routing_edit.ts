@@ -1,5 +1,7 @@
 import type { CheckSchema as JsonSchema } from "../config_check.js";
 import type { LngLat, LocalPoint, SiteFrame } from "../map/site_frame.js";
+import { isIcingThresholds, profileUpdate, validIcingPeriod, validVoltage } from "./routing_engineering.js";
+import type { IcingPeriod, IcingThresholds, Voltage } from "./routing_engineering.js";
 import { validateRoutingPolygon } from "./routing_polygon.js";
 
 export type ExistingPowerLine = { id: string; points: LocalPoint[] };
@@ -68,6 +70,10 @@ export class RoutingEdit {
   regions: RoutingRegion[] = [];
   existingLines: ExistingPowerLine[] = [];
   existingLineBuffer = "";
+  voltage: Voltage | null = null;
+  icingPeriod: IcingPeriod | null = null;
+  highriseClearance = "";
+  icingSnapshot: { icing_map_version: string; icing_thresholds_m: IcingThresholds } | null = null;
   buildingClearance: string | undefined;
   buildingClearanceMode?: "off" | "objective" | "filter";
 
@@ -302,11 +308,18 @@ export class RoutingEdit {
       if (minLength === null) throw new Error("FM 自动启用阈值必须为有限的正数。");
       algorithm.flow_matching = { ...profile, min_length_m: minLength };
     }
+    const engineering = this.voltage == null ? {} : this.engineeringTask();
     return { scene_name: sceneName, experiment_name: experimentName, start, end, ...values,
+      ...engineering,
       algorithm, no_tower_zones: rings("no_tower"), no_cross_zones: rings("no_cross"),
       existing_power_lines: lines, existing_line_crossing_buffer_m: buffer,
       building_clearance_target_m: this.clearanceMode === "objective" ? target : null,
       building_clearance_filter_m: this.clearanceMode === "filter" ? target : null };
+  }
+
+  private engineeringTask() {
+    const {voltage_kv, icing_return_period_years, profile} = profileUpdate(this);
+    return {engineering_rules_version: 1, voltage_kv, icing_return_period_years, highrise_clearance_m: profile.highrise_clearance_m, ...this.icingSnapshot};
   }
 
   searchTask(sceneName: string, experimentName: string, frame: SiteFrame): Record<string, unknown> {
@@ -320,6 +333,17 @@ export class RoutingEdit {
 
   static fromTask(task: Record<string, unknown>): RoutingEdit {
     const edit = new RoutingEdit();
+    if (task.engineering_rules_version === 1) {
+      if (!validVoltage(task.voltage_kv) || !validIcingPeriod(task.icing_return_period_years) ||
+        typeof task.highrise_clearance_m !== "number" || !Number.isFinite(task.highrise_clearance_m) || task.highrise_clearance_m < 0)
+        throw new Error("案例的电压等级、覆冰重现期或楼群退距无效。");
+      edit.voltage = task.voltage_kv;
+      edit.icingPeriod = task.icing_return_period_years;
+      edit.highriseClearance = String(task.highrise_clearance_m);
+      if (typeof task.icing_map_version === "string" && isIcingThresholds(task.icing_thresholds_m)) {
+        edit.icingSnapshot = {icing_map_version:task.icing_map_version, icing_thresholds_m:task.icing_thresholds_m};
+      }
+    }
     for (const which of ["start", "end"] as const) {
       const point = task[which] as LngLat;
       if (!point || !Number.isFinite(point.lng) || !Number.isFinite(point.lat)) throw new Error("选线配置的接入点无效。");

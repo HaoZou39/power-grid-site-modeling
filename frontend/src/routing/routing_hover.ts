@@ -53,7 +53,15 @@ export function towerEngineeringDetails(route: RoutingSolution, index: number): 
   const gap = report?.capped_tower_gaps_m[index];
   const setback = gap === undefined || !report ? "" : report.status === "no_buildings" ? "无已识别建筑" :
     gap >= report.target_m ? `距建筑 ≥ ${report.target_m} m` : metric("距建筑", gap, " m");
-  return [turn, setback].filter(Boolean);
+  return [turn, setback, ...icingDetails(route.tower_costs?.[index])].filter(Boolean);
+}
+
+export function icingDetails(cost: NonNullable<RoutingSolution["tower_costs"]>[number] | undefined): string[] {
+  return cost?.icing_region_status ? [
+    cost.icing_region_status === "needs_review" ? "冰区待核" : `规划推定冰区：${cost.icing_region === "south" ? "南部" : "中部"}`,
+    cost.icing_thickness_mm ? `冰厚 ${cost.icing_thickness_mm.join("–")} mm` : "冰厚待核",
+    `重现期 ${cost.icing_return_period_years} 年`, `图版 ${cost.icing_map_version ?? "待核"}`,
+  ] : [];
 }
 
 /** When markers overlap, inspect the nearest screen pixel, preferring the selected route on a tie. */

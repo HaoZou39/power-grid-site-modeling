@@ -40,6 +40,7 @@ export type RoutingMapState = {
   end: LocalPoint | null;
   regions: (RoutingRegion & { id: string; index: number })[];
   clusters?: ClusterOverlay[];
+  highriseClearance?: number;
   regionFocus?: { points: LocalPoint[] } | null;
   inspectedCluster?: string;
   onCluster?: (id: string) => void;
@@ -284,13 +285,16 @@ export function syncRoutingLayer(map: Map, frame: SiteFrame, state: RoutingMapSt
   // MapLibre's world is 512 px at zoom 0, independently of the raster tile size.
   const paddingM = state?.corridorView?.paddingM ?? 0;
   let metersToWorld = mercatorScale.get(frame);
-  if (paddingM && metersToWorld === undefined) {
+  const clearanceM = state?.highriseClearance ?? 0;
+  if ((paddingM || clearanceM) && metersToWorld === undefined) {
     metersToWorld = maplibregl.MercatorCoordinate.fromLngLat(frame.ring()[0]).meterInMercatorCoordinateUnits();
     mercatorScale.set(frame, metersToWorld);
   }
   const widthAtZoom0 = paddingM * 2 * (metersToWorld ?? 0) * 512;
   const densityWidth: NonNullable<LineLayerSpecification["paint"]>["line-width"] =
     ["interpolate", ["exponential", 2], ["zoom"], 8, widthAtZoom0 * 2 ** 8, 22, widthAtZoom0 * 2 ** 22];
+  const clearanceWidth: NonNullable<LineLayerSpecification["paint"]>["line-width"] =
+    ["interpolate", ["exponential", 2], ["zoom"], 0, 1024 * clearanceM * (metersToWorld ?? 0), 24, 2 ** 24 * 1024 * clearanceM * (metersToWorld ?? 0)];
   if (!map.getSource("routing")) {
     map.addSource("routing", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
     map.addLayer({ id: "routing-fill", source: "routing", type: "fill", filter: ["==", ["geometry-type"], "Polygon"],
@@ -329,6 +333,12 @@ export function syncRoutingLayer(map: Map, frame: SiteFrame, state: RoutingMapSt
   if (!map.getLayer("routing-existing-highlight")) map.addLayer({ id: "routing-existing-highlight", source: "routing", type: "line",
     filter: ["==", ["get", "line_id"], ""], paint: { "line-color": "#ffe08a", "line-width": 6 } },
     map.getLayer("routing-lines") ? "routing-lines" : undefined);
+  if (!map.getLayer("routing-highrise-setback")) map.addLayer({id: "routing-highrise-setback", source: "routing", type: "line",
+    filter: ["==", ["get", "region_kind"], "building_cluster"], layout: {"line-join":"round", "line-cap":"round"},
+    paint: {"line-width":clearanceWidth, "line-color":"#e76887", "line-opacity":0.23} }, before);
+  if (JSON.stringify(map.getPaintProperty("routing-highrise-setback", "line-width")) !== JSON.stringify(clearanceWidth)) {
+    map.setPaintProperty("routing-highrise-setback", "line-width", clearanceWidth);
+  }
   if (!map.getLayer("routing-tower-density")) map.addLayer({ id: "routing-tower-density", source: "routing", type: "heatmap",
     filter: ["==", ["get", "kind"], "corridor-tower-density"],
     paint: { "heatmap-radius": 22, "heatmap-intensity": 1, "heatmap-opacity": .85,

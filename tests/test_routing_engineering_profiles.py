@@ -1,0 +1,136 @@
+"""Freeze user-selected engineering rules and preserve archived cases during upgrades."""
+
+import json
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.app.infrastructure.routing_engineering import RoutingEngineeringRepository
+from config.routing_engineering import SceneEngineeringUpdate
+from config.routing_task import RoutingRunConfig, resolve_new_engineering
+from experiments.scene_version import scene_data_version
+from test_routing_reevaluation import _route, _scene, _task
+
+
+def test_settings_are_durable_independent_per_voltage_and_checked_at_submission(tmp_path, monkeypatch):
+    from backend.app.main import create_app
+
+    scene, frame = _scene(tmp_path)
+    monkeypatch.setenv("SCENE_ROOT", str(tmp_path))
+    db = tmp_path / "state.sqlite3"
+    client = TestClient(create_app("sqlite://:memory:", "", experiment_root=tmp_path / "out", favorite_db_path=db))
+    url = f"/api/v1/scenes/{scene.name}/routing-engineering"
+    settings = client.get(url).json()
+    assert settings["icing_return_period_years"] is None
+    assert settings["profiles"]["110"]["mountain_straight_wan"] + settings["profiles"]["110"]["flat_turn_wan"] == 155
+    assert settings["profiles"]["220"]["mountain_straight_wan"] + settings["profiles"]["220"]["flat_turn_wan"] == 220
+
+    def submit(**change):
+        return client.post("/api/v1/jobs", json={"plugin_id": "routing.nsga2",
+                           "config": {**_task(frame).model_dump(exclude_unset=True), **change}})
+
+    assert submit().status_code == 422
+    assert submit(voltage_kv=110).status_code == 422
+    update = {"voltage_kv": 220, "icing_return_period_years": 50,
+              "profile": {**settings["profiles"]["220"], "steel_pipe_wan": 129, "highrise_clearance_m": 0}}
+    assert client.put(url, json=update).status_code == 200
+    assert client.get("/api/v1/scenes/does-not-exist/routing-engineering").status_code == 404
+    assert submit(engineering_rules_version=0).status_code == 422
+    assert client.put(url, json={**update, "profile": {**update["profile"], "highrise_clearance_m": -1}}).status_code == 422
+    response = submit(voltage_kv=220)
+    assert response.status_code == 202, response.text
+    job = response.json()
+    frozen = job["config"]
+    assert (frozen["voltage_kv"], frozen["icing_return_period_years"], frozen["steel_pipe_wan"]) == (220, 50, 129)
+    assert frozen["highrise_clearance_m"] == 0 and frozen["parallel_line_clearance_m"] == 15
+    assert frozen["icing_thresholds_m"]["south"]["100"] == [200, 300, 450, 650, 850, 1150]
+    client.put(url, json={**update, "icing_return_period_years": 100})
+    assert client.get("/api/v1/jobs/" + job["job_id"]).json()["config"] == frozen
+    restored = RoutingEngineeringRepository(db).get(scene.name)
+    assert restored["profiles"]["110"] == settings["profiles"]["110"] and restored["icing_return_period_years"] == 100
+
+
+def test_concurrent_profile_updates_keep_both_tiers(tmp_path):
+    repo = RoutingEngineeringRepository(tmp_path / "state.db")
+    settings = repo.get("alpha")
+    def edit(kv):
+        profile = {**settings["profiles"][str(kv)], "parallel_line_clearance_m": kv / 10}
+        repo.set("alpha", SceneEngineeringUpdate(voltage_kv=kv, icing_return_period_years=30, profile=profile))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(edit, [110, 220]))
+    assert [row["parallel_line_clearance_m"] for row in repo.get("alpha")["profiles"].values()] == [11, 22]
+    assert repo.get("beta") == settings
+
+
+def test_old_task_replays_and_new_snapshot_retains_saved_thresholds(tmp_path):
+    _, frame = _scene(tmp_path)
+    legacy = _task(frame)
+    assert "voltage_kv" not in legacy.model_dump()
+    assert RoutingRunConfig.model_validate(legacy.model_dump()).engineering_rules_version == 0
+    raw = resolve_new_engineering({**legacy.model_dump(exclude_unset=True), "voltage_kv": 110, "icing_return_period_years": 30})
+    snapshot = RoutingRunConfig.model_validate(raw).model_dump()
+    snapshot["icing_thresholds_m"]["south"]["30"][0] += 1
+    assert RoutingRunConfig.model_validate(snapshot).icing_thresholds_m["south"]["30"][0] == 201
+    snapshot["icing_thresholds_m"]["south"]["30"][1] = 10
+    with pytest.raises(ValueError):
+        RoutingRunConfig.model_validate(snapshot)
+
+
+def test_new_review_forks_once_and_preserves_archived_geometry_favorites_and_revisions(tmp_path, monkeypatch):
+    from backend.app.infrastructure.route_favorites import RouteFavoriteRepository
+    from plugins.routing_reevaluation_plugin import ReevaluateRoutesPlugin
+
+    scene, frame = _scene(tmp_path)
+    monkeypatch.setenv("SCENE_ROOT", str(tmp_path))
+    version = scene_data_version(scene)
+    root = tmp_path / "out"
+    old = root / "legacy"
+    old.mkdir(parents=True)
+    task = _task(frame)
+    routes = [_route(1, [(12, 8)])]
+    for filename, data in {"routes.json": {"routes": routes, "frame": asdict(frame)}, "resolved_config.json": task.model_dump(),
+                           "run_summary.json": {"scene_name": scene.name, "problem_type": "routing"}}.items():
+        (old / filename).write_text(json.dumps(data))
+    archive = {p.name: p.read_bytes() for p in old.iterdir()}
+    repo = RouteFavoriteRepository(tmp_path / "favorites.sqlite", root)
+    points = [dict(zip(("lng", "lat"), frame.to_wgs84((p["x"], p["y"])))) for p in routes[0]["points"]]
+    repo.create(scene.name, points, experiment_id=old.name, route_id=routes[0]["id"])
+    favorites = repo.list_for_scene(scene.name)
+    config = resolve_new_engineering({**task.model_dump(exclude_unset=True), "voltage_kv": 220, "icing_return_period_years": 50})
+    config.update(routes=routes, source_experiment_id=old.name, expected_edit_revision=0,
+                  expected_revision=version["scene_revision"], expected_frame_id=version["frame_id"])
+    plugin = ReevaluateRoutesPlugin(repo)
+    with pytest.raises(ValueError, match="另存"):
+        plugin.run(config, lambda *_: None)
+    with pytest.raises(ValueError, match="已被修改"):
+        plugin.run({**config, "fork_engineering_version": True, "expected_edit_revision": 1}, lambda *_: None)
+    report = plugin.run({**config, "fork_engineering_version": True}, lambda *_: None).data
+    case = root / report["experiment_id"]
+    assert case != old and case.is_dir() and not report["edit_committed"] and not report["synced_favorites"]
+    stored = json.loads((case / "routes.json").read_text())
+    assert stored["voltage_kv"] == 220 and stored["routes"][0]["objectives"]["tower_investment_wan"] == 100
+    assert [(p["x"], p["y"]) for p in stored["routes"][0]["points"]] == [(2, 8), (12, 8), (28, 8)]
+    assert json.loads((case / "resolved_config.json").read_text())["icing_thresholds_m"] == config["icing_thresholds_m"]
+    assert {p.name: p.read_bytes() for p in old.iterdir()} == archive
+    assert repo.list_for_scene(scene.name) == favorites
+
+
+@pytest.mark.parametrize("voltage, flat_turn, mountain_straight", [(110, 110, 45), (220, 150, 70)])
+def test_two_tower_engineering_budget(voltage, flat_turn, mountain_straight):
+    from dataclasses import replace
+    import numpy as np
+    from experiments.routing_icing import task_icing_profile
+    from test_routing_context import make_problem
+    from test_routing_tower_pricing import all_budgets, route
+
+    dem = np.full((32, 32), 1200.)
+    dem[:, :13] += np.arange(13)
+    base = make_problem(dem=dem, start=(2.5, 8.5), end=(24.5, 16.5))
+    raw = {**_task(base.frame).model_dump(exclude_unset=True), "voltage_kv": voltage, "icing_return_period_years": 50}
+    task = RoutingRunConfig.model_validate(raw)
+    problem = replace(base, tower_pricing=task.tower_pricing, icing_profile=task_icing_profile(task), engineering_rules_version=1)
+    result, = all_budgets(problem, [route((8.5, 8.5), (16.5, 8.5))], "cpu")
+    assert [item["investment_wan"] for item in result.tower_costs] == [mountain_straight, flat_turn]
+    assert result.objectives[0] == flat_turn + mountain_straight

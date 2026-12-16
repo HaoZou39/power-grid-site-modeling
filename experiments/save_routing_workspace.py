@@ -28,6 +28,7 @@ from experiments.power_line_catalog import snapshot_for_task
 from experiments.routing_table_metrics import fill_missing_clearances, fill_tower_terrain, restore_tower_displacements
 from experiments.routing_output import json_safe
 from experiments.routing_geometry_report import route_geometry_fields
+from experiments.routing_icing import task_icing_profile
 from experiments.routing_reevaluation import EVALUATION_FIELDS as _EVALUATION_FIELDS, evaluate_submitted_routes, evaluation_objective_names
 from experiments.scene_lock import scene_write_lock
 from experiments.scene_store import ensure_scene_readable, scene_directory, scenes_root
@@ -141,7 +142,7 @@ def save_submitted_routes(output_root: Path, name: str, task, source: Path, subm
         def reusable_review(route, submitted):
             # Older reviews did not record whether they ignored a favorite.
             return (route is not None and (not has_favorites or "excluded_favorite_line_id" in route)
-                    and _same_route_input(route, submitted) and _complete_route(route, names, distance))
+                    and _same_route_input(route, submitted) and _complete_route(route, names, distance, task))
 
         chosen, missing = {}, []
         for item in submitted:
@@ -307,7 +308,7 @@ def _reuse_block_reason(metadata: dict, task, original: dict, source: Path) -> s
     if "objective_names" in original and tuple(original["objective_names"]) != names:
         return "objective_names_changed"
     distance = task.building_clearance_target_m or task.building_clearance_filter_m
-    if not all(_complete_route(route, names, distance) for route in original["routes"]):
+    if not all(_complete_route(route, names, distance, task) for route in original["routes"]):
         return "incomplete_evaluation"
     return None
 
@@ -337,7 +338,7 @@ def _canonical(value):
     return value
 
 
-def _complete_route(route: dict, names, distance) -> bool:
+def _complete_route(route: dict, names, distance, task) -> bool:
     # The new case has no favorite binding. A source report that ignored its own
     # favorite is valid there, but cannot be reused against this case's full obstacle set.
     if route.get("excluded_favorite_line_id"):
@@ -358,6 +359,17 @@ def _complete_route(route: dict, names, distance) -> bool:
             return False
         if not math.isclose(sum(c["investment_wan"] for c in costs), objectives["tower_investment_wan"], rel_tol=1e-12):
             return False
+        if task.engineering_rules_version:
+            profile = task_icing_profile(task)
+            if route.get("engineering_rules_version") != task.engineering_rules_version:
+                return False
+            for cost, point in zip(costs, points[1:-1], strict=True):
+                lonlat = point.get("longitude_deg"), point.get("latitude_deg")
+                if not all(_finite(coord) for coord in lonlat) or not _finite(point.get("z")):
+                    return False
+                fields = profile.tower_record(lonlat, point["z"])
+                if any(key not in cost or cost[key] != value for key, value in fields.items()):
+                    return False
     clearance = route.get("min_building_clearance_m")
     if clearance is not None and (not _finite(clearance) or clearance < 0 or len(points) == 2):
         return False
@@ -461,6 +473,17 @@ def _copied_provenance(source: Path) -> dict:
         if isinstance(payload.get("source_input_hashes"), dict) and "source_input_hashes" not in copied:
             copied["source_input_hashes"] = payload["source_input_hashes"]
     return copied
+
+
+def publish_engineering_review(root, source_directory, task, frame, reports, metadata):
+    source = source_directory / "routes.json"
+    original = _read_json(source_directory / "run_summary.json")
+    name = f"{original.get('display_name') or source_directory.name} · {task.voltage_kv} kV 重评"
+    routes = [{**r, "is_pareto": False, "pareto_origin": "historical"} for r in reports]
+    summary = _summary(name, task, source, metadata["data_version"], routes, "engineering_reevaluation")
+    start, end = frame.to_local(task.start.lng, task.start.lat), frame.to_local(task.end.lng, task.end.lat)
+    experiment_id, _ = _publish(root, name, task, frame, routes, metadata, summary, start, end)
+    return experiment_id
 
 
 def _publish(output_root, name, task, frame, routes, metadata, summary, start, end) -> tuple[str, int]:

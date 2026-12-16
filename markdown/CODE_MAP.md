@@ -352,3 +352,5 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 选线开始前的土地发布由 `map_workspace.tsx` 通过 `beforeStart` 交给 `use_routing_controller.ts`，复用 `landuse_compute.ts` 的保存/版本确认顺序；`RoutingEdit.searchTask` 仅规范化界面新选线任务（FM 自动选择、移除 CD-RL/CD-QL），历史读取与通用 task 保持独立。选址优化取消复用 MapWorkspace 的 Jobs 取消接口及既有轮询。
 
 人工调整记录的几何与差异在 `backend/app/domain/adjustments.py`，SQLite 记录与评价匹配在 `backend/app/infrastructure/adjustments.py`，案例冻结和查询在 `backend/app/application/adjustment_history.py`。两个地图详情卡共用 `frontend/src/results/adjustment_panel.tsx`，操作与历史规则见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`「方案调整记录」。
+
+选线工程规则和场景档位校验位于 `config/routing_engineering.py`，任务快照由 `config/routing_task.py` 生成。`backend/app/infrastructure/routing_engineering.py` 持久保存场景档位。逐塔覆冰报告使用 `experiments/routing_icing.py` 和 `modeling/routing/icing.py`。

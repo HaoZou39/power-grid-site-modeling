@@ -6,7 +6,7 @@ import math
 from collections import OrderedDict
 import numpy as np
 import torch
-from shapely.geometry import Point
+from shapely.geometry import Point, LineString
 
 from .context import RoutingProblem
 from .existing_lines import tower_hits_existing_line
@@ -215,12 +215,25 @@ class RouteEvaluator:
         within = ((points >= 0).all(axis=1) & (points[:, 0] <= problem.frame.width) & (points[:, 1] <= problem.frame.height))
         for index, (start, end) in enumerate(zip(points[:-1], points[1:])):
             amount = 0.0
+            cluster_measure = None
             if lengths[index] > 0 and within[index:index + 2].all():
                 horizontal = self.crossing_length(start, end)
                 amount = float(spatial[index] * horizontal / lengths[index])
-                crossed = bool(problem.no_cross_zones) and problem.zone_index.span_hit(start, end)
-                if report and crossed:
-                    details.append({"kind": "forbidden_crossing", "span": index + 1})
+                if report and problem.engineering_rules_version == 1 and problem.building_cluster_zones:
+                    line = LineString((start, end))
+                    nearest, gap = problem.building_cluster_index.nearest_span_zone(line)
+                    cluster_measure = {"cluster_id": problem.building_cluster_ids[nearest] if problem.building_cluster_ids else str(nearest + 1),
+                                       "gap_m": gap, "limit_m": problem.highrise_clearance_m}
+                    crossed = any(line.intersects(zone) for zone in problem.manual_span_zones)
+                    if crossed:
+                        details.append({"kind": "forbidden_crossing", "span": index + 1})
+                    if gap == 0 or gap < problem.highrise_clearance_m:
+                        crossed = True
+                        details.append({"kind": "highrise_clearance", "span": index + 1, **cluster_measure})
+                else:
+                    crossed = bool(problem.no_cross_zones) and problem.zone_index.span_hit(start, end)
+                    if report and crossed:
+                        details.append({"kind": "forbidden_crossing", "span": index + 1})
                 if problem.check_parallel_lines:
                     gap, angle = problem.line_crossings.parallel_conflict(start, end, constraints)
                     if math.isfinite(gap):
@@ -232,9 +245,12 @@ class RouteEvaluator:
                 violations["forbidden_crossing_count"] += int(crossed)
             crossing += amount
             spans.append({"horizontal_m": float(lengths[index]), "length_3d_m": float(spatial[index]), "crossing_3d_m": amount})
+            if cluster_measure is not None:
+                spans[-1]["highrise_clearance"] = cluster_measure
         violation = sum(value for key, value in violations.items() if key not in {"tower_overlap_m", "span_excess_m", "turn_excess_rad"})
         violation += violations["tower_overlap_m"] / (2 * radius) + violations["span_excess_m"] / constraints.max_span_m + violations["turn_excess_rad"] / math.pi
-        investment, costs = price_towers(problem.tower_pricing, angles, slopes, elevations[1:-1], report=report, tower_types=tower_types)
+        investment, costs = price_towers(problem.tower_pricing, angles, slopes, elevations[1:-1],
+                                         icing_limit_m=problem.icing_price_limit_m, report=report, tower_types=tower_types)
         objectives = np.array([investment, spatial.sum(), crossing], dtype=float)
         target = problem.building_clearance_target_m
         if target is not None:

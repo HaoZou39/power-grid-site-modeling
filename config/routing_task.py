@@ -1,7 +1,10 @@
 """Routing task schemas shared by plugins, CLI and experiments."""
 
+from copy import deepcopy
 from dataclasses import asdict, fields
-from typing import Annotated, get_type_hints
+from typing import Annotated, Literal, get_type_hints
+
+from config.routing_engineering import validate_icing_thresholds
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, create_model, model_serializer, model_validator
 
@@ -99,7 +102,25 @@ def new_routing_task(config: dict, inventory: dict) -> dict:
         resources["devices"] = [f"cuda:{gpus[0]['index']}" if tensor and gpus else "cpu"]
     if "cpu_threads" not in algorithm:
         resources["cpu_threads"] = min(parsed.cpu_threads, inventory["available_cpus"])
-    return {**asdict(_DEFAULTS.routing_tower_pricing), **config, "algorithm": {**algorithm, **resources}}
+    return {**config, "algorithm": {**algorithm, **resources}}
+
+
+def resolve_new_engineering(config: dict, scene_settings: dict | None = None) -> dict:
+    """Freeze explicit human choices and the selected scene profile before enqueue."""
+    defaults = _DEFAULTS.routing_engineering
+    voltage = config.get("voltage_kv")
+    if type(voltage) is not int or str(voltage) not in defaults.profiles:
+        raise ValueError("请明确选择规划线路电压等级（110 或 220 kV）。")
+    if config.get("engineering_rules_version", defaults.rules_version) != defaults.rules_version:
+        raise ValueError("新选线任务须使用当前工程规则。")
+    settings = scene_settings or {}
+    period = config.get("icing_return_period_years", settings.get("icing_return_period_years"))
+    if type(period) is not int or period not in (30, 50, 100):
+        raise ValueError("请明确选择覆冰重现期（30、50 或 100 年）。")
+    profile = settings.get("profiles", defaults.profiles)[str(voltage)]
+    return {**asdict(_DEFAULTS.routing_tower_pricing), **profile, **config, "engineering_rules_version": defaults.rules_version,
+            "icing_return_period_years": period, "icing_map_version": defaults.icing_map_version,
+            "icing_thresholds_m": deepcopy(defaults.icing_thresholds_m)}
 
 
 class ConnectionPoint(BaseModel):
@@ -177,6 +198,12 @@ class BuildingClusterPin(BaseModel):
 
 class RoutingRunConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    engineering_rules_version: Literal[0, 1] = 0
+    voltage_kv: Literal[110, 220] | None = None
+    icing_return_period_years: Literal[30, 50, 100] | None = None
+    icing_map_version: str | None = None
+    icing_thresholds_m: dict[str, dict[str, list[Annotated[float, Field(strict=True)]]]] | None = None
+    highrise_clearance_m: float = Field(default=0, ge=0, strict=True)
     scene_name: str = Field(default=_DEFAULTS.default_scene, min_length=1, title="场景")
     experiment_name: str = Field(min_length=1, title="实验名称")
     overwrite_existing: bool = False
@@ -211,6 +238,34 @@ class RoutingRunConfig(BaseModel):
     existing_line_crossing_buffer_m: float = Field(
         default=_DEFAULTS.routing.existing_line_crossing_buffer_m, ge=0, strict=True,
         title="既有线路跨越影响距离（m）")
+
+    @model_validator(mode="before")
+    @classmethod
+    def resolve_versioned_profile(cls, value):
+        if not isinstance(value, dict):
+            return value
+        if value.get("voltage_kv") is None and not value.get("engineering_rules_version"):
+            if any(value.get(k) is not None for k in ("icing_return_period_years", "icing_map_version", "icing_thresholds_m")) or value.get("highrise_clearance_m", 0) != 0:
+                raise ValueError("新版工程参数须指定规划电压。")
+            return value
+        resolved = resolve_new_engineering(value)
+        # A worker reads the table frozen at submission, including after a defaults update.
+        for key in ("icing_map_version", "icing_thresholds_m"):
+            if key in value:
+                resolved[key] = value[key]
+        if not resolved["icing_map_version"]:
+            raise ValueError("缺少覆冰分区图版本。")
+        validate_icing_thresholds(resolved["icing_thresholds_m"])
+        return resolved
+
+    @model_serializer(mode="wrap")
+    def historical_wire_format(self, serialize):
+        data = serialize(self)
+        if self.engineering_rules_version == 0:
+            for key in ("engineering_rules_version", "voltage_kv", "highrise_clearance_m",
+                        "icing_return_period_years", "icing_map_version", "icing_thresholds_m"):
+                data.pop(key, None)
+        return data
 
     @property
     def power_line_reach_m(self) -> float:

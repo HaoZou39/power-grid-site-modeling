@@ -43,7 +43,8 @@ class ZonePotential:
     @classmethod
     def from_problem(cls, problem):
         if problem.no_tower_zones or problem.no_cross_zones:
-            return cls(problem.no_tower_zones, problem.no_cross_zones, problem.constraints.tower_radius_m)
+            span_zones = getattr(problem, "span_guidance_zones", problem.no_cross_zones)
+            return cls(problem.no_tower_zones, span_zones, problem.constraints.tower_radius_m)
         return None
 
     def _tower_gradient(self, xy, margin):

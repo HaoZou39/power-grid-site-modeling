@@ -12,7 +12,7 @@ from pyproj import CRS
 
 from backend.app.main import create_app
 from config.project_config import load_default_config
-from config.routing_task import PowerLinePin
+from config.routing_task import PowerLinePin, RoutingRunConfig
 from data_tools.power_lines import voltage_label
 from data_tools.scene_coordinates import local_to_projected
 from experiments import power_line_catalog as catalog
@@ -183,7 +183,7 @@ def test_latest_published_overhead_source_applies_to_maps_and_jobs(source_scene)
     assert latest["pin"]["versions"] == {province["id"]: updated["version"], cable["id"]: cable["version"]}
     assert {f["properties"]["version"] for f in latest["features"]["features"]} == {updated["version"], cable["version"]}
     assert catalog.scene_sources(next_scene, frame, 3)["pin"] == latest["pin"]
-    raw_task = {**task.model_dump(exclude_unset=True), "shared_power_lines": active["pin"]}
+    raw_task = {**task.model_dump(exclude_unset=True), "voltage_kv": 110, "icing_return_period_years": 30, "shared_power_lines": active["pin"]}
     wrong_grid = {**raw_task, "shared_power_lines": {**active["pin"], "frame_id": "0" * 64}}
     rejected = client.post("/api/v1/jobs", json={"plugin_id": "routing.nsga2", "config": wrong_grid})
     assert rejected.status_code == 409 and "网格" in rejected.text
@@ -212,7 +212,8 @@ def test_legacy_catalog_without_publication_order(source_scene):
 def test_queued_task_replays_old_snapshot_and_ordinary_save_uses_current_version(source_scene, tmp_path):
     client, scene, frame, task = source_scene
     old = confirm(client, preview(client, scene, archive(frame, [LINE]))).json()
-    created = client.post("/api/v1/jobs", json={"plugin_id": "routing.nsga2", "config": task.model_dump(exclude_unset=True)}).json()
+    created = client.post("/api/v1/jobs", json={"plugin_id": "routing.nsga2", "config": {**task.model_dump(exclude_unset=True), "voltage_kv": 110, "icing_return_period_years": 30}}).json()
+    task = RoutingRunConfig.model_validate(created["config"]).model_copy(update={"shared_power_lines": None})
     pin = PowerLinePin.model_validate(created["config"]["shared_power_lines"])
     assert pin.versions[old["id"]] == old["version"]
     newer = confirm(client, preview(client, scene, archive(frame, [CABLE]), dataset_id=old["id"])).json()

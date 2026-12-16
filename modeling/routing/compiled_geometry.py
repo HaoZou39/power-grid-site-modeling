@@ -58,12 +58,12 @@ def _clearance_class(field, x, y, limit, margin):
 
 
 @njit(cache=True, nogil=True)
-def span_misses_zones(field, ax, ay, bx, by):
+def span_misses_zones(field, ax, ay, bx, by, clearance_m=0.):
     """Four enclosing disks must all clear the conservative cover of the forbidden polygons."""
     if field.size == 0:
         return False
     dx, dy = bx - ax, by - ay
-    radius = math.hypot(dx, dy) / 8
+    radius = math.hypot(dx, dy) / 8 + clearance_m
     slack = DISTANCE_TOL_M + 16 * np.finfo(np.float64).eps * max(1., abs(ax), abs(ay), abs(bx), abs(by))
     for part in range(4):
         t = (part + .5) / 4

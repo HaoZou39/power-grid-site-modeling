@@ -243,7 +243,7 @@ def _queue_extension(nodes, parents, counts, last, tx, ty, fixed, corridor, max_
     ax, ay = nodes[last, 0], nodes[last, 1]
     if not corridor:
         counts[2] += 1
-    cross_bounds, span_field = span_geometry
+    cross_bounds, span_field, clearance = span_geometry
     span_exact = (not corridor) and _span_needs_exact(ax, ay, tx, ty, cross_bounds)
     tower_exact = (not fixed) and _point_needs_exact(tx, ty, zone_bounds, line_field, radius, cell_slack, line_margin, force_line)
     if not span_exact and not fixed and not _placeable(blocked_distance, missing_distance, dem, blocked, tx, ty, radius, water):
@@ -255,7 +255,7 @@ def _queue_extension(nodes, parents, counts, last, tx, ty, fixed, corridor, max_
                                   min_gap, max_turn, blocked_distance, missing_distance, dem, blocked, radius, water):
             _trace(trace, cursor, 2, tx, ty, 0, ax, ay, 1 if fixed else 0)
             return 2
-        proven_clear = span_misses_zones(span_field, ax, ay, tx, ty)
+        proven_clear = span_misses_zones(span_field, ax, ay, tx, ty, clearance)
         span_exact = not proven_clear
     if span_exact or tower_exact:
         hold[2], hold[3] = tx, ty
@@ -445,7 +445,9 @@ def compiled_rrt_path(adapter, upper, *, max_iters, goal_bias, min_step, max_ste
     cross_bounds = np.empty((0, 4), np.float64) if corridor else problem.span_exclusion_bounds
     # A polygon-only distance field cannot certify the clearance to an existing wire.
     span_field = problem.span_zone_distance if not corridor and not problem.check_parallel_lines else None
-    span_geometry = (cross_bounds, np.empty((0, 0), np.float32) if span_field is None else span_field)
+    # An enclosing disk widened by the cluster setback is safe for the entire raw polygon union.
+    clearance = problem.highrise_clearance_m if problem.building_cluster_zones else 0.
+    span_geometry = (cross_bounds, np.empty((0, 0), np.float32) if span_field is None else span_field, clearance)
     field = problem.existing_line_distance
     force_line = bool(problem.existing_lines) and not (getattr(field, "ndim", 0) == 2)
     line_field = np.zeros((0, 0), np.float32) if force_line or getattr(field, "ndim", 0) != 2 else np.asarray(field)

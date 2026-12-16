@@ -160,7 +160,7 @@ def test_routing_admission_and_site_evaluation_read_current_regions(scene_client
         lon, lat = local_to_lonlat(frame, x, y)
         return {"lng": lon, "lat": lat}
 
-    task = {"scene_name": "demo", "experiment_name": "routing-region-trial",
+    task = {"scene_name": "demo", "experiment_name": "routing-region-trial", "voltage_kv": 110, "icing_return_period_years": 30,
             "start": endpoint(0, 0), "end": endpoint(3, 2), "algorithm": {"devices": ["cpu"], "cpu_threads": 1}}
 
     def job(plugin, config):

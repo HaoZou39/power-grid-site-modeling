@@ -1,4 +1,40 @@
 {
+    "routing_engineering": {
+        "rules_version": 1,
+        "icing_map_version": "wenzhou-oujiang-v1",
+        "profiles": {
+            "110": {
+                "flat_straight_wan": 65,
+                "flat_turn_wan": 110,
+                "mountain_straight_wan": 45,
+                "mountain_turn_wan": 65,
+                "steel_pipe_wan": 90,
+                "highrise_clearance_m": 10,
+                "parallel_line_clearance_m": 10
+            },
+            "220": {
+                "flat_straight_wan": 100,
+                "flat_turn_wan": 150,
+                "mountain_straight_wan": 70,
+                "mountain_turn_wan": 90,
+                "steel_pipe_wan": 120,
+                "highrise_clearance_m": 15,
+                "parallel_line_clearance_m": 15
+            }
+        },
+        "icing_thresholds_m": {
+            "south": {
+                "30": [200, 400, 550, 750, 950, 1250],
+                "50": [200, 350, 500, 700, 900, 1200],
+                "100": [200, 300, 450, 650, 850, 1150]
+            },
+            "central": {
+                "30": [100, 300, 400, 650, 900, 1200],
+                "50": [100, 250, 350, 600, 850, 1150],
+                "100": [100, 200, 300, 550, 800, 1100]
+            }
+        }
+    },
     "routing_tower_pricing": {
         "flat_straight_wan": 10.0,
         "flat_turn_wan": 15.0,

@@ -89,6 +89,14 @@ const frame = siteFrameFromInfo(info);
 const schema = { properties: { ...Object.fromEntries(Object.entries({ ...defaults.routing_constraints, ...defaults.routing_tower_pricing }).map(([key, value]) => [key, { default: value }])),
   algorithm: { default: defaults.routing, "x-quick-generations": defaults.routing_quick_generations } } };
 let edit = new RoutingEdit().defaults(schema);
+const {applyProfile, profileUpdate} = await import("../../.tmp-routing/routing/routing_engineering.js");
+const sceneProfile = {flat_straight_wan:65, flat_turn_wan:110, mountain_straight_wan:45, mountain_turn_wan:65, steel_pipe_wan:90, parallel_line_clearance_m:10, highrise_clearance_m:10};
+const voltageEdit = applyProfile(edit, 110, 50, sceneProfile);
+assert.deepEqual(profileUpdate(voltageEdit), {voltage_kv:110, icing_return_period_years:50, profile:sceneProfile});
+assert.throws(() => profileUpdate(edit), /电压/);
+assert.throws(() => profileUpdate(voltageEdit.copy({icingPeriod:null})), /覆冰重现期/);
+assert.throws(() => profileUpdate(voltageEdit.copy({highriseClearance:""})), /非负有限/);
+assert.equal(edit.voltage, null);
 assert.equal(edit.contextualQLearningEnabled, true);
 const withoutContextual = edit.toggleMechanism("ctx_ql", false);
 assert.equal(withoutContextual.contextualQLearningEnabled, false);
@@ -726,7 +734,7 @@ const fixedEndpoints = routingToolbarCommands(commands, { busy: false, editDisab
 for (const id of ["routing-start", "routing-end", "routing-adjust-endpoints"]) assert.equal(fixedEndpoints.find((item) => item.id === id).disabled, true);
 assert.equal(fixedEndpoints.find((item) => item.id === "routing-no_cross").disabled, false);
 const controlsSource = readFileSync(new URL("./routing_controls.tsx", import.meta.url), "utf8");
-assert.match(controlsSource, /\{constraintsPending && <button[^\n]+>重新评价旧方案<\/button>/);
+assert.match(controlsSource, /\{\(constraintsPending \|\| [^\n]+按新规则重评并另存[^\n]+重新评价旧方案/);
 assert.match(controlsSource, /className="routing-pair"/, "保留新版双列布局");
 assert.equal((controlsSource.match(/disabled=\{endpointsLocked\}/g) ?? []).length, 4, "起终点输入、点选和调整均受锁定控制");
 const startButton = controlsSource.indexOf('className="primary" onClick={() => void start()}');
@@ -1112,6 +1120,22 @@ const endpointText = routingHoverText({ kind: "endpoint", endpoint: "start", rou
 assert.match(endpointText, /经度 120\.0000000°[\s\S]*地面海拔 0\.00 m/);
 const storedCsv = routingCsv({ ...bundle, routes: [locatedRoute] });
 assert.deepEqual(csvGeographicPoints(storedCsv)[1], { 经度: 120.01, 纬度: 27.1, 高程: -3.25, 类型: "塔位" });
+const {snapshotRoute} = await import("../../.tmp-routing/routing/route_favorites.js");
+const engineeringSettings = {engineering_rules_version:1,voltage_kv:220,highrise_clearance_m:15,
+  parallel_line_clearance_m:15,icing_return_period_years:50,icing_map_version:defaults.routing_engineering.icing_map_version,
+  icing_thresholds_m:defaults.routing_engineering.icing_thresholds_m};
+const iceCost = {tower_number:1,tower_type:"straight",terrain:"flat",iced:null,icing_region:"south",icing_region_status:"inferred",
+  icing_thickness_mm:[5,10],icing_return_period_years:50,icing_map_version:engineeringSettings.icing_map_version};
+const iceRoute = {...locatedRoute, tower_costs:[iceCost], spans:[{horizontal_m: 1, highrise_clearance:{gap_m:12,limit_m:15,cluster_id:"南部A"}}]};
+const savedEngineering = snapshotRoute(iceRoute, engineeringSettings);
+assert.deepEqual(savedEngineering.parameters,engineeringSettings);
+assert.deepEqual(savedEngineering.report.tower_costs[0],iceCost);
+assert.deepEqual(savedEngineering.report.spans[0].highrise_clearance,iceRoute.spans[0].highrise_clearance);
+assert.match(towerEngineeringDetails(iceRoute,0).join(" "), /南部.*5–10 mm.*50 年/);
+assert.match(towerEngineeringDetails({...iceRoute,tower_costs:[{...iceCost,icing_region:null,icing_region_status:"needs_review",icing_thickness_mm:null}]},0).join(" "),/冰区待核.*冰厚待核/);
+const engineeringCsv=routingCsv({...bundle,routes:[iceRoute]},engineeringSettings);
+assert.match(engineeringCsv,/边导线净距/); assert.match(engineeringCsv,/南部A/);
+assert.deepEqual(csvGeographicPoints(engineeringCsv)[1]["冰厚档(mm)"],[5,10]);
 const [storedHeader, storedRow] = csvRows(storedCsv);
 assert.equal(storedRow[storedHeader.indexOf("线路曲折系数 K")], routeTortuosity(locatedRoute).k.toFixed(3));
 assert.equal(JSON.parse(routingJson({ ...bundle, routes: [locatedRoute] }, {})).routes[0].points[1].longitude_deg, 120.01);
@@ -1195,10 +1219,14 @@ syncRoutingLayer(fakeMap, otherFrame, visible);
 assert.deepEqual(painted.features.find(({ properties }) => properties.kind === "route").geometry.coordinates[0],
   [visible.routes[0].points[0].x, visible.routes[0].points[0].y]);
 syncRoutingLayer(fakeMap, frame, { ...state, corridorView: { bands: [], paddingM: 12, focusedGroupId: null, showTowerDensity: false } });
+syncRoutingLayer(fakeMap, frame, { ...state, highriseClearance:12, corridorView:{ bands:[],paddingM:12,focusedGroupId:null,showTowerDensity:false } });
+const setbackWidth=fakeMap.getPaintProperty("routing-highrise-setback","line-width");
+assert.deepEqual(fakeMap.getFilter("routing-highrise-setback"),["==",["get","region_kind"],"building_cluster"]);
 const densityWidth = fakeMap.getPaintProperty("routing-corridor-density", "line-width");
 const leftWorld = maplibre.MercatorCoordinate.fromLngLat(frame.localToLngLat({ x: 0, y: 0 }));
 const rightWorld = maplibre.MercatorCoordinate.fromLngLat(frame.localToLngLat({ x: 24, y: 0 }));
 const projectedDiameter = Math.hypot(rightWorld.x - leftWorld.x, rightWorld.y - leftWorld.y) * 512 * 2 ** 8;
+assert.ok(Math.abs(setbackWidth[4] * 2 ** 8 / projectedDiameter - 1) < .005, "setback band outside the polygon has the requested local radius");
 assert.ok(Math.abs(densityWidth[4] / projectedDiameter - 1) < .005, "corridor diameter agrees with 24 local metres in MapLibre pixels");
 assert.ok(JSON.stringify(fakeMap.getFilter("routing-boundaries")).includes("corridor-density"), "hot reload excludes density bands from outlines");
 assert.ok(JSON.stringify(fakeMap.getFilter("routing-points")).includes("corridor-tower-density"), "hot reload keeps heatmap samples out of tower markers");
@@ -1264,6 +1292,9 @@ for (const [span, endpoints] of [[1, "起点到1号塔"], [2, "1号塔到2号塔
   const single = { ...violationRoute, points: threeSpans, violation_details: [{ kind: "forbidden_crossing", span }] };
   assert.deepEqual(routingViolationLines(single), [`第${span}档（${endpoints}）的线路触及禁跨区。`]);
 }
+const highriseReport = {...violationRoute, points: threeSpans, violation_details: [{kind:"highrise_clearance", span:2, gap_m:9.8, limit_m:10, cluster_id:"小区A"}]};
+assert.match(routingViolationLines(highriseReport)[0], /第2档.*小区A.*9.8.*10 m/);
+assert.deepEqual(violationHighlight(highriseReport).spans, [2]);
 const parallelDetail = {kind: "parallel_clearance", span: 2, gap_m: 4.99, limit_m: 5, angle_deg: 10, limit_deg: 30};
 const parallelReport = {...violationRoute, points: threeSpans, violation_details: [parallelDetail]};
 assert.match(routingViolationLines(parallelReport)[0], /第2档.*夹角.*10.*4.99.*5 m/);

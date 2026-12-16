@@ -4,6 +4,41 @@
  */
 
 export interface paths {
+    "/api/v1/adjustments/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview */
+        post: operations["preview_api_v1_adjustments_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/adjustments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** History */
+        get: operations["history_api_v1_adjustments_get"];
+        put?: never;
+        /** Save */
+        post: operations["save_api_v1_adjustments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/scenes/{scene_id}/regions": {
         parameters: {
             query?: never;
@@ -260,6 +295,24 @@ export interface paths {
         /** Scene Map Layers */
         get: operations["scene_map_layers_api_v1_scenes__scene_id__map_layers_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scenes/{scene_id}/routing-engineering": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Routing Engineering */
+        get: operations["get_routing_engineering_api_v1_scenes__scene_id__routing_engineering_get"];
+        /** Set Routing Engineering */
+        put: operations["set_routing_engineering_api_v1_scenes__scene_id__routing_engineering_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1185,11 +1238,79 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AdjustmentRound */
+        AdjustmentRound: {
+            grid: components["schemas"]["Grid"];
+            /** Scene Name */
+            scene_name: string;
+            /** Frame Id */
+            frame_id: string;
+            /**
+             * Problem Type
+             * @enum {string}
+             */
+            problem_type: "site" | "routing";
+            /** Workspace Id */
+            workspace_id: string;
+            /** Source Experiment Id */
+            source_experiment_id?: string | null;
+            /** Candidate Id */
+            candidate_id: string;
+            before: components["schemas"]["AdjustmentSide"];
+            after: components["schemas"]["AdjustmentSide"];
+        };
+        /** AdjustmentSide */
+        AdjustmentSide: {
+            /** Geometry */
+            geometry: components["schemas"]["SiteGeometry"] | components["schemas"]["LineGeometry"];
+            /** Scene Revision */
+            scene_revision: string;
+            /** Conditions */
+            conditions: {
+                [key: string]: unknown;
+            };
+            evaluation?: components["schemas"]["Evaluation"] | null;
+        };
         /** AgentChatRequest */
         AgentChatRequest: {
             /** Messages */
             messages: components["schemas"]["ChatMessageRequest"][];
             snapshot: components["schemas"]["WorkspaceSnapshot"];
+        };
+        /** ArchivedAdjustment */
+        ArchivedAdjustment: {
+            grid: components["schemas"]["Grid"];
+            /** Scene Name */
+            scene_name: string;
+            /** Frame Id */
+            frame_id: string;
+            /**
+             * Problem Type
+             * @enum {string}
+             */
+            problem_type: "site" | "routing";
+            /** Workspace Id */
+            workspace_id: string;
+            /** Source Experiment Id */
+            source_experiment_id?: string | null;
+            /** Candidate Id */
+            candidate_id: string;
+            before: components["schemas"]["AdjustmentSide"];
+            after: components["schemas"]["AdjustmentSide"];
+            /** Id */
+            id: string;
+            /** Reason */
+            reason: string;
+            /** Created At */
+            created_at: string;
+            /** Changes */
+            changes: {
+                [key: string]: unknown;
+            }[];
+            /** Metric Changes */
+            metric_changes: {
+                [key: string]: number;
+            } | null;
         };
         /** ArtifactResponse */
         ArtifactResponse: {
@@ -1494,6 +1615,32 @@ export interface components {
              */
             action: "enable_memory";
         };
+        /** EngineeringProfile */
+        EngineeringProfile: {
+            /** Flat Straight Wan */
+            flat_straight_wan: number;
+            /** Flat Turn Wan */
+            flat_turn_wan: number;
+            /** Mountain Straight Wan */
+            mountain_straight_wan: number;
+            /** Mountain Turn Wan */
+            mountain_turn_wan: number;
+            /** Steel Pipe Wan */
+            steel_pipe_wan: number;
+            /** Highrise Clearance M */
+            highrise_clearance_m: number;
+            /** Parallel Line Clearance M */
+            parallel_line_clearance_m: number;
+        };
+        /** Evaluation */
+        Evaluation: {
+            /** Metrics */
+            metrics: {
+                [key: string]: number | null;
+            };
+            /** Feasible */
+            feasible: boolean;
+        };
         /** ExperimentResponse */
         ExperimentResponse: {
             /** Id */
@@ -1580,9 +1727,7 @@ export interface components {
                 [key: string]: number | null;
             };
             /** Spans */
-            spans?: {
-                [key: string]: number | null;
-            }[];
+            spans?: components["schemas"]["FavoriteSpan"][];
             /** Turns Deg */
             turns_deg?: (number | null)[];
             /** Tower Slopes Deg */
@@ -1607,15 +1752,30 @@ export interface components {
             report: components["schemas"]["FavoriteRouteReport"];
             /** Parameters */
             parameters?: {
-                [key: string]: number | null;
+                [key: string]: number | string | {
+                    [key: string]: {
+                        [key: string]: number[];
+                    };
+                } | null;
             };
             /** Data Version */
             data_version?: {
                 [key: string]: string | null;
             };
         };
+        /** FavoriteSpan */
+        FavoriteSpan: {
+            /** Highrise Clearance */
+            highrise_clearance?: {
+                [key: string]: number | string;
+            } | null;
+        } & {
+            [key: string]: number | null;
+        };
         /** FilterCandidate */
         FilterCandidate: {
+            /** Adjustments */
+            adjustments?: components["schemas"]["ArchivedAdjustment"][] | null;
             /** Id */
             id: string;
             /** Original Number */
@@ -1805,6 +1965,24 @@ export interface components {
             /** Lat */
             lat: number;
         };
+        /** Grid */
+        Grid: {
+            /** Crs */
+            crs: string;
+            /** Transform */
+            transform: [
+                number,
+                number,
+                number,
+                number,
+                number,
+                number
+            ];
+            /** Width */
+            width: number;
+            /** Height */
+            height: number;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1947,6 +2125,11 @@ export interface components {
              * @default false
              */
             available?: boolean;
+        };
+        /** LineGeometry */
+        LineGeometry: {
+            /** Points */
+            points: components["schemas"]["Vertex"][];
         };
         /** MemoryWriteRequest */
         MemoryWriteRequest: {
@@ -2217,6 +2400,8 @@ export interface components {
         };
         /** Pose */
         Pose: {
+            /** Adjustment Workspace */
+            adjustment_workspace?: string | null;
             /** Id */
             id: string;
             /** X */
@@ -2497,6 +2682,8 @@ export interface components {
             y: number;
             /** Theta */
             theta: number;
+            /** Adjustment Workspace */
+            adjustment_workspace?: string | null;
             /** Id */
             id?: string | null;
             /**
@@ -2956,12 +3143,41 @@ export interface components {
         };
         /** RoutingSearchState */
         RoutingSearchState: {
+            /** Voltage Kv */
+            voltage_kv?: (110 | 220) | null;
+            /** Icing Return Period Years */
+            icing_return_period_years?: (30 | 50 | 100) | null;
             start: components["schemas"]["ConnectionPoint"] | null;
             end: components["schemas"]["ConnectionPoint"] | null;
             /** Endpoints Locked */
             endpoints_locked: boolean;
             /** Blocked Reason */
             blocked_reason?: string | null;
+        };
+        /** SaveAdjustment */
+        SaveAdjustment: {
+            grid: components["schemas"]["Grid"];
+            /** Scene Name */
+            scene_name: string;
+            /** Frame Id */
+            frame_id: string;
+            /**
+             * Problem Type
+             * @enum {string}
+             */
+            problem_type: "site" | "routing";
+            /** Workspace Id */
+            workspace_id: string;
+            /** Source Experiment Id */
+            source_experiment_id?: string | null;
+            /** Candidate Id */
+            candidate_id: string;
+            before: components["schemas"]["AdjustmentSide"];
+            after: components["schemas"]["AdjustmentSide"];
+            /** Id */
+            id: string;
+            /** Reason */
+            reason: string;
         };
         /** SaveExperimentRequest */
         SaveExperimentRequest: {
@@ -3084,6 +3300,34 @@ export interface components {
             /** Derived From */
             derived_from?: string | null;
         };
+        /** SceneEngineeringSettings */
+        SceneEngineeringSettings: {
+            /**
+             * Rules Version
+             * @constant
+             */
+            rules_version: 1;
+            /** Icing Return Period Years */
+            icing_return_period_years: (30 | 50 | 100) | null;
+            /** Profiles */
+            profiles: {
+                [key: string]: components["schemas"]["EngineeringProfile"];
+            };
+        };
+        /** SceneEngineeringUpdate */
+        SceneEngineeringUpdate: {
+            /**
+             * Voltage Kv
+             * @enum {integer}
+             */
+            voltage_kv: 110 | 220;
+            /**
+             * Icing Return Period Years
+             * @enum {integer}
+             */
+            icing_return_period_years: 30 | 50 | 100;
+            profile: components["schemas"]["EngineeringProfile"];
+        };
         /** ScenePowerLayer */
         ScenePowerLayer: {
             features: components["schemas"]["PowerFeatures"];
@@ -3164,6 +3408,15 @@ export interface components {
             expected_revision: string | null;
             /** Ids */
             ids: string[];
+        };
+        /** SiteGeometry */
+        SiteGeometry: {
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+            /** Theta */
+            theta: number;
         };
         /** SiteReportRequest */
         SiteReportRequest: {
@@ -3296,6 +3549,8 @@ export interface components {
              * @enum {string}
              */
             role: "start" | "tower" | "end";
+            /** Tower Type Override */
+            tower_type_override?: ("straight" | "turn" | "steel_pipe") | null;
         };
         /** UpdateModelRequest */
         UpdateModelRequest: {
@@ -3329,6 +3584,20 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /** Vertex */
+        Vertex: {
+            /** Id */
+            id: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "start" | "tower" | "end";
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
         };
         /** WorkspaceLayers */
         WorkspaceLayers: {
@@ -3390,6 +3659,106 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    preview_api_v1_adjustments_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdjustmentRound"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    history_api_v1_adjustments_get: {
+        parameters: {
+            query: {
+                scene_name: string;
+                problem_type: "site" | "routing";
+                workspace_id: string;
+                candidate_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_api_v1_adjustments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveAdjustment"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_regions_api_v1_scenes__scene_id__regions_get: {
         parameters: {
             query?: {
@@ -3950,6 +4319,72 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_routing_engineering_api_v1_scenes__scene_id__routing_engineering_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scene_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SceneEngineeringSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_routing_engineering_api_v1_scenes__scene_id__routing_engineering_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scene_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SceneEngineeringUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SceneEngineeringSettings"];
                 };
             };
             /** @description Validation Error */

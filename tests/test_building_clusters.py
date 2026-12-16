@@ -106,7 +106,7 @@ def test_review_revision_and_queued_geometry(tmp_path, monkeypatch):
     meta = write_scene_revision(scene, meta)
     frame = RoutingFrame.from_metadata(meta)
     line = [frame.to_wgs84(pt) for pt in [(4., 50.), (141., 50.)]]
-    params = {**task.model_dump(exclude_unset=True), "start": dict(zip(("lng", "lat"), line[0])),
+    params = {**task.model_dump(exclude_unset=True), "voltage_kv": 110, "icing_return_period_years": 30, "start": dict(zip(("lng", "lat"), line[0])),
               "end": dict(zip(("lng", "lat"), line[1])), "max_span_m": 160.}
     app = create_app("sqlite://:memory:", "", experiment_root=tmp_path / "out", favorite_db_path=tmp_path / "favorites")
     client = TestClient(app)
@@ -187,7 +187,7 @@ def test_scene_catalog_erases_and_restores_reviewed_rules_together(tmp_path, mon
     meta["dem"]["shape"] = list(grid.shape)
     meta = write_scene_revision(scene, meta)
     version = scene_data_version(scene, meta)
-    params = task.model_dump(exclude_unset=True)
+    params = {**task.model_dump(exclude_unset=True), "voltage_kv": 110, "icing_return_period_years": 30}
     frame = RoutingFrame.from_metadata(meta)
     params.update(end=dict(zip(("lng", "lat"), frame.to_wgs84([141., 50.]))),
                   start=dict(zip(("lng", "lat"), frame.to_wgs84([4., 50.]))), max_span_m=160.)

@@ -57,7 +57,12 @@ export interface RoutingWorkspaceProps {
   sceneVersion?: { frame_id?: string | null; scene_revision?: string } | null;
 }
 
+import { useSceneEngineering } from "./use_scene_engineering";
+import type { Voltage, IcingPeriod } from "./routing_engineering";
+
 export function useRoutingController({ active, scene, sceneRevision, sceneVersion, frame, onBusy, onBeginPick, sceneRegions, requestRegionRemoval, landuseBlocked, landuseStartBlocked: landusePublishBlocked = false, beforeStart, externalBusy }: RoutingWorkspaceProps) {
+  const engineering = useSceneEngineering(active && scene?.ready ? scene.id : null);
+  const resetVoltage = engineering.reset;
   const [storedEdit, setEdit] = useState(new RoutingEdit());
   const experimentIdRef = useRef<string | null>(null);
   const routeFavorites = useRouteFavorites(scene?.id, frame, experimentIdRef);
@@ -127,7 +132,8 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   const sourceReady = active && !regionProblem && !clusters.blocked && !sharedPower.blocked && routeFavorites.ready && !routeFavorites.saving;
   const liveTask = useMemo(() => {
     if (!sourceReady || !scene || !frame) return null;
-    try { return { ...edit.task(scene.id, "reevaluation", frame), building_cluster_zones: clusters.data?.pin ?? null,
+    try { return { ...(edit.voltage ? {icing_map_version: defaultConfig.routing_engineering.icing_map_version, icing_thresholds_m: defaultConfig.routing_engineering.icing_thresholds_m} : {}),
+      ...edit.task(scene.id, "reevaluation", frame), building_cluster_zones: clusters.data?.pin ?? null,
       shared_power_lines: sharedPower.layer?.pin ?? null }; } catch { return null; }
   }, [sourceReady, edit, scene, frame, clusters.data?.pin, sharedPower.layer?.pin]);
   const liveEvaluation = useMemo(() => routingEvaluation(liveTask, sceneVersion), [liveTask, sceneVersion?.scene_revision, sceneVersion?.frame_id]);
@@ -229,6 +235,19 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     setEdit(next); setError("");
     if (routingEndpointNotice(resultSummary)) setNotice("");
   }, [edit, endpointsLocked, resultSummary]);
+  function selectVoltage(value: Voltage) {
+    try { update(engineering.select(edit, value)); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+  }
+  function selectPeriod(value: IcingPeriod | null) {
+    engineering.setPeriod(value);
+    if (engineering.voltage) update(edit.copy({icingPeriod: value}));
+  }
+  async function saveProfile() {
+    const scope = workspaceEpoch.current;
+    try { await engineering.save(engineering.resolve(edit)); if (scope === workspaceEpoch.current) setNotice("已保存本场景工程参数。"); }
+    catch (reason) { if (scope === workspaceEpoch.current) setError(reason instanceof Error ? reason.message : String(reason)); }
+  }
   const onPick = useCallback((point: LocalPoint) => {
     if (!frame || busy) return;
     if (pick === "existing_line") {
@@ -457,6 +476,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
       if (route) { routeFavorites.select(null); selectRoute(route.id); }
       else routeFavorites.select(favoriteId);
     },
+    highriseClearance: Number(edit.highriseClearance) || 0,
     clusters: regionVisibility.no_tower || regionVisibility.no_cross ? clusters.overlay : clusters.overlay.filter(item => item.selectable), regionFocus: focus?.scene === sceneRegions ? focus : null, inspectedCluster: clusters.preview ? clusters.inspected : undefined,
     onCluster: clusters.preview && !busy && !clusters.work && !landuseBlocked ? clusters.toggle : undefined,
     routes: front, selectedId, compared,
@@ -528,6 +548,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     setFilterSnapshot(snapshot);
     setResultLoad((value) => value + 1);
     setTowerEditRouteId(null); setAddingTowerRouteId(null);
+    resetVoltage();
     setSelectedId(null);
     setEdit(restored);
     routeFavoritesLive.current.retry();
@@ -631,6 +652,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   function startBlockedReason(): string | null {
     if (!active || !scene?.ready || !frame) return "请先打开已就绪的选线场景。";
     if (scene.read_only) return "当前场景为只读，不能启动选线。";
+    if (!engineering.settings || engineering.saving) return engineering.error || "正在读取或保存场景工程参数。";
     if (regionProblem) return regionProblem;
     if (busy || submitting.current !== null || resultRead === "loading") return "正在处理其他任务，请稍后再开始选线。";
     if (!routeFavorites.ready || routeFavorites.saving) return "请等待收藏线路加载或保存完成后再开始选线。";
@@ -640,9 +662,10 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     return routingRunCheck(edit.algorithm, computeInventory);
   }
 
-  async function submitRouting(next = edit): Promise<string> {
+  async function submitRouting(editInput = edit, voltage: Voltage | null = engineering.voltage): Promise<string> {
     const blocked = startBlockedReason();
     if (blocked || !scene || !frame) throw new Error(blocked ?? "选线场景尚未准备完成。");
+    const next = engineering.resolve(editInput, voltage);
     const task = next.copy({ regions: sceneRegions.snapshot().manualRouting }).searchTask(scene.id, `${routingExperimentName(scene.title, {
       lng: Number(next.start.lng), lat: Number(next.start.lat),
     }, { lng: Number(next.end.lng), lat: Number(next.end.lat) })}_${Date.now()}`, frame);
@@ -660,9 +683,12 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
       if (!currentReview || currentReview.needs_review) throw new Error("场景建筑数据已变化，请先重新核对楼群禁区。");
       const buildingPin = currentReview.pin;
       if (!generation.current.isCurrent(token)) throw new Error("选线工作区已切换。");
+      await engineering.save(next);
+      if (!generation.current.isCurrent(token)) throw new Error("选线工作区已切换。");
       onBeginPick();
       const created = await createJob({ plugin_id: "routing.nsga2", config: { ...task, shared_power_lines: sharedPower.layer?.pin ?? null, building_cluster_zones: buildingPin } });
       if (!generation.current.isCurrent(token)) throw new Error("选线工作区已切换。");
+      resetVoltage();
       if (next !== edit) setEdit(next);
       if (!sameEvaluationValue(sharedPower.layer?.pin, created.config.shared_power_lines)) refreshPower();
       liveJob.current = created.job_id;
@@ -773,6 +799,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
         }) };
     });
   }
+  const forkEngineering = Boolean(resultTask && engineering.voltage && (resultTask.engineering_rules_version !== 1 || resultTask.voltage_kv !== engineering.voltage));
   async function reviewRoutes(routes: RoutingBundle["routes"]): Promise<boolean> {
     if (reviewWait.current) return new Promise((resolve) => {
       const previous = reviewWait.current;
@@ -787,7 +814,8 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     const revision = sceneVersion?.scene_revision;
     const frameId = sceneVersion?.frame_id;
     if (typeof revision !== "string" || !revision || typeof frameId !== "string" || !frameId) { setError("场景版本尚未加载，请稍后重试。"); return false; }
-    const numbered = routes.map((route) => ({ ...route, number: routeNumbers[route.id] ?? route.number }));
+    const fork = forkEngineering;
+    const numbered = (fork ? catalog : routes).map((route) => ({ ...route, number: routeNumbers[route.id] ?? route.number }));
     if (numbered.some((route) => typeof route.number !== "number")) { setError("线路显示编号无效，无法评价。"); return false; }
     const keys = Object.fromEntries(numbered.map((route) => [route.id, routeGeometryKey(route)]));
     const submittedCatalog = routesRef.current;
@@ -798,8 +826,10 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
       await sceneRegions.verify("routing");
       if (!reviewGeneration.current.isCurrent(token)) return false;
       const task = liveTask;
+      if (fork) await engineering.save(engineering.resolve(edit));
+      if (!reviewGeneration.current.isCurrent(token)) return false;
       const created = await createJob({ plugin_id: "routing.reevaluate_routes", config: { ...task, expected_revision: revision, expected_frame_id: frameId,
-        source_experiment_id: loadedExperimentId, expected_edit_revision: editRevisionRef.current,
+        ...(fork ? { fork_engineering_version: true } : {}), source_experiment_id: loadedExperimentId, expected_edit_revision: editRevisionRef.current,
         routes: numbered.map((route) => ({ id: route.id, number: route.number, adjustment_point_ids: route.adjustment_point_ids, points: route.points.map(({ x, y, z, role, tower_type_override }) => ({ x, y, z, role, tower_type_override })) })) } });
       if (!reviewGeneration.current.isCurrent(token)) { void cancelJob(created.job_id); return false; }
       if (!sameEvaluationValue(task.shared_power_lines, created.config.shared_power_lines)) refreshPower();
@@ -857,6 +887,21 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
       return;
     }
     const data = reviewJob.result?.data as { objective_names?: string[]; evaluation?: Record<string, unknown>; shared_power_layer?: unknown; routes?: RoutingBundle["routes"]; data_version?: Record<string, unknown>; workspace_revision?: number; synced_favorites?: { route_id: string; geometry_hash: string }[] } | undefined;
+    if (reviewJob.config.fork_engineering_version) {
+      const newId = (reviewJob.result?.data as Record<string, unknown> | undefined)?.experiment_id;
+      if (typeof newId !== "string") { setError("重评结果缺少新案例编号。"); settle(false); return; }
+      setReviewing(true);
+      const scope = workspaceEpoch.current;
+      void getExperiment(newId).then(record => {
+        if (scope === workspaceEpoch.current) return loadExperiment(record);
+      }).then(loaded => {
+        if (loaded) { setNotice("已按新规则另存评价，原案例仍可打开。"); void refreshHistory(); }
+      }).catch(reason => { if (scope === workspaceEpoch.current) setError(`新案例已保存，读取失败：${String(reason.message ?? reason)}`); })
+        .finally(() => {
+          if (reviewGeneration.current.isCurrent(request.token)) { setReviewing(false); settle(false); }
+        });
+      return;
+    }
     const revision = data?.data_version?.scene_revision;
     if (!data?.routes || revision !== sceneVersion?.scene_revision) { setError("场景版本已变化，评价结果未采用。"); settle(false); return; }
     const evaluatedTask = { ...request.task, ...data.evaluation };
@@ -941,7 +986,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     });
   }
 
-  return { adjustmentBook, adjustmentSide, routeFavorites, favoriteParameters: liveTask ?? resultTask, edit, savedRegions, locateRegion, outsideRegions, regionProblem, landuseStartBlocked, sharedPower, clusters, beginClusterReview: () => { beginPick(null); onBeginPick(); setAddingTowerRouteId(null); setTowerEditRouteId(null); }, computeInventory, pick, draft, busy, endpointsLocked, jobId, job, error: [jobId && !missing ? error || pollError : error, reviewJobId && !reviewMissing ? reviewPollError : ""].filter(Boolean).join(" "), notice, history,
+  return { engineering, forkEngineering, selectVoltage, selectPeriod, saveProfile, historicalRules: resultTask && resultTask.engineering_rules_version !== 1, adjustmentBook, adjustmentSide, routeFavorites, favoriteParameters: liveTask ?? resultTask, edit, savedRegions, locateRegion, outsideRegions, regionProblem, landuseStartBlocked, sharedPower, clusters, beginClusterReview: () => { beginPick(null); onBeginPick(); setAddingTowerRouteId(null); setTowerEditRouteId(null); }, computeInventory, pick, draft, busy, endpointsLocked, jobId, job, error: [jobId && !missing ? error || pollError : error, reviewJobId && !reviewMissing ? reviewPollError : ""].filter(Boolean).join(" "), notice, history,
     bundle, resultTask, resultSummary, resultStale, loadedExperimentId, resultRead, filterSnapshot, saveCount, fileRoutes, regionVisibility, setRegionVisibility, front, catalog, routeNumbers, selected, selectedId, compared, portfolio, displayMode, setDisplayMode: changeDisplayMode, paretoPage, setParetoPage, routeQuery, setRouteQuery: (value: string) => { setRouteQuery(value); setParetoPage(0); }, update, beginPick, removeRegion, removeExistingLine,
     toggleCompared, clearCompared: () => setCompared([]), selectRoute, deselectRoute, inspection, inspectionToken,
     closeInspection: () => { if (towerEditRouteId) return; setInspection(null); }, resultLoad, layer, start, submitRouting, startBlockedReason, cancel, refreshHistory, loadHistory, clearRoutes, clearRoutesDisabled,

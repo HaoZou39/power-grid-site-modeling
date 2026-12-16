@@ -31,7 +31,7 @@ class CompiledRouteEvaluator(RouteEvaluator):
     def _pricing_args(self):
         pricing = self.problem.tower_pricing
         return (self.problem.pricing_terrain, pricing.unit_prices,
-                math.radians(pricing.straight_turn_limit_deg), pricing.icing_elevation_m)
+                math.radians(pricing.straight_turn_limit_deg), self.problem.icing_price_limit_m)
 
     def building_deficit(self, towers):
         p = self.problem

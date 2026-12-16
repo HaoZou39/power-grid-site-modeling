@@ -48,13 +48,14 @@ def release_cuda_cache() -> None:
 class JobService:
     def __init__(self, repository: JobRepository, queue: TaskQueue, registry: PluginRegistry,
                  scene_regions: SceneRegionRepository | None = None, route_favorites: RouteFavoriteRepository | None = None,
-                 adjustments=None) -> None:
+                 adjustments=None, routing_engineering=None) -> None:
         self.repository = repository
         self.queue = queue
         self.registry = registry
         self.scene_regions = scene_regions
         self.route_favorites = route_favorites
         self.adjustments = adjustments
+        self.routing_engineering = routing_engineering
 
     def list_plugins(self) -> list[dict[str, Any]]:
         return [spec.to_dict() for spec in self.registry.list_specs()]
@@ -63,6 +64,11 @@ class JobService:
         plugin = self.registry.get(plugin_id)
         if refine_within_scene and plugin_id != "site.guided_search":
             raise ValueError("局部搜索窗口仅适用于引导式选址。")
+        if plugin_id == "routing.nsga2" or (plugin_id == "routing.reevaluate_routes" and config.get("fork_engineering_version")):
+            from config.project_config import load_default_config
+            from config.routing_task import resolve_new_engineering
+            scene = config.get("scene_name", load_default_config().default_scene)
+            config = resolve_new_engineering(config, self.routing_engineering.get(scene) if self.routing_engineering else None)
         plugin.validate_config(config)
         job_id = str(uuid.uuid4())
         defaults = plugin.describe().config_schema.get("properties", {})
@@ -89,7 +95,8 @@ class JobService:
                                                      review=plugin_id == "routing.reevaluate_routes")
                     routing_config = {key: value for key, value in config.items() if key in RoutingRunConfig.model_fields}
                     routing_config.setdefault("experiment_name", "reevaluation")
-                    task = bind_routing_sources(scene, RoutingRunConfig.model_validate(routing_config), replay=False)
+                    task = bind_routing_sources(scene, RoutingRunConfig.model_validate(routing_config), replay=False,
+                                                validate_endpoints=plugin_id == "routing.nsga2")
                     config = {**config, **task.model_dump(include={"shared_power_lines", "building_cluster_zones"})}
                 elif self.scene_regions is not None and "feasible_zones" in defaults:
                     config = self.scene_regions.bind(scene.name, "site", config, refine=refine_within_scene)

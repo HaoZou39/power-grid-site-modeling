@@ -109,6 +109,8 @@ export function RoutingDetailCard({ adjustmentPanel, positionRef, obstacles, pro
           </div> : <p className="hud-note">塔基高差暂无数据。</p>)}
         {routeSummary && <p className="hud-kicker">线路指标</p>}{routeMetrics}
       </>}
+      {task && <p className="hud-note">{task.engineering_rules_version === 1
+        ? `${String(task.voltage_kv)} kV · 规划中心线筛查 · 边导线净距待核` : "历史规则评价"}</p>}
       {route.evaluation_error && <p className="hud-evaluation error">重新评价失败：{route.evaluation_error} {!towerEdit && <button type="button" onClick={onRetry}>重试</button>}</p>}
       {!towerEdit && route.constraint_review_pending && <p className="hud-evaluation">当前工程约束已修改，本线路指标待重新评价。 <button type="button" onClick={onReview}>重新评价旧方案</button></p>}
       {!towerEdit && route.manual_edit_pending_evaluation && !route.constraint_review_pending && !route.evaluation_error &&

@@ -11,6 +11,14 @@ import type { FavoritePointRecord } from "./map/favorite_points";
 import type { FavoriteSnapshot, RouteFavorite, RouteFavoriteDetail } from "./routing/route_favorites";
 import type { LngLat } from "./map/site_frame";
 
+const routingEngineeringPath = (sceneId: string) => `/api/v1/scenes/${encodeURIComponent(sceneId)}/routing-engineering`;
+export function getRoutingEngineering(sceneId: string, signal?: AbortSignal) {
+  return request<import("./routing/routing_engineering").SceneEngineering>(routingEngineeringPath(sceneId), { signal });
+}
+export function putRoutingEngineering(sceneId: string, update: import("./routing/routing_engineering").ProfileUpdate) {
+  return request<import("./routing/routing_engineering").SceneEngineering>(routingEngineeringPath(sceneId), { method: "PUT", body: JSON.stringify(update) });
+}
+
 export function getRouteFavorites(sceneId: string): Promise<RouteFavorite[]> {
   return request(`/api/v1/scenes/${encodeURIComponent(sceneId)}/route-favorites`);
 }

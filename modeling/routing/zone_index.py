@@ -14,9 +14,11 @@ def zone_query_rows(workspace_bytes, zone_count, row_bytes):
 
 
 class RouteZoneIndex:
-    def __init__(self, tower_zones, existing_lines, span_zones):
+    def __init__(self, tower_zones, existing_lines, span_zones, *, clearance_zones=(), clearance_m=0.):
         self._towers = shapely.STRtree((*tower_zones, *existing_lines))
         self._spans = shapely.STRtree(span_zones)
+        self._clearance = shapely.STRtree(clearance_zones) if clearance_zones and clearance_m > 0 else None
+        self._limit = clearance_m
 
     def tower_hit(self, x, y, limit):
         envelope = shapely.box(math.nextafter(x - limit, -math.inf), math.nextafter(y - limit, -math.inf),
@@ -81,18 +83,42 @@ class RouteZoneIndex:
         return affected
 
     def span_hit(self, start, end):
-        return bool(len(self._spans.query(shapely.LineString((start, end)), predicate="intersects")))
+        line = shapely.LineString((start, end))
+        if len(self._spans.query(line, predicate="intersects")):
+            return True
+        if self._clearance is None:
+            return False
+        candidates = self._clearance.query(line, predicate="dwithin", distance=self._limit)
+        return any(line.distance(self._clearance.geometries[i]) < self._limit for i in candidates)
+
+    def nearest_span_zone(self, geometry):
+        """Nearest polygon of the span tree, with deterministic ties in snapshot order."""
+        indices, gaps = self._spans.query_nearest(geometry, return_distance=True)
+        if not len(indices):
+            return None
+        return int(indices.min()), float(gaps[0])
+
+    def _add_clearance_hits(self, hits, lines):
+        if self._clearance is None:
+            return hits
+        active = np.flatnonzero(~hits)
+        rows, zones = self._clearance.query(lines[active], predicate="dwithin", distance=self._limit)
+        if len(rows):
+            candidates = active[rows]
+            gaps = shapely.distance(lines[candidates], self._clearance.geometries.take(zones))
+            hits[candidates[gaps < self._limit]] = True
+        return hits
 
     def span_hits(self, starts, ends):
         hits = np.zeros(len(starts), dtype=bool)
-        if not len(starts) or not len(self._spans):
+        if not len(starts) or (not len(self._spans) and self._clearance is None):
             return hits
         pairs = np.stack((starts, ends), axis=1)
-        if len(pairs) <= len(self._spans):
+        if len(pairs) <= len(self._spans) + (len(self._clearance) if self._clearance is not None else 0):
             lines = shapely.linestrings(pairs)
             rows, _ = self._spans.query(lines, predicate="intersects")
             hits[rows] = True
-            return hits
+            return self._add_clearance_hits(hits, lines)
         # Keep all four float64 bit patterns, including the order of the endpoints.
         coords = np.ascontiguousarray(pairs.reshape(-1, 4), dtype=np.float64)
         key_type = np.dtype((np.void, coords.itemsize * 4))
@@ -102,4 +128,4 @@ class RouteZoneIndex:
         _, rows = shapely.STRtree(lines).query(self._spans.geometries, predicate="intersects")
         unique_hits = np.zeros(len(first), dtype=bool)
         unique_hits[rows] = True
-        return unique_hits[inverse]
+        return self._add_clearance_hits(unique_hits, lines)[inverse]

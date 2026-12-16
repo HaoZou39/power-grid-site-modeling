@@ -23,6 +23,7 @@ from backend.app.api.adjustment_routes import router as adjustment_router
 from backend.app.infrastructure.adjustments import AdjustmentRepository
 from backend.app.api.favorites_routes import router as favorites_router
 from backend.app.api.scene_regions import router as scene_regions_router
+from backend.app.infrastructure.routing_engineering import RoutingEngineeringRepository
 from backend.app.infrastructure.scene_regions import SceneRegionRepository
 from backend.app.infrastructure.user_state_database import favorites_db_path
 from backend.app.api.route_favorites_routes import router as route_favorites_router
@@ -58,7 +59,9 @@ def create_app(
     scene_regions = SceneRegionRepository(favorite_db_path)
     route_favorites = RouteFavoriteRepository(favorite_db_path, experiment_root)
     adjustments = AdjustmentRepository(favorite_db_path)
+    engineering = RoutingEngineeringRepository(favorite_db_path)
     service = JobService(
+        routing_engineering=engineering,
         adjustments=adjustments,
         scene_regions=scene_regions, route_favorites=route_favorites,
         repository=create_job_repository(database_url),
@@ -133,6 +136,7 @@ def create_app(
     app.state.route_favorite_repository = route_favorites
     app.state.adjustments = adjustments
     app.include_router(adjustment_router)
+    app.state.routing_engineering = engineering
     app.state.scene_regions = scene_regions
     app.include_router(scene_regions_router)
     app.include_router(router())

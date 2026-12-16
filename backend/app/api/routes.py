@@ -11,6 +11,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, s
 from fastapi.responses import FileResponse, JSONResponse, Response
 from config.project_config import load_default_config
 from config.routing_task import RoutingParameters
+from config.routing_engineering import SceneEngineeringSettings, SceneEngineeringUpdate
 
 _DEFAULT_MODELING = load_default_config().modeling
 
@@ -445,6 +446,7 @@ def router() -> APIRouter:
                         favorites = request.app.state.favorite_point_repository
                         removed = favorites.delete_for_scene(scene_id)
                         request.app.state.route_favorite_repository.delete_for_scene(scene_id)
+                        request.app.state.routing_engineering.delete_for_scene(scene_id)
                         regions_removed = request.app.state.scene_regions.delete_for_scene(scene_id)
                         return {"id": scene_id, "deleted": True, "favorites_removed": removed, "regions_removed": regions_removed}
                 except SceneBusyError as exc:
@@ -515,6 +517,23 @@ def router() -> APIRouter:
                 status_code=404,
                 detail={"code": "scene_missing", "message": str(exc)},
             ) from exc
+
+    def engineering_settings(scene_id: str, request: Request, change=None):
+        from experiments.scene_lock import scene_write_lock
+        directory = _scene_directory(scene_id)
+        with scene_write_lock(scene_id, directory.parent, blocking=True):
+            if not directory.is_dir():
+                raise HTTPException(status_code=404, detail={"code": "scene_missing", "message": scene_id})
+            repository = request.app.state.routing_engineering
+            return repository.get(scene_id) if change is None else repository.set(scene_id, change)
+
+    @api.get("/scenes/{scene_id}/routing-engineering", response_model=SceneEngineeringSettings)
+    def get_routing_engineering(scene_id: str, request: Request):
+        return engineering_settings(scene_id, request)
+
+    @api.put("/scenes/{scene_id}/routing-engineering", response_model=SceneEngineeringSettings)
+    def set_routing_engineering(scene_id: str, payload: SceneEngineeringUpdate, request: Request):
+        return engineering_settings(scene_id, request, payload)
 
     def _read_scene_image(scene_id: str, path_provider) -> Response:
         from experiments.scene_lock import scene_write_lock

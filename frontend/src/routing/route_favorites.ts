@@ -2,11 +2,13 @@ import { PRICING_LABELS } from "./routing_edit.js";
 import type { LngLat, SiteFrame } from "../map/site_frame.js";
 import type { RoutingSolution } from "./routing_result.js";
 
+import { isIcingThresholds, type IcingThresholds } from "./routing_engineering.js";
+
 export const FAVORITE_ROUTE_PREFIX = "favorite-route:";
 export type RouteFavorite = { id: string; scene_id: string; points: LngLat[]; created_at: string; experiment_id?: string | null; route_id?: string | null; geometry_hash?: string | null; updated_at?: string | null };
 export type FavoriteSnapshot = {
   report: RoutingSolution;
-  parameters: Record<string, number | null>;
+  parameters: Record<string, number | null | string | IcingThresholds>;
   data_version: Record<string, string>;
 };
 export type RouteFavoriteDetail = RouteFavorite & {snapshot: FavoriteSnapshot | null};
@@ -14,10 +16,14 @@ export type RouteFavoriteDetail = RouteFavorite & {snapshot: FavoriteSnapshot | 
 export function snapshotRoute(route: RoutingSolution, task?: Record<string, unknown> | null, version?: Record<string, unknown> | null): FavoriteSnapshot {
   const {baseline_points: _original, terrain_variant: _variant, ...report} = route as RoutingSolution & {terrain_variant?: unknown};
   const parameters: FavoriteSnapshot["parameters"] = {};
-  for (const key of [...Object.keys(PRICING_LABELS), "tower_radius_m", "max_span_m", "max_turn_deg", "road_setback_m", "highway_setback_m", "water_setback_m", "parallel_line_clearance_m", "parallel_line_angle_deg",
+  for (const key of [...Object.keys(PRICING_LABELS), "engineering_rules_version", "voltage_kv", "highrise_clearance_m", "icing_return_period_years", "tower_radius_m", "max_span_m", "max_turn_deg", "road_setback_m", "highway_setback_m", "water_setback_m", "parallel_line_clearance_m", "parallel_line_angle_deg",
     "existing_line_crossing_buffer_m", "building_clearance_filter_m", "building_clearance_target_m"]) {
     const value = task?.[key];
     if (value === null || typeof value === "number") parameters[key] = value;
+  }
+  if (task?.engineering_rules_version === 1) {
+    if (typeof task.icing_map_version === "string") parameters.icing_map_version = task.icing_map_version;
+    if (isIcingThresholds(task.icing_thresholds_m)) parameters.icing_thresholds_m = task.icing_thresholds_m;
   }
   const data_version: FavoriteSnapshot["data_version"] = {};
   for (const key of ["frame_id", "scene_revision"]) if (typeof version?.[key] === "string") data_version[key] = version[key];

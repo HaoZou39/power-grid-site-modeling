@@ -1,9 +1,10 @@
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, field_validator, model_validator
 
 from backend.app.api.favorites_routes import _validate_scene, _writable_scene
 from backend.app.infrastructure.route_favorites import scene_routing_frame
 from experiments.route_favorite_snapshot import archived_favorite_snapshots, favorite_snapshot, same_favorite_points
+from config.routing_engineering import validate_icing_thresholds
 from plugins.routing_reevaluation_plugin import SubmittedPoint
 
 router = APIRouter(prefix="/api/v1/scenes/{scene_id}/route-favorites", tags=["route-favorites"])
@@ -13,6 +14,12 @@ class GeographicPoint(BaseModel):
     model_config = ConfigDict(extra="forbid")
     lng: float = Field(ge=-180, le=180, allow_inf_nan=False)
     lat: float = Field(ge=-90, le=90, allow_inf_nan=False)
+
+
+class FavoriteSpan(BaseModel):
+    model_config = ConfigDict(extra="allow", allow_inf_nan=False)
+    __pydantic_extra__: dict[str, float | None]
+    highrise_clearance: dict[str, float | str] | None = None
 
 
 class FavoriteRouteReport(BaseModel):
@@ -25,7 +32,7 @@ class FavoriteRouteReport(BaseModel):
     objectives: dict[str, float | None]
     points: list[SubmittedPoint] = Field(min_length=2)
     violations: dict[str, float | None] = Field(default_factory=dict)
-    spans: list[dict[str, float | None]] = Field(default_factory=list)
+    spans: list[FavoriteSpan] = Field(default_factory=list)
     turns_deg: list[float | None] = Field(default_factory=list)
     tower_slopes_deg: list[float | None] = Field(default_factory=list)
     tower_ranges_m: list[float | None] | None = None
@@ -46,8 +53,24 @@ class FavoriteRouteReport(BaseModel):
 class FavoriteSnapshot(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     report: FavoriteRouteReport
-    parameters: dict[str, float | None] = Field(default_factory=dict)
+    parameters: dict[str, float | str | dict[str, dict[str, list[float]]] | None] = Field(default_factory=dict)
     data_version: dict[str, str | None] = Field(default_factory=dict)
+
+
+    @field_validator("parameters")
+    @classmethod
+    def check_parameter_types(cls, parameters):
+        for key, value in parameters.items():
+            if value is None:
+                continue
+            if key == "icing_thresholds_m":
+                validate_icing_thresholds(value)
+            elif key == "icing_map_version":
+                if not isinstance(value, str) or not value:
+                    raise ValueError("覆冰分区图版必须为非空字符串。")
+            elif not isinstance(value, float):
+                raise ValueError(f"收藏工程参数 {key} 需要数值。")
+        return parameters
 
 
 class RouteFavoriteCreate(BaseModel):

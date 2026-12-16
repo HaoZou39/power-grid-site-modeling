@@ -217,8 +217,9 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         turn_type = deflection > TURN_TOL_RAD
         critical |= (deflection - TURN_TOL_RAD).abs() < 128 * torch.finfo(xy.dtype).eps
         height = elevations[:, 1:-1][tower_valid]
-        ice_limit = pricing.icing_elevation_m
-        critical |= (height - ice_limit).abs() <= 8 * torch.finfo(xy.dtype).eps * max(1., abs(ice_limit))
+        ice_limit = p.icing_price_limit_m
+        if math.isfinite(ice_limit):
+            critical |= (height - ice_limit).abs() <= 8 * torch.finfo(xy.dtype).eps * max(1., abs(ice_limit))
         costs = self.unit_prices[terrain.clamp_max(1).long() * 2 + turn_type.long()] * (1 + (height > ice_limit).long())
         investment = xy.new_zeros(tower_valid.shape)
         investment[tower_valid] = torch.where(missing, torch.inf, costs)

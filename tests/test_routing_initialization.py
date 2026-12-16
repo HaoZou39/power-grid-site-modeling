@@ -21,7 +21,9 @@ def test_straight_lower_bound_and_direct_connection():
 def test_references_can_cross_water_and_avoid_only_no_cross_zone():
     config = replace(load_default_config().routing, navigation_step_m=2)
     landuse = np.zeros((32, 32), dtype=np.int32); landuse[:, 14:17] = 5
-    evaluator = RouteEvaluator(make_problem(landuse=landuse, constraints=RoutingConstraints(10, .4, 90, 0, 0)))
+    # The 3 m river plus both setbacks and tower radii must fit within one span.
+    constraints = RoutingConstraints(10, .4, 90, 0, 0, water_setback_m=1.)
+    evaluator = RouteEvaluator(make_problem(landuse=landuse, constraints=constraints))
     initial = initialize_routes(evaluator, config, np.random.default_rng(config.seed), evaluator.evaluate)
     assert initial.valid_references > 0
     assert any(evaluator.evaluate(route).is_feasible and evaluator.evaluate(route).objectives[2] > 0 for route in initial.routes)

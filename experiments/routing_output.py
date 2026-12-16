@@ -51,6 +51,14 @@ def build_route_report(problem: RoutingProblem, result: RoutingResult, index: in
     return evaluated_route_report(problem, route, evaluation, f"route-{index + 1:06d}", is_pareto=True, saved=saved)
 
 
+def engineering_clearance_fields(problem):
+    if problem.engineering_rules_version != 1:
+        return {}
+    return {"engineering_rules_version": 1, "highrise_clearance_m": problem.highrise_clearance_m,
+            "parallel_line_clearance_m": problem.constraints.parallel_line_clearance_m,
+            "edge_conductor_clearance_status": "pending_verification"}
+
+
 def evaluated_route_report(problem, route, evaluation, route_id, *, is_pareto, saved=None):
     saved = evaluation if saved is None else saved
     points = route.points(problem.start, problem.end)
@@ -61,14 +69,18 @@ def evaluated_route_report(problem, route, evaluation, route_id, *, is_pareto, s
         if objectives[EXISTING_LINE_CROSSINGS] != lines[EXISTING_LINE_CROSSINGS]:
             raise RuntimeError("existing-line objective disagrees with reported geometry")
         objectives[EXISTING_LINE_CROSSINGS] = lines[EXISTING_LINE_CROSSINGS]
+    geometry = route_geometry_fields(asdict(problem.frame), [
+        {"x": x, "y": y, "z": z} for (x, y), z in zip(points, evaluation.elevations, strict=True)])
+    costs = evaluation.tower_costs
+    if problem.icing_profile is not None:
+        costs = [{**cost, **problem.icing_profile.tower_record((point["longitude_deg"], point["latitude_deg"]), point["z"])}
+                 for cost, point in zip(costs, geometry["points"][1:-1], strict=True)]
     return json_safe({"id": route_id, "objectives": objectives,
         "is_feasible": saved.is_feasible, "is_pareto": is_pareto, "violations": saved.violations,
         "violation_details": evaluation.violation_details,
-        **clearance_report(problem, route.towers),
+        **clearance_report(problem, route.towers), **engineering_clearance_fields(problem),
         **lines,
-        **route_geometry_fields(asdict(problem.frame), [
-            {"x": x, "y": y, "z": z} for (x, y), z in zip(points, evaluation.elevations, strict=True)]),
-        "tower_costs": evaluation.tower_costs,
+        **geometry, "tower_costs": costs,
         "spans": evaluation.spans, **turn_report(points),
         "tower_slopes_deg": evaluation.tower_slopes_deg, "tower_ranges_m": evaluation.tower_ranges_m})
 
@@ -81,11 +93,11 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
 
     def solution_record(index):
         evaluation = result.evaluations[index]
-        return json_safe({"route_id": f"route-{index + 1:06d}", **reports[index]["objectives"],
+        return json_safe({"route_id": f"route-{index + 1:06d}", **engineering_clearance_fields(problem), **reports[index]["objectives"],
             "tortuosity_k": reports[index]["tortuosity_k"], "min_building_clearance_m": reports[index]["min_building_clearance_m"],
             "is_feasible": evaluation.is_feasible, "is_pareto": True, **evaluation.violations})
 
-    header = {"schema_version": 1, "problem_type": "routing", "scene_name": form["scene_name"],
+    header = {**engineering_clearance_fields(problem), "schema_version": 1, "problem_type": "routing", "scene_name": form["scene_name"],
               "objective_names": problem.objective_names, "building_clearance_target_m": problem.building_clearance_target_m,
               "building_clearance_filter_m": problem.building_clearance_filter_m,
               "frame": asdict(problem.frame), "data_version": metadata["data_version"]}
@@ -103,7 +115,7 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
             json.dump(reports[index], stream, ensure_ascii=False, allow_nan=False)
         stream.write('\n]}\n')
     records = [solution_record(i) for i in published]
-    fields = list(records[0]) if records else ["route_id", *problem.objective_names, "tortuosity_k", "min_building_clearance_m", "is_feasible", "is_pareto"]
+    fields = list(records[0]) if records else ["route_id", *engineering_clearance_fields(problem), *problem.objective_names, "tortuosity_k", "min_building_clearance_m", "is_feasible", "is_pareto"]
     write_csv(directory / "solutions.csv", records, fields)
     write_csv(directory / "pareto_solutions.csv", records, fields)
     repository = Path(__file__).resolve().parents[1]
@@ -117,9 +129,12 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
         "experiments/launch_routing_run.py", "experiments/routing_output.py", "experiments/routing_three_mode_output.py",
         "experiments/routing_geometry_report.py", "data_tools/scene_coordinates.py", "experiments/compute_resources.py",
         "plugins/routing_plugin.py"))
+    if problem.icing_profile is not None:
+        sources.extend([repository / "experiments/routing_icing.py", repository / "config/routing_engineering.py",
+                        repository / "data/reference" / f"{problem.icing_profile.version}.geojson"])
     source_hashes = {str(path.relative_to(repository)): hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(sources)}
     output_s = time.perf_counter() - write_started
-    write_routing_json(directory / "run_summary.json", {"schema_version": 1, "problem_type": "routing",
+    write_routing_json(directory / "run_summary.json", {**engineering_clearance_fields(problem), "schema_version": 1, "problem_type": "routing",
         "algorithm": "routing_nsga2", "scene_name": form["scene_name"], "experiment_name": form["experiment_name"],
         **auto_marker_fields(form["scene_name"], "routing"),
         "building_clearance_target_m": problem.building_clearance_target_m,

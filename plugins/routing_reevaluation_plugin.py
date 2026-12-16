@@ -50,12 +50,15 @@ class ReevaluateRoutesConfig(RoutingRunConfig):
     expected_revision: str = Field(min_length=1)
     expected_frame_id: str = Field(min_length=1)
     source_experiment_id: str | None = None
+    fork_engineering_version: bool = False
     expected_edit_revision: int | None = Field(default=None, ge=0)
     favorite_line_by_route: dict[str, str] | None = None
     routes: list[SubmittedRoute] = Field(min_length=1)
 
     @model_validator(mode="after")
     def unique_routes(self):
+        if self.fork_engineering_version and (self.engineering_rules_version != 1 or not self.source_experiment_id or self.expected_edit_revision is None):
+            raise ValueError("按新版重评需要来源案例、修订号和明确的规划电压。")
         if len({route.id for route in self.routes}) != len(self.routes):
             raise ValueError("线路编号无效或重复。")
         if len({route.number for route in self.routes}) != len(self.routes):
@@ -96,7 +99,7 @@ class ReevaluateRoutesPlugin:
         from modeling.routing.types import EXISTING_LINE_CROSSINGS, RoutingFrame
 
         parsed = ReevaluateRoutesConfig.model_validate(config)
-        task = RoutingRunConfig.model_validate(parsed.model_dump(exclude={"expected_revision", "expected_frame_id", "routes", "source_experiment_id", "expected_edit_revision", "favorite_line_by_route"}))
+        task = RoutingRunConfig.model_validate(parsed.model_dump(exclude={"expected_revision", "expected_frame_id", "routes", "source_experiment_id", "expected_edit_revision", "favorite_line_by_route", "fork_engineering_version"}))
         routes = [route.model_dump() for route in parsed.routes]
         reporter(0.02, "snapshot", "正在读取本轮评价的场景快照")
         started = time.perf_counter()
@@ -111,7 +114,7 @@ class ReevaluateRoutesPlugin:
             routing_frame = RoutingFrame.from_metadata(metadata)
             validate_submitted_routes(routing_frame, task, routes)
             reporter(0.12, "context", "正在准备选线评价上下文")
-            own_lines = parsed.favorite_line_by_route
+            own_lines = {} if parsed.fork_engineering_version else parsed.favorite_line_by_route
             if own_lines is None:  # Tasks queued before favorite ownership was frozen.
                 own_lines = {}
                 if parsed.source_experiment_id:
@@ -155,7 +158,20 @@ class ReevaluateRoutesPlugin:
         workspace_revision = None
         edit_committed = False
         synced_favorites = []
-        if parsed.source_experiment_id is not None:
+        fork_id = None
+        if parsed.fork_engineering_version:
+            from experiments.experiment_identity import experiment_directory
+            from experiments.routing_edited_store import route_edit_lock, validate_fork_source
+            from experiments.save_routing_workspace import publish_engineering_review
+            root = self._favorite_repository().edits.root
+            directory = experiment_directory(root, parsed.source_experiment_id)
+            with scene_write_lock(task.scene_name, scene.parent, blocking=True), route_edit_lock(directory, blocking=True):
+                from experiments.scene_version import read_scene_version
+                if read_scene_version(scene)[0]["scene_revision"] != parsed.expected_revision:
+                    raise ValueError("场景已变化，请刷新后重评。")
+                validate_fork_source(directory, task.scene_name, saved, parsed.expected_edit_revision, routing_frame)
+                fork_id = publish_engineering_review(root, directory, task, routing_frame, saved, metadata)
+        elif parsed.source_experiment_id is not None:
             if parsed.expected_edit_revision is None:
                 raise ValueError("缺少工作区修订，评价结果未保存。")
             from experiments.routing_edited_store import EditedRoutesError, commit_route_reports
@@ -181,7 +197,7 @@ class ReevaluateRoutesPlugin:
         return PluginResult("succeeded", {"route_count": len(saved), "feasible_count": feasible}, {
             "clearance_status": "净空未校核", "pareto_scope": "not_recomputed", "edit_committed": edit_committed,
             "workspace_revision": workspace_revision, "source_experiment_id": parsed.source_experiment_id,
-            "synced_favorites": synced_favorites,
+            "synced_favorites": synced_favorites, **({"experiment_id": fork_id} if fork_id else {}),
             "data_version": version, "frame": frame, "routes": saved,
             **({"shared_power_layer": metadata["shared_power_snapshot"]["layer"]} if task.shared_power_lines else {}),
             "objective_names": list(evaluation_objective_names(task)), "evaluation": evaluation,

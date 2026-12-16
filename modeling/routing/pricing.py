@@ -10,11 +10,11 @@ TOWER_TYPES = get_args(TowerType)
 TURN_TOL_RAD = 1e-12
 
 
-def price_towers(pricing, angles, slopes, elevations, *, report=False, tower_types=None):
+def price_towers(pricing, angles, slopes, elevations, *, icing_limit_m=None, report=False, tower_types=None):
     slopes = np.asarray(slopes)
     mountain = slopes >= pricing.mountain_slope_deg
     turning = angles - math.radians(pricing.straight_turn_limit_deg) > TURN_TOL_RAD
-    iced = elevations > pricing.icing_elevation_m
+    iced = elevations > (pricing.icing_elevation_m if icing_limit_m is None else icing_limit_m)
     prices = np.asarray(pricing.unit_prices, dtype=float)
     base = prices[2 * mountain + turning]
     if tower_types is not None:

@@ -96,7 +96,7 @@ def test_jobs_and_save_api_capture_server_favorites(tmp_path, monkeypatch):
     favorite = app.state.route_favorite_repository.create(task.scene_name,
         points_for(make_problem().frame, [[2, 16], [30, 16]]), experiment_id="source", route_id="route")
     client = TestClient(app)
-    created = client.post("/api/v1/jobs", json={"plugin_id": "routing.nsga2", "config": task.model_dump(mode="json")})
+    created = client.post("/api/v1/jobs", json={"plugin_id": "routing.nsga2", "config": {**task.model_dump(mode="json"), "voltage_kv": 110, "icing_return_period_years": 30}})
     assert created.status_code == 202, created.text
     frozen = created.json()["config"]
     assert frozen["existing_power_lines"][0]["id"] == PREFIX + favorite["id"]

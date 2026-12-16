@@ -85,6 +85,8 @@ class WorkspaceLayers(_Model):
 
 
 class RoutingSearchState(_Model):
+    voltage_kv: Literal[110, 220] | None = None
+    icing_return_period_years: Literal[30, 50, 100] | None = None
     start: ConnectionPoint | None
     end: ConnectionPoint | None
     endpoints_locked: bool
@@ -164,6 +166,7 @@ class RunSearch(_Model):
 
 class RunRouting(_Model):
     kind: Literal["run_routing"]
+    voltage_kv: Literal[110, 220] | None = None
     start: ConnectionPoint | None = None
     end: ConnectionPoint | None = None
 
@@ -256,6 +259,10 @@ def validate_ops(snapshot: WorkspaceSnapshot, ops: list[EditOp]) -> None:
             raise ValueError("当前线路已绑定起终点，请先清空线路后再修改")
         if start == end:
             raise ValueError("起终点不能重合")
+        if not (ops[0].voltage_kv or state.voltage_kv):
+            raise ValueError("请明确选择规划线路电压（110 或 220 kV）。")
+        if state.icing_return_period_years is None:
+            raise ValueError("请先在选线面板选择覆冰重现期。")
         return
     if any(isinstance(op, RunRouting) for op in ops):
         raise ValueError("请先切换到选线模式")

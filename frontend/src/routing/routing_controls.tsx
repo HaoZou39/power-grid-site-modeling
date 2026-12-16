@@ -8,9 +8,10 @@ import { BuildingClusterPanel } from "./building_cluster_panel";
 import { RoutingAlgorithmControls } from "./routing_algorithm_controls";
 import type { RoutingEdit, RoutingFields } from "./routing_edit";
 import type { RoutingController } from "./use_routing_controller";
+import { validIcingPeriod, validVoltage } from "./routing_engineering";
 import type { ReactNode } from "react";
 
-type Controls = Pick<RoutingController, "edit" | "clusters" | "beginClusterReview" | "sharedPower" | "computeInventory" | "pick" | "draft" | "busy" | "endpointsLocked" | "resultRead" | "jobId" | "job" | "error" | "notice" |
+type Controls = Pick<RoutingController, "edit" | "engineering" | "forkEngineering" | "selectVoltage" | "selectPeriod" | "saveProfile" | "historicalRules" | "clusters" | "beginClusterReview" | "sharedPower" | "computeInventory" | "pick" | "draft" | "busy" | "endpointsLocked" | "resultRead" | "jobId" | "job" | "error" | "notice" |
   "update" | "beginPick" | "removeRegion" | "removeExistingLine" | "start" | "landuseStartBlocked" | "locateRegion" | "savedRegions" | "outsideRegions" | "regionProblem" | "cancel" | "clearRoutes" | "clearRoutesDisabled" |
   "routeFavorites" | "constraintsPending" | "catalog" | "reviewRoutes" | "reviewJob" | "reviewJobId" | "towerEditRouteId" | "sketchPending">;
 
@@ -27,14 +28,14 @@ export function RoutingControls({ open, onClose, state, scene, landuseBlocked, r
   const reviewingLines = shownJob?.plugin_id === "routing.reevaluate_routes";
   const elapsed = shownJob ? jobElapsedSeconds(shownJob) : null;
   const parameterInputs = (pricing: boolean) => (Object.keys(ROUTING_FIELD_LABELS) as RoutingFields[])
-    .filter(name => (name in PRICING_LABELS) === pricing)
+    .filter(name => (name in PRICING_LABELS) === pricing && (name !== "icing_elevation_m" || (state.historicalRules && !edit.voltage)))
     .map(name => <label key={name}>{ROUTING_FIELD_LABELS[name]}
       <input aria-label={ROUTING_FIELD_LABELS[name]} value={edit.values[name]}
         onChange={event => update(edit.copy({ values: { ...edit.values, [name]: event.target.value } }))} />
     </label>);
   return <OptimizationPanel mode="routing" open={open} onClose={onClose} resizeHandle={resizeHandle} footer={children}>
       <RouteFavoritesList favorites={state.routeFavorites} readOnly={busy || !scene?.ready || scene.read_only === true} />
-      <fieldset disabled={busy || !scene?.ready || scene.read_only === true}>
+      <fieldset disabled={busy || state.engineering.saving || !scene?.ready || scene.read_only === true}>
         <BuildingClusterPanel buildingMaskControl={buildingMaskControl} clusters={state.clusters} beginReview={state.beginClusterReview} locked={landuseBlocked || busy || !!state.regionProblem} />
         {state.savedRegions.length > 0 && <section className="routing-zone-list" aria-label="选线禁区">
           <strong>选线禁区（{state.savedRegions.length}）</strong>
@@ -57,6 +58,25 @@ export function RoutingControls({ open, onClose, state, scene, landuseBlocked, r
               onChange={(event) => update(edit.connection(which, { ...edit[which], lat: event.target.value }))} /></label>
           </div>
         </section>)}
+        <section className="routing-constraints" aria-label="选线工程规则">
+          <strong>线路工程参数</strong>
+          <div className="routing-pair">
+            <label>本次电压等级<select value={state.engineering.voltage ?? ""} disabled={!state.engineering.settings || state.engineering.saving}
+              onChange={event => { const v = Number(event.target.value); if (validVoltage(v)) state.selectVoltage(v); }}>
+              <option value="" disabled>请选择电压等级</option><option value="110">110 kV</option><option value="220">220 kV</option>
+            </select></label>
+            <label>覆冰重现期<select value={state.engineering.period ?? ""} disabled={!state.engineering.settings || state.engineering.saving}
+              onChange={event => { const p = Number(event.target.value); state.selectPeriod(validIcingPeriod(p) ? p : null); }}>
+              <option value="" disabled>请选择年限</option>{[30,50,100].map(p => <option key={p} value={p}>{p} 年</option>)}
+            </select></label>
+          </div>
+          {state.engineering.error && <p role="alert">{state.engineering.error} <button type="button" onClick={state.engineering.retry}>重新读取</button></p>}
+          {state.engineering.voltage && <label>已确认高层楼群中心线退距（m）<input type="number" min="0" step="any" value={edit.highriseClearance}
+            onChange={event => update(edit.copy({highriseClearance: event.target.value}))} /></label>}
+          <p className="hud-note">地图彩带表示已确认楼群的平面退距。退距为 0 时仍须避开楼群边界和内部。边导线风偏后的净距需另行校核。</p>
+          <button type="button" disabled={!state.engineering.voltage || !state.engineering.period || state.engineering.saving} onClick={() => void state.saveProfile()}>保存本场景工程参数</button>
+          {state.historicalRules && <p className="hud-note">当前案例采用历史规则。选择电压和重现期后，可保留塔位并另存新版评价。</p>}
+        </section>
         <section className="routing-constraints">
           <strong>工程约束</strong>
           <div className="routing-pair">
@@ -85,7 +105,7 @@ export function RoutingControls({ open, onClose, state, scene, landuseBlocked, r
         </section>
         <details className="routing-constraints"><summary>逐塔投资预算</summary>
           <div className="routing-pair">{parameterInputs(true)}</div>
-          <p className="hud-note">超过覆冰海拔的新增塔按双倍单价计入。</p>
+          <p className="hud-note">{state.historicalRules && !edit.voltage ? "历史评价按覆冰海拔阈值计价。" : "覆冰厚度按每基塔的位置、海拔和场景重现期推定，仅供规划参考。"} </p>
         </details>
         <div className="routing-adjust">
           <div className="hud-actions"><button type="button" disabled={endpointsLocked} aria-pressed={pick === "adjust-endpoints"} onClick={() => beginPick("adjust-endpoints")}>调整起终点</button></div>
@@ -105,8 +125,8 @@ export function RoutingControls({ open, onClose, state, scene, landuseBlocked, r
         <RoutingAlgorithmControls edit={edit} update={update} budget={routingBudget(edit)} inventory={computeInventory} />
       </fieldset>
       <div className="routing-actions">
-        <button type="button" className="primary" onClick={() => void start()} disabled={busy || !scene?.ready || scene?.read_only === true || !!state.regionProblem || state.landuseStartBlocked || state.sharedPower.blocked || state.clusters.blocked || !state.routeFavorites.ready || state.routeFavorites.saving}>开始选线</button>
-        {constraintsPending && <button type="button" onClick={() => void reviewRoutes(catalog)} disabled={busy || sketchPending || Boolean(towerEditRouteId) || !scene?.ready || scene?.read_only === true || landuseBlocked || state.sharedPower.blocked || state.clusters.blocked || !state.routeFavorites.ready || state.routeFavorites.saving}>重新评价旧方案</button>}
+        <button type="button" className="primary" onClick={() => void start()} disabled={busy || !state.engineering.readyToRun || !scene?.ready || scene?.read_only === true || !!state.regionProblem || state.landuseStartBlocked || state.sharedPower.blocked || state.clusters.blocked || !state.routeFavorites.ready || state.routeFavorites.saving}>开始选线</button>
+        {(constraintsPending || state.forkEngineering) && <button type="button" onClick={() => void reviewRoutes(catalog)} disabled={busy || sketchPending || Boolean(towerEditRouteId) || (Boolean(state.engineering.voltage) && !state.engineering.period) || !scene?.ready || scene?.read_only === true || landuseBlocked || state.sharedPower.blocked || state.clusters.blocked || !state.routeFavorites.ready || state.routeFavorites.saving}>{state.forkEngineering ? "按新规则重评并另存" : "重新评价旧方案"}</button>}
         {constraintsPending && sketchPending && <p className="hud-note" role="status">请先完成或取消当前绘制</p>}
         <button type="button" onClick={clearRoutes} disabled={clearRoutesDisabled}>清空方案</button>
         {busy && shownJobId && <button type="button" disabled={shownJob?.status === "cancelling"} onClick={cancel}>

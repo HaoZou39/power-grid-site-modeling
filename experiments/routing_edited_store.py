@@ -134,10 +134,35 @@ def _merge_edits(directory: Path, current: dict | None, frame_id: str, expected_
         document["scene_revision"] = document["scene_revision"] or current.get("scene_revision")
 
 
+def check_engineering_version(directory: Path, evaluation: dict) -> None:
+    path = directory / "resolved_config.json"
+    original = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    for key in ("engineering_rules_version", "voltage_kv"):
+        if original.get(key) != evaluation.get(key):
+            raise EditedRoutesError("工程版本或规划电压已变化，请按新版规则重评并另存独立案例。")
+
+
+def validate_fork_source(directory, scene_name, routes, expected_revision, frame):
+    if _scene_name(directory) != scene_name:
+        raise EditedRoutesError("来源实验与当前场景不一致。")
+    from dataclasses import asdict
+    source = json.loads((directory / "routes.json").read_text(encoding="utf-8"))
+    if source.get("frame") != {**asdict(frame), "transform": list(frame.transform)}:
+        raise EditedRoutesError("来源案例的坐标网格无法与当前场景匹配。")
+    current = read_edited_routes(directory) or {}
+    if current.get("workspace_revision", 0) != expected_revision:
+        raise EditedRoutesError("来源案例已被修改，请刷新后重评。")
+    numbers = _candidate_numbers(directory)
+    deleted = set(current.get("deleted_route_ids", []))
+    if any(numbers.get(r["id"]) != r["number"] or r["id"] in deleted for r in routes):
+        raise EditedRoutesError("来源案例的线路身份不匹配。")
+
+
 def commit_route_reports(output_root: Path, experiment_id: str, *, scene_name: str, frame_id: str, scene_revision: str,
                          evaluation: dict, routes: list[dict], expected_revision: int, favorite_edits=None, favorite_bindings=None, data_version=None) -> dict:
     """Merge this batch into the experiment edit file. The whole batch is rejected together."""
     directory = experiment_directory(output_root, experiment_id)
+    check_engineering_version(directory, evaluation)
     stored_scene = _scene_name(directory)
     if stored_scene and stored_scene != scene_name:
         raise EditedRoutesError("实验不属于当前场景。")

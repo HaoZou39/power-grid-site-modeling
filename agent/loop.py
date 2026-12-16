@@ -72,6 +72,7 @@ def run_turn(
     routing = snapshot.problem_type == "routing"
     prompt = system_prompt(selected_memory, memory_enabled=memory_enabled, routing=routing)
     routing_points = _user_coordinate_pairs(messages) if routing else set()
+    voltage = _requested_voltage(messages) if routing else None
     transcript: list[dict[str, Any]] = [
         {"role": "system", "content": prompt + "\n\n当前工作区：\n" + snapshot.model_dump_json()},
         *[{"role": message.role, "content": _turn_text(message, snapshot)} for message in messages],
@@ -88,7 +89,7 @@ def run_turn(
             return AgentReply(message=turn.content or "没有新的建议。", proposal=None, tool_trace=trace, recommended=recommended)
         start = len(trace)
         available = {name: tool for name, tool in by_name.items() if name not in withdrawn}
-        proposal, failure = _run_tools(turn.tool_calls, available, transcript, trace, recommended, snapshot, routing_points)
+        proposal, failure = _run_tools(turn.tool_calls, available, transcript, trace, recommended, snapshot, routing_points, voltage)
         if proposal is not None:
             return AgentReply(message=turn.content.strip() or proposal.rationale, proposal=proposal, tool_trace=trace, recommended=recommended)
         if failure is not None:
@@ -120,6 +121,27 @@ def _user_coordinate_pairs(messages: list[ChatTurn]) -> set[tuple[float, float]]
         numbers = [float(value) for value in re.findall(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", request)]
         pairs.update(zip(numbers, numbers[1:]))
     return pairs
+
+
+def _requested_voltage(messages):
+    """Only the user can override the panel voltage for the current routing request."""
+    user_turns = [m.content.partition("【界面提供的当前选线信息")[0].strip() for m in messages if m.role == "user"]
+    latest = user_turns[-1] if user_turns else ""
+    # A coordinate reply may complete the same pending request across two turns.
+    last_reply = next((m.content for m in reversed(messages[:-1]) if m.role == "assistant"), "")
+    if (len(user_turns) >= 2 and not re.search(r"(?:k\s*v|千伏)", latest, re.I)
+            and re.search(r"(?:请|缺少|提供|补充).*(?:起点|终点|经纬度|坐标)", last_reply)
+            and re.search(r"\d+\.\d+", latest)):
+        latest = user_turns[-2]
+    mentions = []
+    for clause in re.split(r"[，,。；;\n]", latest):
+        if re.search(r"(?:既有|现有|已有|避开|避让|跨越|比较|或者|还是|不要|不是)", clause):
+            continue
+        matches = re.findall(r"(?<!\d)(110|220)\s*(?:k\s*v|千伏)(?![a-z])", clause, flags=re.I)
+        if re.fullmatch(r"(110|220)", clause.strip()):
+            matches = [clause.strip()]
+        mentions.extend(map(int, matches))
+    return mentions[0] if len(set(mentions)) == 1 else None
 
 
 def _pure_memory_request(messages: list[ChatTurn]) -> bool:
@@ -156,6 +178,7 @@ def _run_tools(
     recommended: list[str],
     snapshot: WorkspaceSnapshot,
     routing_points: set[tuple[float, float]],
+    voltage: int | None,
 ) -> tuple[Proposal | None, Exception | None]:
     proposal = None
     failure = None
@@ -171,6 +194,10 @@ def _run_tools(
                 candidate = Proposal.model_validate(result)
                 for op in candidate.ops:
                     if isinstance(op, RunRouting) and snapshot.routing_search:
+                        if voltage is not None and (op.voltage_kv or snapshot.routing_search.voltage_kv) != voltage:
+                            raise ValueError("请使用用户明确指定的规划电压。")
+                        if op.voltage_kv not in (None, voltage, snapshot.routing_search.voltage_kv):
+                            raise ValueError("新电压须由用户明确指定。")
                         op.check_supplied_points(snapshot.routing_search, routing_points)
                 proposal = candidate
         except Exception as exc:

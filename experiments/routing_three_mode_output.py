@@ -23,7 +23,7 @@ from algorithms.routing.three_mode import (
 from config.project_config import load_default_config
 from algorithms.routing.types import RoutingResult
 from experiments.case_artifacts import number_routing_routes
-from experiments.routing_output import build_route_report, evaluated_route_report, write_routing_json
+from experiments.routing_output import build_route_report, engineering_clearance_fields, evaluated_route_report, write_routing_json
 from modeling.routing.building_clearance import reference_gaps
 from modeling.routing.context import RoutingProblem
 from modeling.routing.evaluator import RouteEvaluator, tower_cache_budget
@@ -187,7 +187,7 @@ def write_three_mode_outputs(directory: Path, problem: RoutingProblem, result: R
     try:
         geometries, portfolio, screened = build_from_result(problem, result, form, reporter, reports, evaluator)
         header = {
-            "schema_version": 1, "problem_type": "routing", "scene_name": form["scene_name"],
+            **engineering_clearance_fields(problem), "schema_version": 1, "problem_type": "routing", "scene_name": form["scene_name"],
             "objective_names": problem.objective_names, "building_clearance_target_m": problem.building_clearance_target_m,
               "building_clearance_filter_m": problem.building_clearance_filter_m,
             "frame": header_frame(problem), "data_version": metadata["data_version"],

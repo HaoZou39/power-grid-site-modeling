@@ -81,7 +81,7 @@ def test_scene_exclusion_preview_split_snapshot_and_republication(source_scene):
     assert not tower_hits_existing_line((10, 10), cropped)
     assert tower_hits_existing_line((4, 4), cropped)
 
-    job = client.post("/api/v1/jobs", json={"plugin_id": "routing.nsga2", "config": task.model_dump(exclude_unset=True)})
+    job = client.post("/api/v1/jobs", json={"plugin_id": "routing.nsga2", "config": {**task.model_dump(exclude_unset=True), "voltage_kv": 110, "icing_return_period_years": 30}})
     assert job.status_code == 202 and job.json()["config"]["shared_power_lines"] == after["pin"]
     whole = {**identity, "revision": after["exclusion_revision"]}
     client.post(url + "/preview", json=whole).raise_for_status()

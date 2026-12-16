@@ -19,6 +19,7 @@ from experiments.output_writer import prepare_output_dir, staged_experiment
 from experiments.protected_farmland import MASK_NAME as FARMLAND_MASK, META_NAME as FARMLAND_METADATA
 from experiments.routing_output import write_routing_json, write_routing_outputs
 from experiments.routing_constraints import bind_routing_sources
+from experiments.routing_icing import task_icing_profile
 from experiments.power_line_catalog import snapshot_for_task, snapshot_records
 from experiments.scene_lock import scene_write_lock
 from experiments.scene_store import ensure_scene_readable, scene_directory, scenes_root
@@ -144,7 +145,9 @@ def problem_from_snapshot(directory: Path, task, metadata: dict, *, cache_report
     zones = tuple(zone.polygon() for zone in clusters.zones) if clusters else ()
     problem = RoutingProblem(**rasters, start=readonly(start), end=readonly(end), frame=frame, constraints=constraints,
                              no_tower_zones=polygons(task.no_tower_zones) + zones, no_cross_zones=polygons(task.no_cross_zones) + zones,
-                             building_cluster_zones=zones, tower_pricing=task.tower_pricing,
+                             building_cluster_zones=zones, building_cluster_ids=tuple(z.id for z in clusters.zones) if clusters else (),
+                             engineering_rules_version=task.engineering_rules_version, highrise_clearance_m=task.highrise_clearance_m,
+                             tower_pricing=task.tower_pricing, icing_profile=task_icing_profile(task),
                              building_clearance_target_m=task.building_clearance_target_m,
                              building_clearance_filter_m=task.building_clearance_filter_m, cached_buildings=buildings)
     records = task.existing_power_lines if line_records is None else line_records
@@ -169,7 +172,7 @@ def _launch_routing_run(task, reporter, output_root, routing_search, thread_repo
         snapshot = staged / "scene_snapshot"
         rgb_cache_report = {}
         flow_options = {"flow_task": task, "rgb_cache_report": rgb_cache_report} if task.algorithm.flow_matching.mode != "off" else {}
-        task = bind_routing_sources(scene_directory(scenes_root(), task.scene_name), task, replay=True)
+        task = bind_routing_sources(scene_directory(scenes_root(), task.scene_name), task, replay=True, validate_endpoints=True)
         if task.shared_power_lines is not None:
             flow_options["power_task"] = task
         metadata = snapshot_routing_scene(task.scene_name, snapshot, **flow_options)
@@ -219,7 +222,10 @@ def _launch_routing_run(task, reporter, output_root, routing_search, thread_repo
 
 def main() -> None:
     import argparse
-    from config.routing_task import RoutingRunConfig, new_routing_task
+    from config.routing_task import RoutingRunConfig, new_routing_task, resolve_new_engineering
+    from backend.app.infrastructure.routing_engineering import RoutingEngineeringRepository
+    from backend.app.infrastructure.user_state_database import favorites_db_path
+    from config.project_config import load_default_config
     from experiments.compute_resources import compute_inventory
     parser = argparse.ArgumentParser(description="Run routing from a prepared scene and explicit connection points")
     parser.add_argument("--config", required=True, type=Path, help="Routing task JSON")
@@ -229,7 +235,8 @@ def main() -> None:
     raw.pop("shared_power_lines", None)  # A new CLI search uses the current published lines.
     if raw.get("building_cluster_zones") is None:
         raw.pop("building_cluster_zones", None)
-    task = RoutingRunConfig.model_validate(new_routing_task(raw, compute_inventory()))
+    settings = RoutingEngineeringRepository(favorites_db_path()).get(raw.get("scene_name", load_default_config().default_scene))
+    task = RoutingRunConfig.model_validate(new_routing_task(resolve_new_engineering(raw, settings), compute_inventory()))
     directory = launch_routing_run(task, lambda p, stage, message: print(f"{p:.0%} {stage}: {message}", flush=True), output_root=args.output_root)
     print(directory)
 

@@ -37,7 +37,12 @@ def number_routing_routes(routes: list[dict]) -> list[dict]:
 
 def write_routing_case(directory: Path, routes: list[dict], task: dict, frame: dict, metadata: dict, summary: dict) -> None:
     routes = number_routing_routes(routes)
-    rows = [{"number": route["number"], **{name: route["objectives"].get(name) for name in summary["objective_names"]},
+    engineering = {key: task[key] for key in ("engineering_rules_version", "voltage_kv", "icing_return_period_years",
+                  "icing_map_version", "highrise_clearance_m", "parallel_line_clearance_m") if key in task} if task.get("engineering_rules_version") == 1 else {}
+    if engineering:
+        engineering["edge_conductor_clearance_status"] = "pending_verification"
+        summary = {**summary, **engineering}
+    rows = [{**engineering, "number": route["number"], **{name: route["objectives"].get(name) for name in summary["objective_names"]},
              "existing_line_crossing_count": route.get("existing_line_crossing_count"),
              "tortuosity_k": route["tortuosity_k"],
              "min_building_clearance_m": route.get("min_building_clearance_m"), "is_feasible": route["is_feasible"],
@@ -46,7 +51,7 @@ def write_routing_case(directory: Path, routes: list[dict], task: dict, frame: d
     write_csv(directory / "solutions.csv", rows, columns)
     write_csv(directory / "pareto_solutions.csv", [row for row in rows if row["is_pareto"]], columns)
     write_documents(directory, {
-        "routes.json": {"schema_version": 1, "problem_type": "routing", "scene_name": task["scene_name"],
+        "routes.json": {**engineering, "schema_version": 1, "problem_type": "routing", "scene_name": task["scene_name"],
                         "frame": frame, "data_version": metadata["data_version"],
                         "objective_names": summary["objective_names"],
                         "building_clearance_target_m": task.get("building_clearance_target_m"),

@@ -11,6 +11,7 @@ import numpy as np
 from shapely.geometry import Polygon
 
 from config.project_config import TowerPricing, load_default_config
+from .icing import IcingProfile
 from .geometry import slope_degrees
 from modeling.road_control import highway_building_buffer, rasterize_osm_centerlines, road_building_buffer
 from .building_clearance import BuildingIndex, LanduseCellIndex
@@ -74,8 +75,17 @@ class RoutingProblem:
     building_clearance_filter_m: float | None = None
     existing_line_sources: tuple = ()
     building_cluster_zones: tuple[Polygon, ...] = ()
+    building_cluster_ids: tuple[str, ...] = ()
+    highrise_clearance_m: float = 0.
+    engineering_rules_version: int | None = None
 
     tower_pricing: TowerPricing = load_default_config().routing_tower_pricing
+
+    icing_profile: IcingProfile | None = None
+
+    @property
+    def icing_price_limit_m(self):
+        return math.inf if self.icing_profile is not None else self.tower_pricing.icing_elevation_m
 
     @cached_property
     def pricing_terrain(self):
@@ -93,6 +103,10 @@ class RoutingProblem:
         return readonly(terrain)
 
     def __post_init__(self):
+        if not math.isfinite(self.highrise_clearance_m) or self.highrise_clearance_m < 0:
+            raise ValueError("楼群中心线退距必须为非负有限米数。")
+        if self.building_cluster_ids and len(self.building_cluster_ids) != len(self.building_cluster_zones):
+            raise ValueError("楼群编号与已确认的区域不匹配。")
         if self.building_clearance_target_m is not None and self.building_clearance_filter_m is not None:
             raise ValueError("building clearance modes are mutually exclusive")
         target = self.clearance_distance
@@ -117,7 +131,13 @@ class RoutingProblem:
 
     @cached_property
     def span_exclusion_bounds(self):
-        bounds = np.array([zone.bounds for zone in self.no_cross_zones], dtype=np.float64).reshape(-1, 4)
+        raw = self.manual_span_zones if self.highrise_clearance_m else self.no_cross_zones
+        bounds = np.array([zone.bounds for zone in raw], dtype=np.float64).reshape(-1, 4)
+        if self.highrise_clearance_m and self.building_cluster_zones:
+            boxes = np.asarray([p.bounds for p in self.building_cluster_zones])
+            bounds = np.concatenate((bounds, np.column_stack((
+                np.nextafter(boxes[:, :2] - self.highrise_clearance_m, -np.inf),
+                np.nextafter(boxes[:, 2:] + self.highrise_clearance_m, np.inf)))))
         if self.check_parallel_lines:
             blocks = self.line_crossings.blocks
             gap = self.constraints.parallel_line_clearance_m
@@ -138,12 +158,36 @@ class RoutingProblem:
         return hits
 
     @cached_property
+    def manual_span_zones(self):
+        if not self.building_cluster_zones:
+            return self.no_cross_zones
+        # Remove exactly one copy per confirmed cluster: a hand-drawn copy still applies.
+        from collections import Counter
+        remaining = Counter(self.building_cluster_zones)
+        zones = []
+        for zone in self.no_cross_zones:
+            if remaining[zone]:
+                remaining[zone] -= 1
+            else:
+                zones.append(zone)
+        return tuple(zones)
+
+    @cached_property
+    def span_guidance_zones(self):
+        if not self.highrise_clearance_m or not self.building_cluster_zones:
+            return self.no_cross_zones
+        return self.manual_span_zones + tuple(zone.buffer(self.highrise_clearance_m) for zone in self.building_cluster_zones)
+
+    @cached_property
     def zone_index(self):
-        return RouteZoneIndex(self.no_tower_zones, self.existing_lines, self.no_cross_zones)
+        return RouteZoneIndex(self.no_tower_zones, self.existing_lines,
+                              self.manual_span_zones if self.highrise_clearance_m else self.no_cross_zones,
+                              clearance_zones=self.building_cluster_zones, clearance_m=self.highrise_clearance_m)
 
     @cached_property
     def building_cluster_index(self):
-        return RouteZoneIndex(self.building_cluster_zones, (), self.building_cluster_zones)
+        return RouteZoneIndex(self.building_cluster_zones, (), self.building_cluster_zones,
+                              clearance_zones=self.building_cluster_zones, clearance_m=self.highrise_clearance_m)
 
     @cached_property
     def tower_zone_distance(self):

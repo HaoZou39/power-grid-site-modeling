@@ -178,7 +178,7 @@ def test_standard_job_saves_and_reopens_with_four_objectives(tmp_path, monkeypat
     root = tmp_path / "runs"
     monkeypatch.setenv("EXPERIMENT_OUTPUT_ROOT", str(root))
     service = JobService(SQLiteJobRepository(":memory:"), InMemoryTaskQueue(), build_registry())
-    job = service.create_job("routing.nsga2", task.model_dump())
+    job = service.create_job("routing.nsga2", {**task.model_dump(), "voltage_kv": 110, "icing_return_period_years": 30})
     final = service.execute_job(job.id)
     assert final.status.value == "succeeded", final.error
     run = root / task.experiment_name

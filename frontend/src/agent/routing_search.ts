@@ -6,7 +6,7 @@ import { routingEndpointNotice } from "../routing/routing_result.js";
 import { JOB_STATUS_LABEL, submittedExperimentId } from "../run_status.js";
 import type { EditOp } from "./edit_ops.js";
 
-export type RunRouting = { kind: "run_routing"; start?: LngLat | null; end?: LngLat | null };
+export type RunRouting = { kind: "run_routing"; voltage_kv?: 110 | 220 | null; start?: LngLat | null; end?: LngLat | null };
 export type RoutingSearchState = components["schemas"]["RoutingSearchState"];
 
 export function routingSearchState(edit: RoutingEdit, frame: SiteFrame | null, locked: boolean, blocked: string | null): RoutingSearchState {

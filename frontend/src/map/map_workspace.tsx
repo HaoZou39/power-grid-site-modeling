@@ -2345,7 +2345,8 @@ export function MapWorkspace({ health }: { health: string }) {
   async function confirmAgent(ops: readonly EditOp[]) {
     if (problemType === "routing") {
       setRoutingControlsOpen(true);
-      return routingLive.current.submitRouting(agentRoutingEdit(ops));
+      const next = agentRoutingEdit(ops);
+      return routingLive.current.submitRouting(next, next.voltage);
     }
     validateAgentOps(ops);
     const before = editRef.current;
@@ -2397,13 +2398,15 @@ export function MapWorkspace({ health }: { health: string }) {
 
   function agentRoutingEdit(ops: readonly EditOp[]) {
     const current = routingLive.current;
-    return proposedRoutingEdit(ops, current.edit, agentRoutingState(), sceneFrame);
+    const next = proposedRoutingEdit(ops, current.edit, agentRoutingState(), sceneFrame);
+    return current.engineering.resolve(next, ops[0]?.kind === "run_routing" ? ops[0].voltage_kv ?? current.engineering.voltage : null);
   }
 
   function validateAgentOps(ops: readonly EditOp[]): string[] | void {
     if (problemType === "routing") {
       const next = agentRoutingEdit(ops);
-      return [`起点（经度，纬度）　${next.start.lng}，${next.start.lat}`, `终点（经度，纬度）　${next.end.lng}，${next.end.lat}`];
+      if (!next.icingPeriod) throw new Error("请先在选线面板选择覆冰重现期。");
+      return [`${next.voltage} kV · 覆冰重现期 ${next.icingPeriod} 年`, `起点（经度，纬度）　${next.start.lng}，${next.start.lat}`, `终点（经度，纬度）　${next.end.lng}，${next.end.lat}`];
     }
     if (ops.some((op) => op.kind === "set_origin" || op.kind === "clear_origin")) requireOriginEditable();
     applyOps(editRef.current, ops, agentLayersRef.current);
@@ -3277,13 +3280,13 @@ export function MapWorkspace({ health }: { health: string }) {
     const blocked = current.startBlockedReason()
       || (current.sketchPending || landuseDraft.length ? "请先完成或取消地图上正在绘制的区域或线路。" : null)
       || (current.towerEditRouteId ? FINISH_TOWER_EDIT_NOTICE : null);
-    return routingSearchState(current.edit, sceneFrame, current.endpointsLocked, blocked);
+    return { ...routingSearchState(current.edit, sceneFrame, current.endpointsLocked, blocked), voltage_kv: current.engineering.voltage, icing_return_period_years: current.engineering.period };
   }
   const routingProposalRevision = useMemo(() => agentOpen && problemType === "routing" ? JSON.stringify([
-    dataVersion, routing.edit.existingLines, routing.edit.existingLineBuffer, routing.edit.values.parallel_line_clearance_m,
+    dataVersion, routing.engineering.voltage, routing.engineering.period, routing.edit.highriseClearance, routing.edit.values, routing.edit.existingLines, routing.edit.existingLineBuffer, routing.edit.values.parallel_line_clearance_m,
     routing.edit.values.parallel_line_angle_deg, routing.clusters.data?.pin?.digest,
     routing.sharedPower.layer?.pin, landuseState.dirty ? landuseState.draftItems : null,
-  ]) : "", [agentOpen, problemType, dataVersion, routing.edit.existingLines, routing.edit.existingLineBuffer,
+  ]) : "", [agentOpen, problemType, dataVersion, routing.engineering.voltage, routing.engineering.period, routing.edit.highriseClearance, routing.edit.values, routing.edit.existingLines, routing.edit.existingLineBuffer,
     routing.edit.values.parallel_line_clearance_m, routing.edit.values.parallel_line_angle_deg, routing.clusters.data?.pin?.digest, routing.sharedPower.layer?.pin, landuseState.dirty, landuseState.draftItems]);
   const filterSourceRef = useRef(activeFilterSource);
   filterSourceRef.current = activeFilterSource;
@@ -3606,7 +3609,7 @@ export function MapWorkspace({ health }: { health: string }) {
         onImportData={() => setFarmlandImportOpen(true)}
         importDataDisabled={!sceneReady || scene?.read_only === true || routingBusy}
         optimizeLabel={problemType === "routing" ? (routingBusy ? "正在选线…" : "开始选线") : running && !preparing ? "正在优化…" : "开始优化"}
-        optimizeDisabled={!!sceneRegions.blocked(problemType) || running || routingBusy || !sceneReady || scene?.read_only === true || landuseBusy || (problemType === "routing" && (routing.sharedPower.blocked || routing.clusters.blocked))}
+        optimizeDisabled={!!sceneRegions.blocked(problemType) || running || routingBusy || !sceneReady || scene?.read_only === true || landuseBusy || (problemType === "routing" && (!routing.engineering.readyToRun || routing.sharedPower.blocked || routing.clusters.blocked))}
         onOptimize={problemType === "routing" ? startRoutingFromMap : startOptimization}
         clearSolutionsDisabled={problemType === "routing" ? routing.clearRoutesDisabled : running || retainedCount === 0}
         onClearSolutions={problemType === "routing" ? routing.clearRoutes : clearDisplayedSolutionsFromUi}
