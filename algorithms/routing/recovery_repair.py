@@ -5,6 +5,7 @@ from time import perf_counter
 
 import numpy as np
 
+from modeling.routing.geometry import DISTANCE_TOL_M
 from .recovery_links import _compact, _connect_landings
 
 
@@ -55,7 +56,8 @@ def repair_connection(pools, evaluator, limits, cap, stats, attempt, check):
     if not future:
         return
     target = future[0][0]
-    key = tuple(np.rint(np.r_[prefix[-1], target] / limits.distinct_distance_m).astype(int))
+    spacing = max(limits.distinct_distance_m, DISTANCE_TOL_M)
+    key = tuple(np.rint(np.r_[prefix[-1], target] / spacing).astype(int))
     seen = stats.setdefault("_repaired", set())
     if key in seen:
         attempt["repair_status"] = "repeated_break"

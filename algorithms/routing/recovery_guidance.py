@@ -6,6 +6,8 @@ import shapely
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 
+from modeling.routing.geometry import DISTANCE_TOL_M
+
 
 def trace(nodes, parents):
     path = [1]
@@ -16,10 +18,11 @@ def trace(nodes, parents):
 
 def similar(path, existing, limits):
     line = shapely.LineString(path)
-    count = max(2, int(np.ceil(line.length / limits.distinct_distance_m)))
+    spacing = max(limits.distinct_distance_m, DISTANCE_TOL_M)
+    count = min(limits.max_grid_cells, max(2, int(np.ceil(line.length / spacing))))
     probes = shapely.line_interpolate_point(line, (np.arange(count) + .5) / count, normalized=True)
     return any(np.mean(shapely.distance(probes, shapely.LineString(other))
-                       <= limits.distinct_distance_m) >= limits.duplicate_fraction for other in existing)
+                       <= spacing) >= limits.duplicate_fraction for other in existing)
 
 
 @njit(cache=True)
@@ -36,7 +39,7 @@ def diversify(graph, nodes, primary, raster, limits, check):
     start, end = nodes[:2]
     delta = end - start
     lateral = (nodes - start) @ np.array([delta[1], -delta[0]]) / np.linalg.norm(delta)
-    scale = limits.distinct_distance_m
+    scale = max(limits.distinct_distance_m, DISTANCE_TOL_M)
     side = np.tanh(lateral / scale)
     free = np.ones(len(nodes))
     if raster.tower_distance is not None:

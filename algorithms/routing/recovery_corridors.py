@@ -50,6 +50,7 @@ class _CorridorRaster:
         self.cross_zones = shapely.union_all(getattr(problem, "span_guidance_zones", problem.no_cross_zones))
         shapely.prepare(self.cross_zones)
         self.core = np.zeros(blocked.shape, dtype=bool)
+        self._masks = {}
 
     def possible(self, problem, xy, step):
         x, y = xy.T
@@ -70,7 +71,14 @@ class _CorridorRaster:
 
     def forbidden_core(self, step, check):
         """Only cells fully inside a forbidden span polygon for all endpoint offsets can block an edge."""
-        if not self.cross_zones.is_empty:
+        if step in self._masks:
+            self.core[:] = np.unpackbits(self._masks[step], count=self.core.size).reshape(self.core.shape)
+        elif not self.cross_zones.is_empty:
+            # Another guide may revisit a coarser scale. Finer masks cannot certify a coarse edge.
+            self.core.fill(False)
+            coarser = [s for s in self._masks if s > step]
+            if coarser:
+                self.core[:] = np.unpackbits(self._masks[min(coarser)], count=self.core.size).reshape(self.core.shape)
             x0, y0, x1, y1 = self.cross_zones.bounds
             x0, y0 = np.maximum(self.origin, np.floor([x0, y0]).astype(int))
             x1, y1 = np.minimum(self.stop, np.ceil([x1, y1]).astype(int))
@@ -90,6 +98,7 @@ class _CorridorRaster:
                     x, y = x[inside], y[inside]
                     boxes = shapely.box(x - radius, y - radius, x + radius, y + radius)
                     block[yy[inside], xx[inside]] = shapely.covers(self.cross_zones, boxes)
+            self._masks[step] = np.packbits(self.core)
         if not self.core.any():
             empty = np.empty((0, 0), dtype=bool)
             return empty, np.empty((0, 0))
@@ -205,7 +214,11 @@ def find_recovery_corridors(problem, max_tortuosity, limits, check, options=None
         info['budget'] = 'raster_cells'
         return [], info
     check()
-    raster = _CorridorRaster(problem, origin, stop_px)
+    raster = options.get("raster") if options is not None else None
+    if raster is None:
+        raster = _CorridorRaster(problem, origin, stop_px)
+        if options is not None:
+            options["raster"] = raster
     xx, yy = np.meshgrid(np.arange(first[0], stop[0]), np.arange(first[1], stop[1]))
     xy = (np.column_stack([xx.ravel(), yy.ravel()]) + .5) * coarsest
     forward = np.zeros(len(xy))

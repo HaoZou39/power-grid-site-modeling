@@ -165,8 +165,9 @@ def _connect_landings(pools, evaluator, limits, cap, stats, attempt, check, *, f
         if np.isfinite(current.costs).any():
             attempt["furthest_layer"] = layer
             _prioritize(current, pools, evaluator, limits, cap, stats, attempt, check)
-        elif not any(np.isfinite(item.costs).any() for key, item in recent.items()
-                     if layer - key < limits.max_layer_jump):
+        elif layer == len(pools) - 1 or not any(
+                np.isfinite(item.costs).any() for key, item in recent.items()
+                if layer - key < limits.max_layer_jump):
             blocked = attempt["blocked_after_layer"] = attempt.get("furthest_layer", 0)
             if fixed is None and limits.local_repair and len(pools) > 2:
                 frontier = recent[blocked]

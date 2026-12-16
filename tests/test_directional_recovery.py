@@ -196,3 +196,60 @@ def test_local_retry_moves_at_most_two_and_inserts_at_most_one(monkeypatch, coor
         if expected == "move_1":
             np.testing.assert_array_equal(route.towers[0], path[1])
     assert audit["span_checks"] == sum(a["span_checks"] for a in audit["attempts"])
+
+
+def test_last_span_dead_end_can_be_repaired_even_when_jumps_are_allowed(monkeypatch):
+    from modeling.routing.types import RoutingConstraints
+
+    p = make_problem(constraints=RoutingConstraints(10, .4, 90, 0, 0))
+    limits = replace(load_default_config().routing_global_recovery, local_repair=True, max_layer_jump=3,
+                     bidirectional=False, sampling_windows=[[3, 1]], join_width=64)
+    path = np.array([p.start, [10, 8], [17, 8], p.end])
+    monkeypatch.setattr(recovery, "find_recovery_corridors",
+                        lambda *args: ([path], {"levels": [], "budget": None}))
+    monkeypatch.setattr(recovery, "_sample_landings", lambda *args: [q[None] for q in path])
+    ev = CompiledRouteEvaluator(p)
+    route, audit = recovery.recover_global_seed(ev, max_tortuosity=1.5, limits=limits)
+    assert route is not None and ev.evaluate(route).is_feasible
+    assert audit["attempts"][0]["blocked_after_layer"] == 2
+    assert audit["attempts"][0]["repair_method"] == "move_1"
+    np.testing.assert_array_equal(route.towers[0], path[1])
+
+
+def test_shared_raster_restores_scale_specific_interiors():
+    from algorithms.routing.recovery_corridors import _CorridorRaster
+
+    p = make_problem(no_cross_zones=[[[2, 2], [25, 2], [25, 21], [2, 21]]])
+    bounds = np.array([1, 1]), np.array([28, 26])
+    raster = _CorridorRaster(p, *bounds)
+    for step in (8, 4, 2, 1, 4, 2, 8):
+        core, distance = raster.forbidden_core(step, lambda: None)
+        expected = _CorridorRaster(p, *bounds).forbidden_core(step, lambda: None)
+        np.testing.assert_array_equal(core, expected[0])
+        np.testing.assert_array_equal(distance, expected[1])
+
+
+@pytest.mark.parametrize("field,value", [
+    ("corridor_limit", 6), ("lookahead_layers", 3), ("duplicate_fraction", 1.1),
+    ("guidance_strength", np.inf), ("distinct_distance_m", 0), ("probe_width", True),
+    ("bidirectional", 0), ("join_width", -1), ("local_repair", 1), ("local_repair_seconds", np.nan),
+])
+def test_reject_invalid_recovery_limits(field, value):
+    with pytest.raises(ValueError, match="routing_global_recovery"):
+        replace(load_default_config().routing_global_recovery, **{field: value})
+
+
+def test_duplicate_check_respects_grid_budget_for_tiny_separation(monkeypatch):
+    from algorithms.routing import recovery_guidance
+
+    limits = replace(load_default_config().routing_global_recovery, distinct_distance_m=1.e-40,
+                     max_grid_cells=10)
+    line = np.array([[0., 0.], [4., 0.], [8., 1.]])
+    interpolate = recovery_guidance.shapely.line_interpolate_point
+
+    def bounded(path, distances, normalized):
+        assert len(distances) <= limits.max_grid_cells
+        return interpolate(path, distances, normalized=normalized)
+
+    monkeypatch.setattr(recovery_guidance.shapely, "line_interpolate_point", bounded)
+    assert recovery_guidance.similar(line, [line], limits)
