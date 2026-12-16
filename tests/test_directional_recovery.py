@@ -165,3 +165,34 @@ def test_reverse_search_preserves_a_longer_approach_hidden_by_heading_bin():
     routes = list(links.meet_in_middle(*args))
     assert routes and ev.evaluate(routes[0]).is_feasible
     np.testing.assert_array_equal(routes[0].towers[0], [9, 6.5])
+
+
+@pytest.mark.parametrize("coords,max_span,expected", [
+    ([10, 17], 10, "move_1"),
+    ([7, 16], 10, "move_2"),
+    ([8, 12], 10, "insert"),
+    ([8, 12], 6, None),
+])
+def test_local_retry_moves_at_most_two_and_inserts_at_most_one(monkeypatch, coords, max_span, expected):
+    from modeling.routing.types import RoutingConstraints
+
+    p = make_problem(constraints=RoutingConstraints(max_span, .4, 90, 0, 0))
+    limits = replace(load_default_config().routing_global_recovery, local_repair=True,
+                     max_layer_jump=1, join_width=64, sampling_windows=[[3, 1]])
+    path = np.array([p.start, *[[x, 8.] for x in coords], p.end])
+    monkeypatch.setattr(recovery, "find_recovery_corridors",
+                        lambda *args: ([path, path], {"levels": [], "budget": None}))
+    monkeypatch.setattr(recovery, "_sample_landings", lambda *args: [q[None] for q in path])
+    ev = CompiledRouteEvaluator(p)
+    route, audit = recovery.recover_global_seed(ev, max_tortuosity=1.5, limits=limits)
+    attempt = audit["attempts"][0]
+    assert attempt.get("repair_method") == expected
+    if expected is None:
+        assert route is None and audit["attempts"][1]["repair_status"] == "repeated_break"
+    else:
+        assert attempt["repair_status"] == "found"
+        assert len(route.towers) == 2 + (expected == "insert")
+        assert ev.evaluate(route).is_feasible
+        if expected == "move_1":
+            np.testing.assert_array_equal(route.towers[0], path[1])
+    assert audit["span_checks"] == sum(a["span_checks"] for a in audit["attempts"])

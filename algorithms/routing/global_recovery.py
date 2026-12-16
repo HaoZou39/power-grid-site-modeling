@@ -9,6 +9,7 @@ from modeling.routing.compiled_evaluator import CompiledRouteEvaluator
 from modeling.routing.evaluator import RouteEvaluator
 from .recovery_corridors import find_recovery_corridors
 from .recovery_links import _connect_landings, meet_in_middle
+from .recovery_repair import repair_connection
 from .strict_seed import SearchBudgetExhausted, eligible
 
 
@@ -79,6 +80,8 @@ def _try_corridor(problem, fast, reference, corridor, limits, cap, max_tortuosit
         methods = [("forward", _connect_landings)]
         if limits.bidirectional and len(pools) > 3:
             methods.append(("bidirectional", meet_in_middle))
+        if limits.local_repair:
+            methods.append(("repair", repair_connection))
         for name, search in methods:
             check()
             for route in search(pools, fast, limits, cap, stats, attempt, check):
@@ -87,9 +90,12 @@ def _try_corridor(problem, fast, reference, corridor, limits, cap, max_tortuosit
                 accepted = eligible(problem, route, reference.evaluate(route), max_tortuosity)
                 check()
                 if accepted:
+                    if name == "repair":
+                        attempt["repair_status"] = "found"
                     attempt.update(status="found", method=name)
                     return route
     finally:
+        attempt.pop("_prefix", None)
         attempt["connection_s"] = perf_counter() - started
     attempt["status"] = "route_tower_limit" if attempt["over_tower_limit"] else "no_eligible_connection"
     return None
@@ -103,6 +109,7 @@ def recover_global_seed(evaluator, *, max_tortuosity, limits, checkpoint=None):
 
     def finish(status, route=None):
         stats.pop("_screen", None)
+        stats.pop("_repaired", None)
         stats.update(status=status, elapsed_s=perf_counter() - start)
         return route, stats
 

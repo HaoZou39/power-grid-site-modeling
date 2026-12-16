@@ -146,7 +146,7 @@ def _extend_heading_paths(previous, current, last_span, evaluator, limits, cap, 
         current.parents[ids, heads, 2] = incoming[keep][improve][valid]
 
 
-def _connect_landings(pools, evaluator, limits, cap, stats, attempt, check):
+def _connect_landings(pools, evaluator, limits, cap, stats, attempt, check, *, fixed=None):
     """Yield candidates by ascending final length, retaining a shortest prefix per arrival heading."""
     start = _HeadingLayer(0, pools[0], limits.heading_bins)
     start.costs[0, 0] = 0.
@@ -158,6 +158,8 @@ def _connect_landings(pools, evaluator, limits, cap, stats, attempt, check):
             del recent[layer - limits.max_layer_jump - 1]
         current = _HeadingLayer(layer, target, limits.heading_bins)
         for previous in recent.values():
+            if fixed is not None and previous.index < min(layer - 1, fixed):
+                continue
             _extend_heading_paths(previous, current, layer == len(pools) - 1,
                                   evaluator, limits, cap, stats, attempt, check)
         if np.isfinite(current.costs).any():
@@ -165,7 +167,15 @@ def _connect_landings(pools, evaluator, limits, cap, stats, attempt, check):
             _prioritize(current, pools, evaluator, limits, cap, stats, attempt, check)
         elif not any(np.isfinite(item.costs).any() for key, item in recent.items()
                      if layer - key < limits.max_layer_jump):
-            attempt["blocked_after_layer"] = attempt.get("furthest_layer", 0)
+            blocked = attempt["blocked_after_layer"] = attempt.get("furthest_layer", 0)
+            if fixed is None and limits.local_repair and len(pools) > 2:
+                frontier = recent[blocked]
+                index, heading = np.unravel_index(frontier.costs.argmin(), frontier.costs.shape)
+                prefix = []
+                while blocked > 0:
+                    prefix.append(pools[blocked][index])
+                    blocked, index, heading = predecessors[blocked][index, heading]
+                attempt["_prefix"] = [pools[0][0], *prefix[::-1]]
             return
         recent[layer] = current
         predecessors.append(current.parents)

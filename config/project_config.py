@@ -523,6 +523,8 @@ class RoutingGlobalRecoveryConfig:
     probe_width: int
     bidirectional: bool
     join_width: int
+    local_repair: bool
+    local_repair_seconds: float
     max_landings: int
     sampling_windows: list[list[float]]
     sampling_jitter_fraction: float
@@ -553,6 +555,8 @@ class RoutingGlobalRecoveryConfig:
             raise ValueError("routing_global_recovery.bidirectional must be boolean")
         if type(self.join_width) is not int or not 1 <= self.join_width <= 256:
             raise ValueError("routing_global_recovery.join_width must be an integer in [1, 256]")
+        if type(self.local_repair) is not bool or not positive(self.local_repair_seconds):
+            raise ValueError("routing_global_recovery requires a boolean local_repair and positive local_repair_seconds")
         if not positive(self.distinct_distance_m) or not positive(self.guidance_strength):
             raise ValueError("routing_global_recovery requires positive separation and guidance strength")
         if not positive(self.duplicate_fraction) or self.duplicate_fraction > 1:
