@@ -86,7 +86,9 @@ for (const [reason, text] of [
 assert.equal(routingFlowMatchingNotice({ execution_details: { flow_matching: { mode: "auto", reason: "endpoint_unreachable" } } }), "");
 const info = { crs: "EPSG:32651", transform: [1, 0, 221000, 0, -1, 3046000], width: 32, height: 32 };
 const frame = siteFrameFromInfo(info);
-const schema = { properties: { ...Object.fromEntries(Object.entries({ ...defaults.routing_constraints, ...defaults.routing_tower_pricing }).map(([key, value]) => [key, { default: value }])),
+const { checkpoint_min_line_distance_m: checkpointDistance, ...constraintFields } = defaults.routing_constraints;
+const schema = { "x-checkpoint-min-line-distance-m": checkpointDistance,
+  properties: { ...Object.fromEntries(Object.entries({ ...constraintFields, ...defaults.routing_tower_pricing }).map(([key, value]) => [key, { default: value }])),
   algorithm: { default: defaults.routing, "x-quick-generations": defaults.routing_quick_generations } } };
 let edit = new RoutingEdit().defaults(schema);
 const {applyProfile, profileUpdate} = await import("../../.tmp-routing/routing/routing_engineering.js");
@@ -108,7 +110,9 @@ assert.deepEqual(quick.useGenerationPreset("refinement").algorithm, edit.algorit
 const oldBudget = edit.copy({ algorithm: { ...edit.algorithm, max_generations: 19 } }).defaults(schema);
 assert.equal(oldBudget.generationLimit, 19);
 assert.equal(oldBudget.useGenerationPreset("refinement").generationLimit, defaults.routing.max_generations);
-for (const [key, value] of Object.entries(defaults.routing_constraints)) assert.equal(edit.values[key], String(value));
+for (const [key, value] of Object.entries(constraintFields)) assert.equal(edit.values[key], String(value));
+assert.equal(edit.checkpointMinLineDistanceM, checkpointDistance);
+assert.equal(edit.defaults({...schema, "x-checkpoint-min-line-distance-m": checkpointDistance + 1}).checkpointMinLineDistanceM, checkpointDistance + 1);
 assert.equal(edit.copy({ values: { ...edit.values, max_span_m: "325" } }).defaults(schema).values.max_span_m, "325");
 assert.throws(() => edit.task("test", "run", frame));
 edit = edit.picked("start", { x: 4, y: 8 }, frame).picked("end", { x: 28, y: 8 }, frame);
@@ -145,6 +149,12 @@ for (const [reason, notice] of [["tower_cut", "两侧可立塔区域"], ["start_
   const response = routingJobFeedback({...feedback, candidateCount:0, resultSummary});
   assert.ok(response.text.includes(notice));
   assert.match(response.text, /全场景.*提前结束/);
+  for (const [segment, label] of [["prefix", "起点到卡口入口塔"], ["suffix", "卡口出口塔到终点"]]) {
+    const data = {...resultSummary, execution_details: {...resultSummary.execution_details, checkpoint: {disconnected_segment:segment}}};
+    const blocked = routingJobFeedback({...feedback, candidateCount:0, resultSummary:data}).text;
+    assert.ok(blocked.includes(label) && blocked.includes(notice));
+    assert.doesNotMatch(blocked, /尚不能判断/);
+  }
   const observed = {...resultSummary, stop_reason:"generation_limit", three_mode_status:"complete", n_feasible:0};
   assert.doesNotMatch(routingJobFeedback({...feedback,candidateCount:0,resultSummary:observed}).text, /已确认无法连通/);
 }
@@ -749,7 +759,10 @@ assert.equal(fixedEndpoints.find((item) => item.id === "routing-no_cross").disab
 const controlsSource = readFileSync(new URL("./routing_controls.tsx", import.meta.url), "utf8");
 assert.match(controlsSource, /\{\(constraintsPending \|\| [^\n]+按新规则重评并另存[^\n]+重新评价旧方案/);
 assert.match(controlsSource, /className="routing-pair"/, "保留新版双列布局");
-assert.equal((controlsSource.match(/disabled=\{endpointsLocked\}/g) ?? []).length, 4, "起终点输入、点选和调整均受锁定控制");
+for (const field of ["value={edit[which].lng}", "value={edit[which].lat}", "地图点选{which", "调整起终点", "清空卡口"]) {
+  const control = controlsSource.split("\n").find((line) => line.includes(field));
+  assert.ok(control?.includes("disabled={endpointsLocked}"), field + " 应随起终点锁定");
+}
 const startButton = controlsSource.indexOf('className="primary" onClick={() => void start()}');
 const clearButton = controlsSource.indexOf('<button type="button" onClick={clearRoutes} disabled={clearRoutesDisabled}>清空方案</button>');
 assert.ok(startButton >= 0 && clearButton > startButton, "清空方案紧挨开始选线，并复用 clearRoutes");
@@ -1615,3 +1628,77 @@ const workerDefaults = { cpu_threads: 16, evolution_backend: "tensor", evaluatio
 assert.deepEqual(workerAlgorithmDefaults(workerDefaults, { cuda: false, gpus: [], available_cpus: 2 }).devices, ["cpu"]);
 assert.deepEqual(workerAlgorithmDefaults(workerDefaults, { cuda: true, gpus: [{ index: 3 }], available_cpus: 8 }).devices, ["cuda:3"]);
 assert.equal(routingSaveNeedsReevaluation(screenTask, { ...screenTask, building_clearance_filter_m: 5 }, saveVersion, saveVersion), true);
+
+// Long-line checkpoint gating, serialization, map rendering, manual-edit locks, CSV export, and reevaluation diff.
+const longFrame = siteFrameFromInfo({ crs: "EPSG:32651", transform: [1, 0, 240000, 0, -1, 3050000], width: 6000, height: 1000 });
+let cpEdit = edit.defaults(schema).picked("start", { x: 100, y: 500 }, longFrame).picked("end", { x: 4000, y: 500 }, longFrame);
+assert.equal(cpEdit.checkpointEligible(longFrame), false);
+cpEdit = cpEdit.pickedCheckpoint("entry", { x: 1500, y: 500 }, longFrame).pickedCheckpoint("exit", { x: 2300, y: 500 }, longFrame);
+assert.throws(() => cpEdit.task("long_scene", "short_cp", longFrame), new RegExp(String(checkpointDistance)));
+
+cpEdit = cpEdit.picked("end", { x: 5600, y: 500 }, longFrame);
+assert.equal(cpEdit.checkpointEligible(longFrame), true);
+const cpTask = cpEdit.task("long_scene", "long_cp", longFrame);
+assert.ok(cpTask.checkpoint && typeof cpTask.checkpoint === "object");
+const cpRestored = RoutingEdit.fromTask(cpTask);
+assert.equal(cpRestored.checkpointEligible(longFrame), false);
+assert.throws(() => cpRestored.task("long_scene", "missing_threshold", longFrame), /卡口.*门槛/);
+assert.deepEqual(cpRestored.defaults(schema).task("long_scene", "restored", longFrame).checkpoint, cpTask.checkpoint);
+assert.ok(cpRestored.checkpoint && cpRestored.checkpointLocalPoint("entry", longFrame) && cpRestored.checkpointLocalPoint("exit", longFrame));
+assert.equal(routingSaveNeedsReevaluation(cpTask, { ...cpTask, checkpoint: undefined }, saveVersion, saveVersion), true);
+assert.equal("checkpoint" in edit.task("test", "no_cp", frame), false);
+
+const cpRoute = {
+  id: "route-cp",
+  number: 1,
+  objectives: { tower_investment_wan: 100, length_3d_m: 5500, crossing_3d_m: 120 },
+  is_feasible: true,
+  is_pareto: true,
+  violations: {},
+  points: [
+    { x: 100, y: 500, z: 10, role: "start" },
+    { x: 1500, y: 500, z: 12, role: "tower", fixed_checkpoint: true },
+    { x: 2300, y: 500, z: 15, role: "tower", fixed_checkpoint: true },
+    { x: 4000, y: 500, z: 11, role: "tower" },
+    { x: 5600, y: 500, z: 10, role: "end" },
+  ],
+  spans: [
+    { horizontal_m: 1400, length_3d_m: 1400, crossing_3d_m: 0 },
+    { horizontal_m: 800, length_3d_m: 800, crossing_3d_m: 120, checkpoint_exempt: true },
+    { horizontal_m: 1700, length_3d_m: 1700, crossing_3d_m: 0 },
+    { horizontal_m: 1600, length_3d_m: 1600, crossing_3d_m: 0 },
+  ],
+  turns_deg: [0, 0, 0],
+  tower_slopes_deg: [1, 1, 1],
+  tower_ranges_m: [0.5, 0.5, 0.5],
+};
+const cpSaved = snapshotRoute(cpRoute, {...cpTask, terrain_classification_mode: "dem_semantic_fusion"});
+assert.deepEqual(cpSaved.parameters.checkpoint, cpTask.checkpoint);
+assert.equal(cpSaved.parameters.terrain_classification_mode, "dem_semantic_fusion");
+assert.equal(moveTower(cpRoute, 1, { x: 1600, y: 510 }), cpRoute, "卡口固定塔不可拖动");
+assert.equal(deleteTower(cpRoute, 2), cpRoute, "卡口固定塔不可删除");
+for (const x of [1500, 1900, 1910, 2300]) {
+  assert.equal(addTower(cpRoute, { x, y: 500 }), cpRoute, "点中卡口档不得改动任何档段");
+}
+const onFreeSpan = addTower(cpRoute, { x: 3100, y: 500 });
+assert.deepEqual(onFreeSpan.points.map(p => p.x), [100, 1500, 2300, 3100, 4000, 5600]);
+assert.equal(onFreeSpan.spans[1].checkpoint_exempt, true);
+const typedCp = setTowerType(cpRoute, 1, "steel_pipe");
+assert.equal(typedCp.points[1].tower_type_override, "steel_pipe", "卡口固定塔允许改计价塔型");
+
+const cpLayerState = {
+  ...hoverState,
+  start: { x: 100, y: 500 },
+  end: { x: 5600, y: 500 },
+  checkpoint: { entry: { x: 1500, y: 500 }, exit: { x: 2300, y: 500 } },
+  routes: [cpRoute],
+  selectedId: cpRoute.id,
+};
+const cpGeo = routingFeatures(longFrame, cpLayerState);
+assert.ok(cpGeo.features.some((f) => f.properties?.kind === "checkpoint-span"));
+assert.equal(cpGeo.features.filter((f) => f.properties?.kind === "checkpoint").length, 2);
+assert.match(routingHoverText({ kind: "checkpoint", checkpoint_role: "entry" }, cpLayerState, longFrame), /卡口入口塔/);
+assert.match(routingHoverText({ kind: "tower", route_id: cpRoute.id, point_index: 1 }, cpLayerState, longFrame), /卡口固定塔/);
+const cpCsv = routingCsv({ schema_version: 1, problem_type: "routing", scene_name: "long_scene", frame: { crs: "EPSG:32651", transform: [1, 0, 240000, 0, -1, 3050000], width: 6000, height: 1000 }, routes: [cpRoute] }, cpTask);
+assert.match(cpCsv, /卡口固定塔/);
+assert.match(routingEndpointNotice({ stop_reason: "endpoint_unreachable", unreachable_endpoints: ["checkpoint_entry"] }), /^卡口入口塔/);

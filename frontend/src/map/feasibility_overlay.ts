@@ -55,7 +55,17 @@ export function feasibilityCacheKey(
   return `${sceneId}\n${sceneVersion}\n${farmlandVersion}\n${requestKey}`;
 }
 
-type CachedOverlay = { key: string; url: string };
+export type CachedOverlay = { key: string; url: string };
+
+export function terrainOverlayRequest(scene: string, version: number, revision: string, input: string) {
+  const slope = input.trim() ? Number(input) : null;
+  if (slope !== null && (!Number.isFinite(slope) || slope < 0 || slope > 90)) return null;
+  return { key: JSON.stringify([scene, version, revision, slope]), slope };
+}
+
+export function visibleOverlayUrl(image: CachedOverlay | null, requestedKey: string | null): string | null {
+  return image?.key === requestedKey ? image.url : null;
+}
 
 /** Small blob-URL cache. The pinned URL is the one on the map and is not revoked. */
 export class FeasibilityImageCache {

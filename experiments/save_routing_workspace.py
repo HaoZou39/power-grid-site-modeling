@@ -27,6 +27,7 @@ from experiments.routing_constraints import bind_routing_sources
 from experiments.power_line_catalog import snapshot_for_task
 from experiments.routing_table_metrics import fill_missing_clearances, fill_tower_terrain, restore_tower_displacements
 from experiments.routing_output import json_safe
+from experiments.routing_edited_store import check_source_checkpoint
 from experiments.routing_geometry_report import route_geometry_fields
 from experiments.routing_icing import task_icing_profile
 from experiments.routing_reevaluation import EVALUATION_FIELDS as _EVALUATION_FIELDS, evaluate_submitted_routes, evaluation_objective_names
@@ -126,6 +127,7 @@ def save_submitted_routes(output_root: Path, name: str, task, source: Path, subm
         task = bind_routing_sources(scene, task, replay=False)
         names = evaluation_objective_names(task)
         distance = task.building_clearance_target_m or task.building_clearance_filter_m
+        check_source_checkpoint(source.parent, task.checkpoint.model_dump() if task.checkpoint else None, submitted, frame)
         validate_submitted_routes(frame, task, submitted)
         live = _trusted_scene_version(metadata)
         source_ok = _reuse_block_reason(metadata, task, original, source) is None
@@ -223,6 +225,7 @@ def save_routing_workspace(output_root: Path, name: str, task, source: Path, edi
             if json_safe(asdict(frame)) != original.get("frame"):
                 raise ValueError("线路结果与当前场景的坐标网格不一致。")
             task = bind_routing_sources(scene, task, replay=False)
+            check_source_checkpoint(source.parent, task.checkpoint.model_dump() if task.checkpoint else None, routes, frame)
             _require_endpoints(frame, task, routes)
             fallback = _reuse_block_reason(metadata, task, original, source)
             validate_s = time.perf_counter() - validate_started
@@ -323,7 +326,10 @@ def _trusted_scene_version(metadata: dict) -> dict | None:
 
 def _same_evaluation(saved: dict, task) -> bool:
     current = task.model_dump()
-    return all(saved.get(key) == current.get(key) if key in TowerPricing.__dataclass_fields__ or key in {"parallel_line_clearance_m", "parallel_line_angle_deg", "icing_cost_multipliers"}
+    def normalized(mapping, key):
+        value = mapping.get(key)
+        return (value or "disk_max_slope") if key == "terrain_classification_mode" else value
+    return all(normalized(saved, key) == normalized(current, key) if key in TowerPricing.__dataclass_fields__ or key in {"parallel_line_clearance_m", "parallel_line_angle_deg", "icing_cost_multipliers", "terrain_classification_mode"}
                else _canonical(saved.get(key)) == _canonical(current.get(key)) for key in _EVALUATION_FIELDS)
 
 

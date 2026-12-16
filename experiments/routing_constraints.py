@@ -37,4 +37,12 @@ def bind_routing_sources(scene, task, *, replay: bool, validate_endpoints=False)
                 task = bind_building_clusters(scene, task, check_request=not replay)
     if validate_endpoints:
         validate_highrise_endpoints(scene, task)
+        if task.checkpoint is not None:
+            from experiments.launch_routing_run import resolve_checkpoint
+            from experiments.scene_files import read_scene_json
+            from modeling.routing.types import RoutingFrame
+            frame = RoutingFrame.from_metadata(read_scene_json(scene / "data_metadata.json"))
+            start = frame.to_local(task.start.lng, task.start.lat)
+            end = frame.to_local(task.end.lng, task.end.lat)
+            resolve_checkpoint(frame, start, end, task.checkpoint)
     return task

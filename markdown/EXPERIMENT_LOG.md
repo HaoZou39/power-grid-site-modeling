@@ -3512,3 +3512,35 @@ IGD+ 五 seed 中位数如下，越小越好；每列使用自己的共同经验
 - **结果**　楼多原端点分别在 48.44、48.00、48.37 秒出现首条可行线路，完整回放分别为 229.35、268.91、258.65 秒，保留 8、4、5 条，最低塔价均 990 万元。4 组断开案例的 12 次任务均在演化前结束，耗时 1.86 至 16.22 秒。灵江、楼多另一组端点和润泽变仍各有 3 次成功。多任务并行，耗时仅作本机参考，模型通过的工程余量限制与上一条相同。
 - **回归**　首次在新工作树运行全套测试时缺少苍南场景，双卡实算读取输入失败。补齐此前验证过的真实场景文件后，重新执行 `pytest -q tests`，1875 项通过、10 项跳过。隔离测试数据库地址缺失 6 项、历史 R3 规则缺失 2 项、旧苍南场景或 P2b 参考缺失 2 项。单卡和双卡各完成 24 代、163484 次评价。见 `verified-suite.xml`。前端的选线、筛选排序、问题快照、助手窗口和生产构建通过，保留现有分块体积提示。
 - **并行工作兼容性**　另在 `combined/` 叠加未提交的卡口和地形工作，手工衔接塔位微调、任务结果说明和算法文档。移除两处重复声明并让测试按插件实际字段检查卡口门槛和锁定参数，均留在并行工作区。专项 143 项通过、2 项历史规则测试跳过，见 `combo-final.xml`。前端选线、问题快照和构建通过。`checkpoint.py` 验证限制和不限制 K 时卡口塔均保持原位。`combo-real/` 的 48 个体、4 代、种子 123 快速回放中，楼多发布 3 条、灵江 16 条，协作穿楼及九楼群 B 提前确认断开。并行工作未纳入主线提交。
+
+## 2026-12-16 长距离选线卡口（固定两基相邻塔）端到端验收
+
+- **实验名与目的**　`acceptance_checkpoint_long_line`：在 `master` 工作区验证长距离选线可选卡口（固定有序相邻两基塔 `T_a -> T_b`）的完整链路，包括配置门槛、三端方向约束一致性、分段联动搜索、整线精确复核、地形微调锁定、产物字段、人工指定塔型重评及前端构建回归。状态：有效。
+- **入口与关键配置**　使用 `torch311` 调用 `experiments/launch_routing_run.py` 的 `launch_routing_run` 与 `experiments/routing_reevaluation.py` 的 `validate_submitted_routes` / `evaluate_submitted_routes`。场景 `lat27.972951_lon120.542876_r3.833km_z18_g7666x7666_rb500m_utm_v2`（7666×7666 m UTM 网格），起终点局部坐标 `(720, 3400)` 至 `(6500, 3400)`（直线距离 `5780.0 m >= 5000.0 m`）；卡口 `T_a = (3840, 3480)`、`T_b = (4340, 3470)`（卡口档长 `500.10 m > max_span_m=400.0 m`），并在卡口档之间叠加 `no_cross_zones` 矩形 `[3950..4230, 3200..3750]`。`devices=["cuda:0"]`、`popsize=32`、`max_generations=20`（按前后段直线距离自动分配为前段 12 代、后段 8 代），关闭 FM。
+- **输出目录**　`outputs/routing_acceptance/acceptance_checkpoint_long_line/`
+- **主要结果**　总耗时 `72.09 s`。前段 4688 次评价得 107 条帕累托（87 条发布，截断取 32 条代表），后段 1020 次评价得 14 条帕累托（10 条发布）；拼合后整线精确复核 320 组候选全部可行（320/320），发布 148 条帕累托线路，`routing_portfolio_manifest.json` 状态为 `complete`。示例线路 `route-000001` 含 16 基新增塔，固定卡口塔位在索引 `[9, 10]` 且标记 `fixed_checkpoint: true`，卡口档 `checkpoint_exempt: true`（水平 500.10 m、三维 500.11 m、跨越 392.08 m），整线投资 256.0 万元、三维长度 5954.33 m、跨越 2212.62 m、既有线交叉 1 次。`routes_all_pareto.json` 中 104 条经 `TowerTerrainRefiner` 微调的线路均核实两基卡口塔位移为 `0.0 m`。将 `T_a` 指定为 `tower_type_override="steel_pipe"` 后重评通过，仍为可行，整线投资更新为 261.0 万元。
+- **回归测试**　`torch311` 下 `pytest -q tests/test_routing_checkpoint.py tests/test_routing_config.py tests/test_routing_evaluator.py tests/test_routing_reevaluation.py tests/test_routing_output.py tests/test_routing_search.py tests/test_agent_sync.py tests/test_routing_plugin.py` 通过 115 项（含 CPU / 编译 CPU / CUDA 张量方向约束三端一致、卡口豁免与计价、跨墙搜索与地形锁定、不可达预检、重评及助手提示同步）；前端 `npm run test:routing` 与 `npm run build` 全部通过。
+- **相关 git 提交**　试验基于 `master` 的 `35c212e`，随 2026-12-17 长线路卡口与山地计价联合回归一同提交。
+
+## 2026-12-16 选线山地/平地判定口径更新与 GIS 预览图层验收
+
+- **实验名与目的**　`acceptance_routing_terrain_classification`：将选线山地/平地判定口径由仅看圆形塔基局部坡度（`disk_max_slope`）更新为 DEM 多尺度谷底相对高差与 1 m 语义边界融合（`dem_semantic_fusion`），旧版保留为历史兼容口径；同步验收四端（参考、编译 CPU、PyTorch 张量、地形精修）一致性、后端预览接口缓存及前端选线 GIS 图层面板「山地/平地判定」只读开关。状态：有效。
+- **入口与关键配置**　使用 `torch311` 对 `modeling.routing.terrain_classification.classify_dem_semantic_terrain`、`experiments.scene_overlays.terrain_classification_png`（默认 `mountain_slope_deg=15.0`）、`GET /api/v1/scenes/{scene_id}/terrain-classification-overlay`、`RouteEvaluator`、`CompiledRouteEvaluator`、`TensorRouteEvaluator` 与 `TowerTerrainRefiner` 做真场景与一致性验证；另起隔离临时 FastAPI（`SCENE_ROOT=./scenes`、`frontend/dist`）配合无头 Chromium 验证前端交互。
+- **输出目录**　无持久实验输出目录（所有验证均在内存与临时隔离目录中运行，未改动 `scenes/` 或用户运行中服务）。
+- **主要结果**
+  - 真实场景分类与 PNG 缓存：`scenes/cangnan-utm-v2`（1800×1800）分类耗时 `2.550 s`，首次生成 PNG `2.771 s`（`27949 B`，山地占比 `0.717`），命中缓存 `0.00053 s`；`scenes/yongjia-utm-v2`（1800×1800）分类 `2.512 s`，首次 PNG `2.743 s`（`20392 B`，山地占比 `0.516`），命中缓存 `0.00048 s`；`scenes/lat28.246100_lon120.810600_r4.500km_z18_g9000x9000_rb500m-utm-v2`（9000×9000）分类 `17.830 s`，首次 PNG `19.286 s`（`393563 B`，山地占比 `0.839`），命中缓存 `0.00067 s`。
+  - 四端一致性：`cangnan-utm-v2` 与 `yongjia-utm-v2` 各 10 条随机 6 塔路线及 `TowerTerrainRefiner` 精修后的塔位经 `RouteEvaluator`、`CompiledRouteEvaluator`、`TensorRouteEvaluator`（`numeric` 与 `evaluate_tensors`）核算，可行性与各项目标值完全一致。
+  - 无头 Chromium 端到端实测：默认「选址」下 GIS 图层面板不展示「山地/平地判定」；切换「选线」后可见且默认未勾选；勾选后请求 `terrain-classification-overlay?mountain_slope_deg=15` 返回 `200 image/png` 并展示 `山地 / 平地（透明）` 图例；展开「逐塔投资预算」将「山地坡度分界（°）」改为 `20` 后自动请求 `mountain_slope_deg=20` 返回 `200 image/png`，全程无 `pageerror`。
+- **回归测试**　`conda run -n torch311 pytest -q tests` 全量通过 `1890` 项、跳过 `10` 项（含 `tests/test_routing_terrain_classification.py` `6` 项、`tests/test_terrain_classification_overlay.py` 与 `test_construction_feasibility_overlay.py` / `test_shared_power_lines.py` 共 `23` 项、`tests/test_agent_sync.py` / `test_agent.py` / `test_routing_agent.py` 共 `54` 项）；前端 `npm run build` 及 `test:problem-snapshot`、`test:routing`、`test:favorites`、`test:ranking`、`test:scheme-panels`、`test:site-sort`、`test:work-panel`、`test:agent-frame` 全部通过（构建仍有大体积分块提示）。
+- **相关 git 提交**　随 2026-12-17 长线路卡口与山地计价联合回归一同提交。
+
+## 2026-12-17 长线路卡口与山地计价联合回归
+
+- **实验名与目的**　`checkpoint_fixes` 验证缺测高程、固定档豁免、卡口保护、必经段断开提示、地图预览失效与收藏恢复。核对已有合规方案是否保持原来的位置、费用和目标值。
+- **入口与配置**　使用 `torch311`。隔离目录的 `real.py` 调用 `experiments.launch_routing_run.launch_routing_run`，沿用 `acceptance_checkpoint_long_line` 的 5780 m 起终点、500.10 m 卡口档、禁跨区和浙江省电力线归档。采用 110 kV、50 年重现期、融合地形、32 个体、20 代、单卡 CUDA，关闭 FM。使用 `real-audit.py` 和 `release-audit.py` 逐条重评。
+- **输出目录**　`outputs/validation/checkpoint-fixes-20261216.IL8vfZ/`。修复前对照保存在 `outputs/validation/uncommitted-review-20261216.FFsVgy/`。副本使用独立任务和收藏数据库，未修改运行中服务。
+- **真实案例**　与其他任务共享显卡时运行 164.92 秒。143 条发布线路及 59 条微调后展示线路均通过精确复核，逐条与修复前记录一致。入口塔改为钢管杆，示例投资从 1395 万元变为 1375 万元，卡口位置不变。该案例 DEM 完整，只用于结果一致性验证。
+- **异常路径**　`parity.py` 与 `archive.py` 用圆外缺值影响圆内坡度的样本，验证参考、编译 CPU、张量 CPU 和 CUDA 一致判无效，归档正常结束。13 m 固定档在 10 m 常规档距上限下保留豁免，缺少卡口塔的整线被拒绝。禁跨墙分别切断前后段的用例均保留断开证据。前段已证实断开时不再运行后段。
+- **保存与预览**　`binding.py`、`api-probe.py` 和 `api-acceptance.log` 记录原案例保护、工作区及提交线路两条另存路径和收藏数据库重开。原卡口配置缺失、替换或两塔位置不符均被拒绝。启用测试收藏后独立案例按既有线检查出 16 基普通塔冲突，移除临时收藏再另存恢复原结果。`release-preview.log` 记录 Node 模拟地图请求，覆盖输入无效、刷新失败、命中缓存和旧请求晚返回。
+- **回归测试**　全量回归见 `final.xml`。其中 10 项选址测试因显存预留后可用量为零失败，空闲时按原配置重跑涉及的 3 个文件，55 项全部通过，见 `release-site-all.xml`。最终修订兼容了旧筛选快照中的附加网格编号和缺失任务，选线、接口及助手专项 218 项全部通过，见 `release.xml`。按用例名合并以上结果并与最终收集列表逐项核对，1912 项中 1902 项通过、10 项跳过、无剩余失败。跳过项包括 6 项独立 PostgreSQL 检查、2 项历史苍南场景检查及 2 项本地历史规则对照，见 `union.json`。前端 8 组脚本与生产构建通过，保留现有大分块提示。
+- **相关 git 提交与状态**　基于 `master` 的 `c09a0c8`，与本次长线路卡口、地形计价修复及回归测试一同提交。状态为有效。

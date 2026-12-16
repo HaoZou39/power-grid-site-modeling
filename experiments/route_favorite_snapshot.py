@@ -8,7 +8,8 @@ from config.project_config import TowerPricing
 from experiments.experiment_identity import ExperimentEditError, experiment_directory
 
 PARAMETERS = ("engineering_rules_version", "voltage_kv", "highrise_clearance_m", "icing_map_version",
-              "icing_thresholds_m", "icing_cost_multipliers", "icing_return_period_years", *TowerPricing.__dataclass_fields__, "tower_radius_m", "max_span_m", "max_turn_deg", "road_setback_m", "highway_setback_m", "water_setback_m", "parallel_line_clearance_m", "parallel_line_angle_deg",
+              "icing_thresholds_m", "icing_cost_multipliers", "icing_return_period_years", "terrain_classification_mode", "checkpoint",
+              *TowerPricing.__dataclass_fields__, "tower_radius_m", "max_span_m", "max_turn_deg", "road_setback_m", "highway_setback_m", "water_setback_m", "parallel_line_clearance_m", "parallel_line_angle_deg",
               "existing_line_crossing_buffer_m", "building_clearance_filter_m", "building_clearance_target_m")
 _PENDING_FIELDS = ("constraint_review_pending", "manual_edit_pending_evaluation", "evaluation_error")
 _WORKSPACE_FIELDS = {"baseline_points", "terrain_variant", *_PENDING_FIELDS}

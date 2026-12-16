@@ -12,9 +12,11 @@ from .context import RoutingProblem
 from .existing_lines import tower_hits_existing_line
 from .line_crossings import reference_crossings
 from .building_clearance import reference_gaps
-from .geometry import DISTANCE_TOL_M, circle_cells, footprint_terrain, mask_intersection_length, sample_dem, turn_angles
+from .geometry import (DISTANCE_TOL_M, checkpoint_tower_indices, circle_cells, footprint_terrain,
+                       heading_turn_angle, mask_intersection_length, sample_dem, turn_angles)
 from .building_clearance import reference_gaps
 from .pricing import price_towers
+from .terrain_classification import point_terrain_classes
 from .types import Route, RouteEvaluation
 
 
@@ -39,6 +41,8 @@ class RouteEvaluator:
         self._crossing_cache_capacity = 0
         if not np.isfinite(sample_dem(problem.dem, np.vstack([problem.start, problem.end]))).all():
             raise ValueError("fixed connection points require valid DEM elevations")
+        if problem.checkpoint is not None and not np.isfinite(sample_dem(problem.dem, np.vstack(problem.checkpoint))).all():
+            raise ValueError("checkpoint towers require valid DEM elevations")
 
     def cache_tower_checks(self, budget_bytes):
         radius = self.problem.constraints.tower_radius_m
@@ -128,14 +132,17 @@ class RouteEvaluator:
             minimum = 2 * self.problem.constraints.tower_radius_m - DISTANCE_TOL_M
             if minimum > 0 and (np.sum((points[1:] - target) ** 2, axis=1) < minimum * minimum).any():
                 return False
+        max_turn = math.radians(self.problem.constraints.max_turn_deg)
+        if len(points) == 1 and self.problem.start_heading is not None:
+            if heading_turn_angle(self.problem.start_heading, target - points[0]) - max_turn > 1e-12:
+                return False
         if len(points) > 1:
             previous = points[-1] - points[-2]
             current = target - points[-1]
-            previous /= max(float(np.linalg.norm(previous)), np.finfo(float).tiny)
-            current /= max(float(np.linalg.norm(current)), np.finfo(float).tiny)
-            angle = math.atan2(abs(previous[0] * current[1] - previous[1] * current[0]),
-                               float(previous @ current))
-            if angle - math.radians(self.problem.constraints.max_turn_deg) > 1e-12:
+            if heading_turn_angle(previous, current) - max_turn > 1e-12:
+                return False
+        if fixed_endpoint and self.problem.end_heading is not None:
+            if heading_turn_angle(target - points[-1], self.problem.end_heading) - max_turn > 1e-12:
                 return False
         return True
 
@@ -145,8 +152,11 @@ class RouteEvaluator:
         radius = constraints.tower_radius_m
         points = route.points(problem.start, problem.end)
         lengths = np.linalg.norm(np.diff(points, axis=0), axis=1)
+        cp_pair = checkpoint_tower_indices(towers, problem.checkpoint)
+        cp_span = cp_pair[0] + 1 if cp_pair is not None else -1
+        missing_checkpoint = problem.checkpoint is not None and cp_pair is None
         violations = {
-            "invalid_geometry": float(np.count_nonzero(lengths == 0)),
+            "invalid_geometry": float(np.count_nonzero(lengths == 0)) + float(missing_checkpoint),
             "outside_tower_count": 0.0,
             "blocked_tower_count": 0.0, "invalid_dem_count": 0.0,
             "tower_overlap_m": 0.0, "span_excess_m": 0.0, "turn_excess_rad": 0.0,
@@ -162,12 +172,16 @@ class RouteEvaluator:
             for endpoint, elevation in (("start", elevations[0]), ("end", elevations[-1])):
                 if not np.isfinite(elevation):
                     details.append({"kind": "invalid_dem", "endpoint": endpoint})
+            if missing_checkpoint:
+                details.append({"kind": "missing_checkpoint"})
             for index in np.flatnonzero(lengths == 0):
                 details.append({"kind": "invalid_geometry", "span": int(index) + 1})
         for index, point in enumerate(towers):
+            is_cp = cp_pair is not None and index in cp_pair
             rows, cols, outside, blocked, missing = self.tower_check(point)
             violations["outside_tower_count"] += int(outside)
-            violations["blocked_tower_count"] += int(blocked)
+            if not is_cp:
+                violations["blocked_tower_count"] += int(blocked)
             relief, slope = footprint_terrain(problem.dem, point, radius, cells=(rows, cols))
             missing |= not np.isfinite(slope)
             violations["invalid_dem_count"] += int(missing)
@@ -175,7 +189,7 @@ class RouteEvaluator:
             if ranges is not None:
                 ranges.append(relief)
                 number = index + 1
-                if blocked:
+                if blocked and not is_cp:
                     detail = {"kind": "blocked", "tower": number}
                     setback = constraints.water_setback_m
                     if setback > 0:
@@ -190,25 +204,45 @@ class RouteEvaluator:
         if len(towers) > 1:
             left, right = np.triu_indices(len(towers), 1)
             overlap = 2 * radius - np.linalg.norm(towers[left] - towers[right], axis=1)
+            if cp_pair is not None:
+                # T_a and T_b form the fixed checkpoint span; only check overlap against other towers.
+                overlap[(left == cp_pair[0]) & (right == cp_pair[1])] = 0.0
             violations["tower_overlap_m"] = float(overlap[overlap > DISTANCE_TOL_M].sum())
             if report:
                 for index in np.flatnonzero(overlap > DISTANCE_TOL_M):
                     details.append({"kind": "tower_overlap", "towers": [int(left[index]) + 1, int(right[index]) + 1],
                                     "overlap_m": float(overlap[index])})
         excess = lengths - constraints.max_span_m
+        if cp_span >= 0:
+            excess[cp_span] = 0.0
         violations["span_excess_m"] = float(excess[excess > DISTANCE_TOL_M].sum())
         if report:
             for index in np.flatnonzero(excess > DISTANCE_TOL_M):
                 details.append({"kind": "span_excess", "span": int(index) + 1,
                                 "length_m": float(lengths[index]), "limit_m": float(constraints.max_span_m)})
         angles = turn_angles(points)
-        angle_excess = angles - math.radians(constraints.max_turn_deg)
+        max_turn_rad = math.radians(constraints.max_turn_deg)
+        angle_excess = angles - max_turn_rad
         violations["turn_excess_rad"] = float(angle_excess[angle_excess > 1e-12].sum())
         if report:
             limit_deg = float(constraints.max_turn_deg)
             for index in np.flatnonzero(angle_excess > 1e-12):
                 details.append({"kind": "turn_excess", "tower": int(index) + 1,
                                 "angle_deg": float(np.degrees(angles[index])), "limit_deg": limit_deg})
+        if problem.start_heading is not None and lengths[0] > 0:
+            boundary = heading_turn_angle(problem.start_heading, points[1] - points[0])
+            if boundary - max_turn_rad > 1e-12:
+                violations["turn_excess_rad"] += boundary - max_turn_rad
+                if report:
+                    details.append({"kind": "turn_excess", "endpoint": "start",
+                                    "angle_deg": float(np.degrees(boundary)), "limit_deg": float(constraints.max_turn_deg)})
+        if problem.end_heading is not None and lengths[-1] > 0:
+            boundary = heading_turn_angle(points[-1] - points[-2], problem.end_heading)
+            if boundary - max_turn_rad > 1e-12:
+                violations["turn_excess_rad"] += boundary - max_turn_rad
+                if report:
+                    details.append({"kind": "turn_excess", "endpoint": "end",
+                                    "angle_deg": float(np.degrees(boundary)), "limit_deg": float(constraints.max_turn_deg)})
         spatial = np.hypot(lengths, np.diff(elevations))
         spans, crossing = [], 0.0
         # Outside points are invalid before crossing traversal; do not allocate an unbounded walk.
@@ -216,46 +250,55 @@ class RouteEvaluator:
         for index, (start, end) in enumerate(zip(points[:-1], points[1:])):
             amount = 0.0
             cluster_measure = None
+            is_cp_span = index == cp_span
             if lengths[index] > 0 and within[index:index + 2].all():
                 horizontal = self.crossing_length(start, end)
                 amount = float(spatial[index] * horizontal / lengths[index])
-                if report and problem.engineering_rules_version == 1 and problem.building_cluster_zones:
-                    line = LineString((start, end))
-                    nearest, gap = problem.building_cluster_index.nearest_span_zone(line)
-                    cluster_measure = {"cluster_id": problem.building_cluster_ids[nearest] if problem.building_cluster_ids else str(nearest + 1),
-                                       "gap_m": gap, "limit_m": problem.highrise_clearance_m}
-                    crossed = any(line.intersects(zone) for zone in problem.manual_span_zones)
-                    if crossed:
-                        details.append({"kind": "forbidden_crossing", "span": index + 1})
-                    if gap == 0 or gap < problem.highrise_clearance_m:
-                        crossed = True
-                        details.append({"kind": "highrise_clearance", "span": index + 1, **cluster_measure})
-                else:
-                    crossed = bool(problem.no_cross_zones) and problem.zone_index.span_hit(start, end)
-                    if report and crossed:
-                        details.append({"kind": "forbidden_crossing", "span": index + 1})
-                if problem.check_parallel_lines:
-                    gap, angle = problem.line_crossings.parallel_conflict(start, end, constraints)
-                    if math.isfinite(gap):
-                        crossed = True
-                        if report:
-                            details.append({"kind": "parallel_clearance", "span": index + 1, "gap_m": gap,
-                                            "angle_deg": angle, "limit_m": constraints.parallel_line_clearance_m,
-                                            "limit_deg": constraints.parallel_line_angle_deg})
-                violations["forbidden_crossing_count"] += int(crossed)
+                if not is_cp_span:
+                    if report and problem.engineering_rules_version == 1 and problem.building_cluster_zones:
+                        line = LineString((start, end))
+                        nearest, gap = problem.building_cluster_index.nearest_span_zone(line)
+                        cluster_measure = {"cluster_id": problem.building_cluster_ids[nearest] if problem.building_cluster_ids else str(nearest + 1),
+                                           "gap_m": gap, "limit_m": problem.highrise_clearance_m}
+                        crossed = any(line.intersects(zone) for zone in problem.manual_span_zones)
+                        if crossed:
+                            details.append({"kind": "forbidden_crossing", "span": index + 1})
+                        if gap == 0 or gap < problem.highrise_clearance_m:
+                            crossed = True
+                            details.append({"kind": "highrise_clearance", "span": index + 1, **cluster_measure})
+                    else:
+                        crossed = bool(problem.no_cross_zones) and problem.zone_index.span_hit(start, end)
+                        if report and crossed:
+                            details.append({"kind": "forbidden_crossing", "span": index + 1})
+                    if problem.check_parallel_lines:
+                        gap, angle = problem.line_crossings.parallel_conflict(start, end, constraints)
+                        if math.isfinite(gap):
+                            crossed = True
+                            if report:
+                                details.append({"kind": "parallel_clearance", "span": index + 1, "gap_m": gap,
+                                                "angle_deg": angle, "limit_m": constraints.parallel_line_clearance_m,
+                                                "limit_deg": constraints.parallel_line_angle_deg})
+                    violations["forbidden_crossing_count"] += int(crossed)
             crossing += amount
-            spans.append({"horizontal_m": float(lengths[index]), "length_3d_m": float(spatial[index]), "crossing_3d_m": amount})
+            span_row = {"horizontal_m": float(lengths[index]), "length_3d_m": float(spatial[index]), "crossing_3d_m": amount}
+            if is_cp_span:
+                span_row["checkpoint_exempt"] = True
             if cluster_measure is not None:
-                spans[-1]["highrise_clearance"] = cluster_measure
+                span_row["highrise_clearance"] = cluster_measure
+            spans.append(span_row)
         violation = sum(value for key, value in violations.items() if key not in {"tower_overlap_m", "span_excess_m", "turn_excess_rad"})
         violation += violations["tower_overlap_m"] / (2 * radius) + violations["span_excess_m"] / constraints.max_span_m + violations["turn_excess_rad"] / math.pi
+        terrain_classes = (point_terrain_classes(problem.pricing_terrain, towers)
+                           if problem.terrain_classification_mode == "dem_semantic_fusion" else None)
         investment, costs = price_towers(problem.tower_pricing, angles, slopes, elevations[1:-1],
                                          icing_limit_m=problem.icing_price_limit_m, icing_costs=problem.icing_costs,
-                                         xy=towers, report=report, tower_types=tower_types)
+                                         xy=towers, report=report, tower_types=tower_types,
+                                         terrain_classes=terrain_classes)
         objectives = np.array([investment, spatial.sum(), crossing], dtype=float)
         target = problem.building_clearance_target_m
         if target is not None:
-            gaps = reference_gaps(problem.landuse, towers, radius, target)
+            free_towers = np.delete(towers, list(cp_pair), axis=0) if cp_pair is not None else towers
+            gaps = reference_gaps(problem.landuse, free_towers, radius, target)
             objectives = np.append(objectives, target - gaps.min(initial=target))
         if problem.existing_lines:
             objectives = np.append(objectives, reference_crossings(points, problem.existing_lines))

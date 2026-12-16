@@ -16,7 +16,7 @@ import { CoordinateDialog } from "./coordinate_dialog";
 import { CoordinateInputs } from "./coordinate_inputs";
 import { coordinatePosition, originCoordinatePosition } from "./pose_coordinates";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ApiRequestError, cancelJob, createJob, deleteExperiment, deleteProtectedFarmland, deleteScene, fetchArtifactText, fetchConstructionFeasibilityOverlay, fetchPoseObjectives, fetchSiteReport, getAdminBoundaries, getExperiment, getExperiments, getJob, getLanduseEdits, getPlugins, getRoadSegments, getSceneLayerInfo, getScenes, isPowerLineSourceChanged, pickLandusePatch, renameScene, replaceLanduseEdits } from "../api";
+import { ApiRequestError, cancelJob, createJob, deleteExperiment, deleteProtectedFarmland, deleteScene, fetchArtifactText, fetchConstructionFeasibilityOverlay, fetchPoseObjectives, fetchSiteReport, fetchTerrainClassificationOverlay, getAdminBoundaries, getExperiment, getExperiments, getJob, getLanduseEdits, getPlugins, getRoadSegments, getSceneLayerInfo, getScenes, isPowerLineSourceChanged, pickLandusePatch, renameScene, replaceLanduseEdits } from "../api";
 import type { AdminBoundaryCollection, ExperimentRecord, JobRecord, RoadSegment, SceneLayerInfo, SceneRecord, SiteReport } from "../api";
 import { mapJobStatusLine, submittedExperimentId } from "../run_status";
 import { completionAlert } from "./completion_alert_browser";
@@ -159,7 +159,10 @@ import type { SchemeAnchor, SchemeProjection, SchemeScreenRect } from "./scheme_
 import { sameScreenRects } from "./scheme_panel_geometry";
 import { useSchemePanel } from "./use_scheme_panel";
 import { isSchemeCardVisible, schemeCardShouldOpen } from "./scheme_card_state";
-import { FeasibilityImageCache, FEASIBILITY_PRELOAD_MAX_CELLS, LatestOverlayRequest, feasibilityCacheKey, feasibilityRequest, scheduleIdle } from "./feasibility_overlay";
+import {
+  type CachedOverlay, FeasibilityImageCache, FEASIBILITY_PRELOAD_MAX_CELLS, LatestOverlayRequest,
+  feasibilityCacheKey, feasibilityRequest, scheduleIdle, terrainOverlayRequest, visibleOverlayUrl,
+} from "./feasibility_overlay";
 import { SolutionGeneration } from "./solution_generation";
 import {
   BUILD_SCENE_PLUGIN,
@@ -351,6 +354,10 @@ export function MapWorkspace({ health }: { health: string }) {
   const [feasibilityVisible, setFeasibilityVisible] = useState(false);
   const [feasibilityPreparing, setFeasibilityPreparing] = useState(false);
   const [feasibilityUrl, setFeasibilityUrl] = useState<string | null>(null);
+  const [terrainVisible, setTerrainVisible] = useState(false);
+  const [terrainPreparing, setTerrainPreparing] = useState(false);
+  const [terrainError, setTerrainError] = useState("");
+  const [terrainImage, setTerrainImage] = useState<CachedOverlay | null>(null);
   const [overlayElevation, setOverlayElevation] = useState({ enabled: false, draft: "" });
   const overlayElevationRef = useRef(overlayElevation);
   const publishElevationPreview = useCallback((enabled: boolean, draft: string) => {
@@ -438,6 +445,8 @@ export function MapWorkspace({ health }: { health: string }) {
     opened: boolean;
     done: Promise<string | null>;
   } | null>(null);
+  const lastTerrainScene = useRef<string | null>(null);
+  const terrainImages = useRef(new FeasibilityImageCache(2, (url) => URL.revokeObjectURL(url)));
   const solutionGeneration = useRef(new SolutionGeneration());
   const workspaceGeneration = useRef(0);
   const workspaceMounted = useRef(true);
@@ -3260,6 +3269,50 @@ export function MapWorkspace({ health }: { health: string }) {
     sceneVersion: dataVersion,
   };
   const routing = useRoutingController(routingProps);
+  const terrainSceneId = problemType === "routing" && terrainVisible && sceneReady && scene?.id
+    && layerInfo?.scene_id === scene.id && layerInfo.dem.available ? scene.id : null;
+  const terrainRequest = terrainSceneId
+    ? terrainOverlayRequest(terrainSceneId, sceneVersion, dataVersion.scene_revision ?? "", routing.edit.values.mountain_slope_deg)
+    : null;
+  const terrainKey = terrainRequest?.key ?? null;
+  const terrainSlope = terrainRequest?.slope ?? null;
+  const terrainUrl = visibleOverlayUrl(terrainImage, terrainKey);
+  useEffect(() => {
+    const cache = terrainImages.current;
+    const cached = terrainKey ? cache.get(terrainKey) : null;
+    cache.pin(cached);
+    setTerrainImage(cached && terrainKey ? { key: terrainKey, url: cached } : null);
+    setTerrainError(terrainSceneId && !terrainKey ? "请输入 0 到 90 之间的山地坡度分界（°）。" : "");
+    setTerrainPreparing(Boolean(terrainKey && !cached));
+    if (!terrainSceneId || !terrainKey || cached) return;
+
+    const controller = new AbortController();
+    const delay = lastTerrainScene.current === terrainSceneId ? 250 : 0;
+    lastTerrainScene.current = terrainSceneId;
+    const timer = window.setTimeout(() => {
+      fetchTerrainClassificationOverlay(terrainSceneId, terrainSlope, controller.signal)
+        .then((blob) => {
+          if (controller.signal.aborted) return;
+          const url = URL.createObjectURL(blob);
+          cache.put(terrainKey, url);
+          cache.pin(url);
+          setTerrainImage({ key: terrainKey, url });
+          setTerrainPreparing(false);
+        })
+        .catch((reason) => {
+          if (controller.signal.aborted) return;
+          setTerrainPreparing(false);
+          setTerrainError(reason instanceof Error ? reason.message : "无法生成山地/平地判定图");
+        });
+    }, delay);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [terrainSceneId, terrainKey, terrainSlope]);
+  useEffect(() => () => {
+    terrainImages.current.releaseAll();
+  }, []);
   const routingLayer = routing.layer;
   const { pick, towerEditRouteId, addingTowerRouteId, deletingTowerRouteId } = routing;
   const interaction = useMemo(() => resolveMapInteraction(tool, problemType === "routing"
@@ -3421,6 +3474,10 @@ export function MapWorkspace({ health }: { health: string }) {
         feasibilityLayer={problemType === "site" && feasibilityUrl ? {
           url: feasibilityUrl,
           visible: feasibilityVisible,
+        } : null}
+        terrainClassificationLayer={problemType === "routing" && terrainUrl ? {
+          url: terrainUrl,
+          visible: terrainVisible,
         } : null}
         protectedFarmlandLayer={sceneReady && scene && (farmlandPreviewUrl || layerInfo?.protected_farmland?.available) ? {
           url: farmlandPreviewUrl ?? `/api/v1/scenes/${scene.id}/protected-farmland-overlay?v=${farmlandVersion}`,
@@ -3841,6 +3898,10 @@ export function MapWorkspace({ health }: { health: string }) {
         feasibilityVisible={feasibilityVisible}
         feasibilityPreparing={feasibilityPreparing}
         feasibilityRefreshing={feasibilityVisible && feasibilityUrl !== null && !edit.elevationProblem() && (feasibilityPreparing || edit.elevationEnabled !== overlayElevation.enabled || edit.elevationDraft !== overlayElevation.draft)}
+        terrainVisible={terrainVisible}
+        terrainPreparing={terrainPreparing}
+        terrainError={terrainError}
+        onToggleTerrain={() => setTerrainVisible((visible) => !visible)}
         farmlandVisible={farmlandVisible}
         farmlandDeleting={farmlandDeleting}
         onClose={() => setLayersOpen(false)}

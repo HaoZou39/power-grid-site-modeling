@@ -54,6 +54,15 @@
 
 `experiments/calibrate_directional_recovery.py` 在独立构造的窄缝和绕行场景上逐项比较，优先成功次数，其次比较耗时中位数和档段精查量。冻结配置后用 `experiments/replay_directional_recovery.py` 从存档恢复问题，校验输入哈希并重新计算每条展示线路。成功以通过正式发布筛选且经独立复核的结果为准。标定与回放数据见 `markdown/EXPERIMENT_LOG.md`。
 
+### 长线路卡口分段联动搜索
+
+任务设置了 `checkpoint = (T_a, T_b)` 时，`routing_search` 经由 `algorithms/routing/checkpoint_search.py` 执行分段联动搜索，而不改动无卡口主路径：
+
+- **分段构造**：令卡口单位方向 `d = (T_b - T_a) / ||T_b - T_a||`。构造前段子问题 `start -> T_a`（设置 `end_heading = d`，并把两基固定塔的控制圆加入塔基避让）与后段子问题 `T_b -> end`（设置 `start_heading = d`，同样避让两基固定塔的控制圆）。两段分别执行端点可达预检，任一端不可达立即返回 `ENDPOINT_UNREACHABLE`。若某一必经段的全图放宽检查已证明断开，立即以 `engineering_disconnected` 结束，记录前段或后段及该段断开证据，不再启动未运行的后段。结论限于当前卡口及约束。
+- **预算分配与搜索**：两段按直线距离比例分配 `max_generations`（每段至少 1 代），复用原有 `run_with_components`（含 GPU/CPU PILOT、初始化补救及 FM-Steer）。
+- **整线拼合与复核**：各段优先取发布前沿，缺少发布结果时取非支配前沿。每段候选上限由 `routing_result.checkpoint_segment_candidates` 控制，超限时优先保留各目标最优代表，再按归一化目标和从小到大补齐。拼合为 `prefix.towers + [T_a, T_b] + suffix.towers`，交由整线参考评价器 `RouteEvaluator` 统一按卡口豁免规则复核，剔除跨段塔基重叠及不可行组合，提取整线 `pareto_indices` 与 `published_indices`，在 `execution["checkpoint"]` 记录两段诊断与耗时。
+- **地形微调锁定**：`TowerTerrainRefiner` 将 `T_a`、`T_b` 记为锁定塔，不挪动这两基塔位，并在移动检查中跳过卡口档的常规档段拦截，同时保留进出转角与防重叠约束。
+
 ### 不限长搜索和连续布塔
 
 `routing_safe_corridor` 控制强约束选线补搜。初始化和正式入库仅要求硬约束、有效几何及已开启的建筑净距筛选通过。常规补搜和原方向补救仍优先找短线。局部绕行和 FM 冲突窗口不按全线长度裁剪。短线补救失败且仍无合格绕行线时，新阶段在原预算之外共享一份墙钟预算，先扣除预判实耗。扩大搜索先用原常规网格 A* 取消长度椭圆，保留场景边界、档距和资源上限；候选区域图优先尝试少塔和短线。

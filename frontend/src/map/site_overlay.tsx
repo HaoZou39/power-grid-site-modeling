@@ -322,6 +322,7 @@ export const emptyAgentPreview: AgentPreview = { zones: [], footprints: [], orig
 export type LanduseLayer = { id: string; url: string; visible: boolean };
 export type ElevationLayer = { url: string; visible: boolean; opacity: number };
 export type ConstructionFeasibilityLayer = { url: string; visible: boolean };
+export type TerrainClassificationLayer = { url: string; visible: boolean };
 export type RoadSegment = [number, number, number, number];
 export type RegionVisibility = { exclusion: boolean; feasible: boolean };
 
@@ -331,8 +332,40 @@ export type FavoriteOverlayPoint = FavoritePointPose & {
 };
 
 const feasibilitySourceUrls = new WeakMap<ImageSource, string>();
+const terrainClassificationSourceUrls = new WeakMap<ImageSource, string>();
 const landuseSourceUrls = new WeakMap<ImageSource, string>();
 const roadNetworkInputs = new WeakMap<Map, { segments: readonly RoadSegment[]; kinds: readonly number[]; frame: SiteFrame }>();
+
+export function syncTerrainClassificationOverlay(
+  map: Map,
+  layer: TerrainClassificationLayer | null,
+  frame: SiteFrame,
+): void {
+  const sourceId = "terrain-classification";
+  let source = map.getSource(sourceId) as ImageSource | undefined;
+  if (!layer) {
+    if (map.getLayer(sourceId)) map.setLayoutProperty(sourceId, "visibility", "none");
+    return;
+  }
+  const coordinates = frame.imageRing().slice(0, 4) as [
+    [number, number], [number, number], [number, number], [number, number],
+  ];
+  if (!source) {
+    map.addSource(sourceId, { type: "image", url: layer.url, coordinates });
+    map.addLayer({
+      id: sourceId,
+      type: "raster",
+      source: sourceId,
+      paint: { "raster-opacity": 1, "raster-fade-duration": 0 },
+    }, map.getLayer("forbidden-fill") ? "forbidden-fill" : "site-frame-fill");
+    source = map.getSource(sourceId) as ImageSource;
+    terrainClassificationSourceUrls.set(source, layer.url);
+  } else if (terrainClassificationSourceUrls.get(source) !== layer.url) {
+    source.updateImage({ url: layer.url, coordinates });
+    terrainClassificationSourceUrls.set(source, layer.url);
+  }
+  map.setLayoutProperty(sourceId, "visibility", layer.visible ? "visible" : "none");
+}
 
 export function syncConstructionFeasibilityOverlay(
   map: Map,

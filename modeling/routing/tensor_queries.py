@@ -130,6 +130,12 @@ class TensorRouteGeometry:
         turns = torch.atan2(cross.abs(), (unit[:, :-1] * unit[:, 1:]).sum(-1))
         return turns - math.radians(self.problem.constraints.max_turn_deg)
 
+    def _heading_turn_excess(self, delta, heading):
+        unit = delta / torch.linalg.vector_norm(delta, dim=-1).clamp_min(torch.finfo(delta.dtype).tiny)[..., None]
+        h = delta.new_tensor(heading.copy())
+        cross = unit[:, 0] * h[1] - unit[:, 1] * h[0]
+        return torch.atan2(cross.abs(), (unit * h).sum(-1)) - math.radians(self.problem.constraints.max_turn_deg)
+
     @torch.no_grad()
     def paths_after_move(self, batch, indices, active, reusable):
         """Check single-tower edits. Reusable rows must keep all other towers in place."""
@@ -165,6 +171,16 @@ class TensorRouteGeometry:
         allowed &= ~(valid_turns & (excess > 1e-12)).any(1)
         eps = 128 * torch.finfo(xy.dtype).eps
         near = (valid_turns & ((excess - 1e-12).abs() <= eps)).any(1)
+        if self.problem.start_heading is not None:
+            first_row = indices == 0
+            ex0 = self._heading_turn_excess(moved - local[:, 1], self.problem.start_heading)
+            allowed &= ~(first_row & (ex0 > 1e-12))
+            near |= first_row & ((ex0 - 1e-12).abs() <= eps)
+        if self.problem.end_heading is not None:
+            last_row = indices == batch.counts - 1
+            exn = self._heading_turn_excess(local[:, 3] - moved, self.problem.end_heading)
+            allowed &= ~(last_row & (exn > 1e-12))
+            near |= last_row & ((exn - 1e-12).abs() <= eps)
         towers = torch.arange(width, device=xy.device)
         other_towers = (towers < batch.counts[:, None]) & (towers != index)
         distance = torch.linalg.vector_norm(xy - moved[:, None], dim=-1)
@@ -190,6 +206,15 @@ class TensorRouteGeometry:
         excess = self._turn_excess(points)
         result &= ~(valid & (excess > 1e-12)).any(1)
         near = (valid & ((excess - 1e-12).abs() <= 128 * torch.finfo(xy.dtype).eps)).any(1)
+        if self.problem.start_heading is not None:
+            ex0 = self._heading_turn_excess(points[:, 1] - points[:, 0], self.problem.start_heading)
+            result &= ~(ex0 > 1e-12)
+            near |= (ex0 - 1e-12).abs() <= 128 * torch.finfo(xy.dtype).eps
+        if self.problem.end_heading is not None:
+            rows = torch.arange(size, device=xy.device)
+            exn = self._heading_turn_excess(points[rows, counts + 1] - points[rows, counts], self.problem.end_heading)
+            result &= ~(exn > 1e-12)
+            near |= (exn - 1e-12).abs() <= 128 * torch.finfo(xy.dtype).eps
         step = max(1, self.workspace_bytes // max(1, size * max(1, width)) // 64)
         for begin in range(0, width, step):
             require_workspace(xy.device, size * width * min(step, width - begin) * 64,

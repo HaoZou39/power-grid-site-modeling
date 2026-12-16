@@ -127,6 +127,8 @@ def resolve_new_engineering(config: dict, scene_settings: dict | None = None) ->
     resolved = _voltage_engineering_fields(config, scene_settings)
     tables = (scene_settings or {}).get("icing_cost_multipliers", _DEFAULTS.routing_engineering.icing_cost_multipliers)
     resolved["icing_cost_multipliers"] = deepcopy(tables[str(resolved["voltage_kv"])])
+    if "terrain_classification_mode" not in resolved:
+        resolved["terrain_classification_mode"] = "dem_semantic_fusion"
     return resolved
 
 
@@ -134,6 +136,18 @@ class ConnectionPoint(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     lng: float = Field(ge=-180, le=180, title="经度")
     lat: float = Field(ge=-90, le=90, title="纬度")
+
+
+class CheckpointSpan(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    entry: ConnectionPoint = Field(title="卡口入口塔")
+    exit: ConnectionPoint = Field(title="卡口出口塔")
+
+    @model_validator(mode="after")
+    def distinct_towers(self):
+        if self.entry == self.exit:
+            raise ValueError("卡口两基固定塔不能重合。")
+        return self
 
 
 class ExistingPowerLine(BaseModel):
@@ -217,6 +231,7 @@ class RoutingRunConfig(BaseModel):
     overwrite_existing: bool = False
     start: ConnectionPoint
     end: ConnectionPoint
+    checkpoint: CheckpointSpan | None = Field(default=None, title="长线路卡口（固定两基相邻塔）")
     max_span_m: float = Field(default=_DEFAULTS.routing_constraints.max_span_m, gt=0, strict=True, title="最大档距（m）")
     tower_radius_m: float = Field(default=_DEFAULTS.routing_constraints.tower_radius_m, gt=0, strict=True, title="塔基控制半径（m）")
     max_turn_deg: float = Field(default=_DEFAULTS.routing_constraints.max_turn_deg, ge=0, le=180, strict=True, title="最大允许转角（°）")
@@ -236,6 +251,7 @@ class RoutingRunConfig(BaseModel):
     steel_pipe_wan: float = Field(default=_DEFAULTS.routing_tower_pricing.steel_pipe_wan, ge=0, strict=True, title="钢管塔（万元/基）")
     straight_turn_limit_deg: float = Field(default=_DEFAULTS.routing_tower_pricing.straight_turn_limit_deg, strict=True, title="直线塔转角分界（°）")
     mountain_slope_deg: float = Field(default=_DEFAULTS.routing_tower_pricing.mountain_slope_deg, strict=True, title="山地坡度分界（°）")
+    terrain_classification_mode: Literal["disk_max_slope", "dem_semantic_fusion"] = "disk_max_slope"
     icing_elevation_m: float = Field(default=_DEFAULTS.routing_tower_pricing.icing_elevation_m, strict=True, title="覆冰海拔分界（m）")
     algorithm: RoutingParameters = Field(default_factory=RoutingParameters, title="算法配置")
     no_tower_zones: list[list[tuple[float, float]]] = Field(default_factory=list, title="禁止落塔区域（局部米坐标）")
@@ -271,6 +287,10 @@ class RoutingRunConfig(BaseModel):
         data = serialize(self)
         if self.icing_cost_multipliers is None:
             data.pop("icing_cost_multipliers", None)  # Preserve historical evaluation digests.
+        if self.terrain_classification_mode == "disk_max_slope":
+            data.pop("terrain_classification_mode", None)
+        if self.checkpoint is None:
+            data.pop("checkpoint", None)
         if self.engineering_rules_version == 0:
             for key in ("engineering_rules_version", "voltage_kv", "highrise_clearance_m",
                         "icing_return_period_years", "icing_map_version", "icing_thresholds_m"):
@@ -298,6 +318,10 @@ class RoutingRunConfig(BaseModel):
             raise ValueError("建筑净距只能选择搜索目标或搜索后筛选中的一项。")
         if self.start == self.end:
             raise ValueError("start and end must be different connection points")
+        if self.checkpoint is not None and any(
+            point in (self.start, self.end) for point in (self.checkpoint.entry, self.checkpoint.exit)
+        ):
+            raise ValueError("卡口两基固定塔不能与起终点重合。")
         from shapely.geometry import Polygon
         for ring in [*self.no_tower_zones, *self.no_cross_zones]:
             if len(ring) < 3:

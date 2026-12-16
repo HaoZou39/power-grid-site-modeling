@@ -103,7 +103,8 @@ def test_visits_towers_by_their_own_footprint_range(monkeypatch):
 
     visits = []
 
-    def visit(i, neighborhoods, current, points, end, crossings, count, max_tortuosity):
+    def visit(i, neighborhoods, current, points, end, crossings, count, max_tortuosity, *, locked, exempt_span):
+        assert not locked and exempt_span is None
         visits.append(i)
         return False, count
     monkeypatch.setattr(refiner, "neighborhood", neighborhood)

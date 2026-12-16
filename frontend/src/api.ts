@@ -563,6 +563,20 @@ export const fetchConstructionFeasibilityOverlay = (
   { method: "POST", body: JSON.stringify(body), signal },
 );
 
+export const fetchTerrainClassificationOverlay = (
+  sceneId: string,
+  mountainSlopeDeg?: number | null,
+  signal?: AbortSignal,
+) => {
+  const query = mountainSlopeDeg !== null && mountainSlopeDeg !== undefined
+    ? `?${new URLSearchParams({ mountain_slope_deg: String(mountainSlopeDeg) })}`
+    : "";
+  return requestBlob(
+    `/api/v1/scenes/${encodeURIComponent(sceneId)}/terrain-classification-overlay${query}`,
+    { signal },
+  );
+};
+
 export type SoftwareUpdateStatus = {
   configured: boolean;
   updating: boolean;

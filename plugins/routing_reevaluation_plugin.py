@@ -21,6 +21,7 @@ class SubmittedPoint(BaseModel):
     latitude_deg: float | None = Field(default=None, ge=-90, le=90)
     role: Literal["start", "tower", "end"]
     tower_type_override: TowerType | None = None
+    fixed_checkpoint: bool | None = None
 
     @model_validator(mode="after")
     def valid_tower_type(self):
@@ -79,7 +80,7 @@ class ReevaluateRoutesPlugin:
 
     def describe(self):
         schema = plugin_schema(ReevaluateRoutesConfig)
-        for key in ("building_cluster_zones", "shared_power_lines", "favorite_line_by_route"):
+        for key in ("building_cluster_zones", "shared_power_lines", "favorite_line_by_route", "terrain_classification_mode"):
             schema["properties"].pop(key)
         return PluginSpec(self.id, self.version, "evaluation", "重新评价已有线路",
                           "固定已有杆塔坐标，按当前工程约束重新评价，不搜索。", schema)
@@ -129,9 +130,16 @@ class ReevaluateRoutesPlugin:
             line_ids = {line.id for line in task.existing_power_lines}
             excluded = {route: line for route, line in own_lines.items() if line in line_ids}
             problems = {}
+            cached_pricing_terrain = None
             for line_id in dict.fromkeys(excluded.get(item["id"]) for item in routes):
                 records = None if line_id is None else [line for line in task.existing_power_lines if line.id != line_id]
-                problems[line_id] = problem_from_snapshot(scene, task, metadata, line_records=records, cache_report=cache_report)
+                problem = problem_from_snapshot(scene, task, metadata, line_records=records, cache_report=cache_report)
+                if cached_pricing_terrain is None:
+                    _ = problem.pricing_terrain
+                    cached_pricing_terrain = problem._cached_pricing_terrain
+                else:
+                    object.__setattr__(problem, "_cached_pricing_terrain", cached_pricing_terrain)
+                problems[line_id] = problem
         context_s = time.perf_counter() - started
         evaluate_started = time.perf_counter()
 
@@ -172,7 +180,8 @@ class ReevaluateRoutesPlugin:
                 from experiments.scene_version import read_scene_version
                 if read_scene_version(scene)[0]["scene_revision"] != parsed.expected_revision:
                     raise ValueError("场景已变化，请刷新后重评。")
-                validate_fork_source(directory, task.scene_name, saved, parsed.expected_edit_revision, routing_frame)
+                validate_fork_source(directory, task.scene_name, saved, parsed.expected_edit_revision, routing_frame,
+                                     checkpoint=evaluation.get("checkpoint"))
                 fork_id = publish_engineering_review(root, directory, task, routing_frame, saved, metadata)
         elif parsed.source_experiment_id is not None:
             if parsed.expected_edit_revision is None:
@@ -190,7 +199,7 @@ class ReevaluateRoutesPlugin:
                     favorite_edits.root, parsed.source_experiment_id,
                     scene_name=task.scene_name, frame_id=parsed.expected_frame_id, scene_revision=parsed.expected_revision,
                     evaluation=evaluation, routes=saved, expected_revision=parsed.expected_edit_revision,
-                    favorite_edits=favorite_edits, favorite_bindings=bindings, data_version=version)
+                    favorite_edits=favorite_edits, favorite_bindings=bindings, data_version=version, frame=routing_frame)
                 synced_favorites = persisted.get("synced_favorites", [])
             except EditedRoutesError as exc:
                 raise ValueError(str(exc)) from exc

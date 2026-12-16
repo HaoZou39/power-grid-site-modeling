@@ -228,9 +228,10 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   }, [settleReviewWait]);
 
   const update = useCallback((next: RoutingEdit) => {
+    const checkpointChanged = JSON.stringify(next.checkpoint ?? null) !== JSON.stringify(edit.checkpoint ?? null);
     if (endpointsLocked && (next.start.lng !== edit.start.lng || next.start.lat !== edit.start.lat
-      || next.end.lng !== edit.end.lng || next.end.lat !== edit.end.lat)) {
-      setError("当前线路已绑定起终点，请先清空线路后再修改。"); return;
+      || next.end.lng !== edit.end.lng || next.end.lat !== edit.end.lat || checkpointChanged)) {
+      setError("当前线路已绑定起终点与卡口，请先清空线路后再修改。"); return;
     }
     setEdit(next); setError("");
     if (routingOutcomeNotice(resultSummary)) setNotice("");
@@ -267,7 +268,13 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
       setError("");
       return;
     }
-    if (endpointsLocked || (pick !== "start" && pick !== "end")) return;
+    if (endpointsLocked) return;
+    if (pick === "checkpoint-entry" || pick === "checkpoint-exit") {
+      if (!frame.inside(point)) { setError("请在当前场景范围内点选。"); return; }
+      update(edit.pickedCheckpoint(pick === "checkpoint-entry" ? "entry" : "exit", point, frame)); setPick(null);
+      return;
+    }
+    if (pick !== "start" && pick !== "end") return;
     if (!frame.inside(point)) { setError("请在当前场景范围内点选。"); return; }
     update(edit.picked(pick, point, frame)); setPick(null);
   }, [frame, busy, endpointsLocked, pick, edit, update]);
@@ -419,7 +426,10 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   }, [busy, catalog, frame, replaceRoute]);
   const onAddTower = useCallback((routeId: string, point: LocalPoint) => {
     const route = catalog.find((item) => item.id === routeId);
-    if (!busy && route && frame?.inside(point)) replaceRoute(addTower(route, point));
+    if (busy || !route || !frame?.inside(point)) return;
+    const next = addTower(route, point);
+    if (next === route) { setNotice("固定卡口档内不能加塔，请选择卡口以外的档段。"); return; }
+    replaceRoute(next);
   }, [busy, catalog, frame, replaceRoute]);
   const onDeleteTower = useCallback((routeId: string, pointIndex: number) => {
     const route = catalog.find((item) => item.id === routeId);
@@ -474,7 +484,9 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   const routeFavoritesLive = useRef(routeFavorites);
   routeFavoritesLive.current = routeFavorites;
   const layer = useMemo<RoutingMapState | null>(() => frame ? ({ active, picking: pick !== null, mode: pick,
-    start: edit.localPoint("start", frame), end: edit.localPoint("end", frame), regions: manualRouting.map((region, index) => ({ ...region, index })).filter((region) => regionVisibility[region.kind]),
+    start: edit.localPoint("start", frame), end: edit.localPoint("end", frame),
+    checkpoint: edit.checkpoint ? { entry: edit.checkpointLocalPoint("entry", frame), exit: edit.checkpointLocalPoint("exit", frame) } : null,
+    regions: manualRouting.map((region, index) => ({ ...region, index })).filter((region) => regionVisibility[region.kind]),
     existingLines: edit.existingLines, cursor, draft,
     onSelectFavorite: (id: string) => {
       const favoriteId = id.slice(FAVORITE_ROUTE_PREFIX.length);
@@ -738,8 +750,8 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
 
   function beginPick(next: PickingMode) {
     if (towerEditRouteId) return;
-    if (endpointsLocked && (next === "start" || next === "end" || next === "adjust-endpoints")) {
-      setError("当前线路已绑定起终点，请先清空线路后再修改。"); return;
+    if (endpointsLocked && (next === "start" || next === "end" || next === "checkpoint-entry" || next === "checkpoint-exit" || next === "adjust-endpoints")) {
+      setError("当前线路已绑定起终点与卡口，请先清空线路后再修改。"); return;
     }
     if (next) onBeginPick();
     const kind = routingRegionKind(next);
@@ -835,7 +847,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
       if (fork) await engineering.save(engineering.resolve(edit));
       if (!reviewGeneration.current.isCurrent(token)) return false;
       const created = await createJob({ plugin_id: "routing.reevaluate_routes", config: { ...task, expected_revision: revision, expected_frame_id: frameId,
-        ...(fork ? { fork_engineering_version: true } : {}), source_experiment_id: loadedExperimentId, expected_edit_revision: editRevisionRef.current,
+        ...(fork ? { fork_engineering_version: true, terrain_classification_mode: "dem_semantic_fusion" } : {}), source_experiment_id: loadedExperimentId, expected_edit_revision: editRevisionRef.current,
         routes: numbered.map((route) => ({ id: route.id, number: route.number, adjustment_point_ids: route.adjustment_point_ids, points: route.points.map(({ x, y, z, role, tower_type_override }) => ({ x, y, z, role, tower_type_override })) })) } });
       if (!reviewGeneration.current.isCurrent(token)) { void cancelJob(created.job_id); return false; }
       if (!sameEvaluationValue(task.shared_power_lines, created.config.shared_power_lines)) refreshPower();
@@ -992,7 +1004,9 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     });
   }
 
-  return { engineering, forkEngineering, selectVoltage, selectPeriod, saveProfile, historicalRules: resultTask && resultTask.engineering_rules_version !== 1, adjustmentBook, adjustmentSide, routeFavorites, favoriteParameters: liveTask ?? resultTask, edit, savedRegions, locateRegion, outsideRegions, regionProblem, landuseStartBlocked, sharedPower, clusters, beginClusterReview: () => { beginPick(null); onBeginPick(); setAddingTowerRouteId(null); setTowerEditRouteId(null); }, computeInventory, pick, draft, busy, endpointsLocked, jobId, job, error: [jobId && !missing ? error || pollError : error, reviewJobId && !reviewMissing ? reviewPollError : ""].filter(Boolean).join(" "), notice, history,
+  const checkpointLineDistanceM = frame ? edit.lineDistanceM(frame) : null;
+  const checkpointEligible = frame ? edit.checkpointEligible(frame) : false;
+  return { engineering, forkEngineering, selectVoltage, selectPeriod, saveProfile, historicalRules: resultTask && resultTask.engineering_rules_version !== 1, adjustmentBook, adjustmentSide, routeFavorites, favoriteParameters: liveTask ?? resultTask, edit, checkpointLineDistanceM, checkpointEligible, savedRegions, locateRegion, outsideRegions, regionProblem, landuseStartBlocked, sharedPower, clusters, beginClusterReview: () => { beginPick(null); onBeginPick(); setAddingTowerRouteId(null); setTowerEditRouteId(null); }, computeInventory, pick, draft, busy, endpointsLocked, jobId, job, error: [jobId && !missing ? error || pollError : error, reviewJobId && !reviewMissing ? reviewPollError : ""].filter(Boolean).join(" "), notice, history,
     bundle, resultTask, resultSummary, resultStale, loadedExperimentId, resultRead, filterSnapshot, saveCount, fileRoutes, regionVisibility, setRegionVisibility, front, catalog, routeNumbers, selected, selectedId, compared, portfolio, displayMode, setDisplayMode: changeDisplayMode, paretoPage, setParetoPage, routeQuery, setRouteQuery: (value: string) => { setRouteQuery(value); setParetoPage(0); }, update, beginPick, removeRegion, removeExistingLine,
     toggleCompared, clearCompared: () => setCompared([]), selectRoute, deselectRoute, inspection, inspectionToken,
     closeInspection: () => { if (towerEditRouteId) return; setInspection(null); }, resultLoad, layer, start, submitRouting, startBlockedReason, cancel, refreshHistory, loadHistory, clearRoutes, clearRoutesDisabled,

@@ -644,6 +644,7 @@ class RoutingResultConfig:
     """结果筛选与精修参数。初始化补搜也使用发布端的曲折系数门槛。"""
 
     max_tortuosity: float
+    checkpoint_segment_candidates: int
     building_clearance_merge_tolerance_m: float
     terrain_range_tolerance_m: float
     terrain_step_m: list[float]
@@ -675,7 +676,7 @@ class RoutingResultConfig:
                 if type(distance) not in (int, float) or not math.isfinite(distance) or distance <= previous:
                     raise ValueError("terrain distances must increase across all stages")
                 previous = distance
-        for name, minimum in (("terrain_directions", 3), ("terrain_expansion_directions", 3), ("terrain_passes", 1), ("terrain_cache_sites", 0)):
+        for name, minimum in (("checkpoint_segment_candidates", 1), ("terrain_directions", 3), ("terrain_expansion_directions", 3), ("terrain_passes", 1), ("terrain_cache_sites", 0)):
             if type(getattr(self, name)) is not int or getattr(self, name) < minimum:
                 raise ValueError(f"routing_result.{name} must be an integer >= {minimum}")
         if isinstance(self.max_tortuosity, bool) or not isinstance(self.max_tortuosity, (int, float)) or not math.isfinite(self.max_tortuosity) or self.max_tortuosity <= 0:
@@ -778,6 +779,38 @@ class TowerPricing:
 
 
 @dataclass(frozen=True)
+class RoutingTerrainClassificationConfig:
+    coarse_step_m: int
+    smooth_sigma_m: float
+    valley_step_m: int
+    valley_scales_m: list[list[float]]
+    foothill_relief_ratio: float
+    natural_slope_offset_deg: float
+    non_natural_slope_offset_deg: float
+    foothill_local_relief_m: float
+
+    def __post_init__(self) -> None:
+        if type(self.coarse_step_m) is not int or self.coarse_step_m < 1:
+            raise ValueError("routing_terrain_classification.coarse_step_m must be a positive integer")
+        if type(self.valley_step_m) is not int or self.valley_step_m < self.coarse_step_m:
+            raise ValueError("routing_terrain_classification.valley_step_m must be an integer >= coarse_step_m")
+        for name in ("smooth_sigma_m", "foothill_relief_ratio", "natural_slope_offset_deg",
+                     "non_natural_slope_offset_deg", "foothill_local_relief_m"):
+            value = getattr(self, name)
+            positive_only = name in ("smooth_sigma_m", "foothill_relief_ratio")
+            if (type(value) not in (int, float) or not math.isfinite(value)
+                    or (value <= 0 if positive_only else value < 0)):
+                raise ValueError(f"routing_terrain_classification.{name} has an invalid numeric value")
+        if self.foothill_relief_ratio < 1.0:
+            raise ValueError("routing_terrain_classification.foothill_relief_ratio must be >= 1.0")
+        if (not isinstance(self.valley_scales_m, list) or not self.valley_scales_m
+                or any(not isinstance(pair, list) or len(pair) != 2
+                       or any(type(v) not in (int, float) or not math.isfinite(v) or v <= 0 for v in pair)
+                       for pair in self.valley_scales_m)):
+            raise ValueError("routing_terrain_classification.valley_scales_m requires positive [radius_m, relief_m] pairs")
+
+
+@dataclass(frozen=True)
 class RoutingConstraintsConfig:
     max_span_m: float
     tower_radius_m: float
@@ -787,6 +820,7 @@ class RoutingConstraintsConfig:
     water_setback_m: float
     parallel_line_clearance_m: float
     parallel_line_angle_deg: float
+    checkpoint_min_line_distance_m: float
 
     def __post_init__(self) -> None:
         for name in self.__dataclass_fields__:
@@ -795,8 +829,8 @@ class RoutingConstraintsConfig:
                 raise ValueError(f"routing_constraints.{name} must be finite and nonnegative")
         if self.parallel_line_angle_deg > 90:
             raise ValueError("parallel_line_angle_deg must be in [0, 90]")
-        if self.max_span_m == 0 or self.tower_radius_m == 0 or self.max_turn_deg > 180:
-            raise ValueError("routing_constraints requires positive span/radius and turn <= 180")
+        if self.max_span_m == 0 or self.tower_radius_m == 0 or self.max_turn_deg > 180 or self.checkpoint_min_line_distance_m == 0:
+            raise ValueError("routing_constraints requires positive span/radius/checkpoint distance and turn <= 180")
 
 
 @dataclass(frozen=True)
@@ -810,6 +844,7 @@ class ProjectConfig:
     guided_search: GuidedSearchConfig
     routing: RoutingConfig
     routing_tower_pricing: TowerPricing
+    routing_terrain_classification: RoutingTerrainClassificationConfig
     routing_constraints: RoutingConstraintsConfig
     routing_building_clearance_target_m: float | None
     routing_building_clearance_filter_m: float | None
@@ -889,6 +924,7 @@ def load_project_config(path: str | Path) -> ProjectConfig:
         guided_search=GuidedSearchConfig(**raw["guided_search"]),
         routing=RoutingConfig(**raw["routing"]),
         routing_tower_pricing=TowerPricing(**raw["routing_tower_pricing"]),
+        routing_terrain_classification=RoutingTerrainClassificationConfig(**raw["routing_terrain_classification"]),
         routing_constraints=RoutingConstraintsConfig(**raw["routing_constraints"]),
         routing_building_clearance_target_m=raw["routing_building_clearance_target_m"],
         routing_building_clearance_filter_m=raw["routing_building_clearance_filter_m"],

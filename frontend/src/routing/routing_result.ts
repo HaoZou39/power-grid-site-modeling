@@ -50,10 +50,10 @@ export type RoutingSolution = {
   is_pareto: boolean;
   pareto_origin?: "historical";
   violations: Record<string, number>;
-  points: { x: number; y: number; z: number | null; role: "start" | "tower" | "end"; tower_type_override?: TowerType | null; longitude_deg?: number; latitude_deg?: number }[];
+  points: { x: number; y: number; z: number | null; role: "start" | "tower" | "end"; tower_type_override?: TowerType | null; fixed_checkpoint?: boolean; longitude_deg?: number; latitude_deg?: number }[];
   baseline_points?: RoutingSolution["points"];
   adjustment_point_ids?: string[];
-  spans: { highrise_clearance?: { gap_m: number | null; limit_m: number; cluster_id: string | null }; horizontal_m: number | null; length_3d_m: number | null; crossing_3d_m: number | null }[];
+  spans: { highrise_clearance?: { gap_m: number | null; limit_m: number; cluster_id: string | null }; checkpoint_exempt?: boolean; horizontal_m: number | null; length_3d_m: number | null; crossing_3d_m: number | null }[];
   max_turn_deg?: number;
   max_turn_tower?: number | null;
   turns_deg: (number | null)[];
@@ -99,7 +99,7 @@ export type RoutingViolationDetail = {
   water_gap_m?: number;
   cluster_id?: string;
 };
-export type RoutingBundle = { objective_names?: string[]; screened_routes?: RoutingSolution[]; building_clearance_filter_m?: number | null; schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[]; edited?: boolean };
+export type RoutingBundle = { objective_names?: string[]; screened_routes?: RoutingSolution[]; building_clearance_filter_m?: number | null; checkpoint?: { entry: { x: number; y: number; longitude_deg?: number; latitude_deg?: number }; exit: { x: number; y: number; longitude_deg?: number; latitude_deg?: number } }; schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[]; edited?: boolean };
 
 export type RoutingSortKey = keyof RoutingObjectives | "tower_count" | "bend_sum_rad" | "building_clearance_deficit_m" | "tortuosity_k" | "min_building_clearance_m" | "existing_line_crossing_count";
 export type RoutingSort = { objective: RoutingSortKey; direction: "ascending" | "descending" };
@@ -115,21 +115,32 @@ export const ROUTING_DISPLAY_FIELDS: readonly { key: Exclude<RoutingSortKey, "be
 export function routingEndpointNotice(summary: Record<string, unknown> | null): string {
   if (summary?.stop_reason === "engineering_disconnected") {
     const execution = summary.execution_details as {
-      initialization_recovery?: { feasibility_check?: { reason?: string } }
+      initialization_recovery?: { feasibility_check?: { reason?: string } };
+      checkpoint?: { disconnected_segment?: "prefix" | "suffix" };
     } | undefined;
+    const segment = execution?.checkpoint?.disconnected_segment;
+    const start = segment === "suffix" ? "卡口出口塔" : "起点";
+    const end = segment === "prefix" ? "卡口入口塔" : "终点";
+    const scope = segment ? `当前卡口与工程约束下，${start}到${end}无法连通。` : "";
     const ending = "全场景检查已确认无法连通，已提前结束选线。";
     switch (execution?.initialization_recovery?.feasibility_check?.reason) {
-      case "start_span": return "从起点出发，第一档无法在规定档距和楼群退距内接到可立塔位置或终点。" + ending;
-      case "end_span": return "到达终点的最后一档无法同时满足档距、楼群退距和落塔要求。" + ending;
-      case "tower_cut": return "两侧可立塔区域之间，找不到同时满足最大档距和楼群退距的直线档段。" + ending;
-      case "span_barrier": return "禁跨区或楼群退距带隔开了起点和终点。" + ending;
-      default: return "当前工程约束下起终点无法连通。全场景放宽检查仍不连通，已提前结束选线。";
+      case "start_span": return scope + `从${start}出发，第一档无法在规定档距和楼群退距内接到可立塔位置或${end}。` + ending;
+      case "end_span": return scope + `到达${end}的最后一档无法同时满足档距、楼群退距和落塔要求。` + ending;
+      case "tower_cut": return scope + "两侧可立塔区域之间，找不到同时满足最大档距和楼群退距的直线档段。" + ending;
+      case "span_barrier": return scope + `禁跨区或楼群退距带隔开了${start}和${end}。` + ending;
+      default: return (scope || "当前工程约束下起终点无法连通。") + "全场景放宽检查仍不连通，已提前结束选线。";
     }
   }
   const names = summary?.unreachable_endpoints;
   if (summary?.stop_reason !== "endpoint_unreachable" || !Array.isArray(names)) return "";
-  const endpoints = (["start", "end"] as const).filter(which => names.includes(which));
-  const label = endpoints.map(which => which === "start" ? "起点" : "终点").join("和");
+  const labels: Record<string, string> = {
+    start: "起点",
+    checkpoint_entry: "卡口入口塔",
+    checkpoint_exit: "卡口出口塔",
+    end: "终点",
+  };
+  const endpoints = (["start", "checkpoint_entry", "checkpoint_exit", "end"] as const).filter(which => names.includes(which));
+  const label = endpoints.map(which => labels[which]).join("和");
   return label ? `${label}在最大档距内无可落塔位置。本次选线已完成，线路结果为空。` : "";
 }
 

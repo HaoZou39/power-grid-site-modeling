@@ -187,7 +187,8 @@ def recover_strict_seed(evaluator, *, max_tortuosity: float | None, limits: Rout
             row = {"step_m": step}
             stats["scales"].append(row)
             route = grid_path_between(evaluator, p.start, p.end, step=step, max_length=max_length,
-                                      limits=limits, stats=stats, scale_stats=row, check=check)
+                                      limits=limits, stats=stats, scale_stats=row, check=check,
+                                      incoming=p.start_heading, outgoing=p.end_heading)
             if route is None:
                 continue
             check()

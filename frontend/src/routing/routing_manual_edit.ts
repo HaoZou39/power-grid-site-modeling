@@ -33,7 +33,7 @@ export function towerIdentities(route: RoutingSolution) {
 }
 
 export function moveTower(route: RoutingSolution, index: number, point: LocalPoint): RoutingSolution {
-  if (route.points[index]?.role !== "tower") return route;
+  if (route.points[index]?.role !== "tower" || route.points[index]?.fixed_checkpoint) return route;
   return edited({ ...route, adjustment_point_ids: towerIdentities(route) }, route.points.map((item, itemIndex) => itemIndex === index
     ? { role: item.role, x: point.x, y: point.y, z: null, ...(item.tower_type_override ? { tower_type_override: item.tower_type_override } : {}) } : item));
 }
@@ -45,16 +45,19 @@ export function addTower(route: RoutingSolution, point: LocalPoint): RoutingSolu
     const dx = b.x - a.x, dy = b.y - a.y, length2 = dx * dx + dy * dy;
     const t = length2 === 0 ? 0 : Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / length2));
     const distance = Math.hypot(point.x - a.x - t * dx, point.y - a.y - t * dy);
-    if (distance < nearest) { nearest = distance; segment = index; }
+    if (distance < nearest || (distance === nearest && a.fixed_checkpoint && b.fixed_checkpoint)) {
+      nearest = distance;
+      segment = index;
+    }
   }
-  if (!segment) return route;
+  if (!segment || (route.points[segment - 1].fixed_checkpoint && route.points[segment].fixed_checkpoint)) return route;
   const ids = [...towerIdentities(route)];
   ids.splice(segment, 0, operationId());
   return edited({ ...route, adjustment_point_ids: ids }, [...route.points.slice(0, segment), { x: point.x, y: point.y, z: null, role: "tower" }, ...route.points.slice(segment)]);
 }
 
 export function deleteTower(route: RoutingSolution, pointIndex: number): RoutingSolution {
-  if (route.points[pointIndex]?.role !== "tower") return route;
+  if (route.points[pointIndex]?.role !== "tower" || route.points[pointIndex]?.fixed_checkpoint) return route;
   return edited({ ...route, adjustment_point_ids: towerIdentities(route).filter((_, i) => i !== pointIndex) }, route.points.filter((_, index) => index !== pointIndex));
 }
 
@@ -68,7 +71,8 @@ function edited(route: RoutingSolution, points: RoutingSolution["points"]): Rout
     const previous = points[index];
     const horizontal = Math.hypot(point.x - previous.x, point.y - previous.y);
     const length3d = point.z == null || previous.z == null ? null : Math.hypot(horizontal, point.z - previous.z);
-    return { horizontal_m: horizontal, length_3d_m: length3d, crossing_3d_m: null };
+    return { horizontal_m: horizontal, length_3d_m: length3d, crossing_3d_m: null,
+      ...(previous.fixed_checkpoint && point.fixed_checkpoint ? { checkpoint_exempt: true } : {}) };
   });
   return { ...route, points, spans, tower_costs: undefined, objectives: { ...route.objectives,
     length_3d_m: NaN, crossing_3d_m: NaN,

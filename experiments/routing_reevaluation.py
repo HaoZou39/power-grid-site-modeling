@@ -5,15 +5,17 @@ from dataclasses import replace
 from config.project_config import TowerPricing
 import numpy as np
 
+from experiments.launch_routing_run import resolve_checkpoint
 from experiments.routing_output import evaluated_route_report
 from modeling.routing.evaluator import RouteEvaluator
+from modeling.routing.geometry import checkpoint_tower_indices
 from modeling.routing.pricing import TOWER_TYPES
 from modeling.routing.types import Route, routing_objective_names
 
 # Population, generations, threads and devices do not change a stored evaluation.
 EVALUATION_FIELDS = (
     "engineering_rules_version", "voltage_kv", "icing_map_version", "icing_thresholds_m", "icing_return_period_years",
-    "icing_cost_multipliers", "scene_name", "start", "end", "max_span_m", *TowerPricing.__dataclass_fields__, "tower_radius_m", "max_turn_deg",
+    "icing_cost_multipliers", "terrain_classification_mode", "scene_name", "start", "end", "checkpoint", "max_span_m", *TowerPricing.__dataclass_fields__, "tower_radius_m", "max_turn_deg",
     "road_setback_m", "highway_setback_m", "water_setback_m", "parallel_line_clearance_m", "parallel_line_angle_deg", "no_tower_zones", "no_cross_zones",
     "highrise_clearance_m", "building_cluster_zones", "shared_power_lines", "existing_power_lines", "existing_line_crossing_buffer_m",
     "building_clearance_target_m", "building_clearance_filter_m",
@@ -31,6 +33,7 @@ def validate_submitted_routes(frame, task, routes) -> None:
         raise ValueError("没有可评价的线路。")
     start = np.asarray(frame.to_local(task.start.lng, task.start.lat), dtype=float)
     end = np.asarray(frame.to_local(task.end.lng, task.end.lat), dtype=float)
+    checkpoint = resolve_checkpoint(frame, start, end, task.checkpoint)
     seen_ids, seen_numbers = set(), set()
     for item in routes:
         route_id, number, points = item.get("id"), item.get("number"), item.get("points")
@@ -55,6 +58,8 @@ def validate_submitted_routes(frame, task, routes) -> None:
             raise ValueError("线路坐标无效或超出场景范围。") from exc
         if not np.allclose(coords[[0, -1]], [start, end], rtol=0, atol=1e-5):
             raise ValueError("线路起终点与当前设置不一致。")
+        if checkpoint is not None and checkpoint_tower_indices(coords[1:-1], checkpoint) is None:
+            raise ValueError("线路必须按顺序包含卡口固定两基塔。")
         seen_ids.add(route_id)
         seen_numbers.add(number)
 

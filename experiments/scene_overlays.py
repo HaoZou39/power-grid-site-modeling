@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+import json
+import math
 import os
 import tempfile
+import threading
+from collections import OrderedDict
+from dataclasses import asdict
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +25,12 @@ from experiments.scene_lock import scene_write_lock
 OBSTACLE_OVERLAY = "obstacle_overlay.png"
 DEM_OVERLAY = "dem_elevation.png"
 DEM_OVERLAY_METADATA = "dem_elevation.json"
+_TERRAIN_MOUNTAIN_COLOR = (242, 140, 56, 125)
+_TERRAIN_CACHE_MAX_ENTRIES = 2
+_TERRAIN_CACHE_MAX_BYTES = 96 * 1024 * 1024
+_TERRAIN_LOCK = threading.Lock()
+_TERRAIN_CACHE: OrderedDict[tuple[Any, ...], bytes] = OrderedDict()
+_TERRAIN_INFLIGHT: dict[tuple[Any, ...], dict[str, Any]] = {}
 
 
 def write_obstacle_overlay(scene_dir: Path) -> Path:
@@ -107,6 +119,114 @@ def construction_feasibility_png(
     from experiments.feasibility_overlay_cache import render_construction_feasibility_png
 
     return render_construction_feasibility_png(scene_name, form, root)
+
+
+def _file_signature(path: Path) -> tuple[int, int, int] | None:
+    if not path.is_file():
+        return None
+    stat = path.stat()
+    return (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+
+
+def _remember_terrain_png(key: tuple[Any, ...], content: bytes) -> None:
+    _TERRAIN_CACHE[key] = content
+    _TERRAIN_CACHE.move_to_end(key)
+    while len(_TERRAIN_CACHE) > _TERRAIN_CACHE_MAX_ENTRIES or (
+        len(_TERRAIN_CACHE) > 1 and sum(len(item) for item in _TERRAIN_CACHE.values()) > _TERRAIN_CACHE_MAX_BYTES
+    ):
+        _TERRAIN_CACHE.popitem(last=False)
+
+
+def terrain_classification_png(
+    scene_name: str,
+    mountain_slope_deg: float | None = None,
+    root: str | Path | None = None,
+) -> bytes:
+    """Render routing DEM + 1 m semantic mountain mask (1 -> warm orange, 0/2 -> transparent)."""
+
+    from PIL import Image
+    from config.project_config import load_default_config
+    from data_tools.display_grid import project_landuse_classes
+    from modeling.routing.terrain_classification import classify_dem_semantic_terrain
+
+    cfg = load_default_config()
+    slope = float(cfg.routing_tower_pricing.mountain_slope_deg if mountain_slope_deg is None else mountain_slope_deg)
+    if not math.isfinite(slope) or slope < 0.0 or slope > 90.0:
+        raise ValueError("mountain_slope_deg 必须在 0 到 90 度之间")
+
+    scene_dir = scene_directory(scenes_root(root), scene_name)
+    dem_path = scene_dir / "dem_1m.npy"
+    landuse_path = scene_dir / "landuse_1m.npy"
+    terrain_cfg = cfg.routing_terrain_classification
+    cfg_sig = json.dumps(asdict(terrain_cfg), sort_keys=True, separators=(",", ":"))
+
+    owner = False
+    slot: dict[str, Any] | None = None
+    key: tuple[Any, ...] | None = None
+    try:
+        with scene_write_lock(scene_name, scene_dir.parent, blocking=True):
+            ensure_scene_readable(scene_dir)
+            if not dem_path.is_file():
+                raise FileNotFoundError(f"场景 {scene_name} 缺少 dem_1m.npy")
+            if not landuse_path.is_file():
+                raise FileNotFoundError(f"场景 {scene_name} 缺少 landuse_1m.npy")
+            key = (
+                str(scene_dir.resolve()),
+                _file_signature(dem_path),
+                _file_signature(landuse_path),
+                _file_signature(scene_dir / SCENE_METADATA),
+                slope,
+                cfg_sig,
+            )
+            with _TERRAIN_LOCK:
+                cached = _TERRAIN_CACHE.get(key)
+                if cached is not None:
+                    _TERRAIN_CACHE.move_to_end(key)
+                    return cached
+                slot = _TERRAIN_INFLIGHT.get(key)
+                if slot is None:
+                    slot = {"event": threading.Event(), "content": None, "error": None}
+                    _TERRAIN_INFLIGHT[key] = slot
+                    owner = True
+            if owner:
+                dem = np.load(dem_path)
+                landuse = np.load(landuse_path)
+                frame = scene_frame_info(scene_dir)
+        if not owner:
+            assert slot is not None
+            slot["event"].wait()
+            if slot["error"] is not None:
+                raise slot["error"]
+            return slot["content"]
+
+        if dem.ndim != 2 or dem.size == 0:
+            raise ValueError(f"DEM must be a non-empty 2D array, got {dem.shape}")
+        if landuse.shape != dem.shape:
+            raise ValueError(f"landuse shape {landuse.shape} does not match DEM shape {dem.shape}")
+        terrain = classify_dem_semantic_terrain(dem, landuse, slope, terrain_cfg)
+        mountain = (terrain == 1).astype(np.uint8)
+        if frame is not None and frame["crs"] != "EPSG:3857":
+            mountain = project_landuse_classes(mountain, frame)
+        image = Image.fromarray(mountain, mode="P")
+        image.putpalette([0, 0, 0, *_TERRAIN_MOUNTAIN_COLOR[:3]])
+        image.info["transparency"] = bytes((0, _TERRAIN_MOUNTAIN_COLOR[3]))
+        output = BytesIO()
+        image.save(output, format="PNG", compress_level=1)
+        content = output.getvalue()
+        with _TERRAIN_LOCK:
+            _remember_terrain_png(key, content)
+            assert slot is not None
+            slot["content"] = content
+        return content
+    except Exception as exc:
+        if owner and slot is not None:
+            slot["error"] = exc
+        raise
+    finally:
+        if owner and slot is not None and key is not None:
+            with _TERRAIN_LOCK:
+                _TERRAIN_INFLIGHT.pop(key, None)
+            slot["event"].set()
 
 
 def write_dem_overlay(scene_dir: Path, output_dir: Path | None = None) -> dict[str, Any]:

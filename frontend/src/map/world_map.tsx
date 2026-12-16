@@ -6,8 +6,8 @@ import { basemapStyle, initialView } from "./basemap";
 import type { LocalPoint, SiteFrame } from "./site_frame";
 import { containShift, continuousLngLatRing, measureMapPadding, paddedView, screenBounds, siteLngLatBounds } from "./site_viewport";
 import type { ViewportPadding } from "./site_viewport";
-import { RECOMMEND_COLORS, addSiteLayers, adminBoundaryLabels, emptyAgentPreview, syncConstructionFeasibilityOverlay } from "./site_overlay";
-import type { AgentPreview, ConstructionFeasibilityLayer, ElevationLayer, FavoriteOverlayPoint, LanduseCorrection, LanduseDraftKind, LanduseLayer, LandusePreviewShape, RegionVisibility, RoadSegment } from "./site_overlay";
+import { RECOMMEND_COLORS, addSiteLayers, adminBoundaryLabels, emptyAgentPreview, syncConstructionFeasibilityOverlay, syncTerrainClassificationOverlay } from "./site_overlay";
+import type { AgentPreview, ConstructionFeasibilityLayer, ElevationLayer, FavoriteOverlayPoint, LanduseCorrection, LanduseDraftKind, LanduseLayer, LandusePreviewShape, RegionVisibility, RoadSegment, TerrainClassificationLayer } from "./site_overlay";
 import type { BuildingFootprint } from "./building_footprint";
 import type { ExclusionZone } from "./exclusion_sketch";
 import type { SchemeTarget, ViewportPoint } from "./scheme_connector";
@@ -60,6 +60,7 @@ export function WorldMap({
   landusePreview,
   elevationLayer,
   feasibilityLayer,
+  terrainClassificationLayer = null,
   protectedFarmlandLayer,
   roadSegments,
   roadKinds,
@@ -123,6 +124,7 @@ export function WorldMap({
   landusePreview: readonly LandusePreviewShape[];
   elevationLayer: ElevationLayer | null;
   feasibilityLayer: ConstructionFeasibilityLayer | null;
+  terrainClassificationLayer?: TerrainClassificationLayer | null;
   protectedFarmlandLayer: { url: string; visible: boolean } | null;
   roadSegments: readonly RoadSegment[];
   roadKinds: readonly number[];
@@ -356,6 +358,7 @@ export function WorldMap({
     landuseLayers,
     elevationLayer,
     feasibilityLayer,
+    terrainClassificationLayer,
     protectedFarmlandLayer,
     roadSegments,
     roadKinds,
@@ -397,6 +400,15 @@ export function WorldMap({
     if (!map || !ready || captureLock.current || !paint) return;
     syncConstructionFeasibilityOverlay(map, paint.feasibilityLayer, paint.frame);
   }, [feasibilityUrl, feasibilityShown, ready, frame]);
+
+  const terrainUrl = terrainClassificationLayer?.url ?? null;
+  const terrainShown = terrainClassificationLayer?.visible ?? false;
+  useEffect(() => {
+    const map = mapRef.current;
+    const paint = paintRef.current;
+    if (!map || !ready || captureLock.current || !paint) return;
+    syncTerrainClassificationOverlay(map, paint.terrainClassificationLayer ?? null, paint.frame);
+  }, [terrainUrl, terrainShown, ready, frame]);
 
   useEffect(() => {
     if (origin || !hoveredOrigin.current) return;
@@ -504,7 +516,7 @@ export function WorldMap({
       const currentRouting = routingRef.current;
       if (currentRouting && routingTool) {
         const point = frame.lngLatToLocal({ lng: event.lngLat.lng, lat: event.lngLat.lat });
-        if (routingTool === "start" || routingTool === "end" || routingTool === "existing_line") currentRouting.onPick(point);
+        if (routingTool === "start" || routingTool === "end" || routingTool === "checkpoint-entry" || routingTool === "checkpoint-exit" || routingTool === "existing_line") currentRouting.onPick(point);
         else if (routingBox(routingTool)) currentRouting.onBoxClick(point);
         return;
       }
@@ -646,7 +658,7 @@ export function WorldMap({
         const hit = map.queryRenderedFeatures(event.point, { layers: ["routing-points"] }).find((item) => item.properties?.kind === "tower"
           && item.properties?.route_id === towerEdit.routeId);
         const index = hit?.properties?.point_index;
-        if (typeof index !== "number") return;
+        if (typeof index !== "number" || hit?.properties?.fixed_checkpoint === true) return;
         towerDragLock.set(map, true);
         map.dragPan.disable();
         if (towerEdit.action === "delete") {
@@ -687,11 +699,11 @@ export function WorldMap({
       const currentRouting = routingRef.current;
       if (currentRouting && routingTool) {
         const point = frame.lngLatToLocal({ lng: event.lngLat.lng, lat: event.lngLat.lat });
-        if (routingTool === "start" || routingTool === "end") {
+        if (routingTool === "start" || routingTool === "end" || routingTool === "checkpoint-entry" || routingTool === "checkpoint-exit") {
           const isNew = routingCursor.current === null;
           const popup = routingCursor.current ?? new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 16, className: "routing-coordinate" });
           routingCursor.current = popup;
-          const label = routingTool === "start" ? "起点" : "终点";
+          const label = routingTool === "start" ? "起点" : routingTool === "end" ? "终点" : routingTool === "checkpoint-entry" ? "卡口入口塔" : "卡口出口塔";
           popup.setLngLat(event.lngLat).setText(`${label}：经度 ${event.lngLat.lng.toFixed(7)}°，纬度 ${event.lngLat.lat.toFixed(7)}°${frame.inside(point) ? "" : " · 场景外"}`);
           if (isNew) popup.addTo(map);
         } else if (current.routingEndpoint) {

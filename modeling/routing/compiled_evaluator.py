@@ -33,7 +33,8 @@ class CompiledRouteEvaluator(RouteEvaluator):
         costs = self.problem.icing_costs
         icing = None if costs is None else (costs.thresholds, costs.rates, costs.region_ids(towers))
         return (self.problem.pricing_terrain, pricing.unit_prices, math.radians(pricing.straight_turn_limit_deg),
-                self.problem.icing_price_limit_m, self.problem.water_query, icing)
+                self.problem.icing_price_limit_m, self.problem.water_query, icing,
+                self.problem.terrain_classification_mode == "dem_semantic_fusion", self.problem.missing_distance is not None)
 
     def building_deficit(self, towers):
         p = self.problem
@@ -95,14 +96,19 @@ class CompiledRouteEvaluator(RouteEvaluator):
             allowed[allowed] = ~self.problem.span_hits(starts[allowed], ends[allowed])
         return allowed
 
+    def _heading_args(self):
+        sh, eh = self.problem.start_heading, self.problem.end_heading
+        return (sh is not None, float(sh[0]) if sh is not None else 0., float(sh[1]) if sh is not None else 0.,
+                eh is not None, float(eh[0]) if eh is not None else 0., float(eh[1]) if eh is not None else 0.)
+
     def evaluate(self, route, *, report=False, details=True, tower_types=None):
-        if report or tower_types is not None:
+        if report or tower_types is not None or self.problem.checkpoint is not None:
             checked = super().evaluate(route, report=report, tower_types=tower_types)
             return checked if details or report else checked.compact()
         p, c = self.problem, self.problem.constraints
         points = route.points(p.start, p.end)
         objectives, values, elevations, spans, hits = evaluate_route(points, p.dem, p.tower_blocked,
-            p.crossing_mask, c.tower_radius_m, c.max_span_m, math.radians(c.max_turn_deg), *self._pricing_args(route.towers))
+            p.crossing_mask, c.tower_radius_m, c.max_span_m, math.radians(c.max_turn_deg), *self._pricing_args(route.towers), *self._heading_args())
         if p.building_clearance_target_m is not None:
             objectives = np.append(objectives, self.building_deficit(route.towers))
         if p.existing_lines:
@@ -113,6 +119,8 @@ class CompiledRouteEvaluator(RouteEvaluator):
             [dict(zip(("horizontal_m", "length_3d_m", "crossing_3d_m"), row)) for row in spans] if details else [], [])
 
     def evaluate_many(self, routes, *, details=True):
+        if self.problem.checkpoint is not None:
+            return super().evaluate_many(routes, details=details)
         vector = self.problem.no_tower_zones or self.problem.no_cross_zones or self.problem.existing_lines
         if details or len(routes) < 4:
             return [self.evaluate(route, details=details) for route in routes]
@@ -153,7 +161,7 @@ class CompiledRouteEvaluator(RouteEvaluator):
             towers, counts, np.asarray(self.problem.start), np.asarray(self.problem.end),
             np.asarray(self.problem.dem), np.asarray(self.problem.tower_blocked, dtype=bool),
             np.asarray(self.problem.crossing_mask, dtype=bool), self.problem.constraints.tower_radius_m,
-            self.problem.constraints.max_span_m, math.radians(self.problem.constraints.max_turn_deg), *self._pricing_args(towers))
+            self.problem.constraints.max_span_m, math.radians(self.problem.constraints.max_turn_deg), *self._pricing_args(towers), *self._heading_args())
         if self.problem.building_clearance_target_m is not None:
             objectives = np.column_stack((objectives, [self.building_deficit(route.towers) for route in routes]))
         if self.problem.existing_lines:

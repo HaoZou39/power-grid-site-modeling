@@ -64,8 +64,11 @@ def test_constraints_are_explicit_and_finite(field, value):
 
 def test_plugin_constraint_defaults_follow_config_without_replacing_saved_values():
     from config.routing_task import RoutingRunConfig
+    from plugins.routing_plugin import RoutingPlugin
 
     expected = asdict(load_default_config().routing_constraints)
+    checkpoint_min = expected.pop("checkpoint_min_line_distance_m")
+    assert RoutingPlugin().describe().config_schema["x-checkpoint-min-line-distance-m"] == checkpoint_min
     schema = RoutingRunConfig.model_json_schema()["properties"]
     assert {key: schema[key]["default"] for key in expected} == expected
     task = {"experiment_name": "defaults", "start": {"lng": 120.0, "lat": 27.0}, "end": {"lng": 120.01, "lat": 27.01}}

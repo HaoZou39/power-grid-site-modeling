@@ -38,6 +38,7 @@ export type RoutingMapState = {
   mode: RoutingTool | null;
   start: LocalPoint | null;
   end: LocalPoint | null;
+  checkpoint?: { entry: LocalPoint | null; exit: LocalPoint | null } | null;
   regions: (RoutingRegion & { id: string; index: number })[];
   clusters?: ClusterOverlay[];
   highriseClearance?: number;
@@ -150,6 +151,17 @@ export function routingFeatures(frame: SiteFrame, state: RoutingMapState | null)
     const violated = violatedEndpoints.has(endpoint);
     add({ type: "Point", coordinates: xy(point) }, { kind: "endpoint", color: violated ? VIOLATION_COLOR : color, label, endpoint, ...(violated ? { violation: true } : {}) });
   }
+  if (state.checkpoint?.entry && state.checkpoint?.exit) {
+    add({ type: "LineString", coordinates: [xy(state.checkpoint.entry), xy(state.checkpoint.exit)] },
+      { kind: "checkpoint-span", color: "#00d4ff", boundary_width: 3.5 });
+  }
+  for (const [point, label, role] of [
+    [state.checkpoint?.entry ?? null, "卡口入口塔", "entry"],
+    [state.checkpoint?.exit ?? null, "卡口出口塔", "exit"],
+  ] as const) {
+    if (!point) continue;
+    add({ type: "Point", coordinates: xy(point) }, { kind: "checkpoint", checkpoint_role: role, color: "#00d4ff", label });
+  }
   for (const band of state.corridorView?.bands ?? []) {
     for (const route of band.routes) if (route.points.length > 1) {
       const { line } = projectRoute(frame, route.points);
@@ -198,8 +210,9 @@ export function routingFeatures(frame: SiteFrame, state: RoutingMapState | null)
       if (point.role !== "tower") continue;
       const violated = selectedRoute && violatedTowers.has(pointIndex);
       const cost = routeMetricsPending(route) ? undefined : route.tower_costs?.[pointIndex - 1];
+      const fixed = point.fixed_checkpoint === true;
       add({ type: "Point", coordinates: projected.line.coordinates[pointIndex] },
-        { kind: "tower", tower_type: cost?.tower_type, iced: cost?.iced, color: violated ? VIOLATION_COLOR : "#ff8f7a", route_id: route.id, point_index: pointIndex, ...(violated ? { violation: true } : {}) });
+        { kind: "tower", tower_type: cost?.tower_type, iced: cost?.iced, color: violated ? VIOLATION_COLOR : fixed ? "#00d4ff" : "#ff8f7a", route_id: route.id, point_index: pointIndex, ...(fixed ? { fixed_checkpoint: true } : {}), ...(violated ? { violation: true } : {}) });
     }
     if (state.towerRadius > 0) {
       for (const [index, polygon] of projectFootprints(frame, route.points, state.towerRadius, projected).entries()) {
@@ -228,7 +241,9 @@ function selectedCrossings(state: RoutingMapState) {
 
 function sameGeometry(a: RoutingMapState | null, b: RoutingMapState | null): boolean {
   if (a === b) return true;
-  if (!a || !b || !samePoint(a.start, b.start) || !samePoint(a.end, b.end) || a.towerRadius !== b.towerRadius) return false;
+  if (!a || !b || !samePoint(a.start, b.start) || !samePoint(a.end, b.end)
+      || !samePoint(a.checkpoint?.entry, b.checkpoint?.entry) || !samePoint(a.checkpoint?.exit, b.checkpoint?.exit)
+      || a.towerRadius !== b.towerRadius) return false;
   if (a.clusters !== b.clusters || a.inspectedCluster !== b.inspectedCluster) return false;
   if (!sameItems(a.regions, b.regions, (left, right) => left.id === right.id && left.index === right.index && left.kind === right.kind && left.points === right.points)) return false;
   if (!sameItems(a.existingLines ?? [], b.existingLines ?? [], (left, right) => left.id === right.id && left.points === right.points)) return false;
@@ -273,7 +288,7 @@ function syncRouteStyles(map: Map, selectedId: string | null, compared: readonly
   map.setPaintProperty("routing-lines", "line-opacity", ["case", ["any", selected, inComparison], 1, corridorView ? 1 : .65]);
   const isTower: ExpressionSpecification = ["==", ["get", "kind"], "tower"];
   map.setLayoutProperty("routing-points", "circle-sort-key", ["case", isTower, priority, -1]);
-  map.setPaintProperty("routing-points", "circle-color", ["case", ["==", ["get", "violation"], true], VIOLATION_COLOR, ["all", isTower, selected], "#ffe1a2", ["get", "color"]]);
+  map.setPaintProperty("routing-points", "circle-color", ["case", ["==", ["get", "violation"], true], VIOLATION_COLOR, ["==", ["get", "fixed_checkpoint"], true], "#00d4ff", ["all", isTower, selected], "#ffe1a2", ["get", "color"]]);
 }
 
 const renderedRouting = new WeakMap<GeoJSONSource, { frame: SiteFrame; state: RoutingMapState | null }>();
@@ -312,7 +327,7 @@ export function syncRoutingLayer(map: Map, frame: SiteFrame, state: RoutingMapSt
       paint: { "line-color": VIOLATION_COLOR, "line-width": 5 } });
     map.addLayer({ id: "routing-points", source: "routing", type: "circle", filter: POINT_FILTER,
       paint: { "circle-color": ["get", "color"], "circle-opacity": 1,
-        "circle-radius": ["case", ["==", ["get", "kind"], "endpoint"], 7, 4],
+        "circle-radius": ["case", ["==", ["get", "kind"], "endpoint"], 7, ["==", ["get", "kind"], "checkpoint"], 6.5, ["==", ["get", "fixed_checkpoint"], true], 6, 4],
         "circle-stroke-color": "#102e37", "circle-stroke-width": 1.5,
         "circle-stroke-opacity": 1 } });
   }

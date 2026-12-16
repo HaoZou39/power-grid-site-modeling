@@ -41,7 +41,7 @@ function EngineeringReport({snapshot}: {snapshot: FavoriteSnapshot}) {
     {worst && <p>{worst.partial ? "已评价塔位中最大高差" : "最大塔基高差"} {value(worst.rangeM, "m")}（第 {worst.number} 基塔）</p>}
     {report.points.length > 2 && <details><summary>逐塔指标</summary><table>
       <thead><tr><th>塔号</th><th>海拔 m</th><th>塔基高差 m</th><th>最大坡度 °</th><th>转角 °</th><th>塔型</th><th>基础单价（万元）</th><th>计入预算（万元）</th>{parameters.engineering_rules_version === 1 && <th>逐塔覆冰</th>}</tr></thead>
-      <tbody>{report.points.slice(1,-1).map((p,i) => <tr key={i}><td>{i+1}</td><td>{formatFinite(p.z,2)}</td>
+      <tbody>{report.points.slice(1,-1).map((p,i) => <tr key={i}><td>{i+1}{p.fixed_checkpoint ? "（卡口固定）" : ""}</td><td>{formatFinite(p.z,2)}</td>
         <td>{formatFinite(report.tower_ranges_m?.[i],2)}</td><td>{formatFinite(report.tower_slopes_deg?.[i])}</td>
         <td>{formatFinite(report.turns_deg?.[i])}</td><td>{report.tower_costs?.[i] ? towerName(report.tower_costs[i]) : "未按塔型计价"}</td>
         <td>{report.tower_costs?.[i]?.base_wan ?? "—"}</td><td>{report.tower_costs?.[i]?.investment_wan ?? "—"}</td>{parameters.engineering_rules_version === 1 && <td>{icingDetails(report.tower_costs?.[i]).join(" · ")}</td>}</tr>)}</tbody></table></details>}

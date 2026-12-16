@@ -112,8 +112,10 @@ def _extend_heading_paths(previous, current, last_span, evaluator, limits, cap, 
         # The shortest arrival may not be able to turn. Test every live direction first.
         live = np.flatnonzero(np.isfinite(previous.costs[index]))
         turns = unit @ previous.directions[index, live].T >= min_cos
-        if not previous.index:
+        if not previous.index and not np.any(previous.directions[index, live]):
             turns[:] = True
+        if last_span and p.end_heading is not None:
+            turns &= (unit @ p.end_heading >= min_cos)[:, None]
         cost = np.where(turns, previous.costs[index, live], np.inf)
         choice = cost.argmin(axis=1)
         incoming = live[choice]
@@ -150,6 +152,8 @@ def _connect_landings(pools, evaluator, limits, cap, stats, attempt, check, *, f
     """Yield candidates by ascending final length, retaining a shortest prefix per arrival heading."""
     start = _HeadingLayer(0, pools[0], limits.heading_bins)
     start.costs[0, 0] = 0.
+    if evaluator.problem.start_heading is not None:
+        start.directions[0, 0] = evaluator.problem.start_heading
     recent = {0: start}
     predecessors = [None]
     for layer, target in enumerate(pools[1:], 1):
@@ -197,6 +201,9 @@ def _connect_landings(pools, evaluator, limits, cap, stats, attempt, check, *, f
 
 def _best_arrival(layer, ids, direction, min_cos):
     if not layer.index:
+        if np.any(layer.directions[0, 0]):
+            ok = direction @ layer.directions[0, 0] >= min_cos
+            return np.where(ok, 0., np.inf), np.zeros(len(ids), dtype=int)
         return np.zeros(len(ids)), np.zeros(len(ids), dtype=int)
     cosine = np.einsum("ij,ikj->ik", direction, layer.directions[ids])
     costs = np.where(cosine >= min_cos, layer.costs[ids], np.inf)
@@ -263,17 +270,21 @@ def _compact(pool, width):
     return pool[np.r_[:nearest, extra]]
 
 
-def _start(xy, limits):
+def _start(xy, limits, heading=None):
     start = _HeadingLayer(0, xy, limits.heading_bins)
     start.costs[0, 0] = 0.
+    if heading is not None:
+        start.directions[0, 0] = heading
     return start
 
 
 def meet_in_middle(pools, evaluator, limits, cap, stats, attempt, check):
     """Retry a failed one-way connection with independently ranked prefixes and suffixes."""
+    p = evaluator.problem
     compact = [_compact(x, limits.join_width) for x in pools]
     sides = [compact, compact[::-1]]
-    branches = [[_start(side[0], limits)] for side in sides]
+    headings = [p.start_heading, None if p.end_heading is None else -p.end_heading]
+    branches = [[_start(side[0], limits, heading)] for side, heading in zip(sides, headings)]
     sizes = [len(side[1]) for side in sides]
     last = len(pools) - 1
     while sum(len(b) - 1 for b in branches) < last - 1:

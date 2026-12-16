@@ -7,9 +7,10 @@ import { isIcingThresholds, type IcingThresholds } from "./routing_engineering.j
 
 export const FAVORITE_ROUTE_PREFIX = "favorite-route:";
 export type RouteFavorite = { id: string; scene_id: string; points: LngLat[]; created_at: string; experiment_id?: string | null; route_id?: string | null; geometry_hash?: string | null; updated_at?: string | null };
+type Checkpoint = {entry: LngLat; exit: LngLat};
 export type FavoriteSnapshot = {
   report: RoutingSolution;
-  parameters: Record<string, number | null | string | IcingThresholds | IcingMultipliers>;
+  parameters: Record<string, number | null | string | IcingThresholds | IcingMultipliers | Checkpoint>;
   data_version: Record<string, string>;
 };
 export type RouteFavoriteDetail = RouteFavorite & {snapshot: FavoriteSnapshot | null};
@@ -21,6 +22,13 @@ export function snapshotRoute(route: RoutingSolution, task?: Record<string, unkn
     "existing_line_crossing_buffer_m", "building_clearance_filter_m", "building_clearance_target_m"]) {
     const value = task?.[key];
     if (value === null || typeof value === "number") parameters[key] = value;
+  }
+  const pair = task?.checkpoint as Checkpoint | undefined;
+  if (pair && [pair.entry, pair.exit].every(p => Number.isFinite(p?.lng) && Number.isFinite(p?.lat))) {
+    parameters.checkpoint = pair;
+  }
+  if (task?.terrain_classification_mode === "disk_max_slope" || task?.terrain_classification_mode === "dem_semantic_fusion") {
+    parameters.terrain_classification_mode = task.terrain_classification_mode;
   }
   if (task?.engineering_rules_version === 1) {
     if (typeof task.icing_map_version === "string") parameters.icing_map_version = task.icing_map_version;

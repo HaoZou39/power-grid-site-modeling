@@ -6,14 +6,14 @@ import numpy as np
 import torch
 
 from .building_clearance import capped_gaps
-from .tensor_types import TowerBatch, connected_points
+from .tensor_types import TensorEvaluationBatch, TowerBatch, connected_points
 from .compiled_evaluator import CompiledRouteEvaluator, VIOLATION_NAMES, total_violation
 from .evaluator import RouteEvaluator, tower_cache_budget
 from .geometry import DISTANCE_TOL_M
 from .device_memory import require_workspace
 from .existing_lines import CENTERLINE_RASTER_SLACK_M, tower_hits_existing_line
 from .tensor_crossing_cache import CrossingSpanCache
-from .tensor_geometry import (_distance_bounds, boxes_meet_zones, clearance_miss, crossing_lengths,
+from .tensor_geometry import (_distance_bounds, boxes_meet_zones, center_terrain_classes, clearance_miss, crossing_lengths,
                               crossing_lengths_reusing_spans, disk_terrain_classes, sample_dem, tower_flags)
 from .pricing import TURN_TOL_RAD
 from .icing import UNCLASSIFIED_BAND
@@ -109,6 +109,10 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
                             if self.device.type == "cpu" and self._has_crossing_mask and capacity else None)
         self.start = torch.tensor(np.asarray(problem.start), device=self.device, dtype=torch.float64)
         self.end = torch.tensor(np.asarray(problem.end), device=self.device, dtype=torch.float64)
+        self.start_heading = (torch.tensor(np.asarray(problem.start_heading), device=self.device, dtype=torch.float64)
+                              if problem.start_heading is not None else None)
+        self.end_heading = (torch.tensor(np.asarray(problem.end_heading), device=self.device, dtype=torch.float64)
+                            if problem.end_heading is not None else None)
         self.blocked_distance = self._distance_tensor(problem.blocked_distance)
         self.missing_distance = self._distance_tensor(problem.missing_distance)
         self.tower_zone_distance = self._distance_tensor(problem.tower_zone_distance) if problem.no_tower_zones else None
@@ -207,8 +211,27 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
             band = torch.where(known, band, UNCLASSIFIED_BAND)
         return self.ice_rates[tower_type, band], critical
 
+    def _checkpoint_numeric(self, batch, with_details):
+        # Whole routes use the exact checkpoint exemptions. Segment searches stay on the device.
+        records = self._reference.evaluate_many(batch.routes(), details=with_details)
+        exact = TensorEvaluationBatch.from_records(records, self.device, len(self.problem.objective_names))
+        near = torch.zeros(len(records), dtype=torch.bool, device=self.device)
+        if not with_details:
+            return exact.objectives, exact.violations, near
+        width = batch.xy.shape[1]
+        elevations = np.zeros((len(records), width + 2))
+        spans = np.zeros((len(records), width + 1, 3))
+        for i, row in enumerate(records):
+            elevations[i, :len(row.elevations)] = row.elevations
+            spans[i, :len(row.spans)] = [
+                (s["horizontal_m"], s["length_3d_m"], s["crossing_3d_m"]) for s in row.spans
+            ]
+        return exact.objectives, exact.violations, batch.xy.new_tensor(elevations), batch.xy.new_tensor(spans), near
+
     @torch.no_grad()
     def numeric(self, batch, *, with_details=True):
+        if self.problem.checkpoint is not None:
+            return self._checkpoint_numeric(batch, with_details)
         p, c = self.problem, self.problem.constraints
         xy, counts = batch.xy, batch.counts
         require_workspace(xy.device, 4 * self.workspace_bytes + xy.numel() * 64, self.config.gpu_memory_budget_mib)
@@ -241,7 +264,14 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         near = torch.zeros(len(xy), device=xy.device, dtype=torch.bool)
         tower_points = xy[tower_valid]
         outside, hit, missing, critical = self.tower_flags(tower_points)
-        terrain, pricing_near = disk_terrain_classes(self.pricing_terrain, tower_points, c.tower_radius_m, self.workspace_bytes)
+        if p.terrain_classification_mode == "dem_semantic_fusion":
+            terrain, pricing_near = center_terrain_classes(self.pricing_terrain, tower_points)
+            if p.missing_distance is not None:
+                peak, boundary = disk_terrain_classes(self.pricing_terrain, tower_points, c.tower_radius_m, self.workspace_bytes)
+                missing |= peak == 2
+                pricing_near |= boundary
+        else:
+            terrain, pricing_near = disk_terrain_classes(self.pricing_terrain, tower_points, c.tower_radius_m, self.workspace_bytes)
         missing |= outside | (terrain == 2)
         critical |= pricing_near
         pricing = p.tower_pricing
@@ -294,6 +324,21 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         values[:, 6] = torch.where(tower_valid & (excess_turn > 1e-12), excess_turn, 0).sum(1)
         near |= (spans_valid & ((excess - DISTANCE_TOL_M).abs() <= 128 * torch.finfo(xy.dtype).eps * horizontal.clamp_min(c.max_span_m))).any(1)
         near |= (tower_valid & ((excess_turn - 1e-12).abs() <= 128 * torch.finfo(xy.dtype).eps)).any(1)
+        max_turn_rad = math.radians(c.max_turn_deg)
+        if self.start_heading is not None:
+            sh = self.start_heading
+            u0 = unit[:, 0]
+            first_ok = spans_valid[:, 0] & (horizontal[:, 0] > 0)
+            ex0 = torch.atan2((sh[0] * u0[:, 1] - sh[1] * u0[:, 0]).abs(), sh[0] * u0[:, 0] + sh[1] * u0[:, 1]) - max_turn_rad
+            values[:, 6] += torch.where(first_ok & (ex0 > 1e-12), ex0, 0)
+            near |= first_ok & ((ex0 - 1e-12).abs() <= 128 * torch.finfo(xy.dtype).eps)
+        if self.end_heading is not None:
+            eh = self.end_heading
+            un = unit[rows, counts]
+            last_ok = horizontal[rows, counts] > 0
+            exn = torch.atan2((un[:, 0] * eh[1] - un[:, 1] * eh[0]).abs(), un[:, 0] * eh[0] + un[:, 1] * eh[1]) - max_turn_rad
+            values[:, 6] += torch.where(last_ok & (exn > 1e-12), exn, 0)
+            near |= last_ok & ((exn - 1e-12).abs() <= 128 * torch.finfo(xy.dtype).eps)
         within = point_valid & (points >= 0).all(-1) & (points[..., 0] <= p.frame.width) & (points[..., 1] <= p.frame.height)
         crossings = xy.new_zeros(horizontal.shape)
         if self._has_crossing_mask:
@@ -355,7 +400,6 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
 
     @torch.no_grad()
     def evaluate_tensors(self, batch):
-        from .tensor_types import TensorEvaluationBatch
         from .compiled_evaluator import violation_sum
         if batch.xy.device != self.device or batch.xy.dtype != torch.float64:
             raise ValueError("native routing evaluation requires float64 on the evaluator device")
@@ -389,6 +433,8 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
                                        for name in ("objectives", "violations", "violation")))
 
     def evaluate_many(self, routes, *, details=True):
+        if self.problem.checkpoint is not None:
+            return self._reference.evaluate_many(routes, details=details)
         results = []
         for begin in range(0, len(routes), self.config.evaluation_batch_size):
             selected = routes[begin:begin + self.config.evaluation_batch_size]

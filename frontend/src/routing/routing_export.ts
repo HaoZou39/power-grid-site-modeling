@@ -54,13 +54,13 @@ const CSV_ROLE = { start: "起点", tower: "塔位", end: "终点" } as const;
 
 function geographicPoint(frame: ReturnType<typeof siteFrameFromInfo>, point: RoutingSolution["points"][number]) {
   const { lng, lat } = routingPointLocation(point, frame);
-  return { longitude_deg: Number(lng.toFixed(6)), latitude_deg: Number(lat.toFixed(6)), z: point.z, role: point.role, ...(point.tower_type_override ? { tower_type_override: point.tower_type_override } : {}) };
+  return { longitude_deg: Number(lng.toFixed(6)), latitude_deg: Number(lat.toFixed(6)), z: point.z, role: point.role, ...(point.tower_type_override ? { tower_type_override: point.tower_type_override } : {}), ...(point.fixed_checkpoint ? { fixed_checkpoint: true } : {}) };
 }
 
 function csvGeographicPoint(frame: ReturnType<typeof siteFrameFromInfo>, point: RoutingSolution["points"][number]) {
   const { lng, lat } = routingPointLocation(point, frame);
   const elevation = typeof point.z === "number" && Number.isFinite(point.z) ? Number(point.z.toFixed(2)) : null;
-  return { 经度: Number(lng.toFixed(6)), 纬度: Number(lat.toFixed(6)), 高程: elevation, 类型: CSV_ROLE[point.role] ?? point.role };
+  return { 经度: Number(lng.toFixed(6)), 纬度: Number(lat.toFixed(6)), 高程: elevation, 类型: CSV_ROLE[point.role] ?? point.role, ...(point.fixed_checkpoint ? { 卡口固定塔: true } : {}) };
 }
 
 function reviewedMeasure(pending: boolean, value: unknown, digits: number): string {

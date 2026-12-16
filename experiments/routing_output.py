@@ -21,7 +21,7 @@ from modeling.routing.types import EXISTING_LINE_CROSSINGS
 from modeling.routing.context import RoutingProblem
 from modeling.routing.evaluator import RouteEvaluator, tower_cache_budget
 from modeling.routing.existing_lines import existing_line_report
-from modeling.routing.geometry import turn_report
+from modeling.routing.geometry import checkpoint_tower_indices, turn_report
 from modeling.routing.building_clearance import clearance_report
 
 
@@ -59,6 +59,20 @@ def engineering_clearance_fields(problem):
             "edge_conductor_clearance_status": "pending_verification"}
 
 
+def checkpoint_report_fields(problem) -> dict:
+    if problem.checkpoint is None:
+        return {}
+    ta, tb = problem.checkpoint
+    ta_lng, ta_lat = problem.frame.to_wgs84((float(ta[0]), float(ta[1])))
+    tb_lng, tb_lat = problem.frame.to_wgs84((float(tb[0]), float(tb[1])))
+    return {
+        "checkpoint": {
+            "entry": {"x": float(ta[0]), "y": float(ta[1]), "longitude_deg": ta_lng, "latitude_deg": ta_lat},
+            "exit": {"x": float(tb[0]), "y": float(tb[1]), "longitude_deg": tb_lng, "latitude_deg": tb_lat},
+        }
+    }
+
+
 def evaluated_route_report(problem, route, evaluation, route_id, *, is_pareto, saved=None):
     saved = evaluation if saved is None else saved
     points = route.points(problem.start, problem.end)
@@ -71,6 +85,11 @@ def evaluated_route_report(problem, route, evaluation, route_id, *, is_pareto, s
         objectives[EXISTING_LINE_CROSSINGS] = lines[EXISTING_LINE_CROSSINGS]
     geometry = route_geometry_fields(asdict(problem.frame), [
         {"x": x, "y": y, "z": z} for (x, y), z in zip(points, evaluation.elevations, strict=True)])
+    if problem.checkpoint is not None:
+        cp_indices = checkpoint_tower_indices(route.towers, problem.checkpoint)
+        if cp_indices is not None:
+            for idx in cp_indices:
+                geometry["points"][idx + 1]["fixed_checkpoint"] = True
     costs = evaluation.tower_costs
     if problem.icing_profile is not None:
         costs = [{**cost, **problem.icing_profile.tower_record((point["longitude_deg"], point["latitude_deg"]), point["z"])}
@@ -97,7 +116,8 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
             "tortuosity_k": reports[index]["tortuosity_k"], "min_building_clearance_m": reports[index]["min_building_clearance_m"],
             "is_feasible": evaluation.is_feasible, "is_pareto": True, **evaluation.violations})
 
-    header = {**engineering_clearance_fields(problem), "schema_version": 1, "problem_type": "routing", "scene_name": form["scene_name"],
+    header = {**engineering_clearance_fields(problem), **checkpoint_report_fields(problem),
+              "schema_version": 1, "problem_type": "routing", "scene_name": form["scene_name"],
               "objective_names": problem.objective_names, "building_clearance_target_m": problem.building_clearance_target_m,
               "building_clearance_filter_m": problem.building_clearance_filter_m,
               "frame": asdict(problem.frame), "data_version": metadata["data_version"]}
@@ -134,7 +154,8 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
                         repository / "data/reference" / f"{problem.icing_profile.version}.geojson"])
     source_hashes = {str(path.relative_to(repository)): hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(sources)}
     output_s = time.perf_counter() - write_started
-    write_routing_json(directory / "run_summary.json", {**engineering_clearance_fields(problem), "schema_version": 1, "problem_type": "routing",
+    write_routing_json(directory / "run_summary.json", {**engineering_clearance_fields(problem),
+        **checkpoint_report_fields(problem), "schema_version": 1, "problem_type": "routing",
         "algorithm": "routing_nsga2", "scene_name": form["scene_name"], "experiment_name": form["experiment_name"],
         **auto_marker_fields(form["scene_name"], "routing"),
         "building_clearance_target_m": problem.building_clearance_target_m,

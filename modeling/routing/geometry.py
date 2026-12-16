@@ -146,6 +146,28 @@ def turn_angles(points: np.ndarray) -> np.ndarray:
     return np.arctan2(np.abs(cross), dot)
 
 
+def heading_turn_angle(a: np.ndarray, b: np.ndarray) -> float:
+    """Horizontal deflection angle in radians between two direction vectors (0 if either is zero)."""
+    la, lb = float(np.linalg.norm(a)), float(np.linalg.norm(b))
+    if la == 0.0 or lb == 0.0:
+        return 0.0
+    ua, ub = a / la, b / lb
+    return math.atan2(abs(float(ua[0] * ub[1] - ua[1] * ub[0])), float(ua[0] * ub[0] + ua[1] * ub[1]))
+
+
+def checkpoint_tower_indices(towers: np.ndarray, checkpoint: tuple[np.ndarray, np.ndarray] | None,
+                             *, atol: float = 1e-5) -> tuple[int, int] | None:
+    """Return 0-based tower indices (i, i + 1) matching the ordered checkpoint pair (T_a, T_b)."""
+    if checkpoint is None or len(towers) < 2:
+        return None
+    entry, exit_ = checkpoint
+    for index in range(len(towers) - 1):
+        if (np.allclose(towers[index], entry, rtol=0, atol=atol)
+                and np.allclose(towers[index + 1], exit_, rtol=0, atol=atol)):
+            return index, index + 1
+    return None
+
+
 def turn_report(points: np.ndarray) -> dict:
     angles = np.degrees(turn_angles(points))
     peak = int(np.argmax(angles)) if angles.size else None

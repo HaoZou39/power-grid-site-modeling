@@ -131,22 +131,35 @@ class BuildingIndex(LanduseCellIndex):
 
 
 def clearance_report(problem, towers):
+    from .geometry import checkpoint_tower_indices
     target = problem.clearance_distance
     radius = problem.constraints.tower_radius_m
-    index = problem.report_building_index if len(towers) else None
+    cp_pair = checkpoint_tower_indices(towers, problem.checkpoint)
+    free_mask = np.ones(len(towers), dtype=bool)
+    if cp_pair is not None:
+        free_mask[list(cp_pair)] = False
+    free_towers = towers[free_mask]
+    index = problem.report_building_index if len(free_towers) else None
     report = {}
     if target is not None:
-        gaps = index.gaps(towers, radius, target) if index is not None else np.empty(0)
-        minimum = float(gaps.min(initial=target))
+        if index is not None:
+            gaps = np.full(len(towers), target, dtype=float)
+            gaps[free_mask] = index.gaps(free_towers, radius, target)
+            free_gaps = gaps[free_mask]
+        else:
+            gaps = np.full(len(towers), target, dtype=float) if len(towers) else np.empty(0)
+            free_gaps = np.empty(0)
+        minimum = float(free_gaps.min(initial=target))
         below_target = minimum < target
+        nearest_idx = int(np.flatnonzero(free_mask)[int(free_gaps.argmin())]) + 1 if below_target else None
         report["building_clearance"] = {
             "target_m": target, "capped_tower_gaps_m": gaps.tolist(),
             "nearest_tower_gap_m": minimum if below_target else None,
             "status": ("no_towers" if index is None else "no_buildings" if index.empty
                        else "below_target" if below_target else "met"),
-            "nearest_tower": int(gaps.argmin()) + 1 if below_target else None,
+            "nearest_tower": nearest_idx,
         }
         if below_target:
             return {**report, "min_building_clearance_m": minimum}
-    report["min_building_clearance_m"] = index.minimum_gap(towers, radius) if index is not None else None
+    report["min_building_clearance_m"] = index.minimum_gap(free_towers, radius) if index is not None else None
     return report

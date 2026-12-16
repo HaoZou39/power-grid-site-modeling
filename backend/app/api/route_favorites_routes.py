@@ -4,6 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, Vali
 from backend.app.api.favorites_routes import _validate_scene, _writable_scene
 from backend.app.infrastructure.route_favorites import scene_routing_frame
 from experiments.route_favorite_snapshot import archived_favorite_snapshots, favorite_snapshot, same_favorite_points
+from config.routing_task import CheckpointSpan
 from config.routing_engineering import IcingCostMultipliers, validate_icing_thresholds
 from plugins.routing_reevaluation_plugin import SubmittedPoint
 
@@ -20,6 +21,7 @@ class FavoriteSpan(BaseModel):
     model_config = ConfigDict(extra="allow", allow_inf_nan=False)
     __pydantic_extra__: dict[str, float | None]
     highrise_clearance: dict[str, float | str] | None = None
+    checkpoint_exempt: bool | None = None
 
 
 class FavoriteRouteReport(BaseModel):
@@ -53,7 +55,7 @@ class FavoriteRouteReport(BaseModel):
 class FavoriteSnapshot(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     report: FavoriteRouteReport
-    parameters: dict[str, float | str | IcingCostMultipliers | dict[str, dict[str, list[float]]] | None] = Field(default_factory=dict)
+    parameters: dict[str, float | str | CheckpointSpan | IcingCostMultipliers | dict[str, dict[str, list[float]]] | None] = Field(default_factory=dict)
     data_version: dict[str, str | None] = Field(default_factory=dict)
 
 
@@ -63,7 +65,13 @@ class FavoriteSnapshot(BaseModel):
         for key, value in parameters.items():
             if value is None:
                 continue
-            if key == "icing_thresholds_m":
+            if key == "checkpoint":
+                if not isinstance(value, CheckpointSpan):
+                    raise ValueError("收藏卡口必须包含入口塔和出口塔。")
+            elif key == "terrain_classification_mode":
+                if value not in ("disk_max_slope", "dem_semantic_fusion"):
+                    raise ValueError("收藏线路的山地判定口径无效。")
+            elif key == "icing_thresholds_m":
                 validate_icing_thresholds(value)
             elif key == "icing_cost_multipliers":
                 TypeAdapter(IcingCostMultipliers).validate_python(value)
@@ -152,7 +160,8 @@ def create_favorite(scene_id: str, payload: RouteFavoriteCreate, request: Reques
                 digest = geometry_hash(report["points"])
                 if payload.geometry_hash and payload.geometry_hash != digest:
                     raise ValueError("线路工程报告与提交的几何标识不一致。")
-                snapshot = favorite_snapshot(report, payload.snapshot.parameters, payload.snapshot.data_version)
+                parameters = payload.snapshot.model_dump(include={"parameters"})["parameters"]
+                snapshot = favorite_snapshot(report, parameters, payload.snapshot.data_version)
         except (ValueError, FileNotFoundError) as exc:
             raise HTTPException(422, detail={"code": "invalid_route", "message": str(exc)}) from exc
         return request.app.state.route_favorite_repository.create(

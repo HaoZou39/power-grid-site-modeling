@@ -161,3 +161,23 @@ def test_fewer_towers_take_priority_over_first_shortest_guide(monkeypatch):
     monkeypatch.setattr(graph, "directional_chains", lambda *args: iter([("heading", few), ("heading", other)]))
     ranked = graph.ranked_chains(None, None, None, [], None, lambda: None)
     assert [name for name, _ in ranked] == ["heading", "shortest", "heading"]
+
+
+@pytest.mark.parametrize(("entry_x", "segment"), [(21., "prefix"), (5., "suffix")])
+def test_checkpoint_keeps_proof_for_mandatory_segment(entry_x, segment):
+    p = make_problem(no_cross_zones=WALL)
+    checkpoint = np.array([entry_x, 8.]), np.array([entry_x + 3., 8.])
+    messages = []
+    result = routing_search(replace(p, checkpoint=checkpoint), small_config(),
+                            lambda _p, _stage, message: messages.append(message))
+    assert result.stop_reason == "engineering_disconnected"
+    assert not result.routes and not result.published_indices
+    info = result.execution["checkpoint"]
+    assert info["disconnected_segment"] == segment
+    proof = result.execution["initialization_recovery"]["feasibility_check"]
+    assert proof["status"] == "disconnected" and proof["reason"] == "span_barrier"
+    if segment == "prefix":
+        assert info.get("suffix") is None and result.generation_count == 0
+        assert not any("后段（" in message for message in messages)
+    else:
+        assert result.generation_count == info["prefix"]["generation_count"] > 0

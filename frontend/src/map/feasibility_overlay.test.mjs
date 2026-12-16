@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { LatestOverlayRequest, feasibilityCacheKey, feasibilityRequest, replaceOverlayObjectUrl } from "../../.tmp-problem-snapshot/map/feasibility_overlay.js";
+import { terrainOverlayRequest, visibleOverlayUrl, LatestOverlayRequest, feasibilityCacheKey, feasibilityRequest, replaceOverlayObjectUrl } from "../../.tmp-problem-snapshot/map/feasibility_overlay.js";
 import { SiteEdit } from "../../.tmp-problem-snapshot/map/site_edit.js";
 
 const edit = new SiteEdit()
@@ -47,3 +47,19 @@ assert.deepEqual(revoked, ["blob:first"]);
 url = replaceOverlayObjectUrl(url, null, (value) => revoked.push(value));
 assert.equal(url, null);
 assert.deepEqual(revoked, ["blob:first", "blob:second"]);
+
+
+const preview = terrainOverlayRequest("demo", 1, "r1", "15");
+const rendered = {key: preview.key, url: "blob:15"};
+assert.equal(visibleOverlayUrl(rendered, preview.key), "blob:15");
+assert.deepEqual(terrainOverlayRequest("demo", 1, "r1", " 15.0 "), preview);
+assert.equal(terrainOverlayRequest("demo", 1, "r1", "").slope, null);
+for (const slope of ["-1", "100", "NaN"]) {
+  assert.equal(terrainOverlayRequest("demo", 1, "r1", slope), null);
+}
+for (const key of [null, terrainOverlayRequest("demo", 1, "r2", "15").key,
+  terrainOverlayRequest("demo", 1, "r1", "30").key, terrainOverlayRequest("demo", 2, "r1", "15").key,
+  terrainOverlayRequest("other", 1, "r1", "15").key]) {
+  assert.equal(visibleOverlayUrl(rendered, key), null);
+}
+assert.equal(visibleOverlayUrl(null, preview.key), null);

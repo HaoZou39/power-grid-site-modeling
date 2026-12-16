@@ -250,6 +250,7 @@ API 层不读取算法代码，Worker 不处理 HTTP，插件不读取数据库�
 - `GET /api/v1/scenes/{scene_id}/obstacle-overlay`
 - `GET /api/v1/scenes/{scene_id}/map-layers`
 - `GET /api/v1/scenes/{scene_id}/dem-overlay`
+- `GET /api/v1/scenes/{scene_id}/terrain-classification-overlay`（选线山地/平地判定只读参考图，接受 `mountain_slope_deg`）
 - `GET /api/v1/scenes/{scene_id}/road-segments`
 - `GET /api/v1/scenes/{scene_id}/admin-boundaries`
 - `POST /api/v1/scenes/{scene_id}/data-import/preview`（multipart：可选 farmland、roads，外部道路须 provider）
@@ -352,6 +353,8 @@ Worker 的每个进度检查点通过一次带 running 状态条件的原子更�
 `GET /api/v1/scenes/{scene_id}/building-clusters` 读取当前已确认区域与生成参数，`POST .../preview` 生成或读取该场景候选，`PUT .../selection` 按预览版本、上次生效版本与候选编号原子发布选择。过期预览或其他窗口已提交新选择时返回冲突。任务入队、普通另存均在场景锁内解析生效区域，与手绘约束分开记录。场景区域接口 `GET/PATCH /api/v1/scenes/{scene_id}/regions?catalog=true` 返回同一场景锁内的区域清单和楼群复核版本。已确认的每片楼群以一个 `building_cluster` 区域出现，保留外环和孔洞。擦除指定楼群时校验复核版本；对已有 API 客户端的恢复请求，服务端核验原删除操作。两条避让规则随同一条记录原子更新。显式重新发布选择或底图版本变化后，过期的撤销请求返回冲突。已有场景直接读取原选择文件。
 
 ## 线路收藏接入
+
+带卡口的来源案例在重评、升级另存和工作区保存时固定卡口配置及两塔顺序。后端同时核对来源配置与每条提交几何，拒绝漏传、替换或移除卡口，也禁止给原本无卡口的来源追加豁免。收藏工程参数保留有序的 `checkpoint.entry` 和 `checkpoint.exit` 经纬度。无卡口的历史快照继续省略此字段。筛选案例使用快照内的任务，早期仅含候选编号或坐标网格的快照沿用来源配置。坐标网格可附带 `frame_id`，还原投影只取坐标系、仿射变换和宽高。
 
 选线提交、固定线路重评和普通另存在同一场景锁内读取手绘禁区、收藏线路、已确认楼群及当前共享电力线。重评同时记录每条线路应排除的自身收藏编号。任务回放和离线验证沿用已记录的来源，包括明确记录的空来源。缺少来源字段的旧配置才在运行时补齐。收藏线路的几何和来源绑定在入队时冻结。写入重评报告前先在收藏数据库登记待同步记录，案例发布后按同一编辑标识和原收藏绑定更新几何与报告，在同一 SQLite 事务清除记录。进程中断后，读取场景收藏或修改、删除来源案例时核对发布状态，恢复已经发布的编辑。接口、字段、作用域及生命周期以 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`「收藏线路」为准。
 

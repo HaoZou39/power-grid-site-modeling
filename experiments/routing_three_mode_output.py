@@ -23,10 +23,13 @@ from algorithms.routing.three_mode import (
 from config.project_config import load_default_config
 from algorithms.routing.types import RoutingResult
 from experiments.case_artifacts import number_routing_routes
-from experiments.routing_output import build_route_report, engineering_clearance_fields, evaluated_route_report, write_routing_json
+from experiments.routing_output import (
+    build_route_report, checkpoint_report_fields, engineering_clearance_fields, evaluated_route_report, write_routing_json,
+)
 from modeling.routing.building_clearance import reference_gaps
 from modeling.routing.context import RoutingProblem
 from modeling.routing.evaluator import RouteEvaluator, tower_cache_budget
+from modeling.routing.geometry import checkpoint_tower_indices
 from modeling.routing.types import EXISTING_LINE_CROSSINGS, Route
 
 logger = logging.getLogger("site-modeling.routing-three-mode")
@@ -193,7 +196,8 @@ def write_three_mode_outputs(directory: Path, problem: RoutingProblem, result: R
     try:
         geometries, portfolio, screened = build_from_result(problem, result, form, reporter, reports, evaluator)
         header = {
-            **engineering_clearance_fields(problem), "schema_version": 1, "problem_type": "routing", "scene_name": form["scene_name"],
+            **engineering_clearance_fields(problem), **checkpoint_report_fields(problem),
+            "schema_version": 1, "problem_type": "routing", "scene_name": form["scene_name"],
             "objective_names": problem.objective_names, "building_clearance_target_m": problem.building_clearance_target_m,
               "building_clearance_filter_m": problem.building_clearance_filter_m,
             "frame": header_frame(problem), "data_version": metadata["data_version"],
@@ -295,9 +299,16 @@ def _screened_refined_front(problem, candidates, originals):
     threshold = problem.building_clearance_filter_m
     for variant in variants:
         towers = np.array([[p["x"], p["y"]] for p in variant["points"][1:-1]], dtype=float).reshape(-1, 2)
-        gaps = reference_gaps(problem.landuse, towers, problem.constraints.tower_radius_m, threshold)
-        if np.any(gaps < threshold):
-            raise RuntimeError(f"精修后的路线未达到建筑净距门槛：{variant['id']}")
+        if problem.checkpoint is not None and len(towers) >= 2:
+            indices = checkpoint_tower_indices(towers, problem.checkpoint)
+            if indices is not None:
+                keep = np.ones(len(towers), dtype=bool)
+                keep[list(indices)] = False
+                towers = towers[keep]
+        if len(towers):
+            gaps = reference_gaps(problem.landuse, towers, problem.constraints.tower_radius_m, threshold)
+            if np.any(gaps < threshold):
+                raise RuntimeError(f"精修后的路线未达到建筑净距门槛：{variant['id']}")
     indices = routing_front_indices(_values(variants, problem.objective_names), np.ones(len(variants), dtype=bool))
     screened = [refined[i] for i in indices]
     # Shared IDs keep their original display numbers. Additional IDs continue the sequence.

@@ -29,6 +29,9 @@ export function LayerPanel({
   feasibilityVisible,
   feasibilityPreparing,
   feasibilityRefreshing = false,
+  terrainVisible = false,
+  terrainPreparing = false,
+  terrainError = "",
   farmlandVisible,
   farmlandDeleting,
   onClose,
@@ -38,6 +41,7 @@ export function LayerPanel({
   onToggleRoads,
   onToggleRegion,
   onToggleFeasibility,
+  onToggleTerrain,
   onToggleFarmland,
   onReplaceFarmland,
   onDeleteFarmland,
@@ -69,6 +73,9 @@ export function LayerPanel({
   feasibilityVisible: boolean;
   feasibilityPreparing: boolean;
   feasibilityRefreshing?: boolean;
+  terrainVisible?: boolean;
+  terrainPreparing?: boolean;
+  terrainError?: string;
   farmlandVisible: boolean;
   farmlandDeleting: boolean;
   onClose: () => void;
@@ -78,6 +85,7 @@ export function LayerPanel({
   onToggleRoads: () => void;
   onToggleRegion: (kind: keyof RegionVisibility) => void;
   onToggleFeasibility: () => void;
+  onToggleTerrain?: () => void;
   onToggleFarmland: () => void;
   onReplaceFarmland: () => void;
   onDeleteFarmland: () => void;
@@ -152,6 +160,25 @@ export function LayerPanel({
                   />
                 </label>
               </div>
+            )}
+            {routing && (
+              <>
+                <LayerSwitch
+                  label="山地/平地判定"
+                  checked={terrainVisible}
+                  disabled={!sceneReady || !demAvailable}
+                  swatch="terrain-classification"
+                  onChange={() => onToggleTerrain?.()}
+                />
+                {terrainPreparing && <p className="layer-status">正在生成山地/平地判定…</p>}
+                {!terrainPreparing && terrainError && <p className="layer-status error">{terrainError}</p>}
+                {!terrainPreparing && !terrainError && terrainVisible && (
+                  <div className="terrain-legend" aria-label="山地/平地判定图例">
+                    <span><i className="mountain" />山地</span>
+                    <span><i className="flat" />平地（透明）</span>
+                  </div>
+                )}
+              </>
             )}
           </LayerGroup>
 

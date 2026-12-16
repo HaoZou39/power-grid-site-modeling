@@ -408,6 +408,11 @@ pre { overflow: auto; padding: 14px; background: #f4f8f9; border-radius: 10px; f
 .feasibility-legend i { width: 11px; height: 11px; border: 1px solid rgba(255,255,255,.35); border-radius: 2px; }
 .feasibility-legend .allowed { background: rgba(45,184,138,.55); }
 .feasibility-legend .blocked { background: rgba(235,98,109,.75); }
+.terrain-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 6px 0 2px 25px; color: var(--muted); font-size: 12px; }
+.terrain-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.terrain-legend i { width: 11px; height: 11px; border: 1px solid rgba(255,255,255,.35); border-radius: 2px; }
+.terrain-legend .mountain { background: rgba(242,140,56,.75); }
+.terrain-legend .flat { background: transparent; }
 .layer-switch { display: grid; grid-template-columns: 18px 16px minmax(0, 1fr); align-items: center; gap: 8px; min-width: 0; min-height: 28px; font-size: 13px; cursor: pointer; }
 .landuse-layer-grid .layer-switch { gap: 5px; }
 .landuse-layer-grid .layer-switch span { white-space: nowrap; }
@@ -423,6 +428,7 @@ pre { overflow: auto; padding: 14px; background: #f4f8f9; border-radius: 10px; f
 .layer-swatch.osm-road { height: 3px; background: #76e6ff; border: 0; border-radius: 0; }
 .layer-swatch.admin-boundary { height: 3px; background: linear-gradient(90deg, #efecf8 0 55%, transparent 55% 70%, #cfc9e6 70%); border: 0; border-radius: 0; }
 .layer-swatch.construction-feasibility { background: linear-gradient(90deg, rgba(45,184,138,.75) 0 50%, rgba(235,98,109,.85) 50%); }
+.layer-swatch.terrain-classification { background: linear-gradient(90deg, rgba(242,140,56,.85) 0 50%, transparent 50%); }
 .layer-swatch.exclusion { background: #ff5a6a; }
 .layer-swatch.routing-tower { background: #a96432; }
 .layer-swatch.feasible { background: #3dd68c; }

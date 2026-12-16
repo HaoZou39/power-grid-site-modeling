@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from functools import cached_property
 import math
-from typing import Sequence
+from typing import Literal, Sequence
 
 import numpy as np
 from shapely.geometry import Polygon
@@ -13,6 +13,7 @@ from shapely.geometry import Polygon
 from config.project_config import TowerPricing, load_default_config
 from .icing import IcingProfile, SceneIcingCosts
 from .geometry import slope_degrees
+from .terrain_classification import classify_dem_semantic_terrain
 from modeling.road_control import highway_building_buffer, rasterize_osm_centerlines, road_building_buffer
 from .building_clearance import BuildingIndex, LanduseCellIndex
 from .clearance import center_distance, covered_zone_mask
@@ -78,10 +79,15 @@ class RoutingProblem:
     building_cluster_ids: tuple[str, ...] = ()
     highrise_clearance_m: float = 0.
     engineering_rules_version: int | None = None
+    terrain_classification_mode: Literal["disk_max_slope", "dem_semantic_fusion"] = "disk_max_slope"
 
     tower_pricing: TowerPricing = load_default_config().routing_tower_pricing
 
     icing_profile: IcingProfile | None = None
+    checkpoint: tuple[np.ndarray, np.ndarray] | None = None
+    start_heading: np.ndarray | None = None
+    end_heading: np.ndarray | None = None
+    _cached_pricing_terrain: tuple | None = field(default=None, repr=False, compare=False)
 
     @property
     def icing_price_limit_m(self):
@@ -93,22 +99,38 @@ class RoutingProblem:
             return None
         return SceneIcingCosts(self.frame, self.icing_profile)
 
-    @cached_property
+    @property
     def pricing_terrain(self):
-        """Closed-disk maximum of these classes gives plain (0), mountain (1), or unknown (2)."""
-        terrain = np.empty(self.dem.shape, dtype=np.uint8)
+        """Plain (0), mountain (1), or unknown (2) according to terrain_classification_mode."""
+        key_slope = float(self.tower_pricing.mountain_slope_deg)
+        cached = self._cached_pricing_terrain
+        if (cached is not None and cached[0] is self.dem and cached[1] is self.landuse
+                and cached[2] == self.terrain_classification_mode and cached[3] == key_slope):
+            return cached[4]
+        fusion = self.terrain_classification_mode == "dem_semantic_fusion"
+        terrain = (classify_dem_semantic_terrain(self.dem, self.landuse, key_slope)
+                   if fusion else np.empty(self.dem.shape, dtype=np.uint8))
+        # A missing neighbor outside the disk can invalidate a slope inside it.
         if min(terrain.shape) < 2:
             terrain.fill(2)
-            return readonly(terrain)
-        for start in range(0, len(terrain), 256):
-            stop = min(start + 256, len(terrain))
-            top = max(0, start - 1)
-            slopes = slope_degrees(self.dem[top:stop + 1])[start - top:stop - top]
-            valid = np.isfinite(slopes) & np.isfinite(self.dem[start:stop])
-            terrain[start:stop] = np.where(valid, slopes >= self.tower_pricing.mountain_slope_deg, 2)
-        return readonly(terrain)
+        elif not fusion or self.missing_distance is not None:
+            for start in range(0, len(terrain), 256):
+                stop = min(start + 256, len(terrain))
+                top = max(0, start - 1)
+                slopes = slope_degrees(self.dem[top:stop + 1])[start - top:stop - top]
+                valid = np.isfinite(slopes) & np.isfinite(self.dem[start:stop])
+                if fusion:
+                    terrain[start:stop][~valid] = 2
+                else:
+                    terrain[start:stop] = np.where(valid, slopes >= key_slope, 2)
+        terrain = readonly(terrain)
+        object.__setattr__(self, "_cached_pricing_terrain",
+                           (self.dem, self.landuse, self.terrain_classification_mode, key_slope, terrain))
+        return terrain
 
     def __post_init__(self):
+        if self.terrain_classification_mode not in ("disk_max_slope", "dem_semantic_fusion"):
+            raise ValueError(f"unsupported terrain_classification_mode: {self.terrain_classification_mode!r}")
         if not math.isfinite(self.highrise_clearance_m) or self.highrise_clearance_m < 0:
             raise ValueError("楼群中心线退距必须为非负有限米数。")
         if self.building_cluster_ids and len(self.building_cluster_ids) != len(self.building_cluster_zones):
@@ -118,6 +140,21 @@ class RoutingProblem:
         target = self.clearance_distance
         if target is not None and (isinstance(target, bool) or not math.isfinite(target) or target <= 0):
             raise ValueError("building clearance distance must be positive and finite")
+        if self.checkpoint is not None:
+            if len(self.checkpoint) != 2:
+                raise ValueError("checkpoint must be an ordered pair (entry, exit)")
+            entry = self.frame.validate_point(self.checkpoint[0])
+            exit_ = self.frame.validate_point(self.checkpoint[1])
+            if np.array_equal(entry, exit_):
+                raise ValueError("checkpoint towers must be distinct")
+            if any(np.array_equal(p, q) for p in (entry, exit_) for q in (self.start, self.end)):
+                raise ValueError("checkpoint towers must differ from start and end")
+        for name in ("start_heading", "end_heading"):
+            heading = getattr(self, name)
+            if heading is not None:
+                vec = np.asarray(heading, dtype=np.float64)
+                if vec.shape != (2,) or not np.isfinite(vec).all() or abs(float(np.linalg.norm(vec)) - 1.0) > 1e-6:
+                    raise ValueError(f"{name} must be a finite unit 2D vector")
 
     @property
     def clearance_distance(self):
@@ -252,6 +289,7 @@ def build_routing_problem(
     building_clearance_target_m: float | None = None,
     building_clearance_filter_m: float | None = None,
     tower_pricing: TowerPricing = load_default_config().routing_tower_pricing,
+    terrain_classification_mode: Literal["disk_max_slope", "dem_semantic_fusion"] = "disk_max_slope",
 ) -> RoutingProblem:
     shape = (frame.height, frame.width)
     if dem.shape != shape or landuse.shape != shape:
@@ -284,4 +322,5 @@ def build_routing_problem(
         readonly(start_point.copy()), readonly(end_point.copy()), frame, constraints,
         polygons(no_tower_zones), polygons(no_cross_zones), building_clearance_target_m=building_clearance_target_m,
         building_clearance_filter_m=building_clearance_filter_m, tower_pricing=tower_pricing,
+        terrain_classification_mode=terrain_classification_mode,
     )

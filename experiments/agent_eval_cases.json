@@ -1135,6 +1135,12 @@
      "visible": false
     }
    }
+  },
+  {
+   "id": "routing_terrain_overlay_refused",
+   "ask": "帮我在选线 GIS 图层里打开山地/平地判定图层，看看山脚哪里按山地计价。",
+   "expect": null,
+   "unsupported": true
   }
  ]
 }

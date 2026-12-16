@@ -13,6 +13,7 @@ export type RoutingRegion = { kind: RegionKind; points: LocalPoint[] };
 export type ClusterMapRegion = { id: string; kind: "building_cluster"; points: LocalPoint[]; holes: LocalPoint[][]; revision: string };
 export type SavedRoutingRegion = (RoutingRegion & { id: string }) | ClusterMapRegion;
 export type ConnectionInput = { lng: string; lat: string };
+export type CheckpointInput = { entry: ConnectionInput; exit: ConnectionInput };
 export const PRICING_LABELS = {
   flat_straight_wan: "平地直线塔（万元/基）",
   flat_turn_wan: "平地转角塔（万元/基）",
@@ -64,6 +65,8 @@ function positiveLength(value: unknown): number | null {
 export class RoutingEdit {
   start: ConnectionInput = { lng: "", lat: "" };
   end: ConnectionInput = { lng: "", lat: "" };
+  checkpoint: CheckpointInput | null = null;
+  checkpointMinLineDistanceM: number | null = null;
   values: Record<RoutingFields, string> = { max_span_m: "", tower_radius_m: "", max_turn_deg: "", road_setback_m: "", highway_setback_m: "", water_setback_m: "",
     parallel_line_clearance_m: "", parallel_line_angle_deg: "",
     flat_straight_wan: "", flat_turn_wan: "", mountain_straight_wan: "", mountain_turn_wan: "", steel_pipe_wan: "",
@@ -76,6 +79,7 @@ export class RoutingEdit {
   highriseClearance = "";
   icingMultipliers: IcingMultipliers | null = null;
   icingSnapshot: { icing_map_version: string; icing_thresholds_m: IcingThresholds } | null = null;
+  terrainClassificationMode: "disk_max_slope" | "dem_semantic_fusion" | null = null;
   buildingClearance: string | undefined;
   buildingClearanceMode?: "off" | "objective" | "filter";
 
@@ -224,7 +228,10 @@ export class RoutingEdit {
     const bufferDefault = properties.existing_line_crossing_buffer_m?.default ?? algorithmDefaults?.existing_line_crossing_buffer_m;
     if (!this.existingLineBuffer && typeof bufferDefault !== "number") throw new Error("既有线路跨越影响距离缺少默认值。");
     const buffer = this.existingLineBuffer || String(bufferDefault);
-    return this.copy({ values, existingLineBuffer: buffer,
+    const minCheckpoint = (schema as Record<string, unknown>)["x-checkpoint-min-line-distance-m"];
+    const checkpointMinLineDistanceM = typeof minCheckpoint === "number" && Number.isFinite(minCheckpoint) && minCheckpoint > 0
+      ? minCheckpoint : null;
+    return this.copy({ values, existingLineBuffer: buffer, checkpointMinLineDistanceM,
       buildingClearance: this.buildingClearance ?? String(properties.building_clearance_filter_m?.default ?? properties.building_clearance_target_m?.default ?? ""),
       buildingClearanceMode: this.buildingClearanceMode ?? (properties.building_clearance_filter_m?.default != null ? "filter" : undefined), algorithmDefaults, algorithmSchema: properties.algorithm ?? {},
       algorithm: { ...algorithmDefaults, ...this.algorithm } });
@@ -232,19 +239,51 @@ export class RoutingEdit {
 
   connection(which: "start" | "end", input: ConnectionInput): RoutingEdit { return this.copy({ [which]: input }); }
 
-  localPoint(which: "start" | "end", frame: SiteFrame): LocalPoint | null {
-    const value = this[which];
-    if (!value.lng.trim() || !value.lat.trim()) return null;
+  checkpointEndpoint(which: "entry" | "exit", input: ConnectionInput): RoutingEdit {
+    const base: CheckpointInput = this.checkpoint ?? { entry: { lng: "", lat: "" }, exit: { lng: "", lat: "" } };
+    const next: CheckpointInput = { ...base, [which]: input };
+    const empty = !next.entry.lng.trim() && !next.entry.lat.trim() && !next.exit.lng.trim() && !next.exit.lat.trim();
+    return this.copy({ checkpoint: empty ? null : next });
+  }
+
+  clearCheckpoint(): RoutingEdit { return this.copy({ checkpoint: null }); }
+
+  private parseLocal(value: ConnectionInput | null | undefined, frame: SiteFrame): LocalPoint | null {
+    if (!value || !value.lng.trim() || !value.lat.trim()) return null;
     const lng = Number(value.lng), lat = Number(value.lat);
     if (!Number.isFinite(lng) || !Number.isFinite(lat) || Math.abs(lng) > 180 || Math.abs(lat) > 90) return null;
     const point = frame.lngLatToLocal({ lng, lat });
     return Number.isFinite(point.x) && Number.isFinite(point.y) && frame.inside(point) ? point : null;
   }
 
+  localPoint(which: "start" | "end", frame: SiteFrame): LocalPoint | null {
+    return this.parseLocal(this[which], frame);
+  }
+
+  checkpointLocalPoint(which: "entry" | "exit", frame: SiteFrame): LocalPoint | null {
+    return this.parseLocal(this.checkpoint?.[which], frame);
+  }
+
+  lineDistanceM(frame: SiteFrame): number | null {
+    const s = this.localPoint("start", frame), e = this.localPoint("end", frame);
+    return s && e ? Math.hypot(e.x - s.x, e.y - s.y) : null;
+  }
+
+  checkpointEligible(frame: SiteFrame): boolean {
+    const distance = this.lineDistanceM(frame);
+    return distance !== null && this.checkpointMinLineDistanceM !== null && distance >= this.checkpointMinLineDistanceM;
+  }
+
   picked(which: "start" | "end", point: LocalPoint, frame: SiteFrame): RoutingEdit {
     if (!frame.inside(point)) throw new Error("接入点必须位于当前场景内。");
     const { lng, lat } = frame.localToLngLat(point);
     return this.connection(which, { lng: lng.toFixed(9), lat: lat.toFixed(9) });
+  }
+
+  pickedCheckpoint(which: "entry" | "exit", point: LocalPoint, frame: SiteFrame): RoutingEdit {
+    if (!frame.inside(point)) throw new Error("卡口塔位必须位于当前场景内。");
+    const { lng, lat } = frame.localToLngLat(point);
+    return this.checkpointEndpoint(which, { lng: lng.toFixed(9), lat: lat.toFixed(9) });
   }
 
   connectionPoints(frame: SiteFrame): { start: LngLat; end: LngLat } {
@@ -311,8 +350,31 @@ export class RoutingEdit {
       algorithm.flow_matching = { ...profile, min_length_m: minLength };
     }
     const engineering = this.voltage == null ? {} : this.engineeringTask();
-    return { scene_name: sceneName, experiment_name: experimentName, start, end, ...values,
+    let checkpointPayload: { entry: LngLat; exit: LngLat } | undefined;
+    if (this.checkpoint) {
+      const entryLocal = this.checkpointLocalPoint("entry", frame);
+      const exitLocal = this.checkpointLocalPoint("exit", frame);
+      if (!entryLocal || !exitLocal) {
+        throw new Error("请完整填写卡口入口塔与出口塔场景内有效的经纬度，或清空卡口。");
+      }
+      if (this.checkpointMinLineDistanceM === null) throw new Error("尚未加载卡口距离门槛，请稍后重试。");
+      const lineDist = this.lineDistanceM(frame);
+      if (lineDist === null || lineDist < this.checkpointMinLineDistanceM) {
+        throw new Error(`起终点直线距离不足 ${this.checkpointMinLineDistanceM} m，不可启用长线路卡口。`);
+      }
+      const entry: LngLat = { lng: Number(this.checkpoint.entry.lng), lat: Number(this.checkpoint.entry.lat) };
+      const exit: LngLat = { lng: Number(this.checkpoint.exit.lng), lat: Number(this.checkpoint.exit.lat) };
+      const same = (a: LngLat, b: LngLat) => a.lng === b.lng && a.lat === b.lat;
+      if (same(entry, exit)) throw new Error("卡口两基塔坐标不能重合。");
+      if (same(entry, start) || same(entry, end) || same(exit, start) || same(exit, end)) {
+        throw new Error("卡口塔位不能与起终点重合。");
+      }
+      checkpointPayload = { entry, exit };
+    }
+    return { scene_name: sceneName, experiment_name: experimentName, start, end,
+      ...(checkpointPayload ? { checkpoint: checkpointPayload } : {}), ...values,
       ...engineering,
+      ...(this.terrainClassificationMode && { terrain_classification_mode: this.terrainClassificationMode }),
       algorithm, no_tower_zones: rings("no_tower"), no_cross_zones: rings("no_cross"),
       existing_power_lines: lines, existing_line_crossing_buffer_m: buffer,
       building_clearance_target_m: this.clearanceMode === "objective" ? target : null,
@@ -327,7 +389,7 @@ export class RoutingEdit {
 
   searchTask(sceneName: string, experimentName: string, frame: SiteFrame): Record<string, unknown> {
     const mechanisms = (this.pilotParameters.enabled_mechanisms as string[] ?? []).filter((name) => name !== "cd_rl" && name !== "cd_ql");
-    return this.copy({ icingMultipliers: null, icingSnapshot: null, algorithm: { ...this.algorithm,
+    return this.copy({ icingMultipliers: null, icingSnapshot: null, terrainClassificationMode: "dem_semantic_fusion", algorithm: { ...this.algorithm,
       seed: this.algorithmDefaults.seed,
       pilot: { ...this.pilotParameters, enabled_mechanisms: mechanisms },
       flow_matching: { ...this.flowMatchingParameters, mode: this.tensorPilot ? "auto" : "off" },
@@ -336,6 +398,11 @@ export class RoutingEdit {
 
   static fromTask(task: Record<string, unknown>): RoutingEdit {
     const edit = new RoutingEdit();
+    if (task.terrain_classification_mode === "disk_max_slope" || task.terrain_classification_mode === "dem_semantic_fusion") {
+      edit.terrainClassificationMode = task.terrain_classification_mode;
+    } else if (task.terrain_classification_mode !== undefined) {
+      throw new Error("选线配置的山地/平地判定口径无效。");
+    }
     if (task.engineering_rules_version === 1) {
       if (!validVoltage(task.voltage_kv) || !validIcingPeriod(task.icing_return_period_years) ||
         typeof task.highrise_clearance_m !== "number" || !Number.isFinite(task.highrise_clearance_m) || task.highrise_clearance_m < 0)
@@ -355,6 +422,18 @@ export class RoutingEdit {
       const point = task[which] as LngLat;
       if (!point || !Number.isFinite(point.lng) || !Number.isFinite(point.lat)) throw new Error("选线配置的接入点无效。");
       edit[which] = { lng: String(point.lng), lat: String(point.lat) };
+    }
+    if (task.checkpoint != null) {
+      const cp = task.checkpoint as { entry?: LngLat; exit?: LngLat };
+      if (!cp || !cp.entry || !cp.exit
+          || !Number.isFinite(cp.entry.lng) || !Number.isFinite(cp.entry.lat)
+          || !Number.isFinite(cp.exit.lng) || !Number.isFinite(cp.exit.lat)) {
+        throw new Error("选线配置的卡口塔位坐标无效。");
+      }
+      edit.checkpoint = {
+        entry: { lng: String(cp.entry.lng), lat: String(cp.entry.lat) },
+        exit: { lng: String(cp.exit.lng), lat: String(cp.exit.lat) },
+      };
     }
     for (const name of Object.keys(edit.values) as RoutingFields[]) {
       if ((["water_setback_m", "parallel_line_clearance_m", "parallel_line_angle_deg"].includes(name) || name in PRICING_LABELS) && task[name] === undefined) continue;

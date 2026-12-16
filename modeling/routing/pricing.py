@@ -13,9 +13,16 @@ TURN_TOL_RAD = 1e-12
 
 
 def price_towers(pricing, angles, slopes, elevations, *, icing_limit_m=None, icing_costs=None, xy=None,
-                 report=False, tower_types=None):
+                 report=False, tower_types=None, terrain_classes=None):
     slopes = np.asarray(slopes)
-    mountain = slopes >= pricing.mountain_slope_deg
+    if terrain_classes is not None:
+        classes = np.asarray(terrain_classes, dtype=np.int64)
+        mountain = classes == 1
+        valid = np.isfinite(slopes) & np.isfinite(elevations) & (classes != 2)
+    else:
+        classes = None
+        mountain = slopes >= pricing.mountain_slope_deg
+        valid = np.isfinite(slopes) & np.isfinite(elevations)
     turning = angles - math.radians(pricing.straight_turn_limit_deg) > TURN_TOL_RAD
     iced = elevations > (pricing.icing_elevation_m if icing_limit_m is None else icing_limit_m)
     tower_class = 2 * mountain + turning
@@ -26,7 +33,6 @@ def price_towers(pricing, angles, slopes, elevations, *, icing_limit_m=None, ici
             if tower_type is not None:
                 turning[i] = tower_type == "turn"
                 tower_class[i] = 4 if tower_type == "steel_pipe" else 2 * mountain[i] + turning[i]
-    valid = np.isfinite(slopes) & np.isfinite(elevations)
     base = np.asarray((*pricing.unit_prices, pricing.steel_pipe_wan))[tower_class]
     bands = icing_costs.bands(xy, elevations) if icing_costs is not None else None
     multiplier = 1 + iced if bands is None else icing_costs.rates[tower_class, bands]
@@ -35,13 +41,14 @@ def price_towers(pricing, angles, slopes, elevations, *, icing_limit_m=None, ici
     if report:
         for i in range(len(angles)):
             steel = tower_types is not None and tower_types[i] == "steel_pipe"
+            has_terrain = bool(np.isfinite(slopes[i]) and (classes is None or classes[i] != 2))
             records.append({
                 "tower_number": i + 1,
-                "terrain": ("mountain" if mountain[i] else "flat") if np.isfinite(slopes[i]) else None,
+                "terrain": ("mountain" if mountain[i] else "flat") if has_terrain else None,
                 "tower_type": "steel_pipe" if steel else "turn" if turning[i] else "straight",
                 "iced": bool(iced[i]) if np.isfinite(elevations[i]) else None,
                 "turn_deg": math.degrees(angles[i]), "max_slope_deg": slopes[i],
-                "elevation_m": elevations[i], "base_wan": base[i] if steel or np.isfinite(slopes[i]) else None,
+                "elevation_m": elevations[i], "base_wan": base[i] if steel or has_terrain else None,
                 "investment_wan": amounts[i] if valid[i] else None,
             })
             if bands is not None:

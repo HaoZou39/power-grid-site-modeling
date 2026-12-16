@@ -4,7 +4,7 @@ import type { LocalPoint } from "../map/site_frame.js";
 import type { RegionKind } from "./routing_edit.js";
 import { validateRoutingPolygon } from "./routing_polygon.js";
 
-export type RoutingTool = "start" | "end" | "adjust-endpoints" | "no_tower" | "no_tower-box" | "no_cross" | "no_cross-box" | "existing_line";
+export type RoutingTool = "start" | "end" | "checkpoint-entry" | "checkpoint-exit" | "adjust-endpoints" | "no_tower" | "no_tower-box" | "no_cross" | "no_cross-box" | "existing_line";
 
 export function routingEscapeAction(picking: boolean, panActive: boolean): "cancel-tool" | "deselect-route" {
   return picking || !panActive ? "cancel-tool" : "deselect-route";

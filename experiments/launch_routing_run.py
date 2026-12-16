@@ -83,6 +83,23 @@ def evaluation_metadata(directory: Path, metadata: dict, task) -> dict:
     return metadata
 
 
+def resolve_checkpoint(frame: RoutingFrame, start: np.ndarray, end: np.ndarray, checkpoint) -> tuple[np.ndarray, np.ndarray] | None:
+    if checkpoint is None:
+        return None
+    from config.project_config import load_default_config
+    minimum = load_default_config().routing_constraints.checkpoint_min_line_distance_m
+    distance = float(np.linalg.norm(end - start))
+    if distance < minimum:
+        raise ValueError(f"起终点直线距离为 {distance:.1f} m，未达到长线路卡口门槛 {minimum:g} m。")
+    entry = frame.to_local(checkpoint.entry.lng, checkpoint.entry.lat)
+    exit_ = frame.to_local(checkpoint.exit.lng, checkpoint.exit.lat)
+    if np.array_equal(entry, exit_):
+        raise ValueError("卡口两基固定塔不能重合。")
+    if any(np.array_equal(p, q) for p in (entry, exit_) for q in (start, end)):
+        raise ValueError("卡口两基固定塔不能与起终点重合。")
+    return readonly(entry), readonly(exit_)
+
+
 def problem_from_snapshot(directory: Path, task, metadata: dict, *, cache_report: dict | None = None, line_records=None):
     from experiments.routing_context_cache import RASTER_CACHE
     from experiments.routing_disk_cache import ALGORITHM, FORMAT, build_lock, cache_scene, discard_derived, load_derived, save_derived
@@ -93,6 +110,7 @@ def problem_from_snapshot(directory: Path, task, metadata: dict, *, cache_report
     start, end = frame.to_local(task.start.lng, task.start.lat), frame.to_local(task.end.lng, task.end.lat)
     if np.array_equal(start, end):
         raise ValueError("start and end connection points must be different")
+    checkpoint = resolve_checkpoint(frame, start, end, task.checkpoint)
     for name in set(INPUT_FILES) | set(metadata.get("input_hashes", {})):
         if not (directory / name).is_file():
             raise FileNotFoundError(directory / name)
@@ -147,9 +165,11 @@ def problem_from_snapshot(directory: Path, task, metadata: dict, *, cache_report
                              no_tower_zones=polygons(task.no_tower_zones) + zones, no_cross_zones=polygons(task.no_cross_zones) + zones,
                              building_cluster_zones=zones, building_cluster_ids=tuple(z.id for z in clusters.zones) if clusters else (),
                              engineering_rules_version=task.engineering_rules_version, highrise_clearance_m=task.highrise_clearance_m,
+                             terrain_classification_mode=task.terrain_classification_mode,
                              tower_pricing=task.tower_pricing, icing_profile=task_icing_profile(task),
                              building_clearance_target_m=task.building_clearance_target_m,
-                             building_clearance_filter_m=task.building_clearance_filter_m, cached_buildings=buildings)
+                             building_clearance_filter_m=task.building_clearance_filter_m, cached_buildings=buildings,
+                             checkpoint=checkpoint)
     records = task.existing_power_lines if line_records is None else line_records
     return overlay_existing_lines(problem, records, task.existing_line_crossing_buffer_m,
                                   imported=snapshot_records(metadata, task))
@@ -187,6 +207,7 @@ def _launch_routing_run(task, reporter, output_root, routing_search, thread_repo
         threads = thread_report()
         write_routing_json(staged / "resolved_config.json", {**form, "output_dir": str(output_dir),
             "start_local": problem.start, "end_local": problem.end,
+            **({"checkpoint_local": list(problem.checkpoint)} if problem.checkpoint is not None else {}),
             "compute": {"requested_devices": list(task.algorithm.devices), "devices": list(task.algorithm.devices),
                         "requested_cpu_threads": task.algorithm.cpu_threads, **threads}})
         write_routing_json(staged / "data_metadata.json", metadata)
@@ -210,10 +231,18 @@ def _launch_routing_run(task, reporter, output_root, routing_search, thread_repo
     retain_published_auto_result(output_dir, "routing")
     from algorithms.routing.types import ENGINEERING_DISCONNECTED
     if result.stop_reason == ENGINEERING_DISCONNECTED:
-        message = "当前工程约束下起终点无法连通。全场景放宽检查仍不连通，已提前结束选线。"
+        segment = result.execution.get("checkpoint", {}).get("disconnected_segment")
+        span = {"prefix": "起点到卡口入口塔", "suffix": "卡口出口塔到终点"}.get(segment)
+        message = (f"当前卡口与工程约束下，{span}无法连通。" if span else "当前工程约束下起终点无法连通。")
+        message += "全场景放宽检查仍不连通，已提前结束选线。"
     elif result.unreachable_endpoints:
-        labels = {"start": "起点", "end": "终点"}
-        endpoints = "和".join(labels[name] for name in result.unreachable_endpoints)
+        labels = {
+            "start": "起点",
+            "checkpoint_entry": "卡口入口塔",
+            "checkpoint_exit": "卡口出口塔",
+            "end": "终点",
+        }
+        endpoints = "和".join(labels.get(name, name) for name in result.unreachable_endpoints)
         message = f"{endpoints}在最大档距内无可落塔位置，已保存空结果。"
         if outcome and outcome.get("status") == "failed":
             message += outcome["message"]

@@ -15,6 +15,7 @@ import {
   syncRegionVisibility,
   syncRoadNetwork,
   syncSiteOverlay,
+  syncTerrainClassificationOverlay,
 } from "./site_overlay";
 import type {
   AdminBoundaryLabel,
@@ -28,6 +29,7 @@ import type {
   LandusePreviewShape,
   RegionVisibility,
   RoadSegment,
+  TerrainClassificationLayer,
 } from "./site_overlay";
 import type { ExclusionZone } from "./exclusion_sketch";
 import {
@@ -62,6 +64,7 @@ export type WorkspacePaint = {
   landuseLayers: readonly LanduseLayer[];
   elevationLayer: ElevationLayer | null;
   feasibilityLayer: ConstructionFeasibilityLayer | null;
+  terrainClassificationLayer?: TerrainClassificationLayer | null;
   protectedFarmlandLayer: { url: string; visible: boolean } | null;
   roadSegments: readonly RoadSegment[];
   roadKinds: readonly number[];
@@ -126,6 +129,7 @@ export function paintWorkspace(map: Map, paint: WorkspacePaint): void {
   syncLanduseOverlays(map, paint.landuseLayers, paint.frame);
   syncProtectedFarmlandOverlay(map, paint.protectedFarmlandLayer, paint.frame);
   syncConstructionFeasibilityOverlay(map, paint.feasibilityLayer, paint.frame);
+  syncTerrainClassificationOverlay(map, paint.terrainClassificationLayer ?? null, paint.frame);
   syncRoadNetwork(map, paint.roadSegments, paint.roadsVisible, paint.frame, paint.roadKinds);
   syncPowerOverlay(map, paint.sharedPowerFeatures);
   syncAdminBoundaries(map, paint.adminBoundaries, paint.adminBoundariesVisible);
@@ -208,6 +212,7 @@ function paintExport(map: Map, frame: SiteFrame, workspacePaint: WorkspacePaint,
   syncConstructionFeasibilityOverlay(map, request.feasibility
     ? { url: request.feasibility.url, visible: true }
     : null, frame);
+  syncTerrainClassificationOverlay(map, null, frame);
   syncRoadNetwork(map, request.roads ? request.roadSegments : workspacePaint.roadSegments, request.roads, frame, request.roads ? request.roadKinds : workspacePaint.roadKinds);
   syncPowerOverlay(map, request.powerLines);
   syncAdminBoundaries(map, request.adminBoundaryCollection, request.adminBoundaries);

@@ -180,9 +180,35 @@ def check_engineering_version(directory: Path, evaluation: dict) -> None:
     for key in ("engineering_rules_version", "voltage_kv"):
         if original.get(key) != evaluation.get(key):
             raise EditedRoutesError("工程版本或规划电压已变化，请按新版规则重评并另存独立案例。")
+    if (original.get("terrain_classification_mode") or "disk_max_slope") != (evaluation.get("terrain_classification_mode") or "disk_max_slope"):
+        raise EditedRoutesError("山地/平地判定口径已变化，请按新版规则重评并另存独立案例。")
 
 
-def validate_fork_source(directory, scene_name, routes, expected_revision, frame):
+def check_source_checkpoint(directory: Path, checkpoint, routes, frame=None):
+    """Only the original case can grant an exemption for a fixed span."""
+    snapshot = directory / "filter_snapshot.json"
+    context = json.loads(snapshot.read_text(encoding="utf-8")).get("context", {}) if snapshot.is_file() else {}
+    original = context.get("task") or _original_task(directory)
+    if original.get("checkpoint") != checkpoint:
+        raise EditedRoutesError("卡口设置与来源案例不一致，请保留原卡口或重新选线。")
+    if checkpoint is None:
+        return
+
+    from modeling.routing.geometry import checkpoint_tower_indices
+    from modeling.routing.types import RoutingFrame
+
+    if frame is None:
+        grid = context.get("frame") or json.loads((directory / "routes.json").read_text(encoding="utf-8"))["frame"]
+        frame = RoutingFrame(grid["crs"], tuple(grid["transform"]), grid["width"], grid["height"])
+    pair = tuple(frame.to_local(**checkpoint[key]) for key in ("entry", "exit"))
+    for route in routes:
+        towers = [(p["x"], p["y"]) for p in route["points"][1:-1]]
+        if checkpoint_tower_indices(towers, pair) is None:
+            raise EditedRoutesError("线路必须按顺序包含来源案例的卡口固定两基塔。")
+
+
+def validate_fork_source(directory, scene_name, routes, expected_revision, frame, *, checkpoint=None):
+    check_source_checkpoint(directory, checkpoint, routes, frame)
     if _scene_name(directory) != scene_name:
         raise EditedRoutesError("来源实验与当前场景不一致。")
     from dataclasses import asdict
@@ -199,10 +225,11 @@ def validate_fork_source(directory, scene_name, routes, expected_revision, frame
 
 
 def commit_route_reports(output_root: Path, experiment_id: str, *, scene_name: str, frame_id: str, scene_revision: str,
-                         evaluation: dict, routes: list[dict], expected_revision: int, favorite_edits=None, favorite_bindings=None, data_version=None) -> dict:
+                         evaluation: dict, routes: list[dict], expected_revision: int, favorite_edits=None, favorite_bindings=None, data_version=None, frame=None) -> dict:
     """Merge this batch into the experiment edit file. The whole batch is rejected together."""
     directory = experiment_directory(output_root, experiment_id)
     check_engineering_version(directory, evaluation)
+    check_source_checkpoint(directory, evaluation.get("checkpoint"), routes, frame)
     stored_scene = _scene_name(directory)
     if stored_scene and stored_scene != scene_name:
         raise EditedRoutesError("实验不属于当前场景。")

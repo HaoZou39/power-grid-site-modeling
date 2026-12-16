@@ -138,11 +138,19 @@ export function routingHoverText(properties: Record<string, unknown>, state: Rou
     const location = frame.localToLngLat(point);
     return `${title}\n经度 ${location.lng.toFixed(7)}° · 纬度 ${location.lat.toFixed(7)}°`;
   }
+  if (properties.kind === "checkpoint" && (properties.checkpoint_role === "entry" || properties.checkpoint_role === "exit")) {
+    const point = state.checkpoint?.[properties.checkpoint_role];
+    if (!point) return null;
+    const title = properties.checkpoint_role === "entry" ? "卡口入口塔（固定塔位）" : "卡口出口塔（固定塔位）";
+    const location = frame.localToLngLat(point);
+    return `${title}\n经度 ${location.lng.toFixed(7)}° · 纬度 ${location.lat.toFixed(7)}°\n豁免落塔与卡口档常规约束`;
+  }
   if (properties.kind !== "tower" || !route || typeof properties.point_index !== "number") return null;
   const tower = towerReadings(route, properties.point_index, frame);
   if (!tower) return null;
+  const fixedNote = route.points[properties.point_index]?.fixed_checkpoint ? "\n卡口固定塔（豁免落塔/档段常规约束）" : "";
   const pending = routeMetricsPending(route);
-  const detail = `${label} · ${tower.name}\n${pointText(tower, pending)}`;
+  const detail = `${label} · ${tower.name}\n${pointText(tower, pending)}${fixedNote}`;
   if (pending) return `${detail}\n工程指标待重新评价`;
   return `${detail}\n塔基高差 ${tower.relief ?? "—"} · 最大坡度 ${tower.slope ?? "—"}${stale}`;
 }

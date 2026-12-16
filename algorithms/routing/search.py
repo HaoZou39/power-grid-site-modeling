@@ -22,6 +22,15 @@ from .archive import archive_result
 def routing_search(problem: RoutingProblem, config: RoutingConfig,
                    reporter: Callable[[float, str, str], None] | None = None, *,
                    flow_rgb: np.ndarray | None = None) -> RoutingResult:
+    if problem.checkpoint is not None:
+        from .checkpoint_search import checkpoint_routing_search
+        return checkpoint_routing_search(problem, config, _routing_search_single, reporter, flow_rgb=flow_rgb)
+    return _routing_search_single(problem, config, reporter, flow_rgb=flow_rgb)
+
+
+def _routing_search_single(problem: RoutingProblem, config: RoutingConfig,
+                           reporter: Callable[[float, str, str], None] | None = None, *,
+                           flow_rgb: np.ndarray | None = None) -> RoutingResult:
     from .components import builtin_components
     from .flow_matching.policy import select_flow
 

@@ -25,7 +25,8 @@ from experiments.scene_files import (
 from experiments.scene_overlays import (
     DEM_OVERLAY, DEM_OVERLAY_METADATA, OBSTACLE_OVERLAY,
     construction_feasibility_png, dem_overlay_info, landuse_overlay_path, obstacle_overlay_path,
-    road_segment_bundle, road_segments, scene_layer_info, write_dem_overlay, write_obstacle_overlay,
+    road_segment_bundle, road_segments, scene_layer_info, terrain_classification_png,
+    write_dem_overlay, write_obstacle_overlay,
 )
 from experiments.scene_publication import detach_shared_file, publish_road_bundle
 

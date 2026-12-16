@@ -11,7 +11,7 @@ import type { RoutingController } from "./use_routing_controller";
 import { validIcingPeriod, validVoltage } from "./routing_engineering";
 import type { ReactNode } from "react";
 
-type Controls = Pick<RoutingController, "edit" | "engineering" | "forkEngineering" | "selectVoltage" | "selectPeriod" | "saveProfile" | "resultTask" | "historicalRules" | "clusters" | "beginClusterReview" | "sharedPower" | "computeInventory" | "pick" | "draft" | "busy" | "endpointsLocked" | "resultRead" | "jobId" | "job" | "error" | "notice" |
+type Controls = Pick<RoutingController, "edit" | "checkpointLineDistanceM" | "checkpointEligible" | "engineering" | "forkEngineering" | "selectVoltage" | "selectPeriod" | "saveProfile" | "resultTask" | "historicalRules" | "clusters" | "beginClusterReview" | "sharedPower" | "computeInventory" | "pick" | "draft" | "busy" | "endpointsLocked" | "resultRead" | "jobId" | "job" | "error" | "notice" |
   "update" | "beginPick" | "removeRegion" | "removeExistingLine" | "start" | "landuseStartBlocked" | "locateRegion" | "savedRegions" | "outsideRegions" | "regionProblem" | "cancel" | "clearRoutes" | "clearRoutesDisabled" |
   "routeFavorites" | "constraintsPending" | "catalog" | "reviewRoutes" | "reviewJob" | "reviewJobId" | "towerEditRouteId" | "sketchPending">;
 
@@ -58,6 +58,36 @@ export function RoutingControls({ open, onClose, state, scene, landuseBlocked, r
               onChange={(event) => update(edit.connection(which, { ...edit[which], lat: event.target.value }))} /></label>
           </div>
         </section>)}
+        <details className="routing-constraints" open={Boolean(edit.checkpoint)}>
+          <summary>长线路卡口（固定两基塔）{edit.checkpoint ? " · 已设置" : ""}</summary>
+          <p className="hud-note">
+            {edit.checkpointMinLineDistanceM === null ? "尚未加载卡口距离门槛，请稍后重试。" : state.checkpointEligible
+              ? `当前起终点直线距离约 ${Math.round(state.checkpointLineDistanceM ?? 0)} m（≥ ${edit.checkpointMinLineDistanceM} m），可固定一对相邻塔位按「入口塔 → 出口塔」顺序通过。`
+              : `仅长距离选线（起终点直线距离 ≥ ${edit.checkpointMinLineDistanceM} m）可启用卡口${state.checkpointLineDistanceM === null ? "，请先设置起终点。" : `（当前约 ${Math.round(state.checkpointLineDistanceM)} m）。`}`}
+          </p>
+          {(["entry", "exit"] as const).map((which) => {
+            const label = which === "entry" ? "入口塔" : "出口塔";
+            const tool = which === "entry" ? "checkpoint-entry" : "checkpoint-exit";
+            const value = edit.checkpoint?.[which] ?? { lng: "", lat: "" };
+            const disabled = endpointsLocked || !state.checkpointEligible;
+            return <div key={which} className="routing-connection">
+              <div className="routing-connection-head">
+                <strong>卡口{label}</strong>
+                <button type="button" disabled={disabled} aria-pressed={pick === tool} onClick={() => { beginPick(tool); }}>地图点选{label}</button>
+              </div>
+              <div className="routing-pair">
+                <label>经度<input disabled={disabled} aria-label={`卡口${label}经度`} value={value.lng}
+                  onChange={(event) => update(edit.checkpointEndpoint(which, { ...value, lng: event.target.value }))} /></label>
+                <label>纬度<input disabled={disabled} aria-label={`卡口${label}纬度`} value={value.lat}
+                  onChange={(event) => update(edit.checkpointEndpoint(which, { ...value, lat: event.target.value }))} /></label>
+              </div>
+            </div>;
+          })}
+          {edit.checkpoint && <div className="hud-actions">
+            <button type="button" disabled={endpointsLocked} onClick={() => update(edit.clearCheckpoint())}>清空卡口</button>
+          </div>}
+          <p className="hud-note">卡口两基塔豁免常规落塔禁区与退距，卡口档豁免最大档距、禁跨区及楼群/并行退距；仍校核有效高程、进出转角与防重叠，长度与计价照常计入整线。</p>
+        </details>
         <section className="routing-constraints" aria-label="选线工程规则">
           <strong>线路工程参数</strong>
           <div className="routing-pair">
@@ -111,6 +141,7 @@ export function RoutingControls({ open, onClose, state, scene, landuseBlocked, r
           <div className="hud-actions"><button type="button" disabled={endpointsLocked} aria-pressed={pick === "adjust-endpoints"} onClick={() => beginPick("adjust-endpoints")}>调整起终点</button></div>
           {endpointsLocked && <p className="hud-note">当前线路已绑定起终点，请先清空线路后再修改。</p>}
           {pick && <p role="status">{pick === "start" || pick === "end" ? "请在地图范围内点选接入点，光标旁显示当前位置。"
+            : pick === "checkpoint-entry" || pick === "checkpoint-exit" ? `请在地图范围内点选${pick === "checkpoint-entry" ? "卡口入口塔" : "卡口出口塔"}，光标旁显示当前位置。`
             : pick === "adjust-endpoints" ? "拖动地图上的起点或终点，松开后更新坐标。"
             : pick === "existing_line" ? (draft.length < 2 ? "单击添加顶点，至少两个点。双击或 Enter 完成，Esc 取消。平移和缩放仍可使用。" : "双击或 Enter 完成当前线路，Esc 取消。")
             : pick.endsWith("-box") ? (draft.length ? "请单击对角点完成方框。" : "请单击方框第一个角点。")

@@ -138,6 +138,30 @@ def disk_terrain_classes(terrain, points, radius, workspace_bytes):
     return peak, near
 
 
+def center_terrain_classes(terrain, points):
+    if not len(points):
+        return (torch.zeros(0, dtype=terrain.dtype, device=points.device),
+                torch.zeros(0, dtype=torch.bool, device=points.device))
+    height, width = terrain.shape
+    x, y = points[:, 0], points[:, 1]
+    inside = (x >= 0) & (x <= width) & (y >= 0) & (y <= height)
+    col = x.floor().long().clamp(0, width - 1)
+    row = y.floor().long().clamp(0, height - 1)
+    classes = torch.where(inside, terrain[row, col], 2)
+    eps = 128 * torch.finfo(points.dtype).eps * points.abs().amax(-1).clamp_min(1.)
+    near_x = (x - x.round()).abs() <= eps
+    near_y = (y - y.round()).abs() <= eps
+    near = torch.zeros(len(points), dtype=torch.bool, device=points.device)
+    if bool((inside & (near_x | near_y)).any()):
+        alt_col = torch.where(x >= x.round(), (x.round().long() - 1).clamp(0, width - 1), x.round().long().clamp(0, width - 1))
+        alt_row = torch.where(y >= y.round(), (y.round().long() - 1).clamp(0, height - 1), y.round().long().clamp(0, height - 1))
+        diff_x = near_x & (terrain[row, alt_col] != classes)
+        diff_y = near_y & (terrain[alt_row, col] != classes)
+        diff_xy = near_x & near_y & (terrain[alt_row, alt_col] != classes)
+        near = inside & (diff_x | diff_y | diff_xy)
+    return classes, near
+
+
 def _tower_flags_window(dem, blocked, points, radius, workspace_bytes):
     height, width = dem.shape
     outside = ((points < radius) | (points > points.new_tensor([width, height]) - radius)).any(-1)
