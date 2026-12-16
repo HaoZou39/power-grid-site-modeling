@@ -1,5 +1,6 @@
 numpy
 scipy
+clarabel==0.11.1
 numba>=0.61,<1
 matplotlib
 rasterio

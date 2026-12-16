@@ -575,6 +575,10 @@ Benchmark tasks may be existing configuration-path strings or objects with `id` 
 The first measured repeat has `reproduced: null` because no comparison exists yet; later measured repeats must match the first coordinate/objective hash. Five different seeds are independent quality trials, not five same-seed reproduction checks. Earlier benchmark artifacts used a true first-pass placeholder; interpret them using the saved repeat index and manifest.
 
 
+## Routing connectivity and continuous placement
+
+Run `tests/test_routing_outlet.py` and `tests/test_safe_corridor.py` in the standard environment with the default solver installed. Check disconnected regions, feasible positions between samples, budget exhaustion, cancellation, the recovery seed, continuous optimization and publication. A missing solver must fail the continuous-mode tests. Use the archived replay procedure in `markdown/LOCAL_RUN_GUIDE.md` to verify real cases.
+
 ## Routing corridor grouping
 
 When dragging a tower in a focused corridor, convert the final mouse position to local metres using the map transform before the drag. The edited point must land within 1.5 screen pixels, with no automatic camera motion during the drag. Save the edited selection as an ordinary case, reopen it, and compare the stored and exported tower coordinates and evaluated metrics.

@@ -14,7 +14,7 @@ def _solver():
     try:
         import clarabel
     except ImportError as exc:
-        raise RuntimeError("连续布塔需要 Clarabel。请按 LOCAL_RUN_GUIDE 安装试验依赖，或切换为 discrete。") from exc
+        raise RuntimeError("连续布塔需要 Clarabel。请按 markdown/LOCAL_RUN_GUIDE.md 安装选线依赖。") from exc
     return clarabel
 
 

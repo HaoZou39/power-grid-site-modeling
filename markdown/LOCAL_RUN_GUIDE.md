@@ -12,17 +12,17 @@ conda run -n torch311 python -m pytest -q
 
 Do not run those commands with the base Conda interpreter (`python` or `python3` while the base environment is active). That interpreter does not have this repository's packages. `ModuleNotFoundError: No module named 'shapely'` means the command used the base interpreter. Activate `torch311`, or keep the `conda run -n torch311` prefix. Node.js commands for the decision map stay outside this environment.
 
-## Safe corridor experiment
+## Continuous tower placement
 
-The experimental branch uses Clarabel for continuous tower placement. Install its binary in the worktree only. From the repository root run the following commands for the API, worker, test or replay process in the same shell.
+The default routing configuration uses Clarabel to adjust tower positions after an initial corridor search. New installations get the solver through the repository requirements. Rebuild the API and worker images after updating their requirements. For an existing local installation, update the same environment that runs the API and worker before starting new routing jobs.
 
 ```bash
-conda run -n torch311 python -m pip install --no-deps --target outputs/solver clarabel==0.11.1
-export PYTHONPATH="$PWD:$PWD/outputs/solver"
-conda run -n torch311 python -m pytest -q tests/test_safe_corridor.py
+conda run -n torch311 python -m pip install clarabel==0.11.1
+conda run -n torch311 python -m pip check
+conda run -n torch311 python -m pytest -q tests/test_safe_corridor.py tests/test_routing_outlet.py
 ```
 
-NumPy, SciPy and CFFI must already be available in torch311. The `routing_safe_corridor` section of the default configuration selects `off`, `expanded`, `discrete` or `continuous`. Only continuous mode requires the solver. Restart the isolated process after changing configuration. The independent precheck settings are `off`, `observe` and `stop`. Observe records evidence without early termination.
+Keep dependency resolution enabled so NumPy, SciPy and CFFI are installed. The `routing_safe_corridor` section of the default configuration selects `off`, `expanded`, `discrete` or `continuous`. Only continuous mode requires the solver. The independent precheck settings are `off`, `observe` and `stop`. Observe records evidence without early termination.
 
 The automatic tower cut check and narrow outlet search use the same approved engineering constraints and shared recovery budget. The cut check uses the full map and records its evidence under `execution_details.initialization_recovery.feasibility_check`. An incomplete check returns an unknown outcome. A verified outlet can seed the existing discrete or continuous search. Its statistics are recorded in `initialization_recovery.safe_corridor.outlet`. Use `tests/test_routing_outlet.py` for deterministic coverage. For an archived case, use `experiments/replay_directional_recovery.py` with the original archive root, a new output path, case name and seed.
 

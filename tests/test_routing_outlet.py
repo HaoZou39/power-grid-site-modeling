@@ -97,8 +97,6 @@ def test_cancellation_in_an_outlet_attempt_propagates():
 
 @pytest.mark.parametrize("mode", ["discrete", "continuous"])
 def test_outlet_is_passed_to_driver_and_exact_archive(monkeypatch, mode):
-    if mode == "continuous":
-        pytest.importorskip("clarabel")
     cfg = settings(mode=mode)
     p = islands()
     monkeypatch.setattr(initial_recovery, "load_default_config", lambda: cfg)

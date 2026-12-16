@@ -82,7 +82,6 @@ def test_safe_corridor_configuration(change):
 
 def test_cones_shift_overspan_tower_without_changing_endpoints():
     from time import perf_counter
-    pytest.importorskip("clarabel")
     from algorithms.routing.continuous_siting import optimize_chain
     p = make_problem(constraints=RoutingConstraints(14., .4, 90., 0., 0.))
     original = Route(np.array([[10., 8.]]))
@@ -110,8 +109,6 @@ def test_shared_capsule_and_no_tower_strip():
 @pytest.mark.parametrize("mode", ["continuous", "discrete"])
 def test_corridor_recovery_returns_only_independently_verified_samples(mode):
     from algorithms.routing.corridor_recovery import additional_search
-    if mode == "continuous":
-        pytest.importorskip("clarabel")
     p = make_problem(no_cross_zones=DETOUR)
     cfg = settings(mode=mode, landing_steps_m=[4, 2])
     cfg = replace(cfg, routing_recovery=replace(cfg.routing_recovery, max_cells_per_scale=1))
@@ -124,7 +121,6 @@ def test_corridor_recovery_returns_only_independently_verified_samples(mode):
 
 def test_continuous_can_repair_a_missing_discrete_connection():
     from algorithms.routing.corridor_recovery import additional_search
-    pytest.importorskip("clarabel")
     p = make_problem(start=(2., 8.), end=(28., 8.), constraints=RoutingConstraints(14., .4, 90., 0., 0.))
     # Coarse grid has no exact connecting tower. Continuous movement toward x=15 closes the gap.
     cfg = settings(mode="continuous", landing_steps_m=[18])
