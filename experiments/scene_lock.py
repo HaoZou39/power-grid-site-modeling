@@ -101,11 +101,13 @@ def scene_write_lock(
 
 
 @contextmanager
-def scene_compute_lock(site_id: str, root: Path, *, blocking: bool = False) -> Iterator[None]:
+def scene_compute_lock(
+    site_id: str, root: Path, *, blocking: bool = False, timeout: float | None = None,
+) -> Iterator[None]:
     """Long compute admission, separate from the short scene-data lock."""
     if not site_id or site_id in {".", ".."} or "/" in site_id or "\\" in site_id:
         raise ValueError("compute lock requires a single scene name")
-    with file_lock(Path(root) / ".locks" / f"{site_id}.compute.lock", blocking=blocking):
+    with file_lock(Path(root) / ".locks" / f"{site_id}.compute.lock", blocking=blocking, timeout=timeout):
         yield
 
 

@@ -110,6 +110,22 @@ def test_job_submission_waits_for_a_scene_reader_then_reports_busy(tmp_path, mon
     assert client.post("/api/v1/jobs", json=body).status_code == 202
 
 
+def test_job_submission_waits_for_short_preview_then_rechecks_scene(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor, wait
+    from experiments.scene_lock import scene_compute_lock
+
+    monkeypatch.setenv("SCENE_ROOT", str(tmp_path))
+    client = TestClient(create_app("sqlite://:memory:", ""))
+    body = {"plugin_id": "demo.algorithm", "config": {"values": [1], "scene_name": "sample"}}
+    with ThreadPoolExecutor(1) as pool:
+        with scene_compute_lock("sample", tmp_path):
+            pending = pool.submit(client.post, "/api/v1/jobs", json=body)
+            assert not wait([pending], timeout=.15).done
+        response = pending.result(timeout=3)
+    assert response.status_code == 202, response.text
+    assert client.post("/api/v1/jobs", json=body).status_code == 409
+
+
 def test_api_rejects_unknown_plugin() -> None:
     client = TestClient(create_app("sqlite://:memory:", ""))
     response = client.post("/api/v1/jobs", json={"plugin_id": "missing", "config": {}})

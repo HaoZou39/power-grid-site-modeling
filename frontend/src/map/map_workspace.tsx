@@ -2992,7 +2992,7 @@ export function MapWorkspace({ health }: { health: string }) {
     const cells = (sceneFrame?.widthM ?? 0) * (sceneFrame?.heightM ?? 0);
     if (!feasibilityVisible) {
       setFeasibilityPreparing(false);
-      if (defaultSize === null || cells > FEASIBILITY_PRELOAD_MAX_CELLS) return;
+      if (problemType === "routing" || defaultSize === null || cells > FEASIBILITY_PRELOAD_MAX_CELLS) return;
       if (feasibilityFlight.current?.key === key) return;
       return scheduleIdle(() => {
         if (feasibilityActiveKey.current !== key) return;
@@ -3055,6 +3055,7 @@ export function MapWorkspace({ health }: { health: string }) {
     }
   }, [
     feasibilityVisible,
+    problemType,
     sceneReady,
     scene?.id,
     sceneVersion,

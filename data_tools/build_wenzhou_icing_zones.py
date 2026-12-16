@@ -5,11 +5,12 @@ import json
 from pathlib import Path
 
 import shapefile
-from pyproj import CRS, Transformer
+from pyproj import CRS
 from shapely import make_valid, set_precision
 from shapely.geometry import LineString, Point, Polygon, box, mapping, shape
 from shapely.ops import polygonize, transform, unary_union
 
+from data_tools.scene_coordinates import projection
 from masking_pipeline import osm_pbf
 
 VERSION = "wenzhou-oujiang-v1"
@@ -79,8 +80,8 @@ def build(directory):
         raise ValueError("The riverbank or coastline dataset does not cover Wenzhou")
     cuts = unary_union([bounds.boundary, city.boundary, water.boundary, named, *coast])
     pieces = list(polygonize(cuts))
-    forward = Transformer.from_crs(4326, 32651, always_xy=True).transform
-    backward = Transformer.from_crs(32651, 4326, always_xy=True).transform
+    forward = projection(4326, 32651).transform
+    backward = projection(32651, 4326).transform
     regions = []
     for region, lonlat in CONTROL_POINTS.items():
         part, = [p for p in pieces if p.contains(Point(lonlat))]

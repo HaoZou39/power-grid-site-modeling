@@ -87,7 +87,7 @@ def test_seed_pruning_retains_a_detour_when_deleting_would_increase_crossing():
     from algorithms.routing.initialization import prune_reference
     from modeling.routing.types import Route
     landuse = np.zeros((32, 32), dtype=np.int32);landuse[7:10, 10:20] = 5
-    problem = make_problem(landuse=landuse, constraints=RoutingConstraints(30., .4, 90., 0., 0.))
+    problem = make_problem(landuse=landuse, constraints=RoutingConstraints(30., .4, 90., 0., 0., water_setback_m=0.))
     evaluator = RouteEvaluator(problem);route = Route(np.array([[15., 14.]]));before = evaluator.evaluate(route)
     assert before.is_feasible and before.objectives[2] == 0
     after, checked = prune_reference(route, before, evaluator.evaluate, problem)

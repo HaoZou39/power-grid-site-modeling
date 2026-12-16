@@ -496,7 +496,10 @@ def _copied_provenance(source: Path) -> dict:
 def publish_engineering_review(root, source_directory, task, frame, reports, metadata):
     source = source_directory / "routes.json"
     original = _read_json(source_directory / "run_summary.json")
-    name = f"{original.get('display_name') or source_directory.name} · {task.voltage_kv} kV 重评"
+    title = original.get("display_name") or source_directory.name
+    if original.get("evaluation_path") == "engineering_reevaluation":
+        title = title.rsplit(" · ", 1)[0]
+    name = f"{title} · {task.voltage_kv} kV 重评"
     routes = [{**r, "is_pareto": False, "pareto_origin": "historical"} for r in reports]
     summary = _summary(name, task, source, metadata["data_version"], routes, "engineering_reevaluation")
     start, end = frame.to_local(task.start.lng, task.start.lat), frame.to_local(task.end.lng, task.end.lat)

@@ -25,6 +25,7 @@ logger = logging.getLogger("site-modeling-job-service")
 
 # A re-evaluation or report may be reading the scene snapshot. Wait for it instead of failing at once.
 SUBMIT_SCENE_LOCK_WAIT_SECONDS = 30.0
+SUBMIT_PREVIEW_WAIT_SECONDS = 2.0
 
 
 def release_cuda_cache() -> None:
@@ -80,7 +81,12 @@ class JobService:
             Path(os.getenv("SCENE_ROOT", "scenes")),
             timeout=SUBMIT_SCENE_LOCK_WAIT_SECONDS,
         ) if scene_name else nullcontext()
-        compute = scene_compute_lock(str(scene_name), Path(os.getenv("SCENE_ROOT", "scenes"))) if scene_name else nullcontext()
+        if scene_name and str(scene_name) in self.repository.active_scene_names():
+            raise SceneBusyError("该场景已有排队、运行或取消中的任务。")
+        # A map preview may briefly hold the compute lock before a job is submitted.
+        compute = scene_compute_lock(
+            str(scene_name), Path(os.getenv("SCENE_ROOT", "scenes")), timeout=SUBMIT_PREVIEW_WAIT_SECONDS,
+        ) if scene_name else nullcontext()
         with compute, lock:
             if scene_name:
                 if str(scene_name) in self.repository.active_scene_names():

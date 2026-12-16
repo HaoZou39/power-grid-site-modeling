@@ -280,7 +280,7 @@ def test_real_jobs_probe_publishes_inside_its_explicit_output(tmp_path,monkeypat
     import json,os
     from experiments.validate_pilot_components import stage_manifest,validate_job
     from test_routing_output import routing_task
-    task,_=routing_task(tmp_path,monkeypatch)
+    task,_=routing_task(tmp_path,monkeypatch,voltage_kv=110,icing_return_period_years=50)
     path=tmp_path/'task.json';path.write_text(task.model_dump_json())
     outside=tmp_path/'outside';monkeypatch.setenv('EXPERIMENT_OUTPUT_ROOT',str(outside))
     manifest=stage_manifest([str(path)],['cpu_driver'],'legacy',123,64)

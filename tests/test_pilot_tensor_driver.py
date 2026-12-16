@@ -234,7 +234,8 @@ def test_full_pilot_cuda_runs_through_real_jobs_and_publishes_config(tmp_path, m
     if scheduler:
         config = replace(config, max_generations=3, pilot=replace(config.pilot,
             enabled_mechanisms=[*config.pilot.enabled_mechanisms, scheduler, "corridor_bispace", "preserve_vns", "preserve_shortens"]))
-    task, _ = routing_task(tmp_path,monkeypatch,max_span_m=10,algorithm=asdict(config))
+    task, _ = routing_task(tmp_path,monkeypatch,max_span_m=10,algorithm=asdict(config),
+                           voltage_kv=220,icing_return_period_years=50)
     task_path = tmp_path/"task.json"
     task_path.write_text(task.model_dump_json())
     output = tmp_path/"job"

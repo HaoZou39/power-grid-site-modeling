@@ -6,7 +6,7 @@ Run pytest and Python experiment commands in the Conda environment `torch311`. T
 
 ## Pytest responsibilities
 
-For a full regression, run `pytest -q tests` and `pytest -q masking_pipeline/tests` as separate invocations. The default collection mode loads a module named `test_admin_boundaries` in each suite. The two-GPU routing regression reads the prepared `scenes/cangnan-utm-v2` arrays.
+For a full regression, run `pytest -q tests` and `pytest -q masking_pipeline/tests` as separate invocations. The default collection mode loads a module named `test_admin_boundaries` in each suite. A job submitted during a short scene preview must wait for the reader and recheck admission. A competing active job must still be rejected. The two-GPU routing regression reads the prepared `scenes/cangnan-utm-v2` arrays.
 
 `tests/test_save_workspace.py` exercises ordinary and fast scenario saves with optional scene revisions. `tests/test_scene_compute.py` covers the stricter revision and pose-ID requirements when a review writes back to its source experiment. The route favorites browser fixture checks that draft publication completes before job submission and that a publication conflict blocks it.
 
@@ -602,7 +602,7 @@ Measure runtime and peak memory separately with three alternating paired runs af
 
 ## CPU PILOT component migration
 
-`tests/test_pilot_components.py` compares frozen original neutral acceptance, metric radius scaling and private per-run streams. `experiments.validate_pilot_components` runs explicit frozen tasks with `report_quality: false`; no IGD/epsilon is calculated until all components pass correctness. The optional isolated real Jobs probe uses its own database/output. Existing routing benchmarks retain quality reporting unless explicitly disabled.
+`tests/test_pilot_components.py` compares frozen original neutral acceptance, metric radius scaling and private per-run streams. `experiments.validate_pilot_components` runs explicit frozen tasks with `report_quality: false`; no IGD/epsilon is calculated until all components pass correctness. The optional isolated real Jobs probe uses its own database/output. Its new routing submissions require an explicit planning voltage and icing return period. Historical algorithm-only tasks can still be replayed offline. Existing routing benchmarks retain quality reporting unless explicitly disabled.
 
 The completed CPU component suite additionally covers frozen elite/global phase ordering, both private random streams, encoding acceptance loss, same-cell A* result/cache counters, exact duplicate rollback and continuous survival identities. The final software probe restores a full-component task through actual routing history, submits it through the UI, reloads it and cancels another run on an isolated API/Worker. The project default now uses the full PILOT configuration; tests still keep standard and component-removal cases explicit.
 

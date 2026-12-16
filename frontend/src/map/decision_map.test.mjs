@@ -211,6 +211,7 @@ assert.match(mapWorkspaceSource, /const \[farmlandVisible, setFarmlandVisible\] 
   assert.equal(switchBody.includes("setFarmlandVisible(true)"), false);
 }
 assert.equal(mapWorkspaceSource.includes("fetchConstructionFeasibilityOverlay"), true);
+assert.match(mapWorkspaceSource, /if \(!feasibilityVisible\) \{\s*setFeasibilityPreparing\(false\);\s*if \(problemType === "routing"/);
 assert.equal(mapWorkspaceSource.includes("URL.revokeObjectURL"), true);
 assert.equal(siteOverlaySource.includes("source.updateImage"), true);
 assert.equal(siteOverlaySource.includes('map.getLayer("forbidden-fill") ? "forbidden-fill" : "site-frame-fill"'), true);

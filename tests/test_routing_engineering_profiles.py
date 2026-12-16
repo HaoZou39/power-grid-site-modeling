@@ -115,6 +115,11 @@ def test_new_review_forks_once_and_preserves_archived_geometry_favorites_and_rev
     assert json.loads((case / "resolved_config.json").read_text())["icing_thresholds_m"] == config["icing_thresholds_m"]
     assert {p.name: p.read_bytes() for p in old.iterdir()} == archive
     assert repo.list_for_scene(scene.name) == favorites
+    repeated = plugin.run({**config, "fork_engineering_version": True, "source_experiment_id": case.name},
+                          lambda *_: None).data
+    latest = root / repeated["experiment_id"]
+    assert latest != case
+    assert json.loads((latest / "run_summary.json").read_text())["display_name"] == "legacy · 220 kV 重评"
 
 
 @pytest.mark.parametrize("voltage, flat_turn, mountain_straight", [(110, 110, 45), (220, 150, 70)])

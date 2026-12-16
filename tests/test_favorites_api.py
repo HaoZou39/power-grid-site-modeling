@@ -180,6 +180,8 @@ def test_default_database_path_does_not_follow_the_working_directory(tmp_path, m
     from types import SimpleNamespace
     monkeypatch.setattr(main, "RouteFavoriteRepository", lambda path, root: SimpleNamespace(path=Path(path), edits=None))
     monkeypatch.setattr(main, "SceneRegionRepository", Path)
+    monkeypatch.setattr(main, "AdjustmentRepository", Path)
+    monkeypatch.setattr(main, "RoutingEngineeringRepository", Path)
     expected = Path(main.__file__).resolve().parents[2] / (configured or "outputs/user-state/favorites.sqlite3")
     first = create_app("sqlite://:memory:", "").state
     monkeypatch.chdir(tmp_path)
@@ -187,6 +189,8 @@ def test_default_database_path_does_not_follow_the_working_directory(tmp_path, m
     assert first.favorite_point_repository == reopened.favorite_point_repository == expected
     assert first.route_favorite_repository.path == reopened.route_favorite_repository.path == expected
     assert first.scene_regions == reopened.scene_regions == expected
+    assert first.adjustments == reopened.adjustments == expected
+    assert first.routing_engineering == reopened.routing_engineering == expected
 
 
 def test_both_favorite_entries_use_search_objectives_without_running_a_search(tmp_path, monkeypatch):
