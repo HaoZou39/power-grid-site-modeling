@@ -165,6 +165,10 @@ def save_filter_case(root: Path, request: SaveFilterCaseRequest) -> str:
                 del candidate["adjustments"]
         if snapshot.problem_type == "routing":
             from experiments.routing_table_metrics import bind_filter_geometry
+            from experiments.routing_edited_store import inherit_source_icing_costs
+            task = captured["context"].get("task")
+            if isinstance(task, dict):
+                captured["context"]["task"] = inherit_source_icing_costs(root, snapshot.source_experiment_id, task)
             bind_filter_geometry(captured, root / case_id)
             # Geometry binding updates K. Check the archived metrics against the original selection.
             snapshot.verify_rankings({row["id"]: row["metrics"] for row in captured["candidates"]})

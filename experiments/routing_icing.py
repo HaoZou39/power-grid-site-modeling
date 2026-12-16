@@ -37,4 +37,4 @@ def task_icing_profile(task):
     tables = {region: tuple(years[str(task.icing_return_period_years)])
               for region, years in task.icing_thresholds_m.items()}
     return IcingProfile(task.icing_map_version, task.icing_return_period_years,
-                        load_icing_regions(task.icing_map_version), tables)
+                        load_icing_regions(task.icing_map_version), tables, task.icing_cost_multipliers)

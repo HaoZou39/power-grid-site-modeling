@@ -11,7 +11,7 @@ import type { RoutingController } from "./use_routing_controller";
 import { validIcingPeriod, validVoltage } from "./routing_engineering";
 import type { ReactNode } from "react";
 
-type Controls = Pick<RoutingController, "edit" | "engineering" | "forkEngineering" | "selectVoltage" | "selectPeriod" | "saveProfile" | "historicalRules" | "clusters" | "beginClusterReview" | "sharedPower" | "computeInventory" | "pick" | "draft" | "busy" | "endpointsLocked" | "resultRead" | "jobId" | "job" | "error" | "notice" |
+type Controls = Pick<RoutingController, "edit" | "engineering" | "forkEngineering" | "selectVoltage" | "selectPeriod" | "saveProfile" | "resultTask" | "historicalRules" | "clusters" | "beginClusterReview" | "sharedPower" | "computeInventory" | "pick" | "draft" | "busy" | "endpointsLocked" | "resultRead" | "jobId" | "job" | "error" | "notice" |
   "update" | "beginPick" | "removeRegion" | "removeExistingLine" | "start" | "landuseStartBlocked" | "locateRegion" | "savedRegions" | "outsideRegions" | "regionProblem" | "cancel" | "clearRoutes" | "clearRoutesDisabled" |
   "routeFavorites" | "constraintsPending" | "catalog" | "reviewRoutes" | "reviewJob" | "reviewJobId" | "towerEditRouteId" | "sketchPending">;
 
@@ -105,7 +105,7 @@ export function RoutingControls({ open, onClose, state, scene, landuseBlocked, r
         </section>
         <details className="routing-constraints"><summary>逐塔投资预算</summary>
           <div className="routing-pair">{parameterInputs(true)}</div>
-          <p className="hud-note">{state.historicalRules && !edit.voltage ? "历史评价按覆冰海拔阈值计价。" : "覆冰厚度按每基塔的位置、海拔和场景重现期推定，仅供规划参考。"} </p>
+          <p className="hud-note">{state.historicalRules && !edit.voltage ? "历史评价按覆冰海拔阈值计价。" : (state.resultTask?.engineering_rules_version === 1 && !state.resultTask.icing_cost_multipliers && !state.engineering.voltage) ? "该历史案例记录推定冰厚，按原塔价计价。" : "逐塔预算为本场景塔型基价乘以覆冰系数。系数在「设置 → 默认参数」中维护。"} </p>
         </details>
         <div className="routing-adjust">
           <div className="hud-actions"><button type="button" disabled={endpointsLocked} aria-pressed={pick === "adjust-endpoints"} onClick={() => beginPick("adjust-endpoints")}>调整起终点</button></div>

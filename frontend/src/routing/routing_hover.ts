@@ -1,7 +1,7 @@
 import type { LocalPoint, SiteFrame } from "../map/site_frame.js";
 import type { Map as MapLibreMap } from "maplibre-gl";
 import type { RoutingMapState } from "./routing_layer.js";
-import { investmentText, towerName, lineCrossingText, routeMetricsPending, finiteNumber, formatFinite, routingMetricValue, routingPointLocation, routeTortuosity } from "./routing_result.js";
+import { investmentText, provisionalBudgetNote, towerName, lineCrossingText, routeMetricsPending, finiteNumber, formatFinite, routingMetricValue, routingPointLocation, routeTortuosity } from "./routing_result.js";
 import type { RoutingSolution } from "./routing_result.js";
 
 type ScreenPoint = { x: number; y: number };
@@ -60,6 +60,7 @@ export function icingDetails(cost: NonNullable<RoutingSolution["tower_costs"]>[n
   return cost?.icing_region_status ? [
     cost.icing_region_status === "needs_review" ? "冰区待核" : `规划推定冰区：${cost.icing_region === "south" ? "南部" : "中部"}`,
     cost.icing_thickness_mm ? `冰厚 ${cost.icing_thickness_mm.join("–")} mm` : "冰厚待核",
+    ...(typeof cost.icing_cost_multiplier === "number" ? [`计价系数 ×${cost.icing_cost_multiplier}${cost.icing_cost_provisional ? "（暂估）" : ""}`] : []),
     `重现期 ${cost.icing_return_period_years} 年`, `图版 ${cost.icing_map_version ?? "待核"}`,
   ] : [];
 }
@@ -113,7 +114,7 @@ export function routingHoverText(properties: Record<string, unknown>, state: Rou
     const tortuosity = routeTortuosity(route);
     const objectives = [
       `线路曲折系数 K ${tortuosity.status === "ok" && tortuosity.k !== null ? formatFinite(tortuosity.k, 3) : "不可用"}`,
-      `投资预算（万元） ${investmentText(route)}`,
+      `投资预算（万元） ${investmentText(route)}${provisionalBudgetNote(route)}`,
       metric("线路长度", o.length_3d_m, " m") || "线路长度不可用",
       metric("跨越长度", o.crossing_3d_m, " m") || "跨越长度不可用",
       ...(o.building_clearance_deficit_m === undefined ? [] : [metric("建筑退距缺口", o.building_clearance_deficit_m, " m")]),

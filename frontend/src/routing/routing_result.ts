@@ -19,6 +19,7 @@ export type TowerCost = {
   tower_number: number; terrain: "mountain" | "flat" | null; tower_type: TowerType;
   icing_region?: "south" | "central" | null; icing_region_status?: "inferred" | "needs_review";
   icing_return_period_years?: number | null; icing_map_version?: string | null; icing_thickness_mm?: [number, number] | null;
+  icing_cost_multiplier?: number | null; icing_cost_provisional?: boolean;
   iced: boolean | null; turn_deg: number; max_slope_deg: number | null; elevation_m: number | null;
   base_wan: number | null; investment_wan: number | null;
 };
@@ -27,6 +28,12 @@ export function towerName(cost: TowerCost): string {
   const terrain = cost.terrain === "mountain" ? "山地" : cost.terrain === "flat" ? "平地" : "地形未知";
   const name = cost.tower_type === "steel_pipe" ? "钢管塔" : terrain + (cost.tower_type === "turn" ? "转角塔" : "直线塔");
   return name + (cost.iced ? " · 覆冰" : "");
+}
+
+export function provisionalBudgetNote(route: RoutingSolution): string {
+  if (routeMetricsPending(route)) return "";
+  const count = route.tower_costs?.filter(tower => tower.icing_cost_provisional === true).length ?? 0;
+  return count ? `（含 ${count} 基覆冰暂估）` : "";
 }
 
 export function investmentText(route: RoutingSolution): string {

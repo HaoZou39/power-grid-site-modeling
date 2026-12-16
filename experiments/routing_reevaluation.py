@@ -13,7 +13,7 @@ from modeling.routing.types import Route, routing_objective_names
 # Population, generations, threads and devices do not change a stored evaluation.
 EVALUATION_FIELDS = (
     "engineering_rules_version", "voltage_kv", "icing_map_version", "icing_thresholds_m", "icing_return_period_years",
-    "scene_name", "start", "end", "max_span_m", *TowerPricing.__dataclass_fields__, "tower_radius_m", "max_turn_deg",
+    "icing_cost_multipliers", "scene_name", "start", "end", "max_span_m", *TowerPricing.__dataclass_fields__, "tower_radius_m", "max_turn_deg",
     "road_setback_m", "highway_setback_m", "water_setback_m", "parallel_line_clearance_m", "parallel_line_angle_deg", "no_tower_zones", "no_cross_zones",
     "highrise_clearance_m", "building_cluster_zones", "shared_power_lines", "existing_power_lines", "existing_line_crossing_buffer_m",
     "building_clearance_target_m", "building_clearance_filter_m",

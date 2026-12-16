@@ -775,3 +775,34 @@ pre { overflow: auto; padding: 14px; background: #f4f8f9; border-radius: 10px; f
 .adjustment-history textarea { display: block; box-sizing: border-box; width: 100%; resize: vertical; font: inherit; }
 .adjustment-history article { margin-block: .55rem; padding-block-start: .4rem; border-top: 1px solid currentColor; overflow-wrap: anywhere; }
 .adjustment-history article p { white-space: pre-wrap; margin-block: .25rem; }
+
+.icing-pricing-dialog {
+  width: min(860px, calc(100vw - 28px)); max-height: min(90vh, 820px); padding: 0;
+  overflow: auto; color: var(--ink); background: var(--panel-solid, #10202c);
+  border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow);
+}
+.map-app[data-theme="light"] .icing-pricing-dialog { background: #fff; }
+.icing-pricing-dialog::backdrop { background: rgb(2 12 20 / 55%); }
+.icing-pricing-dialog form { display: grid; gap: 12px; padding: 20px; }
+.icing-pricing-dialog h2, .icing-pricing-dialog h3, .icing-pricing-dialog p { margin: 0; }
+.icing-pricing-dialog h2 { font-size: 18px; }
+.icing-pricing-dialog h3 { font-size: 15px; }
+.icing-pricing-dialog p { color: var(--muted); font-size: 13px; line-height: 1.5; }
+.icing-pricing-dialog [role="alert"] { color: var(--danger); }
+.icing-pricing-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; }
+.icing-pricing-controls select { width: auto; }
+.icing-pricing-controls label { white-space: nowrap; display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.icing-pricing-dialog input, .icing-pricing-dialog select {
+  color: var(--ink-strong); background: var(--field); border: 1px solid var(--line);
+  border-radius: 6px; font: inherit; font-size: 13px; padding: 5px 7px;
+}
+.icing-pricing-dialog input:focus, .icing-pricing-dialog select:focus { outline: 2px solid var(--accent); }
+.icing-pricing-scroll { overflow: auto; max-height: 51vh; }
+.icing-pricing-dialog table { min-width: 620px; width: 100%; border-collapse: collapse; font-size: 13px; }
+.icing-pricing-dialog th, .icing-pricing-dialog td { padding: 5px; text-align: center; border-bottom: 1px solid var(--line); }
+.icing-pricing-dialog thead th { font-weight: 600; }
+.icing-pricing-dialog th small { display: block; margin-top: 3px; font-size: 11px; color: var(--muted); font-weight: 400; }
+.icing-pricing-dialog tbody th { font-weight: 400; text-align: left; white-space: nowrap; }
+.icing-pricing-dialog input { width: 100%; min-width: 60px; text-align: right; box-sizing: border-box; }
+.icing-pricing-dialog footer { display: grid; gap: 8px; }
+.icing-pricing-dialog .hud-actions { justify-content: flex-end; }

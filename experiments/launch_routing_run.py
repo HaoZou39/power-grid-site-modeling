@@ -235,7 +235,7 @@ def main() -> None:
     raw.pop("shared_power_lines", None)  # A new CLI search uses the current published lines.
     if raw.get("building_cluster_zones") is None:
         raw.pop("building_cluster_zones", None)
-    settings = RoutingEngineeringRepository(favorites_db_path()).get(raw.get("scene_name", load_default_config().default_scene))
+    settings = RoutingEngineeringRepository(favorites_db_path()).for_submission(raw.get("scene_name", load_default_config().default_scene))
     task = RoutingRunConfig.model_validate(new_routing_task(resolve_new_engineering(raw, settings), compute_inventory()))
     directory = launch_routing_run(task, lambda p, stage, message: print(f"{p:.0%} {stage}: {message}", flush=True), output_root=args.output_root)
     print(directory)

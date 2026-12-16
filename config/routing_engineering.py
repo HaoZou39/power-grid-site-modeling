@@ -2,9 +2,44 @@
 
 import math
 from dataclasses import dataclass
-from typing import Literal
+from typing import Annotated, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter, model_validator
+
+
+TowerPriceKind = Literal["flat_straight", "flat_turn", "mountain_straight", "mountain_turn", "steel_pipe"]
+ICING_TOWER_TYPES = get_args(TowerPriceKind)
+
+
+def _all_tower_types(values):
+    if set(values) != set(ICING_TOWER_TYPES):
+        raise ValueError("覆冰计价表必须完整包含五种塔型。")
+    return values
+
+
+Multiplier = Annotated[float, Field(ge=0, strict=True, allow_inf_nan=False)]
+# Seven geographic ice bands followed by an independently configurable provisional rate.
+IcingCostMultipliers = Annotated[
+    dict[TowerPriceKind, Annotated[list[Multiplier], Field(min_length=8, max_length=8)]],
+    AfterValidator(_all_tower_types),
+]
+
+
+def validate_icing_amounts(table, base_prices_wan):
+    for kind, rates in table.items():
+        if not math.isfinite(base_prices_wan[kind] * max(rates)):
+            raise ValueError("覆冰系数与基础塔价相乘超过可计算金额范围。")
+
+
+class IcingPricingSettings(BaseModel):
+    tables: dict[Literal["110", "220"], IcingCostMultipliers]
+    base_prices_wan: dict[Literal["110", "220"], dict[TowerPriceKind, float]]
+
+
+class IcingPricingUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    multipliers: IcingCostMultipliers
+    expected_multipliers: IcingCostMultipliers
 
 
 class EngineeringProfile(BaseModel):
@@ -57,6 +92,7 @@ class RoutingEngineeringDefaults:
     icing_map_version: str
     profiles: dict[str, dict[str, float]]
     icing_thresholds_m: dict[str, dict[str, list[float]]]
+    icing_cost_multipliers: dict[str, dict[str, list[float]]]
 
     def __post_init__(self):
         if self.rules_version != 1 or not self.icing_map_version or set(self.profiles) != {"110", "220"}:
@@ -64,3 +100,9 @@ class RoutingEngineeringDefaults:
         for profile in self.profiles.values():
             EngineeringProfile.model_validate(profile)
         validate_icing_thresholds(self.icing_thresholds_m)
+        if set(self.icing_cost_multipliers) != set(self.profiles):
+            raise ValueError("两档电压均需配置覆冰计价表。")
+        adapter = TypeAdapter(IcingCostMultipliers)
+        for voltage, rates in self.icing_cost_multipliers.items():
+            table = adapter.validate_python(rates)
+            validate_icing_amounts(table, {kind: self.profiles[voltage][f"{kind}_wan"] for kind in table})

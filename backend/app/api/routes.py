@@ -11,7 +11,8 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, s
 from fastapi.responses import FileResponse, JSONResponse, Response
 from config.project_config import load_default_config
 from config.routing_task import RoutingParameters
-from config.routing_engineering import SceneEngineeringSettings, SceneEngineeringUpdate
+from config.routing_engineering import IcingPricingSettings, IcingPricingUpdate, SceneEngineeringSettings, SceneEngineeringUpdate
+from backend.app.infrastructure.routing_engineering import IcingPricingChanged
 
 _DEFAULT_MODELING = load_default_config().modeling
 
@@ -517,6 +518,19 @@ def router() -> APIRouter:
                 status_code=404,
                 detail={"code": "scene_missing", "message": str(exc)},
             ) from exc
+
+    @api.get("/settings/icing-pricing", response_model=IcingPricingSettings)
+    def get_icing_pricing(request: Request):
+        return request.app.state.routing_engineering.pricing_settings()
+
+    @api.put("/settings/icing-pricing/{voltage_kv}", response_model=IcingPricingSettings)
+    def update_icing_pricing(voltage_kv: Literal["110", "220"], payload: IcingPricingUpdate, request: Request):
+        try:
+            return request.app.state.routing_engineering.set_pricing(voltage_kv, payload)
+        except IcingPricingChanged as exc:
+            raise HTTPException(409, detail={"code": "icing_prices_changed", "message": str(exc)}) from exc
+        except ValueError as exc:
+            raise HTTPException(422, detail={"code": "invalid_icing_prices", "message": str(exc)}) from exc
 
     def engineering_settings(scene_id: str, request: Request, change=None):
         from experiments.scene_lock import scene_write_lock

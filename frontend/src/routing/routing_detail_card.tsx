@@ -9,7 +9,7 @@ import type { SiteFrame } from "../map/site_frame";
 import { useSchemePanel } from "../map/use_scheme_panel";
 import { routingHoverText, towerEngineeringDetails, towerReadings, worstTowerRelief } from "./routing_hover";
 import type { RoutingInspection, RoutingMapState } from "./routing_layer";
-import { formatFinite, maxTurnText, routeMetricsPending, routingViolationLines, visibleSpanColumns } from "./routing_result";
+import { formatFinite, maxTurnText, provisionalBudgetNote, routeMetricsPending, routingViolationLines, visibleSpanColumns } from "./routing_result";
 import type { RoutingSolution, TowerType } from "./routing_result";
 import { RoutingSpanTable } from "./routing_span_table";
 import { RoutingFavoriteAction } from "./routing_favorite_action";
@@ -84,8 +84,8 @@ export function RoutingDetailCard({ adjustmentPanel, positionRef, obstacles, pro
           <div><dt title="塔基范围内最高与最低地面的高差，越小越平坦">塔基高差</dt><dd>{tower.relief ?? "—"}</dd></div>
           <div><dt title="塔基范围内最陡处的地形坡度">最大坡度</dt><dd>{tower.slope ?? "—"}</dd></div>
         </dl>
-        {tower.cost && <p>水平转角 {formatFinite(tower.cost.turn_deg, 2)}° · 基础单价 {tower.cost.base_wan ?? "—"} 万元/基 · 计入预算 {tower.cost.investment_wan ?? "—"} 万元</p>}
-        {tower.cost && <p>整线投资预算 {route.objectives.tower_investment_wan ?? "—"} 万元</p>}
+        {tower.cost && <p>水平转角 {formatFinite(tower.cost.turn_deg, 2)}° · 基础单价 {tower.cost.base_wan ?? "—"} 万元/基{typeof tower.cost.icing_cost_multiplier === "number" && ` × ${tower.cost.icing_cost_multiplier}`} · 计入预算 {tower.cost.investment_wan ?? "—"} 万元{tower.cost.icing_cost_provisional && "（暂估）"}</p>}
+        {tower.cost && <p>整线投资预算 {route.objectives.tower_investment_wan ?? "—"} 万元{provisionalBudgetNote(route)}</p>}
         <p className="hud-note">塔基高差取{footprint}最高点与最低点的高度差。</p>
         {tower.generation && <p className="hud-note" aria-label="生成时塔位微调">
           生成时塔基高差 {formatFinite(tower.generation.before, 2)} → {formatFinite(tower.generation.after, 2)} m

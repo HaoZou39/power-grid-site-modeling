@@ -19,6 +19,17 @@ export function putRoutingEngineering(sceneId: string, update: import("./routing
   return request<import("./routing/routing_engineering").SceneEngineering>(routingEngineeringPath(sceneId), { method: "PUT", body: JSON.stringify(update) });
 }
 
+const icingPricePath = "/api/v1/settings/icing-pricing";
+export function getIcingPricing(signal?: AbortSignal) {
+  return request<import("./routing/icing_pricing").IcingPricingSettings>(icingPricePath, {signal});
+}
+export function putIcingPricing(voltage: number, multipliers: import("./routing/icing_pricing").IcingMultipliers,
+    expected: import("./routing/icing_pricing").IcingMultipliers) {
+  return request<import("./routing/icing_pricing").IcingPricingSettings>(`${icingPricePath}/${voltage}`, {
+    method: "PUT", body: JSON.stringify({multipliers, expected_multipliers: expected}),
+  });
+}
+
 export function getRouteFavorites(sceneId: string): Promise<RouteFavorite[]> {
   return request(`/api/v1/scenes/${encodeURIComponent(sceneId)}/route-favorites`);
 }

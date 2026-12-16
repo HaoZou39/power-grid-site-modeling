@@ -710,3 +710,91 @@ def test_independent_case_checks_the_source_routes_own_favorite(routing_workspac
     saved, = json.loads((root / experiment_id / "routes.json").read_text())["routes"]
     assert not saved["is_feasible"] and saved["existing_line_crossing_count"] == 1
     assert "excluded_favorite_line_id" not in saved
+
+
+def test_icing_prices_persist_on_save_edit_and_favorite(routing_workspace):
+    from config.routing_engineering import ICING_TOWER_TYPES
+    from experiments.scene_store import SCENE_ARRAYS
+    from experiments.routing_edited_store import check_engineering_version
+    from experiments.save_routing_workspace import _complete_route, _same_evaluation
+
+    client, root, scene, source, historical = routing_workspace
+    version = install_trusted(scene, source, historical, [complete_route("r", 1)])
+    v1 = {**historical, "voltage_kv": 110, "icing_return_period_years": 50}
+    table = {kind: [1.25] * 8 for kind in ICING_TOWER_TYPES}
+    table["steel_pipe"] = [2.5] * 8
+
+    def published(source_name, config, routes=None):
+        request = {"name": "覆冰计价", "source_experiment_id": source_name, "task": config}
+        if routes is not None:
+            request["routes"] = routes
+        response = client.post("/api/v1/routing-experiments", json=request)
+        assert response.status_code == 201, response.text
+        directory = root / response.json()["id"]
+        record, = json.loads((directory / "routes.json").read_text())["routes"]
+        return directory, record
+
+    old, original = published(source.name, v1)
+    assert original["tower_costs"][0]["investment_wan"] == v1["flat_straight_wan"]
+    old_bytes = (old / "routes.json").read_bytes()
+    priced, report = published(old.name, {**v1, "icing_cost_multipliers": table})
+    assert report["tower_costs"][0]["investment_wan"] == 1.25 * v1["flat_straight_wan"]
+    assert report["tower_costs"][0]["icing_cost_multiplier"] == 1.25
+    priced_task = RoutingRunConfig.model_validate({**v1, "icing_cost_multipliers": table})
+    for field, bad_value in [("icing_cost_multiplier", 99), ("base_wan", 0), ("icing_cost_provisional", None)]:
+        corrupted = {**report, "tower_costs": [{**report["tower_costs"][0], field: bad_value}]}
+        assert not _complete_route(corrupted, report["objectives"], None, priced_task)
+    assert (old / "routes.json").read_bytes() == old_bytes
+    old_copy, _ = published(old.name, v1)
+    assert "icing_cost_multipliers" not in json.loads((old_copy / "resolved_config.json").read_text())
+
+    # An older client can omit the new table when saving a priced case.
+    copy, same = published(priced.name, v1)
+    saved_task = json.loads((copy / "resolved_config.json").read_text())
+    assert saved_task["icing_cost_multipliers"] == table and same["tower_costs"] == report["tower_costs"]
+    assert json.loads((copy / "run_summary.json").read_text())["evaluation_path"] == "fast_save"
+    filtered = client.post("/api/v1/filter-cases", json={"name": "已筛选线路", "snapshot": {
+        "schema_version": 1, "problem_type": "routing", "scene_name": scene.name, "scene_version": version,
+        "captured_at": "2026-12-17T00:00:00Z", "source_experiment_id": copy.name, "scope": {},
+        "context": {"frame": json.loads((copy / "routes.json").read_text())["frame"], "task": v1},
+        "candidates": [{"id": same["id"], "original_number": same["number"], "metrics": {},
+                        "geometry": {"points": same["points"]}, "data": same}],
+        "retained_ids": [same["id"]], "stages": [], "display_sort": None,
+    }})
+    assert filtered.status_code == 201, filtered.text
+    filter_case = root / filtered.json()["id"]
+    assert json.loads((filter_case / "filter_snapshot.json").read_text())["context"]["task"]["icing_cost_multipliers"] == table
+    assert json.loads((filter_case / "resolved_config.json").read_text())["icing_cost_multipliers"] == table
+    old_client_copy, old_client_report = published(priced.name, historical)
+    assert json.loads((old_client_copy / "resolved_config.json").read_text())["icing_cost_multipliers"] == table
+    assert old_client_report["tower_costs"] == same["tower_costs"]
+    changed = {**table, "steel_pipe": [2.5 + 1e-10] * 8}
+    assert not _same_evaluation(saved_task, RoutingRunConfig.model_validate({**v1, "icing_cost_multipliers": changed}))
+    with pytest.raises(ValueError, match="系数"):
+        check_engineering_version(priced, {**saved_task, "icing_cost_multipliers": changed})
+
+    # Retain the source schedule when the user overrides a tower type.
+    same["points"][1]["tower_type_override"] = "steel_pipe"
+    edited, steel = published(copy.name, v1, [same])
+    assert steel["tower_costs"][0]["investment_wan"] == 2.5 * v1["steel_pipe_wan"]
+    for filename in SCENE_ARRAYS:
+        (scene / filename).touch(exist_ok=True)
+    snapshot = {"report": steel, "parameters": {"voltage_kv": 110, "icing_cost_multipliers": table}, "data_version": version}
+    url = f"/api/v1/scenes/{scene.name}/route-favorites"
+    points = [{"lng": pt["longitude_deg"], "lat": pt["latitude_deg"]} for pt in steel["points"]]
+    response = client.post(url, json={"points": points, "snapshot": snapshot})
+    assert response.status_code == 201, response.text
+    favored = client.get(url + "/" + response.json()["id"]).json()["snapshot"]
+    assert favored["parameters"]["icing_cost_multipliers"] == table
+    assert favored["report"]["tower_costs"][0] == steel["tower_costs"][0]
+    snapshot["parameters"]["icing_cost_multipliers"] = {**table, "steel_pipe": [1] * 7}
+    assert client.post(url, json={"points": points, "snapshot": snapshot}).status_code == 422
+
+    reply = client.post("/api/v1/jobs", json={"plugin_id": "routing.reevaluate_routes", "config": {
+        **historical, "source_experiment_id": edited.name, "expected_edit_revision": 0,
+        "expected_revision": version["scene_revision"], "expected_frame_id": version["frame_id"],
+        "routes": [{"id": steel["id"], "number": steel["number"], "points": steel["points"]}],
+    }})
+    assert reply.status_code == 202, reply.text
+    assert reply.json()["config"]["icing_cost_multipliers"] == table
+    assert reply.json()["config"]["voltage_kv"] == 110

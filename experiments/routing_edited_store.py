@@ -134,9 +134,49 @@ def _merge_edits(directory: Path, current: dict | None, frame_id: str, expected_
         document["scene_revision"] = document["scene_revision"] or current.get("scene_revision")
 
 
-def check_engineering_version(directory: Path, evaluation: dict) -> None:
+def _original_task(directory: Path) -> dict:
     path = directory / "resolved_config.json"
-    original = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+
+
+def inherit_icing_costs(directory: Path, config: dict) -> dict:
+    if config.get("icing_cost_multipliers") is not None:
+        return config
+    original = _original_task(directory)
+    table = original.get("icing_cost_multipliers")
+    if table is None:
+        return config
+    if config.get("scene_name") and config["scene_name"] != original.get("scene_name"):
+        raise EditedRoutesError("来源案例与任务的场景不一致。")
+    if config.get("voltage_kv") is None:
+        # Older clients can submit the geometry of a priced case without its engineering fields.
+        from config.routing_engineering import EngineeringProfile
+        keys = ("engineering_rules_version", "voltage_kv", "icing_return_period_years", "icing_map_version",
+                "icing_thresholds_m", *EngineeringProfile.model_fields)
+        config = {**config, **{key: original[key] for key in keys}}
+    elif config["voltage_kv"] != original.get("voltage_kv"):
+        raise EditedRoutesError("来源案例含覆冰计价表，请明确规划电压并保留对应的系数。")
+    return {**config, "icing_cost_multipliers": table}
+
+
+def inherit_source_icing_costs(root: Path, source: str | None, config: dict) -> dict:
+    if not source or config.get("fork_engineering_version") or config.get("icing_cost_multipliers") is not None:
+        return config
+    try:
+        directory = experiment_directory(root, source)
+    except EditedRoutesError:
+        # Missing or invalid sources follow the existing commit-time validation.
+        return config
+    return inherit_icing_costs(directory, config)
+
+
+def check_engineering_version(directory: Path, evaluation: dict) -> None:
+    original = _original_task(directory)
+    if original.get("icing_cost_multipliers") != evaluation.get("icing_cost_multipliers"):
+        raise EditedRoutesError("覆冰成本系数与原案例不一致，请沿用其计价表或按新参数另存。")
     for key in ("engineering_rules_version", "voltage_kv"):
         if original.get(key) != evaluation.get(key):
             raise EditedRoutesError("工程版本或规划电压已变化，请按新版规则重评并另存独立案例。")

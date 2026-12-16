@@ -1,11 +1,15 @@
-"""Per-scene preferences for voltage-specific routing engineering parameters."""
+"""Scene engineering preferences and shared, voltage-specific icing prices."""
 
 import json
 from copy import deepcopy
 
 from backend.app.infrastructure.user_state_database import UserStateDatabase
 from config.project_config import load_default_config
-from config.routing_engineering import SceneEngineeringUpdate
+from config.routing_engineering import ICING_TOWER_TYPES, IcingPricingUpdate, SceneEngineeringUpdate, validate_icing_amounts
+
+
+class IcingPricingChanged(ValueError):
+    """A newer table for the same voltage was saved after the editor loaded."""
 
 
 class RoutingEngineeringRepository(UserStateDatabase):
@@ -14,6 +18,46 @@ class RoutingEngineeringRepository(UserStateDatabase):
         with self._connection() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS routing_engineering (
                 scene TEXT PRIMARY KEY, period INTEGER NOT NULL, profiles TEXT NOT NULL)""")
+
+            db.execute("""CREATE TABLE IF NOT EXISTS routing_icing_prices (
+                voltage_kv TEXT PRIMARY KEY, multipliers TEXT NOT NULL)""")
+
+    def _ice_tables(self, db):
+        tables = deepcopy(load_default_config().routing_engineering.icing_cost_multipliers)
+        for row in db.execute("SELECT voltage_kv, multipliers FROM routing_icing_prices"):
+            tables[row["voltage_kv"]] = json.loads(row["multipliers"])
+        return tables
+
+    def _pricing_settings(self, db):
+        profiles = load_default_config().routing_engineering.profiles
+        return {"tables": self._ice_tables(db), "base_prices_wan": {
+            voltage: {kind: profile[f"{kind}_wan"] for kind in ICING_TOWER_TYPES}
+            for voltage, profile in profiles.items()}}
+
+    def pricing_settings(self):
+        with self._connection() as db:
+            return self._pricing_settings(db)
+
+    def set_pricing(self, voltage: str, update: IcingPricingUpdate):
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = self._pricing_settings(db)
+            validate_icing_amounts(update.multipliers, current["base_prices_wan"][voltage])
+            previous = current["tables"][voltage]
+            if previous == update.multipliers:
+                return current
+            if previous != update.expected_multipliers:
+                raise IcingPricingChanged("该电压的覆冰计价已被修改，请重新载入后再保存。")
+            db.execute("""INSERT INTO routing_icing_prices (voltage_kv, multipliers) VALUES (?, ?)
+                ON CONFLICT(voltage_kv) DO UPDATE SET multipliers=excluded.multipliers""",
+                       (voltage, json.dumps(update.multipliers, allow_nan=False)))
+            current["tables"][voltage] = update.multipliers
+            return current
+
+    def for_submission(self, scene):
+        with self._connection() as db:
+            db.execute("BEGIN")
+            return {**self._settings(db, scene), "icing_cost_multipliers": self._ice_tables(db)}
 
     def _settings(self, db, scene):
         defaults = load_default_config().routing_engineering

@@ -37,6 +37,7 @@ export function MapToolbar({
   originDisabled,
   originDisabledReason,
   onSoftwareUpdate,
+  onDefaultParameters,
   onAgentSettings,
   updateDisabled,
   themeLight,
@@ -96,6 +97,7 @@ export function MapToolbar({
   originDisabled: boolean;
   originDisabledReason?: string;
   onSoftwareUpdate: () => void;
+  onDefaultParameters: () => void;
   onAgentSettings: () => void;
   updateDisabled: boolean;
   themeLight: boolean;
@@ -139,6 +141,7 @@ export function MapToolbar({
     originDisabled,
     originDisabledReason,
     onSoftwareUpdate,
+    onDefaultParameters,
     onAgentSettings,
     updateDisabled,
     themeLight,

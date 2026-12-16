@@ -5,27 +5,32 @@ from typing import Literal, get_args
 
 import numpy as np
 
+from .icing import UNCLASSIFIED_BAND
+
 TowerType = Literal["straight", "turn", "steel_pipe"]
 TOWER_TYPES = get_args(TowerType)
 TURN_TOL_RAD = 1e-12
 
 
-def price_towers(pricing, angles, slopes, elevations, *, icing_limit_m=None, report=False, tower_types=None):
+def price_towers(pricing, angles, slopes, elevations, *, icing_limit_m=None, icing_costs=None, xy=None,
+                 report=False, tower_types=None):
     slopes = np.asarray(slopes)
     mountain = slopes >= pricing.mountain_slope_deg
     turning = angles - math.radians(pricing.straight_turn_limit_deg) > TURN_TOL_RAD
     iced = elevations > (pricing.icing_elevation_m if icing_limit_m is None else icing_limit_m)
-    prices = np.asarray(pricing.unit_prices, dtype=float)
-    base = prices[2 * mountain + turning]
+    tower_class = 2 * mountain + turning
     if tower_types is not None:
         if len(tower_types) != len(angles) or any(t is not None and t not in TOWER_TYPES for t in tower_types):
             raise ValueError("人工塔型须与新增塔一一对应。")
         for i, tower_type in enumerate(tower_types):
             if tower_type is not None:
                 turning[i] = tower_type == "turn"
-                base[i] = pricing.steel_pipe_wan if tower_type == "steel_pipe" else prices[2 * mountain[i] + turning[i]]
+                tower_class[i] = 4 if tower_type == "steel_pipe" else 2 * mountain[i] + turning[i]
     valid = np.isfinite(slopes) & np.isfinite(elevations)
-    amounts = np.where(valid, base * (1 + iced), np.inf)
+    base = np.asarray((*pricing.unit_prices, pricing.steel_pipe_wan))[tower_class]
+    bands = icing_costs.bands(xy, elevations) if icing_costs is not None else None
+    multiplier = 1 + iced if bands is None else icing_costs.rates[tower_class, bands]
+    amounts = np.where(valid, base * multiplier, np.inf)
     records = []
     if report:
         for i in range(len(angles)):
@@ -39,4 +44,7 @@ def price_towers(pricing, angles, slopes, elevations, *, icing_limit_m=None, rep
                 "elevation_m": elevations[i], "base_wan": base[i] if steel or np.isfinite(slopes[i]) else None,
                 "investment_wan": amounts[i] if valid[i] else None,
             })
+            if bands is not None:
+                records[-1].update(icing_cost_multiplier=float(multiplier[i]) if valid[i] else None,
+                                   icing_cost_provisional=bool(valid[i] and bands[i] == UNCLASSIFIED_BAND), iced=None)
     return float(amounts.sum()), records

@@ -68,7 +68,7 @@ class JobService:
             from config.project_config import load_default_config
             from config.routing_task import resolve_new_engineering
             scene = config.get("scene_name", load_default_config().default_scene)
-            config = resolve_new_engineering(config, self.routing_engineering.get(scene) if self.routing_engineering else None)
+            config = resolve_new_engineering(config, self.routing_engineering.for_submission(scene) if self.routing_engineering else None)
         plugin.validate_config(config)
         job_id = str(uuid.uuid4())
         defaults = plugin.describe().config_schema.get("properties", {})
@@ -91,6 +91,10 @@ class JobService:
                 if plugin_id in {"routing.nsga2", "routing.reevaluate_routes"}:
                     from config.routing_task import RoutingRunConfig
                     from experiments.routing_constraints import bind_routing_sources
+                    if plugin_id == "routing.reevaluate_routes":
+                        from experiments.routing_edited_store import inherit_source_icing_costs
+                        root = self.route_favorites.edits.root if self.route_favorites else Path(os.getenv("EXPERIMENT_OUTPUT_ROOT", "outputs"))
+                        config = inherit_source_icing_costs(root, config.get("source_experiment_id"), config)
                     config = bind_workspace_geometry(scene.name, config, self.scene_regions, self.route_favorites,
                                                      review=plugin_id == "routing.reevaluate_routes")
                     routing_config = {key: value for key, value in config.items() if key in RoutingRunConfig.model_fields}

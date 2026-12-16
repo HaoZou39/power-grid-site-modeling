@@ -302,6 +302,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings/icing-pricing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Icing Pricing */
+        get: operations["get_icing_pricing_api_v1_settings_icing_pricing_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/icing-pricing/{voltage_kv}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Icing Pricing */
+        put: operations["update_icing_pricing_api_v1_settings_icing_pricing__voltage_kv__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/scenes/{scene_id}/routing-engineering": {
         parameters: {
             query?: never;
@@ -1753,6 +1787,8 @@ export interface components {
             /** Parameters */
             parameters?: {
                 [key: string]: number | string | {
+                    [key: string]: number[];
+                } | {
                     [key: string]: {
                         [key: string]: number[];
                     };
@@ -1996,6 +2032,32 @@ export interface components {
             service: string;
             /** Version */
             version: string;
+        };
+        /** IcingPricingSettings */
+        IcingPricingSettings: {
+            /** Tables */
+            tables: {
+                [key: string]: {
+                    [key: string]: number[];
+                };
+            };
+            /** Base Prices Wan */
+            base_prices_wan: {
+                [key: string]: {
+                    [key: string]: number;
+                };
+            };
+        };
+        /** IcingPricingUpdate */
+        IcingPricingUpdate: {
+            /** Multipliers */
+            multipliers: {
+                [key: string]: number[];
+            };
+            /** Expected Multipliers */
+            expected_multipliers: {
+                [key: string]: number[];
+            };
         };
         /** JobCreateRequest */
         JobCreateRequest: {
@@ -4319,6 +4381,61 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_icing_pricing_api_v1_settings_icing_pricing_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IcingPricingSettings"];
+                };
+            };
+        };
+    };
+    update_icing_pricing_api_v1_settings_icing_pricing__voltage_kv__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                voltage_kv: "110" | "220";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IcingPricingUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IcingPricingSettings"];
                 };
             };
             /** @description Validation Error */

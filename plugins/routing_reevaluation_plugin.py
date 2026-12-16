@@ -98,8 +98,11 @@ class ReevaluateRoutesPlugin:
 
         from modeling.routing.types import EXISTING_LINE_CROSSINGS, RoutingFrame
 
+        if config.get("source_experiment_id"):
+            from experiments.routing_edited_store import inherit_source_icing_costs
+            config = inherit_source_icing_costs(self._favorite_repository().edits.root, config["source_experiment_id"], config)
         parsed = ReevaluateRoutesConfig.model_validate(config)
-        task = RoutingRunConfig.model_validate(parsed.model_dump(exclude={"expected_revision", "expected_frame_id", "routes", "source_experiment_id", "expected_edit_revision", "favorite_line_by_route", "fork_engineering_version"}))
+        task = RoutingRunConfig.model_validate(parsed.model_dump(include=set(RoutingRunConfig.model_fields)))
         routes = [route.model_dump() for route in parsed.routes]
         reporter(0.02, "snapshot", "正在读取本轮评价的场景快照")
         started = time.perf_counter()

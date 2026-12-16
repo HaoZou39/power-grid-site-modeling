@@ -2,13 +2,14 @@ import { PRICING_LABELS } from "./routing_edit.js";
 import type { LngLat, SiteFrame } from "../map/site_frame.js";
 import type { RoutingSolution } from "./routing_result.js";
 
+import { isIcingMultipliers, type IcingMultipliers } from "./icing_pricing.js";
 import { isIcingThresholds, type IcingThresholds } from "./routing_engineering.js";
 
 export const FAVORITE_ROUTE_PREFIX = "favorite-route:";
 export type RouteFavorite = { id: string; scene_id: string; points: LngLat[]; created_at: string; experiment_id?: string | null; route_id?: string | null; geometry_hash?: string | null; updated_at?: string | null };
 export type FavoriteSnapshot = {
   report: RoutingSolution;
-  parameters: Record<string, number | null | string | IcingThresholds>;
+  parameters: Record<string, number | null | string | IcingThresholds | IcingMultipliers>;
   data_version: Record<string, string>;
 };
 export type RouteFavoriteDetail = RouteFavorite & {snapshot: FavoriteSnapshot | null};
@@ -23,6 +24,7 @@ export function snapshotRoute(route: RoutingSolution, task?: Record<string, unkn
   }
   if (task?.engineering_rules_version === 1) {
     if (typeof task.icing_map_version === "string") parameters.icing_map_version = task.icing_map_version;
+    if (isIcingMultipliers(task.icing_cost_multipliers)) parameters.icing_cost_multipliers = task.icing_cost_multipliers;
     if (isIcingThresholds(task.icing_thresholds_m)) parameters.icing_thresholds_m = task.icing_thresholds_m;
   }
   const data_version: FavoriteSnapshot["data_version"] = {};

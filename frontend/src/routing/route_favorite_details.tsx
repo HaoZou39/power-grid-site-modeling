@@ -1,7 +1,7 @@
 import {useEffect, useState} from "react";
 import {getRouteFavorite} from "../api";
 import {type FavoriteSnapshot, type RouteFavorite, type RouteFavoriteDetail} from "./route_favorites";
-import {investmentText, towerName, buildingClearanceText, formatFinite, maxTurnText, routingMetricValue, routingViolationLines, visibleSpanColumns} from "./routing_result";
+import {investmentText, provisionalBudgetNote, towerName, buildingClearanceText, formatFinite, maxTurnText, routingMetricValue, routingViolationLines, visibleSpanColumns} from "./routing_result";
 import {icingDetails, worstTowerRelief} from "./routing_hover";
 import {RoutingSpanTable} from "./routing_span_table";
 import type {useRouteFavorites} from "./use_route_favorites";
@@ -23,7 +23,7 @@ function EngineeringReport({snapshot}: {snapshot: FavoriteSnapshot}) {
     {!report.is_feasible && <ul>{(reasons.length ? reasons : ["原报告未记录具体原因。"]).map(line => <li key={line}>{line}</li>)}</ul>}
     <dl>
       {parameters.engineering_rules_version === 1 && <><dt>电压等级</dt><dd>{String(parameters.voltage_kv)} kV</dd><dt>楼群中心线退距</dt><dd>{value(parameters.highrise_clearance_m, "m")}</dd><dt>边导线净距</dt><dd>待核</dd><dt>覆冰重现期</dt><dd>{String(parameters.icing_return_period_years)} 年</dd></>}
-      <dt>投资预算（万元）</dt><dd>{investmentText(report)}</dd>
+      <dt>投资预算（万元）</dt><dd>{investmentText(report)}{provisionalBudgetNote(report)}</dd>
       <dt>新增塔位</dt><dd>{report.points.length - 2} 基</dd>
       <dt>线路长度</dt><dd>{value(report.objectives.length_3d_m, "m")}</dd>
       <dt>跨越长度</dt><dd>{value(report.objectives.crossing_3d_m, "m")}</dd>

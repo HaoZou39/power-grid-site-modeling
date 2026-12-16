@@ -1,5 +1,6 @@
 import type { CheckSchema as JsonSchema } from "../config_check.js";
 import type { LngLat, LocalPoint, SiteFrame } from "../map/site_frame.js";
+import { isIcingMultipliers, type IcingMultipliers } from "./icing_pricing.js";
 import { isIcingThresholds, profileUpdate, validIcingPeriod, validVoltage } from "./routing_engineering.js";
 import type { IcingPeriod, IcingThresholds, Voltage } from "./routing_engineering.js";
 import { validateRoutingPolygon } from "./routing_polygon.js";
@@ -73,6 +74,7 @@ export class RoutingEdit {
   voltage: Voltage | null = null;
   icingPeriod: IcingPeriod | null = null;
   highriseClearance = "";
+  icingMultipliers: IcingMultipliers | null = null;
   icingSnapshot: { icing_map_version: string; icing_thresholds_m: IcingThresholds } | null = null;
   buildingClearance: string | undefined;
   buildingClearanceMode?: "off" | "objective" | "filter";
@@ -319,12 +321,13 @@ export class RoutingEdit {
 
   private engineeringTask() {
     const {voltage_kv, icing_return_period_years, profile} = profileUpdate(this);
-    return {engineering_rules_version: 1, voltage_kv, icing_return_period_years, highrise_clearance_m: profile.highrise_clearance_m, ...this.icingSnapshot};
+    return {engineering_rules_version: 1, voltage_kv, icing_return_period_years, highrise_clearance_m: profile.highrise_clearance_m, ...this.icingSnapshot,
+      ...(this.icingMultipliers && {icing_cost_multipliers: this.icingMultipliers})};
   }
 
   searchTask(sceneName: string, experimentName: string, frame: SiteFrame): Record<string, unknown> {
     const mechanisms = (this.pilotParameters.enabled_mechanisms as string[] ?? []).filter((name) => name !== "cd_rl" && name !== "cd_ql");
-    return this.copy({ algorithm: { ...this.algorithm,
+    return this.copy({ icingMultipliers: null, icingSnapshot: null, algorithm: { ...this.algorithm,
       seed: this.algorithmDefaults.seed,
       pilot: { ...this.pilotParameters, enabled_mechanisms: mechanisms },
       flow_matching: { ...this.flowMatchingParameters, mode: this.tensorPilot ? "auto" : "off" },
@@ -337,6 +340,10 @@ export class RoutingEdit {
       if (!validVoltage(task.voltage_kv) || !validIcingPeriod(task.icing_return_period_years) ||
         typeof task.highrise_clearance_m !== "number" || !Number.isFinite(task.highrise_clearance_m) || task.highrise_clearance_m < 0)
         throw new Error("案例的电压等级、覆冰重现期或楼群退距无效。");
+      if (task.icing_cost_multipliers != null) {
+        if (!isIcingMultipliers(task.icing_cost_multipliers)) throw new Error("案例的覆冰计价表无效。");
+        edit.icingMultipliers = task.icing_cost_multipliers;
+      }
       edit.voltage = task.voltage_kv;
       edit.icingPeriod = task.icing_return_period_years;
       edit.highriseClearance = String(task.highrise_clearance_m);

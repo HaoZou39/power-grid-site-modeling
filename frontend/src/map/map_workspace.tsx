@@ -70,6 +70,7 @@ import { AgentPanel } from "../agent/agent_panel";
 import { routingAttachment, routingContext } from "../agent/routing_context";
 import type { AskPose, AskRouting } from "../agent/agent_panel";
 import { recordPreferenceChoice } from "../agent/agent_api";
+import { IcingPricingDialog } from "../routing/icing_pricing_dialog";
 import { AgentSettingsDialog } from "../agent/agent_settings_dialog";
 import { preferenceChoice, toSnapshot } from "../agent/workspace_snapshot";
 import type { WorkspaceLayerState } from "../agent/workspace_snapshot";
@@ -255,6 +256,7 @@ export function MapWorkspace({ health }: { health: string }) {
     setNoticeToken((token) => token + 1);
   }
   const softwareUpdate = useSoftwareUpdate(setNotice);
+  const [icingPricingOpen, setIcingPricingOpen] = useState(false);
   const [agentSettingsOpen, setAgentSettingsOpen] = useState(false);
   const [memoryDisabledToken, setMemoryDisabledToken] = useState(0);
   // 尺寸在插件默认值读到之前留空，优化会因尺寸无效而拒绝提交。
@@ -3627,6 +3629,7 @@ export function MapWorkspace({ health }: { health: string }) {
         originDisabled={originLockMessage !== null}
         originDisabledReason={originLockMessage ?? undefined}
         onSoftwareUpdate={softwareUpdate.openDialog}
+        onDefaultParameters={() => setIcingPricingOpen(true)}
         onAgentSettings={() => setAgentSettingsOpen(true)}
         themeLight={theme === "light"}
         onToggleTheme={() => {
@@ -3807,6 +3810,7 @@ export function MapWorkspace({ health }: { health: string }) {
         onExport={(value) => void exportScenePng(value)}
       />
       <SoftwareUpdateDialog update={softwareUpdate} />
+      {icingPricingOpen && <IcingPricingDialog onClose={() => setIcingPricingOpen(false)} />}
       <AgentSettingsDialog
         open={agentSettingsOpen}
         onClose={() => setAgentSettingsOpen(false)}

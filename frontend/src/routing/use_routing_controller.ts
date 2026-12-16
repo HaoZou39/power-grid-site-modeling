@@ -236,7 +236,13 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     if (routingEndpointNotice(resultSummary)) setNotice("");
   }, [edit, endpointsLocked, resultSummary]);
   function selectVoltage(value: Voltage) {
-    try { update(engineering.select(edit, value)); }
+    try {
+      const selected = engineering.select(edit, value);
+      if (resultTask?.voltage_kv === value && edit.voltage !== value) {
+        const archived = RoutingEdit.fromTask(resultTask);
+        update(selected.copy({icingSnapshot: archived.icingSnapshot, icingMultipliers: archived.icingMultipliers}));
+      } else update(selected);
+    }
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
   }
   function selectPeriod(value: IcingPeriod | null) {
@@ -799,7 +805,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
         }) };
     });
   }
-  const forkEngineering = Boolean(resultTask && engineering.voltage && (resultTask.engineering_rules_version !== 1 || resultTask.voltage_kv !== engineering.voltage));
+  const forkEngineering = Boolean(resultTask && engineering.voltage && (resultTask.engineering_rules_version !== 1 || resultTask.voltage_kv !== engineering.voltage || !resultTask.icing_cost_multipliers));
   async function reviewRoutes(routes: RoutingBundle["routes"]): Promise<boolean> {
     if (reviewWait.current) return new Promise((resolve) => {
       const previous = reviewWait.current;

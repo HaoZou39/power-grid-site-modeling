@@ -1136,6 +1136,36 @@ assert.match(towerEngineeringDetails({...iceRoute,tower_costs:[{...iceCost,icing
 const engineeringCsv=routingCsv({...bundle,routes:[iceRoute]},engineeringSettings);
 assert.match(engineeringCsv,/边导线净距/); assert.match(engineeringCsv,/南部A/);
 assert.deepEqual(csvGeographicPoints(engineeringCsv)[1]["冰厚档(mm)"],[5,10]);
+
+const { editedMultipliers, isIcingMultipliers, towerColumns } = await import("../../.tmp-routing/routing/icing_pricing.js");
+const initialTable = Object.fromEntries(towerColumns.map(([kind]) => [kind, [1,1.5,1.5,1.5,1.5,1.5,1.5,1.5]]));
+const basePrices = Object.fromEntries(towerColumns.map(([kind]) => [kind, sceneProfile[kind + "_wan"]]));
+const customized = editedMultipliers(initialTable, basePrices, { "mountain_straight-1": {unit:"amount",text:"61.7"},
+  "steel_pipe-7": {unit:"multiplier",text:"0"} });
+assert.equal(customized.mountain_straight[1], 61.7 / 45);
+assert.equal(customized.steel_pipe[7], 0);
+assert.equal(initialTable.mountain_straight[1], 1.5);
+assert.ok(isIcingMultipliers(customized));
+for (const text of ["", "-1", "Infinity"]) {
+  assert.equal(editedMultipliers(initialTable, basePrices, {"steel_pipe-2":{unit:"multiplier",text}}), null);
+}
+assert.equal(isIcingMultipliers({...customized, steel_pipe:[1,1]}), false);
+const archived = RoutingEdit.fromTask({...task, ...engineeringSettings, icing_cost_multipliers:customized}).defaults(schema);
+assert.deepEqual(archived.task("test","review",frame).icing_cost_multipliers, customized);
+assert.equal(archived.searchTask("test","search",frame).icing_cost_multipliers, undefined);
+assert.equal(RoutingEdit.fromTask({...task, ...engineeringSettings}).task("test","old",frame).icing_cost_multipliers, undefined);
+const pricedTask = {...engineeringSettings, icing_cost_multipliers:customized};
+const provisionalRoute = {...iceRoute, tower_costs:[{...iceCost, icing_region_status:"needs_review", icing_thickness_mm:null,
+  icing_cost_provisional:true, icing_cost_multiplier:1.25, base_wan:100, investment_wan:125}]};
+assert.deepEqual(snapshotRoute(provisionalRoute, pricedTask).parameters.icing_cost_multipliers, customized);
+assert.match(towerEngineeringDetails(provisionalRoute,0).join(" "), /计价系数 ×1.25（暂估）/);
+const provisionalCsvPoint = csvGeographicPoints(routingCsv({...bundle,routes:[provisionalRoute]},pricedTask))[1];
+assert.equal(provisionalCsvPoint.覆冰计价系数,1.25);
+assert.equal(provisionalCsvPoint.冰厚待核暂估,true);
+const {provisionalBudgetNote} = await import("../../.tmp-routing/routing/routing_result.js");
+assert.equal(provisionalBudgetNote(provisionalRoute),"（含 1 基覆冰暂估）");
+assert.equal(provisionalBudgetNote(iceRoute),"");
+
 const [storedHeader, storedRow] = csvRows(storedCsv);
 assert.equal(storedRow[storedHeader.indexOf("线路曲折系数 K")], routeTortuosity(locatedRoute).k.toFixed(3));
 assert.equal(JSON.parse(routingJson({ ...bundle, routes: [locatedRoute] }, {})).routes[0].points[1].longitude_deg, 120.01);

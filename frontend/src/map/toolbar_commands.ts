@@ -151,6 +151,7 @@ export function toolbarCommands(input: {
   originDisabled?: boolean;
   originDisabledReason?: string;
   onSoftwareUpdate?: () => void;
+  onDefaultParameters?: () => void;
   onAgentSettings?: () => void;
   updateDisabled?: boolean;
   themeLight?: boolean;
@@ -294,6 +295,13 @@ export function toolbarCommands(input: {
       label: "浅色主题",
       active: input.themeLight ?? false,
       run: () => (input.onToggleTheme ? input.onToggleTheme() : input.notify("浅色主题尚未接入。")),
+    }),
+    command({
+      id: "default-parameters",
+      group: "设置",
+      label: "默认参数",
+      active: false,
+      run: () => input.onDefaultParameters?.(),
     }),
     command({
       id: "agent-settings",

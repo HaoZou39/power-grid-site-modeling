@@ -16,6 +16,7 @@ from .tensor_crossing_cache import CrossingSpanCache
 from .tensor_geometry import (_distance_bounds, boxes_meet_zones, clearance_miss, crossing_lengths,
                               crossing_lengths_reusing_spans, disk_terrain_classes, sample_dem, tower_flags)
 from .pricing import TURN_TOL_RAD
+from .icing import UNCLASSIFIED_BAND
 from .types import RouteEvaluation
 from .zone_index import zone_query_rows
 
@@ -94,6 +95,10 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         blocked = np.asarray(problem.tower_blocked, dtype=bool)
         self.pricing_terrain = torch.tensor(problem.pricing_terrain, device=self.device)
         self.unit_prices = torch.tensor(problem.tower_pricing.unit_prices, device=self.device, dtype=torch.float64)
+        self.ice_thresholds = self.ice_rates = None
+        if problem.icing_costs is not None:
+            self.ice_thresholds = torch.as_tensor(problem.icing_costs.thresholds, device=self.device)
+            self.ice_rates = torch.as_tensor(problem.icing_costs.rates, device=self.device)
         self.dem = torch.tensor(dem, device=self.device)
         self.blocked = torch.tensor(blocked, device=self.device)
         self.crossing = torch.tensor(np.array(problem.crossing_mask), device=self.device)
@@ -134,7 +139,7 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
 
     def close(self):
         self._span_cache = self.device_crossings = None
-        self.pricing_terrain = self.unit_prices = None
+        self.pricing_terrain = self.unit_prices = self.ice_rates = self.ice_thresholds = None
         self.dem = self.blocked = self.crossing = self.building_words = self.building_tiles = None
         self.blocked_distance = self.missing_distance = self.tower_zone_distance = None
         self.no_tower_bounds = self.no_cross_bounds = self.existing_line_distance = None
@@ -176,6 +181,32 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
                 hit |= torch.from_numpy(gaps < setback)
         return outside, hit, missing, critical
 
+    def _icing_multiplier(self, xy, height, tower_type):
+        costs = self.problem.icing_costs
+        if costs is None:
+            limit = self.problem.icing_price_limit_m
+            if not math.isfinite(limit):
+                return 1., False
+            critical = (height - limit).abs() <= 8 * torch.finfo(height.dtype).eps * max(1., abs(limit))
+            return 1 + (height > limit).long(), critical
+        region = costs.uniform_region
+        if region == len(costs.thresholds):
+            return self.ice_rates[tower_type, UNCLASSIFIED_BAND], False
+        if region is None:
+            # A single vector projection/GEOS query for the whole mixed-zone batch.
+            ids = torch.as_tensor(costs.region_ids(xy.cpu().numpy()), device=xy.device, dtype=torch.long)
+            thresholds = self.ice_thresholds[ids.clamp_max(len(costs.thresholds) - 1)]
+        else:
+            thresholds = self.ice_thresholds[region]
+        delta = height[:, None] - thresholds
+        band = (delta >= 0).sum(1)
+        critical = (delta.abs() <= 8 * torch.finfo(height.dtype).eps * thresholds.abs().clamp_min(1)).any(1)
+        if region is None:
+            known = ids < len(costs.thresholds)
+            critical &= known
+            band = torch.where(known, band, UNCLASSIFIED_BAND)
+        return self.ice_rates[tower_type, band], critical
+
     @torch.no_grad()
     def numeric(self, batch, *, with_details=True):
         p, c = self.problem, self.problem.constraints
@@ -208,8 +239,9 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         values[:, 0] = ((horizontal == 0) & spans_valid).sum(1)
         values[:, 3] = (~torch.isfinite(elevations[rows, 0])).long() + (~torch.isfinite(elevations[rows, counts + 1])).long()
         near = torch.zeros(len(xy), device=xy.device, dtype=torch.bool)
-        outside, hit, missing, critical = self.tower_flags(xy[tower_valid])
-        terrain, pricing_near = disk_terrain_classes(self.pricing_terrain, xy[tower_valid], c.tower_radius_m, self.workspace_bytes)
+        tower_points = xy[tower_valid]
+        outside, hit, missing, critical = self.tower_flags(tower_points)
+        terrain, pricing_near = disk_terrain_classes(self.pricing_terrain, tower_points, c.tower_radius_m, self.workspace_bytes)
         missing |= outside | (terrain == 2)
         critical |= pricing_near
         pricing = p.tower_pricing
@@ -217,12 +249,12 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         turn_type = deflection > TURN_TOL_RAD
         critical |= (deflection - TURN_TOL_RAD).abs() < 128 * torch.finfo(xy.dtype).eps
         height = elevations[:, 1:-1][tower_valid]
-        ice_limit = p.icing_price_limit_m
-        if math.isfinite(ice_limit):
-            critical |= (height - ice_limit).abs() <= 8 * torch.finfo(xy.dtype).eps * max(1., abs(ice_limit))
-        costs = self.unit_prices[terrain.clamp_max(1).long() * 2 + turn_type.long()] * (1 + (height > ice_limit).long())
+        tower_type = terrain.clamp_max(1).long() * 2 + turn_type.long()
+        multiplier, ice_critical = self._icing_multiplier(tower_points, height, tower_type)
+        critical |= ice_critical
+        costs = self.unit_prices[tower_type] * multiplier
         investment = xy.new_zeros(tower_valid.shape)
-        investment[tower_valid] = torch.where(missing, torch.inf, costs)
+        investment[tower_valid] = torch.where(missing | ~torch.isfinite(height), torch.inf, costs)
         for column, flags in ((1, outside), (2, hit), (3, missing)):
             work = xy.new_zeros((len(xy), k)); work[tower_valid] = flags.double()
             values[:, column] += work.sum(1)
@@ -231,9 +263,9 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         if p.existing_lines and bool(tower_valid.any()):
             # The raster total already counted landuse hits. A centerline can add a hit
             # only where its distance bound reaches the tower radius; the rest of the route stays.
-            unsure = self.possible_existing_line(xy[tower_valid])
+            unsure = self.possible_existing_line(tower_points)
             if bool(unsure.any()):
-                candidates = xy[tower_valid][unsure].detach().cpu().numpy()
+                candidates = tower_points[unsure].detach().cpu().numpy()
                 already = hit[unsure].detach().cpu().numpy()
                 extra = torch.zeros(int(tower_valid.sum()), device=xy.device, dtype=xy.dtype)
                 hits = [not already[i] and tower_hits_existing_line(point, p) for i, point in enumerate(candidates)]
@@ -269,8 +301,11 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
             planar = self._objective_crossings(points[:, :-1][traversal], points[:, 1:][traversal],
                                                self.crossing, self.workspace_bytes)
             crossings[traversal] = spatial[traversal] * planar / horizontal[traversal]
+        else:
+            # Match the reference traversal when an in-frame span has unknown 3D length.
+            invalid = spans_valid & (horizontal > 0) & within[:, :-1] & within[:, 1:] & ~torch.isfinite(spatial)
+            crossings.masked_fill_(invalid, torch.nan)
         if p.no_tower_zones:
-            tower_points = xy[tower_valid]
             missed = clearance_miss(self.tower_zone_distance, tower_points, c.tower_radius_m + DISTANCE_TOL_M)
             possible = boxes_meet_zones(tower_points, tower_points, self.no_tower_bounds, self.workspace_bytes)
             zone_hit = torch.zeros_like(tower_valid)

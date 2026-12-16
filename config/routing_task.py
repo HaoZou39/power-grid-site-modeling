@@ -4,7 +4,7 @@ from copy import deepcopy
 from dataclasses import asdict, fields
 from typing import Annotated, Literal, get_type_hints
 
-from config.routing_engineering import validate_icing_thresholds
+from config.routing_engineering import IcingCostMultipliers, validate_icing_amounts, validate_icing_thresholds
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, create_model, model_serializer, model_validator
 
@@ -105,8 +105,7 @@ def new_routing_task(config: dict, inventory: dict) -> dict:
     return {**config, "algorithm": {**algorithm, **resources}}
 
 
-def resolve_new_engineering(config: dict, scene_settings: dict | None = None) -> dict:
-    """Freeze explicit human choices and the selected scene profile before enqueue."""
+def _voltage_engineering_fields(config: dict, scene_settings: dict | None = None) -> dict:
     defaults = _DEFAULTS.routing_engineering
     voltage = config.get("voltage_kv")
     if type(voltage) is not int or str(voltage) not in defaults.profiles:
@@ -121,6 +120,14 @@ def resolve_new_engineering(config: dict, scene_settings: dict | None = None) ->
     return {**asdict(_DEFAULTS.routing_tower_pricing), **profile, **config, "engineering_rules_version": defaults.rules_version,
             "icing_return_period_years": period, "icing_map_version": defaults.icing_map_version,
             "icing_thresholds_m": deepcopy(defaults.icing_thresholds_m)}
+
+
+def resolve_new_engineering(config: dict, scene_settings: dict | None = None) -> dict:
+    """Freeze the server's current ice rates for a new run or an explicit case upgrade."""
+    resolved = _voltage_engineering_fields(config, scene_settings)
+    tables = (scene_settings or {}).get("icing_cost_multipliers", _DEFAULTS.routing_engineering.icing_cost_multipliers)
+    resolved["icing_cost_multipliers"] = deepcopy(tables[str(resolved["voltage_kv"])])
+    return resolved
 
 
 class ConnectionPoint(BaseModel):
@@ -203,6 +210,7 @@ class RoutingRunConfig(BaseModel):
     icing_return_period_years: Literal[30, 50, 100] | None = None
     icing_map_version: str | None = None
     icing_thresholds_m: dict[str, dict[str, list[Annotated[float, Field(strict=True)]]]] | None = None
+    icing_cost_multipliers: IcingCostMultipliers | None = None
     highrise_clearance_m: float = Field(default=0, ge=0, strict=True)
     scene_name: str = Field(default=_DEFAULTS.default_scene, min_length=1, title="场景")
     experiment_name: str = Field(min_length=1, title="实验名称")
@@ -245,10 +253,10 @@ class RoutingRunConfig(BaseModel):
         if not isinstance(value, dict):
             return value
         if value.get("voltage_kv") is None and not value.get("engineering_rules_version"):
-            if any(value.get(k) is not None for k in ("icing_return_period_years", "icing_map_version", "icing_thresholds_m")) or value.get("highrise_clearance_m", 0) != 0:
+            if any(value.get(k) is not None for k in ("icing_return_period_years", "icing_map_version", "icing_thresholds_m", "icing_cost_multipliers")) or value.get("highrise_clearance_m", 0) != 0:
                 raise ValueError("新版工程参数须指定规划电压。")
             return value
-        resolved = resolve_new_engineering(value)
+        resolved = _voltage_engineering_fields(value)
         # A worker reads the table frozen at submission, including after a defaults update.
         for key in ("icing_map_version", "icing_thresholds_m"):
             if key in value:
@@ -261,6 +269,8 @@ class RoutingRunConfig(BaseModel):
     @model_serializer(mode="wrap")
     def historical_wire_format(self, serialize):
         data = serialize(self)
+        if self.icing_cost_multipliers is None:
+            data.pop("icing_cost_multipliers", None)  # Preserve historical evaluation digests.
         if self.engineering_rules_version == 0:
             for key in ("engineering_rules_version", "voltage_kv", "highrise_clearance_m",
                         "icing_return_period_years", "icing_map_version", "icing_thresholds_m"):
@@ -277,7 +287,10 @@ class RoutingRunConfig(BaseModel):
 
     @model_validator(mode="after")
     def validate_task(self):
-        _ = self.tower_pricing  # Validate the four prices and angular thresholds together.
+        pricing = self.tower_pricing  # Validate the four prices and angular thresholds together.
+        if self.icing_cost_multipliers is not None:
+            prices = {kind: getattr(pricing, f"{kind}_wan") for kind in self.icing_cost_multipliers}
+            validate_icing_amounts(self.icing_cost_multipliers, prices)
         for value in (self.scene_name, self.experiment_name):
             if value.strip() in {"", ".", ".."} or "/" in value or "\\" in value:
                 raise ValueError("scene and experiment names must be single directory names")

@@ -91,7 +91,7 @@ export function routingCsv(bundle: RoutingBundle, task?: Record<string, unknown>
       JSON.stringify(route.points.map((point, i) => {
         const cost = !pending && point.role === "tower" ? route.tower_costs?.[i - 1] : null;
         return { ...csvGeographicPoint(frame, point), ...(cost ? {
-          塔号: cost.tower_number, 塔型: towerName(cost), 判型方式: point.tower_type_override ? "人工指定" : "自动判定", ...(engineering ? { 规划冰区: cost.icing_region ?? null, 分区状态: cost.icing_region_status ?? null, "冰厚档(mm)": cost.icing_thickness_mm ?? null, 重现期: cost.icing_return_period_years ?? null, 图版: cost.icing_map_version ?? null } : { 覆冰: cost.iced }), "水平转角（°）": cost.turn_deg,
+          塔号: cost.tower_number, 塔型: towerName(cost), ...(typeof cost.icing_cost_multiplier === "number" ? {覆冰计价系数: cost.icing_cost_multiplier, 冰厚待核暂估: Boolean(cost.icing_cost_provisional)} : {}), 判型方式: point.tower_type_override ? "人工指定" : "自动判定", ...(engineering ? { 规划冰区: cost.icing_region ?? null, 分区状态: cost.icing_region_status ?? null, "冰厚档(mm)": cost.icing_thickness_mm ?? null, 重现期: cost.icing_return_period_years ?? null, 图版: cost.icing_map_version ?? null } : { 覆冰: cost.iced }), "水平转角（°）": cost.turn_deg,
           "最大坡度（°）": cost.max_slope_deg, "地面海拔（m）": cost.elevation_m, "基础单价（万元/基）": cost.base_wan, "计入预算（万元）": cost.investment_wan,
         } : {}) };
       })),

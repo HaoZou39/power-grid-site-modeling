@@ -11,7 +11,7 @@ import numpy as np
 from shapely.geometry import Polygon
 
 from config.project_config import TowerPricing, load_default_config
-from .icing import IcingProfile
+from .icing import IcingProfile, SceneIcingCosts
 from .geometry import slope_degrees
 from modeling.road_control import highway_building_buffer, rasterize_osm_centerlines, road_building_buffer
 from .building_clearance import BuildingIndex, LanduseCellIndex
@@ -86,6 +86,12 @@ class RoutingProblem:
     @property
     def icing_price_limit_m(self):
         return math.inf if self.icing_profile is not None else self.tower_pricing.icing_elevation_m
+
+    @cached_property
+    def icing_costs(self):
+        if self.icing_profile is None or self.icing_profile.cost_multipliers is None:
+            return None
+        return SceneIcingCosts(self.frame, self.icing_profile)
 
     @cached_property
     def pricing_terrain(self):

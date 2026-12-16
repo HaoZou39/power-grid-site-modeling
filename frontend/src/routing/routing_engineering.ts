@@ -27,7 +27,8 @@ export function validIcingPeriod(value: unknown): value is IcingPeriod {
 export function applyProfile(edit: RoutingEdit, voltage: Voltage, period: IcingPeriod | null, profile: EngineeringProfile): RoutingEdit {
   const values = { ...edit.values };
   for (const key of profileFields) values[key] = String(profile[key]);
-  return edit.copy({ voltage, icingSnapshot:null, icingPeriod: period, highriseClearance: String(profile.highrise_clearance_m), values });
+  return edit.copy({ voltage, icingSnapshot: voltage === edit.voltage ? edit.icingSnapshot : null,
+    icingMultipliers: voltage === edit.voltage ? edit.icingMultipliers : null, icingPeriod: period, highriseClearance: String(profile.highrise_clearance_m), values });
 }
 
 export function profileUpdate(edit: RoutingEdit): ProfileUpdate {

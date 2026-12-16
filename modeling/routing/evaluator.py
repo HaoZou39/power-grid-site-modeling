@@ -250,7 +250,8 @@ class RouteEvaluator:
         violation = sum(value for key, value in violations.items() if key not in {"tower_overlap_m", "span_excess_m", "turn_excess_rad"})
         violation += violations["tower_overlap_m"] / (2 * radius) + violations["span_excess_m"] / constraints.max_span_m + violations["turn_excess_rad"] / math.pi
         investment, costs = price_towers(problem.tower_pricing, angles, slopes, elevations[1:-1],
-                                         icing_limit_m=problem.icing_price_limit_m, report=report, tower_types=tower_types)
+                                         icing_limit_m=problem.icing_price_limit_m, icing_costs=problem.icing_costs,
+                                         xy=towers, report=report, tower_types=tower_types)
         objectives = np.array([investment, spatial.sum(), crossing], dtype=float)
         target = problem.building_clearance_target_m
         if target is not None:

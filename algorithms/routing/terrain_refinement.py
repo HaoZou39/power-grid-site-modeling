@@ -121,7 +121,8 @@ class TowerTerrainRefiner:
 
         def budget(line, terrain):
             return price_towers(problem.tower_pricing, turn_angles(line), terrain,
-                                sample_dem(problem.dem, line[1:-1]), icing_limit_m=problem.icing_price_limit_m)[0]
+                                sample_dem(problem.dem, line[1:-1]), icing_limit_m=problem.icing_price_limit_m,
+                                icing_costs=problem.icing_costs, xy=line[1:-1])[0]
 
         current_budget = budget(points, slopes)
         best_relief = least_movement = math.inf

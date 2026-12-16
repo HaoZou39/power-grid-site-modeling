@@ -18,7 +18,7 @@ class RoutingPlugin:
         schema = plugin_schema(RoutingRunConfig)
         schema["properties"].pop("shared_power_lines")  # Server-owned source/version reference.
         schema["properties"].pop("building_cluster_zones")
-        for key in ("engineering_rules_version", "icing_thresholds_m", "icing_map_version"):
+        for key in ("engineering_rules_version", "icing_thresholds_m", "icing_map_version", "icing_cost_multipliers"):
             schema["properties"].pop(key)
         schema["required"].append("voltage_kv")
         schema["properties"]["voltage_kv"] = {"type": "integer", "enum": [int(key) for key in load_default_config().routing_engineering.profiles], "title": "规划线路电压（kV）"}

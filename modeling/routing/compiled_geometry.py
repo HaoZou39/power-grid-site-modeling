@@ -8,6 +8,7 @@ from numba import njit, prange
 from .building_clearance import point_gap
 from .geometry import DISTANCE_TOL_M
 from .pricing import TURN_TOL_RAD
+from .icing import UNCLASSIFIED_BAND
 
 
 @njit(cache=True, nogil=True)
@@ -278,7 +279,7 @@ def disk_terrain_class(terrain, x, y, radius):
 
 
 @njit(cache=True, nogil=True)
-def evaluate_route(points, dem, blocked, crossing, radius, max_span, max_turn, terrain, prices, turn_limit, ice_limit, water=None):
+def evaluate_route(points, dem, blocked, crossing, radius, max_span, max_turn, terrain, prices, turn_limit, ice_limit, water=None, icing=None):
     count = len(points) - 2
     values = np.zeros(8)
     elevations = np.empty(len(points))
@@ -327,7 +328,15 @@ def evaluate_route(points, dem, blocked, crossing, radius, max_span, max_turn, t
                 investment = math.inf
             else:
                 tower_type = 2 * classes[i - 1] + int(angle - turn_limit > TURN_TOL_RAD)
-                investment += prices[tower_type] * (2 if elevations[i] > ice_limit else 1)
+                if icing is None:
+                    multiplier = 2. if elevations[i] > ice_limit else 1.
+                else:
+                    thresholds, rates, regions = icing
+                    region = regions[i - 1]
+                    band = (np.searchsorted(thresholds[region], elevations[i], side="right")
+                            if region < len(thresholds) else UNCLASSIFIED_BAND)
+                    multiplier = rates[tower_type, band]
+                investment += prices[tower_type] * multiplier
             if angle - max_turn > 1e-12:
                 values[6] += angle - max_turn
     objectives = np.array([investment, spans[:, 1].sum(), spans[:, 2].sum()])
@@ -337,9 +346,16 @@ def evaluate_route(points, dem, blocked, crossing, radius, max_span, max_turn, t
     return objectives, values, elevations, spans, tower_hits
 
 
+@njit(cache=True)
+def _route_icing(icing, index):
+    if icing is not None:
+        return icing[0], icing[1], icing[2][index]
+    return None
+
+
 @njit(cache=True, nogil=True, parallel=True)
 def evaluate_routes_compact(towers, counts, start, end, dem, blocked, crossing,
-                            radius, max_span, max_turn, terrain, prices, turn_limit, ice_limit, water=None):
+                            radius, max_span, max_turn, terrain, prices, turn_limit, ice_limit, water=None, icing=None):
     """Evaluate packed variable-length routes in parallel without reports."""
     objectives = np.empty((len(towers), 3), dtype=np.float64)
     values = np.empty((len(towers), 8), dtype=np.float64)
@@ -350,8 +366,9 @@ def evaluate_routes_compact(towers, counts, start, end, dem, blocked, crossing,
         for tower in range(count):
             points[tower + 1] = towers[index, tower]
         points[count + 1] = end
+        tower_icing = _route_icing(icing, index)
         objective, violation, _, _, _ = evaluate_route(
-            points, dem, blocked, crossing, radius, max_span, max_turn, terrain, prices, turn_limit, ice_limit, water)
+            points, dem, blocked, crossing, radius, max_span, max_turn, terrain, prices, turn_limit, ice_limit, water, tower_icing)
         objectives[index] = objective
         values[index] = violation
     return objectives, values

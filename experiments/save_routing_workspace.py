@@ -34,6 +34,7 @@ from experiments.scene_lock import scene_write_lock
 from experiments.scene_store import ensure_scene_readable, scene_directory, scenes_root
 from experiments.scene_version import metadata_frame_id, same_scene_version, scene_data_version
 from modeling.routing.compiled_evaluator import VIOLATION_NAMES
+from modeling.routing.icing import ICING_EDGES_MM, UNCLASSIFIED_BAND, icing_price_key
 from modeling.routing.types import BUILDING_DEFICIT, EXISTING_LINE_CROSSINGS, RoutingFrame
 
 logger = logging.getLogger("site-modeling.routing-save")
@@ -322,7 +323,7 @@ def _trusted_scene_version(metadata: dict) -> dict | None:
 
 def _same_evaluation(saved: dict, task) -> bool:
     current = task.model_dump()
-    return all(saved.get(key) == current.get(key) if key in TowerPricing.__dataclass_fields__ or key in {"parallel_line_clearance_m", "parallel_line_angle_deg"}
+    return all(saved.get(key) == current.get(key) if key in TowerPricing.__dataclass_fields__ or key in {"parallel_line_clearance_m", "parallel_line_angle_deg", "icing_cost_multipliers"}
                else _canonical(saved.get(key)) == _canonical(current.get(key)) for key in _EVALUATION_FIELDS)
 
 
@@ -336,6 +337,22 @@ def _canonical(value):
     if isinstance(value, (list, tuple)):
         return [_canonical(item) for item in value]
     return value
+
+
+def _matches_icing_cost(cost, fields, task):
+    if task.icing_cost_multipliers is None:
+        return "icing_cost_multiplier" not in cost
+    terrain, tower_type = cost.get("terrain"), cost.get("tower_type")
+    if terrain not in ("flat", "mountain") or tower_type not in ("straight", "turn", "steel_pipe"):
+        return False
+    key = icing_price_key(terrain, tower_type)
+    thickness = fields["icing_thickness_mm"]
+    band = UNCLASSIFIED_BAND if thickness is None else ICING_EDGES_MM.index(thickness[0])
+    multiplier = task.icing_cost_multipliers[key][band]
+    base = getattr(task, f"{key}_wan")
+    return (cost.get("base_wan") == base and cost.get("icing_cost_multiplier") == multiplier
+            and cost.get("icing_cost_provisional") is (thickness is None)
+            and math.isclose(cost["investment_wan"], base * multiplier, rel_tol=1e-12))
 
 
 def _complete_route(route: dict, names, distance, task) -> bool:
@@ -368,7 +385,8 @@ def _complete_route(route: dict, names, distance, task) -> bool:
                 if not all(_finite(coord) for coord in lonlat) or not _finite(point.get("z")):
                     return False
                 fields = profile.tower_record(lonlat, point["z"])
-                if any(key not in cost or cost[key] != value for key, value in fields.items()):
+                if (any(key not in cost or cost[key] != value for key, value in fields.items())
+                        or not _matches_icing_cost(cost, fields, task)):
                     return False
     clearance = route.get("min_building_clearance_m")
     if clearance is not None and (not _finite(clearance) or clearance < 0 or len(points) == 2):

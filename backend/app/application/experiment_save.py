@@ -127,10 +127,12 @@ def save_routing_case(
     scene = scene_directory(scenes_root(), task_config.get("scene_name", RoutingRunConfig.model_fields["scene_name"].default))
     with pin_auto_result(catalog.root, source_id), scene_write_lock(scene.name, scene.parent, blocking=True):
         require_idle_scene(repository, scene.name)
-        task = RoutingRunConfig.model_validate(bind_workspace_geometry(scene.name, task_config, scene_regions, favorites))
         record = catalog.get_experiment(source_id)
         source_name = "filter_snapshot.json" if record.summary.get("case_kind") == "filter_result" else "routes.json"
         source, _ = catalog.resolve_artifact(source_id, source_name)
+        from experiments.routing_edited_store import inherit_icing_costs
+        task_config = inherit_icing_costs(source.parent, task_config)
+        task = RoutingRunConfig.model_validate(bind_workspace_geometry(scene.name, task_config, scene_regions, favorites))
         if routes is None:
             return save_routing_workspace(catalog.root, name, task, source, edited_towers, retained_route_ids)
         job_ids = []

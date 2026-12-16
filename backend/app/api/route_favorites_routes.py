@@ -1,10 +1,10 @@
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, ValidationError, field_validator, model_validator
 
 from backend.app.api.favorites_routes import _validate_scene, _writable_scene
 from backend.app.infrastructure.route_favorites import scene_routing_frame
 from experiments.route_favorite_snapshot import archived_favorite_snapshots, favorite_snapshot, same_favorite_points
-from config.routing_engineering import validate_icing_thresholds
+from config.routing_engineering import IcingCostMultipliers, validate_icing_thresholds
 from plugins.routing_reevaluation_plugin import SubmittedPoint
 
 router = APIRouter(prefix="/api/v1/scenes/{scene_id}/route-favorites", tags=["route-favorites"])
@@ -53,7 +53,7 @@ class FavoriteRouteReport(BaseModel):
 class FavoriteSnapshot(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     report: FavoriteRouteReport
-    parameters: dict[str, float | str | dict[str, dict[str, list[float]]] | None] = Field(default_factory=dict)
+    parameters: dict[str, float | str | IcingCostMultipliers | dict[str, dict[str, list[float]]] | None] = Field(default_factory=dict)
     data_version: dict[str, str | None] = Field(default_factory=dict)
 
 
@@ -65,6 +65,8 @@ class FavoriteSnapshot(BaseModel):
                 continue
             if key == "icing_thresholds_m":
                 validate_icing_thresholds(value)
+            elif key == "icing_cost_multipliers":
+                TypeAdapter(IcingCostMultipliers).validate_python(value)
             elif key == "icing_map_version":
                 if not isinstance(value, str) or not value:
                     raise ValueError("覆冰分区图版必须为非空字符串。")
