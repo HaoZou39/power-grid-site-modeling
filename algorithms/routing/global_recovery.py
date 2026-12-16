@@ -68,53 +68,75 @@ class _HeadingLayer:
         self.parents = np.full((len(xy), bins, 3), -1, dtype=np.int32)
 
 
-def _extend_heading_paths(previous, current, last_span, evaluator, limits, cap, stats, attempt, check):
-    problem = evaluator.problem
-    max_span = problem.constraints.max_span_m + DISTANCE_TOL_M
-    min_tower_distance = 2 * problem.constraints.tower_radius_m - DISTANCE_TOL_M
-    min_cos = np.cos(np.deg2rad(problem.constraints.max_turn_deg)) - 1e-12
-    distance_to_end = np.linalg.norm(current.xy - problem.end, axis=1)
-    best = previous.costs.min(axis=1)
-    for index in np.flatnonzero(np.isfinite(best)):
+def _count(attempt, key, n):
+    attempt[key] = attempt.get(key, 0) + int(n)
+
+
+def _allowed(evaluator, starts, ends, limits, stats, attempt):
+    if stats["span_checks"] + len(ends) > limits.max_span_checks:
+        raise SearchBudgetExhausted("span_checks")
+    stats["span_checks"] += len(ends)
+    attempt["span_checks"] += len(ends)
+    allowed = evaluator.spans_allowed(starts, ends)
+    attempt["allowed_spans"] += int(allowed.sum())
+    return allowed
+
+
+def _extend_heading_paths(previous, current, last_span, evaluator, limits, cap, stats, attempt, check,
+                          destination=None):
+    p = evaluator.problem
+    c = p.constraints
+    goal = p.end if destination is None else destination
+    distance_to_end = np.linalg.norm(current.xy - goal, axis=1)
+    min_cos = np.cos(np.deg2rad(c.max_turn_deg)) - 1e-12
+    for index in np.flatnonzero(np.isfinite(previous.costs).any(axis=1)):
         check()
-        delta = current.xy - previous.xy[index]
+        start = previous.xy[index]
+        delta = current.xy - start
         length = np.linalg.norm(delta, axis=1)
-        usable = (length > 0) & (length <= max_span) & (best[index] + length + distance_to_end <= cap + DISTANCE_TOL_M)
-        if previous.index != 0 and not last_span:
-            usable &= length >= min_tower_distance
+        usable = (length > 0) & (length <= c.max_span_m + DISTANCE_TOL_M)
+        if previous.index and not last_span:
+            usable &= length >= 2 * c.tower_radius_m - DISTANCE_TOL_M
         neighbors = np.flatnonzero(usable)
+        _count(attempt, "distance_rejected", len(length) - len(neighbors))
         if not len(neighbors):
             continue
-        if stats["span_checks"] + len(neighbors) > limits.max_span_checks:
-            raise SearchBudgetExhausted("span_checks")
-        stats["span_checks"] += len(neighbors)
-        attempt["span_checks"] += len(neighbors)
-        starts = np.broadcast_to(previous.xy[index], (len(neighbors), 2))
-        neighbors = neighbors[evaluator.spans_allowed(starts, current.xy[neighbors])]
-        if not len(neighbors):
-            continue
-        attempt["allowed_spans"] += len(neighbors)
         unit = delta[neighbors] / length[neighbors, None]
-        # Incoming headings distinguish paths to one tower that allow different subsequent turns.
-        bins = np.floor((np.arctan2(unit[:, 1], unit[:, 0]) + np.pi)
+        # The shortest arrival may not be able to turn. Test every live direction first.
+        live = np.flatnonzero(np.isfinite(previous.costs[index]))
+        turns = unit @ previous.directions[index, live].T >= min_cos
+        if not previous.index:
+            turns[:] = True
+        cost = np.where(turns, previous.costs[index, live], np.inf)
+        choice = cost.argmin(axis=1)
+        incoming = live[choice]
+        path = cost[np.arange(len(choice)), choice] + length[neighbors]
+        can_turn = np.isfinite(path)
+        keep = path + distance_to_end[neighbors] <= cap + DISTANCE_TOL_M
+        _count(attempt, "turn_rejected", (~can_turn).sum())
+        _count(attempt, "length_rejected", (can_turn & ~keep).sum())
+        if not keep.any():
+            continue
+        direction = unit[keep]
+        bins = np.floor((np.arctan2(direction[:, 1], direction[:, 0]) + np.pi)
                         * limits.heading_bins / (2 * np.pi)).astype(int) % limits.heading_bins
-        if previous.index == 0:
-            incoming_bins = np.zeros(len(neighbors), dtype=int)
-        else:
-            turns_ok = unit @ previous.directions[index].T >= min_cos
-            incoming_costs = np.where(turns_ok, previous.costs[index], np.inf)
-            incoming_bins = incoming_costs.argmin(axis=1)
-            reachable = np.isfinite(incoming_costs[np.arange(len(neighbors)), incoming_bins])
-            neighbors, bins = neighbors[reachable], bins[reachable]
-            incoming_bins, unit = incoming_bins[reachable], unit[reachable]
-        path_length = previous.costs[index, incoming_bins] + length[neighbors]
-        better = path_length < current.costs[neighbors, bins]
-        ids, heads = neighbors[better], bins[better]
-        current.costs[ids, heads] = path_length[better]
-        current.directions[ids, heads] = unit[better]
+        ids = neighbors[keep]
+        # A longer prefix in the same bin could never overwrite this state in the original DP.
+        improve = path[keep] < current.costs[ids, bins]
+        _count(attempt, "dominated", (~improve).sum())
+        if not improve.any():
+            continue
+        selected = ids[improve]
+        valid = _allowed(evaluator, np.broadcast_to(start, (len(selected), 2)), current.xy[selected],
+                         limits, stats, attempt)
+        if not valid.any():
+            continue
+        ids, heads = selected[valid], bins[improve][valid]
+        current.costs[ids, heads] = path[keep][improve][valid]
+        current.directions[ids, heads] = direction[improve][valid]
         current.parents[ids, heads, 0] = previous.index
         current.parents[ids, heads, 1] = index
-        current.parents[ids, heads, 2] = incoming_bins[better]
+        current.parents[ids, heads, 2] = incoming[keep][improve][valid]
 
 
 def _connect_landings(pools, evaluator, limits, cap, stats, attempt, check):
@@ -131,6 +153,12 @@ def _connect_landings(pools, evaluator, limits, cap, stats, attempt, check):
         for previous in recent.values():
             _extend_heading_paths(previous, current, layer == len(pools) - 1,
                                   evaluator, limits, cap, stats, attempt, check)
+        if np.isfinite(current.costs).any():
+            attempt["furthest_layer"] = layer
+        elif not any(np.isfinite(item.costs).any() for key, item in recent.items()
+                     if layer - key < limits.max_layer_jump):
+            attempt["blocked_after_layer"] = attempt.get("furthest_layer", 0)
+            return
         recent[layer] = current
         predecessors.append(current.parents)
     for last in np.argsort(current.costs[0]):
