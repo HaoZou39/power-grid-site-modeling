@@ -340,6 +340,7 @@
         "max_grid_cells": 500000,
         "max_raster_cells": 16000000,
         "max_graph_pairs": 52000000,
+        "corridor_band_m": 60,
         "max_landings": 550,
         "sampling_windows": [[10, 0.5], [30, 1.5], [70, 3.5], [108, 7]],
         "sampling_jitter_fraction": 0.45,

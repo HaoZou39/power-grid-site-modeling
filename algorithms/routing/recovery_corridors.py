@@ -210,6 +210,12 @@ def find_recovery_corridors(problem, max_tortuosity, limits, check):
     reverse = np.zeros(len(xy))
     quadrants = np.array([[-1, -1], [-1, 1], [1, -1], [1, 1]])
     corridors = []
+    banded = False
+
+    def in_band(points):
+        line = shapely.LineString(corridors[-1])
+        return shapely.distance(shapely.points(points), line) <= limits.corridor_band_m
+
     for index, step in enumerate(limits.grid_steps_m):
         check()
         forward = np.maximum(forward, _lower_distances(xy, start, step * .5))
@@ -220,14 +226,25 @@ def find_recovery_corridors(problem, max_tortuosity, limits, check):
             check()
             indices = eligible[offset : offset + 4096]
             keep[indices] = raster.possible(problem, xy[indices], step)
-        nodes = np.vstack([start, end, xy[keep]])
-        from_start = np.r_[0., direct, forward[keep]]
-        to_end = np.r_[direct, 0., reverse[keep]]
-        row = {'step_m': step, 'nodes': len(nodes)}
+        row = {'step_m': step}
         levels.append(row)
-        graph = _cell_graph(
-            problem, nodes, step, from_start, to_end, cap, raster, limits.max_graph_pairs, row, check,
-        )
+        while True:
+            if banded:
+                row['banded'] = True
+                kept = np.flatnonzero(keep)
+                keep[kept] = in_band(xy[kept])
+            nodes = np.vstack([start, end, xy[keep]])
+            from_start = np.r_[0., direct, forward[keep]]
+            to_end = np.r_[direct, 0., reverse[keep]]
+            row['nodes'] = len(nodes)
+            graph = _cell_graph(
+                problem, nodes, step, from_start, to_end, cap, raster, limits.max_graph_pairs, row, check,
+            )
+            if graph is not None or banded or not corridors:
+                break
+            row['full_pairs'] = row['pairs']
+            # A banded cover no longer proves infeasibility, so a failed seed search reports a budget stop.
+            banded, info['budget'] = True, 'corridor_band'
         if graph is None:
             row['status'] = info['budget'] = 'graph_pairs'
             break
@@ -238,7 +255,7 @@ def find_recovery_corridors(problem, max_tortuosity, limits, check):
         lower = dist[0, 1]
         row['lower_bound_m'] = float(lower) if np.isfinite(lower) else None
         if not np.isfinite(lower) or lower > cap + 1e-4:
-            row['status'] = 'no_corridor'
+            row['status'] = 'no_corridor_in_band' if banded else 'no_corridor'
             break
         path = [1]
         while path[-1] != 0:
@@ -254,6 +271,13 @@ def find_recovery_corridors(problem, max_tortuosity, limits, check):
         row['retained'] = retained_count
         if index + 1 == len(limits.grid_steps_m):
             break
+        if 4 * retained_count > limits.max_grid_cells and not banded:
+            banded, info['budget'] = True, 'corridor_band'
+            row['full_retained'] = retained_count
+            kept = np.flatnonzero(retained)
+            retained[kept] = in_band(tower_cells[kept])
+            retained_count = int(retained.sum())
+            row['retained'] = retained_count
         if 4 * retained_count > limits.max_grid_cells:
             info['budget'] = 'grid_cells'
             break

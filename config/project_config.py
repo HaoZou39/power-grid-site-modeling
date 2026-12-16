@@ -514,6 +514,7 @@ class RoutingGlobalRecoveryConfig:
     max_grid_cells: int
     max_raster_cells: int
     max_graph_pairs: int
+    corridor_band_m: float
     max_landings: int
     sampling_windows: list[list[float]]
     sampling_jitter_fraction: float
@@ -532,6 +533,8 @@ class RoutingGlobalRecoveryConfig:
             raise ValueError("routing_global_recovery.enabled must be boolean")
         if not positive(self.max_seconds):
             raise ValueError("routing_global_recovery.max_seconds must be positive and finite")
+        if not positive(self.corridor_band_m):
+            raise ValueError("routing_global_recovery.corridor_band_m must be positive and finite")
         steps = self.grid_steps_m
         if (not isinstance(steps, list) or not steps or not all(positive(s) for s in steps)
                 or any(s != 2 * finer for s, finer in zip(steps, steps[1:]))):

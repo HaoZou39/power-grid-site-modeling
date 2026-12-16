@@ -10,7 +10,7 @@ from test_routing_context import make_problem
 
 def limits(**changes):
     values = dict(grid_steps_m=[8, 4, 2, 1], max_graph_pairs=2_000_000,
-                  max_grid_cells=50_000, max_raster_cells=200_000)
+                  max_grid_cells=50_000, max_raster_cells=200_000, corridor_band_m=60.)
     return SimpleNamespace(**{**values, **changes})
 
 
@@ -28,6 +28,31 @@ def test_fine_to_coarse_centrelines_and_interrupted_refinement():
     assert limited['levels'][-1]['pairs'] == pairs[1]
     assert len(partial) == 1
     np.testing.assert_array_equal(partial[0], paths[-1])
+
+
+def test_over_budget_refinement_continues_inside_the_corridor_band():
+    p = make_problem()
+    _, full = corridors.find_recovery_corridors(p, 1.5, limits(), lambda: None)
+    pairs = [row['pairs'] for row in full['levels']]
+    paths, stats = corridors.find_recovery_corridors(
+        p, 1.5, limits(max_graph_pairs=pairs[1] - 1, corridor_band_m=3.), lambda: None)
+    first, second = stats['levels'][:2]
+    assert 'banded' not in first and first['pairs'] == pairs[0]
+    assert second['banded'] and second['full_pairs'] == pairs[1] and second['pairs'] < pairs[1]
+    assert second['status'] == 'corridor' and all(row['banded'] for row in stats['levels'][1:])
+    assert stats['budget'] in {'corridor_band', 'graph_pairs'}
+    coarse = shapely.LineString(paths[-1])
+    assert (shapely.distance(shapely.points(paths[-2][1:-1]), coarse) <= 3.).all()
+
+
+def test_empty_band_is_not_reported_as_a_proven_miss():
+    p = make_problem(no_cross_zones=[[[14, 0], [17, 0], [17, 20], [14, 20]]])
+    _, full = corridors.find_recovery_corridors(p, 1.5, limits(), lambda: None)
+    assert full['levels'][-1]['status'] == 'corridor'
+    paths, stats = corridors.find_recovery_corridors(
+        p, 1.5, limits(max_graph_pairs=full['levels'][0]['pairs'], corridor_band_m=1e-3), lambda: None)
+    assert stats['levels'][-1]['status'] == 'no_corridor_in_band' and stats['budget'] == 'corridor_band'
+    assert len(paths) == len(stats['levels']) - 1
 
 
 def test_rejects_large_grid_before_allocating_and_propagates_cancellation(monkeypatch):

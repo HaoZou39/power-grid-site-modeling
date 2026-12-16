@@ -21,7 +21,7 @@ def test_default_routing_values_have_one_source():
 @pytest.mark.parametrize("change", [
     {"enabled": 1}, {"grid_steps_m": []}, {"grid_steps_m": [8, 3]},
     {"sampling_windows": [[10, 0]]}, {"max_seconds": float("nan")},
-    {"max_graph_pairs": 0}, {"max_span_checks": True}, {"max_layer_jump": 0},
+    {"max_graph_pairs": 0}, {"max_span_checks": True}, {"max_layer_jump": 0}, {"corridor_band_m": float("inf")},
     {"nearest_landing_fraction": 1.01}, {"sampling_jitter_fraction": float("nan")},
 ])
 def test_global_recovery_rejects_invalid_budgets(change):
