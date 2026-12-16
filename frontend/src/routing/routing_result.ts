@@ -113,8 +113,19 @@ export const ROUTING_DISPLAY_FIELDS: readonly { key: Exclude<RoutingSortKey, "be
 ];
 
 export function routingEndpointNotice(summary: Record<string, unknown> | null): string {
-  if (summary?.stop_reason === "engineering_disconnected")
-    return "当前工程约束下起终点无法连通。全场景放宽检查仍不连通，已提前结束选线。";
+  if (summary?.stop_reason === "engineering_disconnected") {
+    const execution = summary.execution_details as {
+      initialization_recovery?: { feasibility_check?: { reason?: string } }
+    } | undefined;
+    const ending = "全场景检查已确认无法连通，已提前结束选线。";
+    switch (execution?.initialization_recovery?.feasibility_check?.reason) {
+      case "start_span": return "从起点出发，第一档无法在规定档距和楼群退距内接到可立塔位置或终点。" + ending;
+      case "end_span": return "到达终点的最后一档无法同时满足档距、楼群退距和落塔要求。" + ending;
+      case "tower_cut": return "两侧可立塔区域之间，找不到同时满足最大档距和楼群退距的直线档段。" + ending;
+      case "span_barrier": return "禁跨区或楼群退距带隔开了起点和终点。" + ending;
+      default: return "当前工程约束下起终点无法连通。全场景放宽检查仍不连通，已提前结束选线。";
+    }
+  }
   const names = summary?.unreachable_endpoints;
   if (summary?.stop_reason !== "endpoint_unreachable" || !Array.isArray(names)) return "";
   const endpoints = (["start", "end"] as const).filter(which => names.includes(which));

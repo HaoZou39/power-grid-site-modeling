@@ -11,13 +11,15 @@ def validate_highrise_endpoints(scene, task):
     from shapely.geometry import Point
     from experiments.scene_files import read_scene_json
     from modeling.routing.types import RoutingFrame
+    from modeling.routing.zone_index import clearance_gap
 
     frame = RoutingFrame.from_metadata(read_scene_json(scene / "data_metadata.json"))
     zones = [(z.id, z.polygon()) for z in task.building_cluster_zones.zones]
     conflicts = []
     for name, endpoint in (("起点", task.start), ("终点", task.end)):
         point = Point(frame.to_local(endpoint.lng, endpoint.lat))
-        gap, identity = min((point.distance(polygon), identity) for identity, polygon in zones)
+        gap, identity = min((clearance_gap(point, polygon, task.highrise_clearance_m), identity)
+                            for identity, polygon in zones)
         if gap == 0 or gap < task.highrise_clearance_m:
             contact = "，接触楼群实体" if gap == 0 else ""
             conflicts.append(f"{name}与已确认楼群 {identity} 的中心线规划净距为 {gap:.3f} 米{contact}，要求至少 {task.highrise_clearance_m:g} 米且不能接触。")

@@ -12,13 +12,40 @@ from .strict_seed import SearchBudgetExhausted, eligible, recover_strict_seed
 from .tower_connectivity import landing_nodes, ranked_chains, visibility_graph
 
 
-def _try_chains(fast, settings, guides, stats, check, deadline):
+def _evaluate_chain(fast, settings, stats, check, deadline, name, step, xy):
     p = fast.problem
     reference = RouteEvaluator(p)
-    extra, limits = settings.routing_safe_corridor, settings.routing_global_recovery
+    extra = settings.routing_safe_corridor
     continuous = extra.mode == "continuous"
     if continuous:
         from .continuous_siting import optimize_chain
+    record = {"guide": name, "towers": len(xy) - 2, "step_m": step}
+    stats["chains"].append(record)
+    raw = Route(xy[1:-1])
+    valid = eligible(p, raw, reference.evaluate(raw))
+    record["sample_feasible"] = valid
+    if continuous and len(xy) > 2:
+        try:
+            improved = optimize_chain(p, xy, extra, deadline, check, record)
+        except SearchBudgetExhausted:
+            if not valid:
+                raise
+            improved = None
+        if improved is not None:
+            record["solver_feasible"] = eligible(p, improved, reference.evaluate(improved))
+            if record["solver_feasible"]:
+                stats["method"] = "continuous"
+                return improved
+    if valid:
+        stats["method"] = "discrete"
+        return raw
+    return None
+
+
+def _try_chains(fast, settings, guides, stats, check, deadline):
+    p = fast.problem
+    extra, limits = settings.routing_safe_corridor, settings.routing_global_recovery
+    continuous = extra.mode == "continuous"
     seen = set()
     for step in extra.landing_steps_m:
         check()
@@ -44,30 +71,13 @@ def _try_chains(fast, settings, guides, stats, check, deadline):
             if len(seen) >= extra.max_chains:
                 raise SearchBudgetExhausted("chains")
             seen.add(key)
-            record = {"guide": name, "towers": len(xy) - 2, "step_m": step}
-            stats["chains"].append(record)
-            raw = Route(xy[1:-1])
-            valid = eligible(p, raw, reference.evaluate(raw))
-            record["sample_feasible"] = valid
-            if continuous and len(xy) > 2:
-                try:
-                    improved = optimize_chain(p, xy, extra, deadline, check, record)
-                except SearchBudgetExhausted:
-                    if not valid:
-                        raise
-                    improved = None
-                if improved is not None:
-                    record["solver_feasible"] = eligible(p, improved, reference.evaluate(improved))
-                    if record["solver_feasible"]:
-                        stats["method"] = "continuous"
-                        return improved
-            if valid:
-                stats["method"] = "discrete"
-                return raw
+            route = _evaluate_chain(fast, settings, stats, check, deadline, name, step, xy)
+            if route is not None:
+                return route
     return None
 
 
-def additional_search(evaluator, settings, guides, remaining, notify):
+def additional_search(evaluator, settings, guides, remaining, notify, *, grid=None, seed=None):
     """One deadline covers both the unrestricted A* pass and the subsequent corridor trials."""
     started = perf_counter()
     deadline = started + remaining
@@ -91,7 +101,19 @@ def additional_search(evaluator, settings, guides, remaining, notify):
 
         try:
             fast = evaluator if isinstance(evaluator, CompiledRouteEvaluator) else CompiledRouteEvaluator(evaluator.problem)
-            route = _try_chains(fast, settings, guides, stats, check, deadline)
+            if fast.problem.building_cluster_zones and fast.problem.highrise_clearance_m:
+                from .landing_grid import LandingGrid
+                from .outlet_search import outlet_chain
+
+                grid = grid or LandingGrid(fast, settings.routing_global_recovery)
+                if seed is None:
+                    seed = settings.routing_global_recovery.sampling_seed
+                xy = outlet_chain(grid, settings, seed, stats, check)
+                if xy is not None:
+                    route = _evaluate_chain(fast, settings, stats, check, deadline, "outlet",
+                                            stats["outlet"]["step_m"], xy)
+            if route is None:
+                route = _try_chains(fast, settings, guides, stats, check, deadline)
             if route is not None:
                 stats["status"] = "found"
         except SearchBudgetExhausted as exc:

@@ -9,7 +9,7 @@ from .strict_seed import eligible, recover_strict_seed
 from .types import ENGINEERING_DISCONNECTED
 
 
-def recover_initial_population(initial, evaluator, budget, report):
+def recover_initial_population(initial, evaluator, budget, report, *, seed=None):
     settings = load_default_config()
     limit = settings.routing_result.max_tortuosity
     problem = evaluator.problem
@@ -39,11 +39,15 @@ def recover_initial_population(initial, evaluator, budget, report):
         from .global_recovery import recover_global_seed
 
         extra = settings.routing_safe_corridor
-        precheck = None
+        precheck = grid = None
+        if extra.mode != "off" and problem.building_cluster_zones and problem.highrise_clearance_m:
+            from modeling.routing.compiled_evaluator import CompiledRouteEvaluator
+            from .landing_grid import LandingGrid
+            grid = LandingGrid(CompiledRouteEvaluator(problem), settings.routing_global_recovery)
         if extra.mode != "off" and extra.precheck != "off" and not any(ev.is_feasible for _, ev in budget.records):
             from .feasibility_precheck import check_connectivity
             progress_message = "正在检查整个场景在不限绕行长度时能否连通"
-            precheck = check_connectivity(problem, settings, checkpoint)
+            precheck = check_connectivity(problem, settings, checkpoint, grid)
             if precheck["status"] == "disconnected" and extra.precheck == "stop":
                 budget.stop_reason = ENGINEERING_DISCONNECTED
                 report("initialization", "放宽条件后全场景仍无法连通，提前结束选线")
@@ -65,11 +69,14 @@ def recover_initial_population(initial, evaluator, budget, report):
             progress_message = "短线未接通，正在取消曲折系数限制并扩大绕行搜索"
             checkpoint()
             from .corridor_recovery import additional_search
-            route, additional = additional_search(search_evaluator, settings, guides, remaining, checkpoint)
+            route, additional = additional_search(search_evaluator, settings, guides, remaining, checkpoint,
+                                                  grid=grid, seed=seed)
             stats.update(safe_corridor=additional, status=additional["status"])
             stats["added_seconds"] = additional["elapsed_s"] + (precheck["elapsed_s"] if precheck else 0.)
             if route is not None:
                 selected_stage = "expanded" if additional["method"] == "expanded" else "safe_corridor"
+                if additional.get("outlet", {}).get("status") == "found":
+                    selected_stage = "outlet"
     stats.update(search_preferred_k=limit, selected_stage=selected_stage, elapsed_s=perf_counter() - started)
     if detour:
         stats["retained_detour"] = True

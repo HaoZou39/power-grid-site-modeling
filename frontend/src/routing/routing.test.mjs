@@ -138,6 +138,16 @@ assert.equal(routingJobFeedback({...feedback, job: {...finishedJob, job_id: "old
 assert.match(routingJobFeedback({...feedback,candidateCount: 0}).text, /没有可展示/);
 assert.match(routingJobFeedback({...feedback,resultSummary:{n_feasible:0},candidateCount: 0}).text, /没有找到可行线路/);
 assert.match(routingJobFeedback({...feedback, candidateCount: 0, resultSummary: {stop_reason:"engineering_disconnected"}}).text, /全场景.*提前结束/);
+for (const [reason, notice] of [["tower_cut", "两侧可立塔区域"], ["start_span", "第一档"],
+    ["end_span", "最后一档"], ["span_barrier", "禁跨区"]]) {
+  const resultSummary = {stop_reason:"engineering_disconnected",
+    execution_details:{initialization_recovery:{feasibility_check:{reason}}}};
+  const response = routingJobFeedback({...feedback, candidateCount:0, resultSummary});
+  assert.ok(response.text.includes(notice));
+  assert.match(response.text, /全场景.*提前结束/);
+  const observed = {...resultSummary, stop_reason:"generation_limit", three_mode_status:"complete", n_feasible:0};
+  assert.doesNotMatch(routingJobFeedback({...feedback,candidateCount:0,resultSummary:observed}).text, /已确认无法连通/);
+}
 assert.match(routingJobFeedback({...feedback, resultSummary: {three_mode_status:"complete", min_display_k:1.85, search_preferred_k:1.5}}).text, /1.850/);
 assert.match(routingJobFeedback({...feedback, candidateCount: 0, resultSummary: {three_mode_status:"complete", three_mode_counts:{qualified:0}, n_feasible:1, building_clearance_filter_m:10}}).text, /建筑净距/);
 assert.match(routingJobFeedback({...feedback,portfolioError:"文件异常"}).text, /文件异常/);

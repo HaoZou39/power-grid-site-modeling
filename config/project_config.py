@@ -588,6 +588,10 @@ class RoutingSafeCorridorConfig:
     precheck: str
     max_seconds: float
     precheck_seconds: float
+    partition_step_m: int
+    cover_step_m: int
+    outlet_step_m: int
+    prefix_towers: int
     landing_steps_m: list[float]
     max_nodes: int
     max_chains: int
@@ -599,7 +603,7 @@ class RoutingSafeCorridorConfig:
             raise ValueError("invalid routing_safe_corridor.mode")
         if self.precheck not in ("off", "observe", "stop"):
             raise ValueError("invalid routing_safe_corridor.precheck")
-        for key in ("max_nodes", "max_chains"):
+        for key in ("max_nodes", "max_chains", "partition_step_m", "cover_step_m", "outlet_step_m", "prefix_towers"):
             if type(getattr(self, key)) is not int or getattr(self, key) < 1:
                 raise ValueError(f"routing_safe_corridor.{key} must be a positive integer")
         if not isinstance(self.landing_steps_m, list) or not self.landing_steps_m:

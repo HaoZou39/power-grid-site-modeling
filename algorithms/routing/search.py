@@ -97,7 +97,7 @@ def _routing_search(problem, config, reporter, evaluator, search_started, prefli
     recovery = None
     if recover_initialization:
         from .initial_recovery import recover_initial_population
-        recovery = recover_initial_population(initial, evaluator, budget, report)
+        recovery = recover_initial_population(initial, evaluator, budget, report, seed=config.seed)
     population, bounds, pilot_initialization = initial.population, initial.bounds, initial.diagnostics
     stage_times["initialization_s"] = time.perf_counter() - started
     initialization_evaluations = len(records)

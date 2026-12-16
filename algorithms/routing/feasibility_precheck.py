@@ -29,7 +29,7 @@ def _separated_by_zones(problem):
         not part.intersects(other) for part in left for other in parts if part is not other)
 
 
-def check_connectivity(problem, settings, checkpoint):
+def check_connectivity(problem, settings, checkpoint, grid=None):
     extra = settings.routing_safe_corridor
     limits = settings.routing_global_recovery
     started = perf_counter()
@@ -52,6 +52,17 @@ def check_connectivity(problem, settings, checkpoint):
         if _separated_by_zones(relaxed):
             check()
             info.update(status="disconnected", reason="span_barrier")
+        elif problem.building_cluster_zones and problem.highrise_clearance_m:
+            from modeling.routing.compiled_evaluator import CompiledRouteEvaluator
+            from .landing_grid import LandingGrid
+            from .tower_cut import certify_cut
+            grid = grid or LandingGrid(CompiledRouteEvaluator(problem), limits)
+            reason = certify_cut(grid, extra, info, check)
+            check()
+            if reason:
+                info.update(status="disconnected", reason=reason)
+            else:
+                info["reason"] = "not_proven"
         else:
             check()
             # One complete level; refinement inside a guide band can never serve as a certificate.

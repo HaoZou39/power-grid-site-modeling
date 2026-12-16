@@ -24,6 +24,8 @@ conda run -n torch311 python -m pytest -q tests/test_safe_corridor.py
 
 NumPy, SciPy and CFFI must already be available in torch311. The `routing_safe_corridor` section of the default configuration selects `off`, `expanded`, `discrete` or `continuous`. Only continuous mode requires the solver. Restart the isolated process after changing configuration. The independent precheck settings are `off`, `observe` and `stop`. Observe records evidence without early termination.
 
+The automatic tower cut check and narrow outlet search use the same approved engineering constraints and shared recovery budget. The cut check uses the full map and records its evidence under `execution_details.initialization_recovery.feasibility_check`. An incomplete check returns an unknown outcome. A verified outlet can seed the existing discrete or continuous search. Its statistics are recorded in `initialization_recovery.safe_corridor.outlet`. Use `tests/test_routing_outlet.py` for deterministic coverage. For an archived case, use `experiments/replay_directional_recovery.py` with the original archive root, a new output path, case name and seed.
+
 ## Environment for collaborators
 
 ### CAD feasible zones

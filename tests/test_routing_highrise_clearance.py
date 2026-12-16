@@ -47,6 +47,22 @@ def test_direct_span_uses_exact_centerline_distance(boundary, limit, feasible):
     assert row["violation_details"] == ([] if feasible else [dict(kind="highrise_clearance", span=1, **measure)])
 
 
+@pytest.mark.parametrize("boundary,feasible", [(18., True), (np.nextafter(18., 0.), False)])
+def test_parallel_span_at_exact_setback_preserves_its_axis_gap(boundary, feasible):
+    # These X coordinates cause GEOS to report 9.999999999999998 for a 10 m vertical gap.
+    p = clustered(box(10., boundary, 20., 24.), gap=10.,
+                  start=(4.590793186606723, 8.), end=(22.959716808550372, 8.))
+    route = Route(np.empty((0, 2)))
+    assert p.span_hit(p.start, p.end) != feasible
+    a = np.array([p.start, p.end, p.start])
+    assert p.span_hits(a, a[[1, 0, 1]]).tolist() == [not feasible] * 3
+    for evaluator in [RouteEvaluator(p), CompiledRouteEvaluator(p)]:
+        assert evaluator.evaluate(route).is_feasible == feasible
+        row = evaluator.evaluate(route, report=True)
+        assert row.is_feasible == feasible
+        assert row.spans[0]["highrise_clearance"]["gap_m"] == boundary - 8.
+
+
 def test_hole_and_manual_polygon_keep_separate_thresholds_and_tower_radius():
     cluster = Polygon(box(1, 1, 31, 31).exterior.coords, [box(4, 4, 28, 28).exterior.coords])
     p = clustered(cluster, start=(8, 12), end=(24, 12), gap=4., manual=(box(13, 13, 18, 15),))

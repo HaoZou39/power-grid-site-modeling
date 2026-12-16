@@ -5,7 +5,17 @@ import math
 import numpy as np
 import shapely
 
-from .geometry import FIELD_BASE_SLACK_M, projection_zone_limits
+from .geometry import DISTANCE_TOL_M, FIELD_BASE_SLACK_M, projection_zone_limits
+
+
+def clearance_gap(geometry, zone, limit, *, measured=None):
+    """An axis separation is a lower bound even when GEOS rounds a parallel gap down."""
+    gap = geometry.distance(zone) if measured is None else measured
+    if limit - DISTANCE_TOL_M <= gap < limit:
+        x0, y0, x1, y1 = geometry.bounds
+        a0, b0, a1, b1 = zone.bounds
+        return max(gap, a0 - x1, b0 - y1, x0 - a1, y0 - b1)
+    return gap
 
 
 def zone_query_rows(workspace_bytes, zone_count, row_bytes):
@@ -89,13 +99,17 @@ class RouteZoneIndex:
         if self._clearance is None:
             return False
         candidates = self._clearance.query(line, predicate="dwithin", distance=self._limit)
-        return any(line.distance(self._clearance.geometries[i]) < self._limit for i in candidates)
+        return any(clearance_gap(line, self._clearance.geometries[i], self._limit) < self._limit for i in candidates)
 
     def nearest_span_zone(self, geometry):
         """Nearest polygon of the span tree, with deterministic ties in snapshot order."""
         indices, gaps = self._spans.query_nearest(geometry, return_distance=True)
         if not len(indices):
             return None
+        if self._limit - DISTANCE_TOL_M <= gaps[0] < self._limit:
+            gap, index = min((clearance_gap(geometry, self._spans.geometries[i], self._limit, measured=float(g)), int(i))
+                             for i, g in zip(indices, gaps))
+            return index, gap
         return int(indices.min()), float(gaps[0])
 
     def _add_clearance_hits(self, hits, lines):
@@ -105,7 +119,10 @@ class RouteZoneIndex:
         rows, zones = self._clearance.query(lines[active], predicate="dwithin", distance=self._limit)
         if len(rows):
             candidates = active[rows]
-            gaps = shapely.distance(lines[candidates], self._clearance.geometries.take(zones))
+            polygons = self._clearance.geometries.take(zones)
+            gaps = shapely.distance(lines[candidates], polygons)
+            for i in np.flatnonzero((gaps >= self._limit - DISTANCE_TOL_M) & (gaps < self._limit)):
+                gaps[i] = clearance_gap(lines[candidates[i]], polygons[i], self._limit, measured=gaps[i])
             hits[candidates[gaps < self._limit]] = True
         return hits
 
