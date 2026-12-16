@@ -519,6 +519,8 @@ class RoutingGlobalRecoveryConfig:
     distinct_distance_m: float
     duplicate_fraction: float
     guidance_strength: float
+    lookahead_layers: int
+    probe_width: int
     max_landings: int
     sampling_windows: list[list[float]]
     sampling_jitter_fraction: float
@@ -541,6 +543,10 @@ class RoutingGlobalRecoveryConfig:
             raise ValueError("routing_global_recovery.corridor_band_m must be positive and finite")
         if type(self.corridor_limit) is not int or not 1 <= self.corridor_limit <= 5:
             raise ValueError("routing_global_recovery.corridor_limit must be an integer in [1, 5]")
+        if type(self.lookahead_layers) is not int or self.lookahead_layers not in (0, 1, 2):
+            raise ValueError("routing_global_recovery.lookahead_layers must be 0, 1 or 2")
+        if type(self.probe_width) is not int or self.probe_width < 1:
+            raise ValueError("routing_global_recovery.probe_width must be a positive integer")
         if not positive(self.distinct_distance_m) or not positive(self.guidance_strength):
             raise ValueError("routing_global_recovery requires positive separation and guidance strength")
         if not positive(self.duplicate_fraction) or self.duplicate_fraction > 1:

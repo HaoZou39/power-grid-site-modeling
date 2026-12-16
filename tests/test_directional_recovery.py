@@ -118,3 +118,17 @@ def test_interior_mask_never_skips_a_legal_span():
     blocked = crosses_core(a, b, r.origin, core)
     assert blocked.any()
     assert not ev.spans_allowed(a[blocked], b[blocked]).any()
+
+
+@pytest.mark.parametrize("depth", [1, 2])
+def test_lookahead_prefers_open_exit_but_retains_the_other_arrival(depth):
+    ev = CompiledRouteEvaluator(make_problem(no_cross_zones=[[[14, 3], [17, 3], [17, 10], [14, 10]]]))
+    limits = replace(load_default_config().routing_global_recovery, lookahead_layers=depth)
+    layer = recovery._HeadingLayer(1, np.array([[9., 6.], [9., 15.]]), limits.heading_bins)
+    layer.directions[:, 0] = [1, 0]
+    layer.costs[:, 0] = [8, 12]
+    pools = [ev.problem.start[None], layer.xy, np.array([[21., 11.]]), ev.problem.end[None]]
+    audit = dict(span_checks=0, allowed_spans=0)
+    recovery._prioritize(layer, pools, ev, limits, 45, dict(span_checks=0), audit, lambda: None)
+    assert layer.order.tolist() == [1, 0]
+    assert audit["preview_exits"] == depth

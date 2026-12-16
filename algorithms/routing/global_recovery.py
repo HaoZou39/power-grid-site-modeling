@@ -63,6 +63,7 @@ def _sample_landings(problem, evaluator, corridor, limits, attempt, check):
 class _HeadingLayer:
     def __init__(self, index, xy, bins):
         self.index = index
+        self.order = None
         self.xy = xy
         self.costs = np.full((len(xy), bins), np.inf)
         self.directions = np.zeros((len(xy), bins, 2))
@@ -96,6 +97,49 @@ def _allowed(evaluator, starts, ends, limits, stats, attempt):
     return allowed
 
 
+def _prioritize(layer, pools, evaluator, limits, cap, stats, attempt, check):
+    """Probe real exits through the next layers. Order work without dropping unpromising arrivals."""
+    live = np.isfinite(layer.costs)
+    ids = np.flatnonzero(live.any(axis=1))
+    layer.order = ids
+    if not limits.lookahead_layers or len(ids) < 2:
+        return
+    c = evaluator.problem.constraints
+    min_cos = np.cos(np.deg2rad(c.max_turn_deg)) - 1e-12
+    quality = np.zeros(len(ids))
+    exits = np.zeros(len(ids), dtype=int)
+    last = min(len(pools) - 1, layer.index + min(limits.lookahead_layers, limits.max_layer_jump))
+    start = layer.xy[ids]
+    for j in range(layer.index + 1, last + 1):
+        xy = pools[j]
+        if not len(xy):
+            continue
+        # Probe the near centre and separated representatives, not three near-identical neighbours.
+        order = np.argsort(xy[:, 0] + xy[:, 1], kind="stable")
+        samples = np.linspace(0, len(order) - 1, min(limits.probe_width, len(order)), dtype=int)
+        for end in xy[order[samples]]:
+            check()
+            delta = end - start
+            dist = np.linalg.norm(delta, axis=1)
+            valid = (dist > 0) & (dist <= c.max_span_m + DISTANCE_TOL_M)
+            if j < len(pools) - 1:
+                valid &= dist >= 2 * c.tower_radius_m - DISTANCE_TOL_M
+            direction = delta / np.maximum(dist[:, None], 1e-12)
+            cosine = np.einsum('ij,ikj->ik', direction, layer.directions[ids])
+            enough = layer.costs[ids] + (dist + np.linalg.norm(pools[-1][0] - end))[:, None] <= cap + DISTANCE_TOL_M
+            alignment = np.max(np.where(enough, cosine, -np.inf), axis=1)
+            rows = np.flatnonzero(valid & (alignment >= min_cos))
+            if not len(rows) or stats["span_checks"] + len(rows) >= limits.max_span_checks:
+                continue
+            starts = start[rows]
+            rows = rows[_allowed(evaluator, starts, np.broadcast_to(end, starts.shape), limits, stats, attempt)]
+            exits[rows] += 1
+            quality[rows] += (alignment[rows] - min_cos) / (j - layer.index)
+    _count(attempt, "preview_exits", exits.sum())
+    length = layer.costs[ids].min(axis=1)
+    layer.order = ids[np.lexsort((length, -(exits + limits.guidance_strength * quality)))]
+
+
 def _extend_heading_paths(previous, current, last_span, evaluator, limits, cap, stats, attempt, check,
                           destination=None):
     p = evaluator.problem
@@ -103,7 +147,8 @@ def _extend_heading_paths(previous, current, last_span, evaluator, limits, cap, 
     goal = p.end if destination is None else destination
     distance_to_end = np.linalg.norm(current.xy - goal, axis=1)
     min_cos = np.cos(np.deg2rad(c.max_turn_deg)) - 1e-12
-    for index in np.flatnonzero(np.isfinite(previous.costs).any(axis=1)):
+    order = previous.order if previous.order is not None else np.flatnonzero(np.isfinite(previous.costs).any(axis=1))
+    for index in order:
         check()
         start = previous.xy[index]
         delta = current.xy - start
@@ -169,6 +214,7 @@ def _connect_landings(pools, evaluator, limits, cap, stats, attempt, check):
                                   evaluator, limits, cap, stats, attempt, check)
         if np.isfinite(current.costs).any():
             attempt["furthest_layer"] = layer
+            _prioritize(current, pools, evaluator, limits, cap, stats, attempt, check)
         elif not any(np.isfinite(item.costs).any() for key, item in recent.items()
                      if layer - key < limits.max_layer_jump):
             attempt["blocked_after_layer"] = attempt.get("furthest_layer", 0)

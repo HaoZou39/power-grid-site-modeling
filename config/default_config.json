@@ -345,6 +345,8 @@
         "distinct_distance_m": 20,
         "duplicate_fraction": 0.8,
         "guidance_strength": 2.0,
+        "lookahead_layers": 2,
+        "probe_width": 3,
         "max_landings": 550,
         "sampling_windows": [[10, 0.5], [30, 1.5], [70, 3.5], [108, 7]],
         "sampling_jitter_fraction": 0.45,
