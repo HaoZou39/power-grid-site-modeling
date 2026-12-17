@@ -1137,6 +1137,13 @@
    }
   },
   {
+   "id": "routing_valley_settings_manual",
+   "ask": "帮我把选线的周边高差门槛调到 1.5 倍，谷地识别选增强，保存到本场景。",
+   "routing_search": {"start":null,"end":null,"endpoints_locked":false},
+   "expect": null,
+   "unsupported": true
+  },
+  {
    "id": "routing_terrain_overlay_refused",
    "ask": "帮我在选线 GIS 图层里打开山地/平地判定图层，看看山脚哪里按山地计价。",
    "expect": null,

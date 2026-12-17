@@ -55,12 +55,13 @@ export function feasibilityCacheKey(
   return `${sceneId}\n${sceneVersion}\n${farmlandVersion}\n${requestKey}`;
 }
 
-export type CachedOverlay = { key: string; url: string };
+export type CachedOverlay = { key: string; url: string; percent?: number };
 
-export function terrainOverlayRequest(scene: string, version: number, revision: string, input: string) {
+export function terrainOverlayRequest(scene: string, version: number, revision: string, input: string,
+                                      reliefFactor?: number, valleyStrength?: string) {
   const slope = input.trim() ? Number(input) : null;
   if (slope !== null && (!Number.isFinite(slope) || slope < 0 || slope > 90)) return null;
-  return { key: JSON.stringify([scene, version, revision, slope]), slope };
+  return { key: JSON.stringify([scene, version, revision, slope, reliefFactor, valleyStrength]), slope };
 }
 
 export function visibleOverlayUrl(image: CachedOverlay | null, requestedKey: string | null): string | null {
@@ -78,20 +79,24 @@ export class FeasibilityImageCache {
   ) {}
 
   get(key: string): string | null {
+    return this.lookup(key)?.url ?? null;
+  }
+
+  lookup(key: string): CachedOverlay | null {
     const index = this.entries.findIndex((item) => item.key === key);
     if (index < 0) return null;
     const [hit] = this.entries.splice(index, 1);
     this.entries.push(hit);
-    return hit.url;
+    return hit;
   }
 
-  put(key: string, url: string): void {
+  put(key: string, url: string, percent?: number): void {
     this.entries = this.entries.filter((item) => {
       if (item.key !== key) return true;
       if (item.url !== url && item.url !== this.pinned) this.revoke(item.url);
       return false;
     });
-    this.entries.push({ key, url });
+    this.entries.push({ key, url, percent });
     while (this.entries.length > this.limit) {
       const index = this.entries.findIndex((item) => item.url !== this.pinned);
       if (index < 0) return;

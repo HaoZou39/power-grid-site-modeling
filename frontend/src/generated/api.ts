@@ -817,6 +817,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/scenes/{scene_id}/terrain-classification-overlay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Scene Terrain Classification Overlay */
+        get: operations["scene_terrain_classification_overlay_api_v1_scenes__scene_id__terrain_classification_overlay_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -1479,6 +1496,13 @@ export interface components {
             /** Pose Id */
             pose_id?: string | null;
         };
+        /** CheckpointSpan */
+        CheckpointSpan: {
+            /** 卡口入口塔 */
+            entry: components["schemas"]["ConnectionPoint"];
+            /** 卡口出口塔 */
+            exit: components["schemas"]["ConnectionPoint"];
+        };
         /**
          * ChoiceInput
          * @description One click: the user picked `chosen_id` out of every scheme shown at that moment.
@@ -1786,7 +1810,7 @@ export interface components {
             report: components["schemas"]["FavoriteRouteReport"];
             /** Parameters */
             parameters?: {
-                [key: string]: number | string | {
+                [key: string]: number | string | components["schemas"]["CheckpointSpan"] | components["schemas"]["TerrainOptions"] | {
                     [key: string]: number[];
                 } | {
                     [key: string]: {
@@ -1805,6 +1829,8 @@ export interface components {
             highrise_clearance?: {
                 [key: string]: number | string;
             } | null;
+            /** Checkpoint Exempt */
+            checkpoint_exempt?: boolean | null;
         } & {
             [key: string]: number | null;
         };
@@ -3371,6 +3397,7 @@ export interface components {
             rules_version: 1;
             /** Icing Return Period Years */
             icing_return_period_years: (30 | 50 | 100) | null;
+            terrain: components["schemas"]["SceneTerrainSettings"];
             /** Profiles */
             profiles: {
                 [key: string]: components["schemas"]["EngineeringProfile"];
@@ -3389,6 +3416,7 @@ export interface components {
              */
             icing_return_period_years: 30 | 50 | 100;
             profile: components["schemas"]["EngineeringProfile"];
+            terrain?: components["schemas"]["SceneTerrainSettings"] | null;
         };
         /** ScenePowerLayer */
         ScenePowerLayer: {
@@ -3456,6 +3484,12 @@ export interface components {
              * @default false
              */
             computing?: boolean;
+        };
+        /** SceneTerrainSettings */
+        SceneTerrainSettings: {
+            /** Mountain Slope Deg */
+            mountain_slope_deg: number;
+            terrain_options: components["schemas"]["TerrainOptions"];
         };
         /** SceneTitleRequest */
         SceneTitleRequest: {
@@ -3613,6 +3647,18 @@ export interface components {
             role: "start" | "tower" | "end";
             /** Tower Type Override */
             tower_type_override?: ("straight" | "turn" | "steel_pipe") | null;
+            /** Fixed Checkpoint */
+            fixed_checkpoint?: boolean | null;
+        };
+        /** TerrainOptions */
+        TerrainOptions: {
+            /** Relief Factor */
+            relief_factor: number;
+            /**
+             * Valley Strength
+             * @enum {string}
+             */
+            valley_strength: "off" | "conservative" | "standard" | "enhanced";
         };
         /** UpdateModelRequest */
         UpdateModelRequest: {
@@ -4491,7 +4537,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SceneEngineeringUpdate"];
+                "application/json": components["schemas"]["SceneEngineeringUpdate"] | components["schemas"]["SceneTerrainSettings"];
             };
         };
         responses: {
@@ -5567,6 +5613,43 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scene_terrain_classification_overlay_api_v1_scenes__scene_id__terrain_classification_overlay_get: {
+        parameters: {
+            query?: {
+                mountain_slope_deg?: number | null;
+                relief_factor?: number | null;
+                valley_strength?: ("off" | "conservative" | "standard" | "enhanced") | null;
+            };
+            header?: never;
+            path: {
+                scene_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    /** @description 山地像元占最终显示图的百分比 */
+                    "X-Terrain-Mountain-Percent"?: number;
                     [name: string]: unknown;
                 };
                 content: {

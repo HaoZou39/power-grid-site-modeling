@@ -59,10 +59,44 @@ class EngineeringProfile(BaseModel):
         return self
 
 
+ValleyStrength = Literal["off", "conservative", "standard", "enhanced"]
+
+
+class TerrainOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True, allow_inf_nan=False)
+    relief_factor: float
+    valley_strength: ValleyStrength
+
+    @model_validator(mode="after")
+    def check_factor(self):
+        from config.project_config import load_default_config
+
+        if self.relief_factor not in load_default_config().routing_terrain_classification.relief_factors:
+            raise ValueError("请选择有效的周边高差门槛。")
+        return self
+
+
+class SceneTerrainSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True, allow_inf_nan=False)
+    mountain_slope_deg: float = Field(ge=0, le=90)
+    terrain_options: TerrainOptions
+
+    @classmethod
+    def defaults(cls):
+        from config.project_config import load_default_config
+
+        defaults = load_default_config()
+        cfg = defaults.routing_terrain_classification
+        return cls(mountain_slope_deg=defaults.routing_tower_pricing.mountain_slope_deg,
+                   terrain_options=TerrainOptions(relief_factor=cfg.relief_factors[0],
+                                                  valley_strength=cfg.default_valley_strength))
+
+
 class SceneEngineeringSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     rules_version: Literal[1]
     icing_return_period_years: Literal[30, 50, 100] | None
+    terrain: SceneTerrainSettings
     profiles: dict[Literal["110", "220"], EngineeringProfile]
 
 
@@ -71,6 +105,7 @@ class SceneEngineeringUpdate(BaseModel):
     voltage_kv: Literal[110, 220]
     icing_return_period_years: Literal[30, 50, 100]
     profile: EngineeringProfile
+    terrain: SceneTerrainSettings | None = None
 
 
 def validate_icing_thresholds(table):

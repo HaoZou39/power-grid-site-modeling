@@ -245,3 +245,129 @@ def test_fusion_preserves_half_precision_and_non_native_input_grids(dem_dtype, l
     expected = classify_dem_semantic_terrain(dem.astype(np.float32), landuse.astype(np.int32), 15.)
     assert set(np.unique(expected)) == {0, 1, 2}
     np.testing.assert_array_equal(classify_dem_semantic_terrain(dem, landuse, 15.), expected)
+
+
+def test_relief_factor_weakens_only_distant_scales_and_off_preserves_original():
+    from config.routing_engineering import TerrainOptions
+    from modeling.routing.terrain_classification import TerrainFeatures, classify_terrain_features
+
+    cfg = load_default_config().routing_terrain_classification
+    land = np.ones((4, 4), dtype=np.int32)
+    dem = np.ones_like(land, dtype=np.float32)
+    ratio = np.full_like(dem, 1.35)
+    relief = np.zeros_like(dem)
+    relief[1] = cfg.valley_scales_m[0][1] * 1.35
+    land[2] = 5
+    dem[3] = np.nan
+    features = TerrainFeatures(1, 1., np.zeros_like(dem), ratio, relief)
+    original = classify_terrain_features(dem, land, 15., cfg, features)
+    for factor in cfg.relief_factors:
+        options = TerrainOptions(relief_factor=factor, valley_strength="off")
+        actual = classify_terrain_features(dem, land, 15., cfg, features, options)
+        if factor == 1:
+            np.testing.assert_array_equal(actual, original)
+        else:
+            assert not actual[0].any()
+        assert np.all(actual[1] == 1) and not actual[2].any() and np.all(actual[3] == 2)
+    with pytest.raises(ValueError):
+        TerrainOptions(relief_factor=1.1, valley_strength="off")
+
+
+def _raised_valley():
+    y, x = np.mgrid[:960, :896]
+    # A high valley above a distant plain. The valley walls are flat on top.
+    dem = 140. + np.clip((np.abs(x - 448) - 96) * .65, 0., 80.)
+    dem[y >= 840] = 0.
+    landuse = np.ones_like(x, dtype=np.int32)
+    landuse[:, 365:385] = 5
+    dem[432, 444] = np.nan
+    return dem, landuse
+
+
+def test_valley_only_rechecks_continuous_gentle_basin_with_two_higher_sides():
+    from config.routing_engineering import SceneTerrainSettings
+    from modeling.routing.terrain_classification import prepare_terrain_features, classify_terrain_features
+
+    dem, land = _raised_valley()
+    cfg = load_default_config().routing_terrain_classification
+    opts = SceneTerrainSettings.defaults().terrain_options
+    features = prepare_terrain_features(dem, cfg)
+    original = classify_terrain_features(dem, land, 15., cfg, features)
+    assert original[448, 448] == 1
+    previous = original
+    for strength in ("off", "conservative", "standard", "enhanced"):
+        changed = opts.model_copy(update={"valley_strength": strength})
+        actual = classify_terrain_features(dem, land, 15., cfg, features, changed)
+        assert np.all(actual <= previous)
+        if strength == "off":
+            np.testing.assert_array_equal(original, actual)
+        else:
+            assert np.all(actual[440:456, 440:456] == 0)
+        assert actual[448, 32] == actual[448, 288] == 1  # summit and steep slope
+        assert actual[432, 444] == 2
+        assert not actual[:, 365:385].any()
+        previous = actual
+
+    for one_side in (False, True):
+        # A broad hillside bench has at most one uphill side.
+        bench = dem.copy()
+        bench[:840, :448 if one_side else 896] = 140.
+        assert classify_dem_semantic_terrain(bench, land, 15., options=opts)[448, 448] == 1
+
+
+def test_valley_rechecks_each_metre_and_respects_connected_area_and_landuse():
+    from config.routing_engineering import SceneTerrainSettings
+    from modeling.routing.terrain_classification import prepare_terrain_features, classify_terrain_features
+
+    dem, land = _raised_valley()
+    cfg = load_default_config().routing_terrain_classification
+    opts = SceneTerrainSettings.defaults().terrain_options
+    features = prepare_terrain_features(dem, cfg)
+    land[448, 448] = 4
+    assert classify_terrain_features(dem, land, 0., cfg, features, opts)[448, 448] == 1
+    assert classify_terrain_features(dem, land, 15., cfg, features, opts)[448, 448] == 0
+
+    slope = features.slope.copy()
+    slope[112, 113] = 10.
+    assert classify_terrain_features(dem, land, 15., cfg, replace(features, slope=slope), opts)[448, 452] == 1
+    slope[:] = 20.
+    slope[112, 112] = 0.
+    assert classify_terrain_features(dem, land, 15., cfg, replace(features, slope=slope), opts)[448, 448] == 1
+    dem[:, :352] = np.nan
+    assert classify_dem_semantic_terrain(dem, land, 15., options=opts)[448, 448] == 1
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_valley_pricing_changes_only_the_tariff_on_all_backends(device):
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        pytest.skip("CUDA required")
+    from config.routing_engineering import SceneTerrainSettings
+
+    dem, land = _raised_valley()
+    base = make_problem(dem=dem, landuse=land, start=(428.5, 448.5), end=(468.5, 448.5))
+    options = SceneTerrainSettings.defaults().terrain_options
+    with pytest.raises(ValueError, match="terrain_options"):
+        replace(base, terrain_options=options)
+    old = replace(base, terrain_classification_mode="dem_semantic_fusion")
+    line = route((448.5, 448.5))
+    before, = all_budgets(old, [line], device)
+    new = replace(old, terrain_options=options)
+    after, = all_budgets(new, [line], device)
+    assert old.pricing_terrain[448, 448] == 1 and new.pricing_terrain[448, 448] == 0
+    assert before.is_feasible and after.is_feasible and before.violations == after.violations
+    assert before.objectives[0] == old.tower_pricing.mountain_straight_wan
+    assert after.objectives[0] == new.tower_pricing.flat_straight_wan
+    np.testing.assert_array_equal(after.objectives[1:], before.objectives[1:])
+
+
+def test_opposing_rise_needs_two_valid_higher_points_on_the_same_axis():
+    from modeling.routing.terrain_classification import _opposing_rise
+
+    sample = np.zeros((11, 13))
+    sample[5, 3] = sample[2, 6] = 70.
+    sample[5, 9] = np.nan
+    assert _opposing_rise(sample, 3.)[5, 6] == 0
+    sample[3, 4], sample[7, 8] = 22., 31.
+    rise = _opposing_rise(sample, 3.)
+    assert rise[5, 6] == 22. and np.isnan(rise[5, 9])
+    assert rise[0, 0] < 0

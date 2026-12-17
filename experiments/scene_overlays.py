@@ -22,6 +22,7 @@ from experiments.scene_files import (
 from experiments.scene_lock import scene_write_lock
 
 if TYPE_CHECKING:
+    from config.routing_engineering import TerrainOptions
     from modeling.routing.terrain_classification import TerrainFeatures
 
 
@@ -32,7 +33,7 @@ _TERRAIN_MOUNTAIN_COLOR = (242, 140, 56, 125)
 _TERRAIN_CACHE_MAX_ENTRIES = 2
 _TERRAIN_CACHE_MAX_BYTES = 96 * 1024 * 1024
 _TERRAIN_LOCK = threading.Lock()
-_TERRAIN_CACHE: OrderedDict[tuple[Any, ...], bytes] = OrderedDict()
+_TERRAIN_CACHE: OrderedDict[tuple[Any, ...], tuple[bytes, float]] = OrderedDict()
 _TERRAIN_INFLIGHT: dict[tuple[Any, ...], dict[str, Any]] = {}
 _TERRAIN_FEATURES: dict[tuple[Any, ...], TerrainFeatures] = {}
 
@@ -132,11 +133,11 @@ def _file_signature(path: Path) -> tuple[int, int, int, int] | None:
     return (stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
 
 
-def _remember_terrain_png(key: tuple[Any, ...], content: bytes) -> None:
+def _remember_terrain_png(key: tuple[Any, ...], content: tuple[bytes, float]) -> None:
     _TERRAIN_CACHE[key] = content
     _TERRAIN_CACHE.move_to_end(key)
     while len(_TERRAIN_CACHE) > _TERRAIN_CACHE_MAX_ENTRIES or (
-        len(_TERRAIN_CACHE) > 1 and sum(len(item) for item in _TERRAIN_CACHE.values()) > _TERRAIN_CACHE_MAX_BYTES
+        len(_TERRAIN_CACHE) > 1 and sum(len(png) for png, _ in _TERRAIN_CACHE.values()) > _TERRAIN_CACHE_MAX_BYTES
     ):
         _TERRAIN_CACHE.popitem(last=False)
 
@@ -147,7 +148,20 @@ def terrain_classification_png(
     root: str | Path | None = None,
     *,
     max_size_px: int | None = None,
+    options: TerrainOptions | None = None,
 ) -> bytes:
+    return terrain_classification_preview(scene_name, mountain_slope_deg, root, max_size_px=max_size_px,
+                                          options=options)[0]
+
+
+def terrain_classification_preview(
+    scene_name: str,
+    mountain_slope_deg: float | None,
+    root: str | Path | None = None,
+    *,
+    max_size_px: int | None,
+    options: TerrainOptions | None,
+) -> tuple[bytes, float]:
     """Render routing DEM + 1 m semantic mountain mask (1 -> warm orange, 0/2 -> transparent)."""
 
     from PIL import Image
@@ -178,7 +192,7 @@ def terrain_classification_png(
             if not landuse_path.is_file():
                 raise FileNotFoundError(f"场景 {scene_name} 缺少 landuse_1m.npy")
             dem_key = (str(scene_dir.resolve()), _file_signature(dem_path), cfg_sig)
-            key = (dem_key, _file_signature(landuse_path), _file_signature(scene_dir / SCENE_METADATA), slope, max_size_px)
+            key = (dem_key, _file_signature(landuse_path), _file_signature(scene_dir / SCENE_METADATA), slope, options, max_size_px)
             with _TERRAIN_LOCK:
                 cached = _TERRAIN_CACHE.get(key)
                 if cached is not None:
@@ -212,7 +226,7 @@ def terrain_classification_png(
                 with _TERRAIN_LOCK:
                     _TERRAIN_FEATURES.clear()
                     _TERRAIN_FEATURES[dem_key] = features
-        terrain = classify_terrain_features(dem, landuse, slope, terrain_cfg, features)
+        terrain = classify_terrain_features(dem, landuse, slope, terrain_cfg, features, options)
         mountain = (terrain == 1).view(np.uint8)
         if frame is not None and frame["crs"] != "EPSG:3857":
             threads = min(cfg.routing.cpu_threads, available_cpu_count())
@@ -228,7 +242,8 @@ def terrain_classification_png(
         output = BytesIO()
         # Match the previous raw PNG and Pillow's default for re-encoded crops.
         image.save(output, format="PNG", compress_level=1 if image.size == original_size else 6)
-        content = output.getvalue()
+        percent = 100 * image.histogram()[1] / (image.width * image.height)
+        content = (output.getvalue(), percent)
         with _TERRAIN_LOCK:
             _remember_terrain_png(key, content)
             assert slot is not None

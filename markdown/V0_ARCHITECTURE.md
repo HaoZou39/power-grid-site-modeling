@@ -250,7 +250,8 @@ API 层不读取算法代码，Worker 不处理 HTTP，插件不读取数据库�
 - `GET /api/v1/scenes/{scene_id}/obstacle-overlay`
 - `GET /api/v1/scenes/{scene_id}/map-layers`
 - `GET /api/v1/scenes/{scene_id}/dem-overlay`
-- `GET /api/v1/scenes/{scene_id}/terrain-classification-overlay`（选线山地/平地判定只读参考图，接受 `mountain_slope_deg`）。进程内按场景、DEM、用地、网格元数据、判定配置、坡度与显示尺寸缓存完成投影、研究区裁剪和最近邻缩放的 PNG。文件版本同时检查文件标识、大小、修改时间和状态变更时间。相同请求共用计算，响应保持 `no-store`。调坡度时复用同一 DEM 和判定配置的只读粗网格特征，仅留最近一组，受内存上限约束且不写场景文件。仅地形预览对最近邻重投影使用可用的选线计算线程，在同一张调色板图上依次完成研究区裁剪和限长边缩放，最后仅编码一次。未指定显示尺寸的内部调用仍返回完整图。
+- `GET /api/v1/scenes/{scene_id}/routing-engineering` 返回当前场景的 `terrain`，内含 `mountain_slope_deg` 和 `terrain_options`（周边高差倍数 `relief_factor`、谷地档位 `valley_strength`）。同一路径的 PUT 可单独保存该对象，或随电压工程表单一起保存。两档电压共用地形设置，省略时保留已保存值。新任务按显式参数、场景设置、系统默认依次取值并写入快照。重评、另存、收藏与评价一致性检查保留当时的设置。旧客户端漏传地形设置时从来源任务补全。历史任务不自动升级，主动切换新版后重评另存。删除场景同时清理场景参数。
+- `GET /api/v1/scenes/{scene_id}/terrain-classification-overlay`（选线山地/平地判定只读参考图）。查询参数含 `mountain_slope_deg`、`relief_factor`、`valley_strength`，响应头 `X-Terrain-Mountain-Percent` 给出图中山地像元百分比。进程内按场景、DEM、用地、网格元数据、判定配置、坡度、周边高差门槛、谷地识别和显示尺寸缓存完成投影、研究区裁剪和最近邻缩放的 PNG。文件版本同时检查文件标识、大小、修改时间和状态变更时间。相同请求共用计算，响应保持 `no-store`。调坡度时复用同一 DEM 和判定配置的只读粗网格特征，仅留最近一组，受内存上限约束且不写场景文件。仅地形预览对最近邻重投影使用可用的选线计算线程，在同一张调色板图上依次完成研究区裁剪和限长边缩放，最后仅编码一次。未指定显示尺寸的内部调用仍返回完整图。
 - `GET /api/v1/scenes/{scene_id}/road-segments`
 - `GET /api/v1/scenes/{scene_id}/admin-boundaries`
 - `POST /api/v1/scenes/{scene_id}/data-import/preview`（multipart：可选 farmland、roads，外部道路须 provider）

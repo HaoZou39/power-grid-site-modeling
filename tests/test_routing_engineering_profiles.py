@@ -139,3 +139,92 @@ def test_two_tower_engineering_budget(voltage, flat_turn, mountain_straight):
     result, = all_budgets(problem, [route((8.5, 8.5), (16.5, 8.5))], "cpu")
     assert [item["investment_wan"] for item in result.tower_costs] == [mountain_straight, flat_turn]
     assert result.objectives[0] == flat_turn + mountain_straight
+
+
+def test_terrain_options_are_frozen_and_legacy_fusion_does_not_upgrade(tmp_path):
+    from config.project_config import load_default_config
+    from experiments.routing_reevaluation import EVALUATION_FIELDS
+
+    _, frame = _scene(tmp_path)
+    raw = {**_task(frame).model_dump(exclude_unset=True), "voltage_kv": 110, "icing_return_period_years": 30}
+    cfg = load_default_config().routing_terrain_classification
+    snapshot = RoutingRunConfig.model_validate(resolve_new_engineering(raw)).model_dump()
+    assert snapshot["terrain_options"] == {"relief_factor": cfg.relief_factors[0],
+                                            "valley_strength": cfg.default_valley_strength}
+    assert "terrain_options" in EVALUATION_FIELDS
+    old = {k: v for k, v in snapshot.items() if k != "terrain_options"}
+    assert RoutingRunConfig.model_validate(old).model_dump() == old
+    assert "terrain_options" not in RoutingRunConfig.model_validate(
+        {**old, "terrain_classification_mode": "disk_max_slope"}).model_dump()
+    with pytest.raises(ValueError):
+        RoutingRunConfig.model_validate({**snapshot, "terrain_classification_mode": "disk_max_slope"})
+    with pytest.raises(ValueError):
+        RoutingRunConfig.model_validate({**snapshot, "terrain_options": {"relief_factor": 1, "valley_strength": "?"}})
+
+
+def test_scene_terrain_is_independent_of_voltage_and_applied_to_new_jobs(tmp_path, monkeypatch):
+    from backend.app.main import create_app
+    from config.routing_engineering import SceneTerrainSettings
+
+    scene, frame = _scene(tmp_path)
+    monkeypatch.setenv("SCENE_ROOT", str(tmp_path))
+    db = tmp_path / "user.sqlite3"
+    client = TestClient(create_app("sqlite://:memory:", "", experiment_root=tmp_path/"out", favorite_db_path=db))
+    url = f"/api/v1/scenes/{scene.name}/routing-engineering"
+    original = client.get(url).json()
+    assert original["terrain"] == SceneTerrainSettings.defaults().model_dump()
+    custom = {"mountain_slope_deg": 18, "terrain_options": {"relief_factor": 1.5, "valley_strength": "off"}}
+    assert client.put(url, json=custom).json()["terrain"] == custom
+    assert client.put(url, json={**custom, "mountain_slope_deg": 100}).status_code == 422
+    update = dict(voltage_kv=110, icing_return_period_years=30, profile=original["profiles"]["110"])
+    assert client.put(url, json=update).json()["terrain"] == custom
+    repo = RoutingEngineeringRepository(db)
+    assert repo.get("other")["terrain"] == original["terrain"]
+    raw = {**_task(frame).model_dump(exclude_unset=True), "voltage_kv": 220}
+    current = resolve_new_engineering(raw, repo.for_submission(scene.name))
+    assert all(current[k] == v for k, v in custom.items())
+    assert client.put(url, json={**update, "terrain": original["terrain"]}).json()["terrain"] == original["terrain"]
+    assert current["terrain_options"] == custom["terrain_options"]
+    repo.delete_for_scene(scene.name)
+    assert repo.get(scene.name)["terrain"] == original["terrain"]
+
+
+def test_replay_inherits_missing_terrain_even_with_an_explicit_ice_table(tmp_path):
+    from experiments.routing_edited_store import check_engineering_version, EditedRoutesError, inherit_source_engineering
+
+    directory = tmp_path / "snapshot"
+    directory.mkdir()
+    (directory / "run_summary.json").write_text("{}")
+    raw = resolve_new_engineering({"voltage_kv": 110, "icing_return_period_years": 30,
+                                   "mountain_slope_deg": 18., "scene_name": "a"})
+    path = directory / "resolved_config.json"
+    path.write_text(json.dumps(raw))
+    older_client = {k: v for k, v in raw.items()
+                    if k not in ("terrain_options", "terrain_classification_mode", "mountain_slope_deg")}
+    assert inherit_source_engineering(tmp_path, "snapshot", older_client) == raw
+    assert inherit_source_engineering(tmp_path, "snapshot", {**older_client, "mountain_slope_deg": 13.})["mountain_slope_deg"] == 13.
+    legacy = {k: v for k, v in raw.items() if k != "terrain_options"}
+    with pytest.raises(EditedRoutesError, match="山地"):
+        check_engineering_version(directory, legacy)
+    path.write_text(json.dumps(legacy))
+    assert inherit_source_engineering(tmp_path, "snapshot", legacy) == legacy
+    with pytest.raises(EditedRoutesError, match="山地"):
+        check_engineering_version(directory, raw)
+
+
+def test_valley_profiles_require_finite_ordered_thresholds():
+    from dataclasses import replace
+    from config.project_config import load_default_config
+
+    cfg = load_default_config().routing_terrain_classification
+    rules = cfg.valley_rules
+    with pytest.raises(ValueError):
+        replace(cfg, relief_factors=[1., .5])
+    with pytest.raises(ValueError):
+        replace(cfg, valley_probe_m=float("nan"))
+    with pytest.raises(ValueError):
+        replace(cfg, valley_rules={"standard": rules["standard"]})
+    with pytest.raises(ValueError):
+        replace(cfg, valley_rules={**rules, "enhanced": replace(rules["enhanced"], min_rise_m=rules["standard"].min_rise_m + 1)})
+    with pytest.raises(ValueError):
+        replace(rules["standard"], max_slope_deg=91)

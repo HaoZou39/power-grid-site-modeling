@@ -15,7 +15,7 @@ const routingEngineeringPath = (sceneId: string) => `/api/v1/scenes/${encodeURIC
 export function getRoutingEngineering(sceneId: string, signal?: AbortSignal) {
   return request<import("./routing/routing_engineering").SceneEngineering>(routingEngineeringPath(sceneId), { signal });
 }
-export function putRoutingEngineering(sceneId: string, update: import("./routing/routing_engineering").ProfileUpdate) {
+export function putRoutingEngineering(sceneId: string, update: import("./routing/routing_engineering").ProfileUpdate | import("./routing/routing_engineering").SceneTerrain) {
   return request<import("./routing/routing_engineering").SceneEngineering>(routingEngineeringPath(sceneId), { method: "PUT", body: JSON.stringify(update) });
 }
 
@@ -150,7 +150,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-async function requestBlob(path: string, init?: RequestInit): Promise<Blob> {
+async function requestBlob(path: string, init?: RequestInit, onHeaders?: (headers: Headers) => void): Promise<Blob> {
   const headers = new Headers(init?.headers);
   if (!headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -161,6 +161,7 @@ async function requestBlob(path: string, init?: RequestInit): Promise<Blob> {
     const parts = errorParts(body, response.status);
     throw new ApiRequestError(parts.message, response.status, parts.code, parts.sceneRevision);
   }
+  onHeaders?.(response.headers);
   return response.blob();
 }
 
@@ -563,19 +564,21 @@ export const fetchConstructionFeasibilityOverlay = (
   { method: "POST", body: JSON.stringify(body), signal },
 );
 
-export const fetchTerrainClassificationOverlay = (
-  sceneId: string,
-  mountainSlopeDeg?: number | null,
-  signal?: AbortSignal,
-) => {
-  const query = mountainSlopeDeg !== null && mountainSlopeDeg !== undefined
-    ? `?${new URLSearchParams({ mountain_slope_deg: String(mountainSlopeDeg) })}`
-    : "";
-  return requestBlob(
-    `/api/v1/scenes/${encodeURIComponent(sceneId)}/terrain-classification-overlay${query}`,
-    { signal },
+export async function fetchTerrainClassificationOverlay(
+  sceneId: string, slope: number | null, signal: AbortSignal, reliefFactor: number, valleyStrength: string,
+) {
+  const query = new URLSearchParams({relief_factor: String(reliefFactor), valley_strength: valleyStrength});
+  if (slope !== null) query.set("mountain_slope_deg", String(slope));
+  let percent: number | undefined;
+  const blob = await requestBlob(
+    `/api/v1/scenes/${encodeURIComponent(sceneId)}/terrain-classification-overlay?${query}`,
+    {signal}, headers => {
+      const raw = headers.get("X-Terrain-Mountain-Percent");
+      if (raw && Number.isFinite(Number(raw))) percent = Number(raw);
+    },
   );
-};
+  return {blob, percent};
+}
 
 export type SoftwareUpdateStatus = {
   configured: boolean;

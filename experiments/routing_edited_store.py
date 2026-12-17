@@ -139,18 +139,29 @@ def _original_task(directory: Path) -> dict:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
+        snapshot = directory / "filter_snapshot.json"
+        if snapshot.is_file():
+            return json.loads(snapshot.read_text(encoding="utf-8")).get("context", {}).get("task") or {}
         return {}
 
 
-def inherit_icing_costs(directory: Path, config: dict) -> dict:
-    if config.get("icing_cost_multipliers") is not None:
+def inherit_engineering_snapshot(directory: Path, config: dict) -> dict:
+    if all(config.get(key) is not None for key in ("icing_cost_multipliers", "terrain_options", "mountain_slope_deg", "terrain_classification_mode")):
         return config
     original = _original_task(directory)
-    table = original.get("icing_cost_multipliers")
-    if table is None:
+    if not original:
         return config
-    if config.get("scene_name") and config["scene_name"] != original.get("scene_name"):
+    if config.get("scene_name") and original.get("scene_name") and config["scene_name"] != original["scene_name"]:
         raise EditedRoutesError("来源案例与任务的场景不一致。")
+    if original.get("terrain_options") is not None:
+        config = dict(config)
+        config.setdefault("terrain_classification_mode", original["terrain_classification_mode"])
+        config.setdefault("mountain_slope_deg", original["mountain_slope_deg"])
+        if config.get("terrain_options") is None:
+            config["terrain_options"] = original["terrain_options"]
+    table = original.get("icing_cost_multipliers")
+    if table is None or config.get("icing_cost_multipliers") is not None:
+        return config
     if config.get("voltage_kv") is None:
         # Older clients can submit the geometry of a priced case without its engineering fields.
         from config.routing_engineering import EngineeringProfile
@@ -162,15 +173,15 @@ def inherit_icing_costs(directory: Path, config: dict) -> dict:
     return {**config, "icing_cost_multipliers": table}
 
 
-def inherit_source_icing_costs(root: Path, source: str | None, config: dict) -> dict:
-    if not source or config.get("fork_engineering_version") or config.get("icing_cost_multipliers") is not None:
+def inherit_source_engineering(root: Path, source: str | None, config: dict) -> dict:
+    if not source or config.get("fork_engineering_version"):
         return config
     try:
         directory = experiment_directory(root, source)
     except EditedRoutesError:
         # Missing or invalid sources follow the existing commit-time validation.
         return config
-    return inherit_icing_costs(directory, config)
+    return inherit_engineering_snapshot(directory, config)
 
 
 def check_engineering_version(directory: Path, evaluation: dict) -> None:
@@ -180,7 +191,8 @@ def check_engineering_version(directory: Path, evaluation: dict) -> None:
     for key in ("engineering_rules_version", "voltage_kv"):
         if original.get(key) != evaluation.get(key):
             raise EditedRoutesError("工程版本或规划电压已变化，请按新版规则重评并另存独立案例。")
-    if (original.get("terrain_classification_mode") or "disk_max_slope") != (evaluation.get("terrain_classification_mode") or "disk_max_slope"):
+    if ((original.get("terrain_classification_mode") or "disk_max_slope") != (evaluation.get("terrain_classification_mode") or "disk_max_slope")
+            or (original.get("terrain_options") is None) != (evaluation.get("terrain_options") is None)):
         raise EditedRoutesError("山地/平地判定口径已变化，请按新版规则重评并另存独立案例。")
 
 

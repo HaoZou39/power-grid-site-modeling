@@ -150,7 +150,9 @@ def test_snapshot_survives_restart_and_updates_with_its_towers(tmp_path, monkeyp
     (source / "routes.json").write_text(json.dumps(data))
     (source / "run_summary.json").write_text(json.dumps({"scene_name": scene.name, "problem_type": "routing"}))
     url = f"/api/v1/scenes/{scene.name}/route-favorites"
-    snapshot = {"report": old, "parameters": {"tower_radius_m": task.tower_radius_m}, "data_version": version}
+    terrain = {"terrain_classification_mode": "dem_semantic_fusion",
+               "terrain_options": {"relief_factor": 1.5, "valley_strength": "conservative"}}
+    snapshot = {"report": old, "parameters": {"tower_radius_m": task.tower_radius_m, **terrain}, "data_version": version}
     body = {"points": points_for(base.frame, [[2, 8], [10, 8], [28, 8]]), "snapshot": snapshot,
             "experiment_id": source.name, "route_id": old["id"]}
     saved = client.post(url, json=body)

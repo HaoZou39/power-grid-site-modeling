@@ -12,7 +12,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Upload
 from fastapi.responses import FileResponse, JSONResponse, Response
 from config.project_config import load_default_config
 from config.routing_task import RoutingParameters
-from config.routing_engineering import IcingPricingSettings, IcingPricingUpdate, SceneEngineeringSettings, SceneEngineeringUpdate
+from config.routing_engineering import IcingPricingSettings, IcingPricingUpdate, SceneEngineeringSettings, SceneEngineeringUpdate, SceneTerrainSettings, TerrainOptions, ValleyStrength
 from backend.app.infrastructure.routing_engineering import IcingPricingChanged
 
 _DEFAULT_MODELING = load_default_config().modeling
@@ -547,7 +547,7 @@ def router() -> APIRouter:
         return engineering_settings(scene_id, request)
 
     @api.put("/scenes/{scene_id}/routing-engineering", response_model=SceneEngineeringSettings)
-    def set_routing_engineering(scene_id: str, payload: SceneEngineeringUpdate, request: Request):
+    def set_routing_engineering(scene_id: str, payload: SceneEngineeringUpdate | SceneTerrainSettings, request: Request):
         return engineering_settings(scene_id, request, payload)
 
     def _read_scene_image(scene_id: str, path_provider) -> Response:
@@ -1135,25 +1135,35 @@ def router() -> APIRouter:
             headers={"Cache-Control": "no-store"},
         )
 
-    @api.get("/scenes/{scene_id}/terrain-classification-overlay", response_class=Response, responses=PNG_RESPONSE)
+    @api.get("/scenes/{scene_id}/terrain-classification-overlay", response_class=Response, responses={
+        200: {**PNG_RESPONSE[200], "headers": {"X-Terrain-Mountain-Percent": {
+            "description": "山地像元占最终显示图的百分比", "schema": {"type": "number", "minimum": 0, "maximum": 100},
+        }}},
+    })
     async def scene_terrain_classification_overlay(
         scene_id: str,
         request: Request,
         mountain_slope_deg: float | None = Query(default=None, ge=0.0, le=90.0),
+        relief_factor: float | None = Query(default=None, gt=0),
+        valley_strength: ValleyStrength | None = None,
     ) -> Response:
-        from experiments.scene_overlays import terrain_classification_png
+        from experiments.scene_overlays import terrain_classification_preview
 
-        if mountain_slope_deg is not None and not math.isfinite(mountain_slope_deg):
-            raise HTTPException(
-                status_code=422,
-                detail={"code": "terrain_classification_overlay_rejected", "message": "mountain_slope_deg 必须是有限数值"},
+        def render():
+            supplied = {"mountain_slope_deg": mountain_slope_deg, "relief_factor": relief_factor,
+                        "valley_strength": valley_strength}
+            if None in supplied.values():
+                saved = request.app.state.routing_engineering.get(scene_id)["terrain"]
+                supplied = {"mountain_slope_deg": saved["mountain_slope_deg"], **saved["terrain_options"],
+                            **{k: v for k, v in supplied.items() if v is not None}}
+            slope = supplied.pop("mountain_slope_deg")
+            return terrain_classification_preview(
+                scene_id, slope, max_size_px=load_default_config().data.display_max_size_px,
+                options=TerrainOptions.model_validate(supplied),
             )
 
         try:
-            content = await asyncio.to_thread(
-                _compute_scene, request, scene_id, terrain_classification_png, scene_id, mountain_slope_deg,
-                max_size_px=load_default_config().data.display_max_size_px,
-            )
+            content, percent = await asyncio.to_thread(_compute_scene, request, scene_id, render)
         except FileNotFoundError as exc:
             raise HTTPException(
                 status_code=404,
@@ -1167,7 +1177,7 @@ def router() -> APIRouter:
         return Response(
             content=content,
             media_type="image/png",
-            headers={"Cache-Control": "no-store"},
+            headers={"Cache-Control": "no-store", "X-Terrain-Mountain-Percent": f"{percent:.6f}"},
         )
 
     @api.get("/health", response_model=HealthResponse)

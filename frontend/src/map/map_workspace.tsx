@@ -2,6 +2,8 @@ import { AdjustmentBook, adjustmentId, siteSide } from "../results/adjustment_ro
 import { AdjustmentPanel } from "../results/adjustment_panel";
 import { useSceneRegions, siteRegionChange, type MapRegion } from "./scene_regions";
 import { RegionStatus, useRegionRemoval } from "./scene_region_controls";
+import defaultConfig from "../../../config/default_config.json";
+import { TerrainControls } from "../routing/terrain_controls";
 import { RoutingWorkspace } from "../routing/routing_workspace";
 import { OptimizationPanel } from "./optimization_panel";
 import { clampWorkPanelWidth, WorkPanelResize } from "./work_panel_resize";
@@ -3271,18 +3273,22 @@ export function MapWorkspace({ health }: { health: string }) {
   const routing = useRoutingController(routingProps);
   const terrainSceneId = problemType === "routing" && terrainVisible && sceneReady && scene?.id
     && layerInfo?.scene_id === scene.id && layerInfo.dem.available ? scene.id : null;
-  const terrainRequest = terrainSceneId
-    ? terrainOverlayRequest(terrainSceneId, sceneVersion, dataVersion.scene_revision ?? "", routing.edit.values.mountain_slope_deg)
+  const terrainFactor = routing.edit.terrainOptions?.relief_factor ?? defaultConfig.routing_terrain_classification.relief_factors[0];
+  const valleyStrength = routing.edit.terrainOptions?.valley_strength ?? "off";
+  const terrainReady = routing.edit.terrainOptions !== undefined || routing.engineering.legacyTerrainApi;
+  const terrainRequest = terrainSceneId && terrainReady && routing.edit.values.mountain_slope_deg.trim()
+    ? terrainOverlayRequest(terrainSceneId, sceneVersion, dataVersion.scene_revision ?? "", routing.edit.values.mountain_slope_deg,
+        terrainFactor, valleyStrength)
     : null;
   const terrainKey = terrainRequest?.key ?? null;
   const terrainSlope = terrainRequest?.slope ?? null;
   const terrainUrl = visibleOverlayUrl(terrainImage, terrainKey);
   useEffect(() => {
     const cache = terrainImages.current;
-    const cached = terrainKey ? cache.get(terrainKey) : null;
-    cache.pin(cached);
-    setTerrainImage(cached && terrainKey ? { key: terrainKey, url: cached } : null);
-    setTerrainError(terrainSceneId && !terrainKey ? "请输入 0 到 90 之间的山地坡度分界（°）。" : "");
+    const cached = terrainKey ? cache.lookup(terrainKey) : null;
+    cache.pin(cached?.url ?? null);
+    setTerrainImage(cached);
+    setTerrainError(terrainSceneId && terrainReady && !terrainKey ? "请输入 0 到 90 之间的山地坡度分界（°）。" : "");
     setTerrainPreparing(Boolean(terrainKey && !cached));
     if (!terrainSceneId || !terrainKey || cached) return;
 
@@ -3290,13 +3296,13 @@ export function MapWorkspace({ health }: { health: string }) {
     const delay = lastTerrainScene.current === terrainSceneId ? 250 : 0;
     lastTerrainScene.current = terrainSceneId;
     const timer = window.setTimeout(() => {
-      fetchTerrainClassificationOverlay(terrainSceneId, terrainSlope, controller.signal)
-        .then((blob) => {
+      fetchTerrainClassificationOverlay(terrainSceneId, terrainSlope, controller.signal, terrainFactor, valleyStrength)
+        .then(({blob, percent}) => {
           if (controller.signal.aborted) return;
           const url = URL.createObjectURL(blob);
-          cache.put(terrainKey, url);
+          cache.put(terrainKey, url, percent);
           cache.pin(url);
-          setTerrainImage({ key: terrainKey, url });
+          setTerrainImage({ key: terrainKey, url, percent });
           setTerrainPreparing(false);
         })
         .catch((reason) => {
@@ -3309,7 +3315,7 @@ export function MapWorkspace({ health }: { health: string }) {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [terrainSceneId, terrainKey, terrainSlope]);
+  }, [terrainSceneId, terrainReady, terrainKey, terrainSlope, terrainFactor, valleyStrength]);
   useEffect(() => () => {
     terrainImages.current.releaseAll();
   }, []);
@@ -3339,10 +3345,10 @@ export function MapWorkspace({ health }: { health: string }) {
     return { ...routingSearchState(current.edit, sceneFrame, current.endpointsLocked, blocked), voltage_kv: current.engineering.voltage, icing_return_period_years: current.engineering.period };
   }
   const routingProposalRevision = useMemo(() => agentOpen && problemType === "routing" ? JSON.stringify([
-    dataVersion, routing.engineering.voltage, routing.engineering.period, routing.edit.highriseClearance, routing.edit.values, routing.edit.existingLines, routing.edit.existingLineBuffer, routing.edit.values.parallel_line_clearance_m,
+    dataVersion, routing.engineering.voltage, routing.engineering.period, routing.edit.highriseClearance, routing.edit.values, routing.edit.terrainOptions, routing.edit.existingLines, routing.edit.existingLineBuffer, routing.edit.values.parallel_line_clearance_m,
     routing.edit.values.parallel_line_angle_deg, routing.clusters.data?.pin?.digest,
     routing.sharedPower.layer?.pin, landuseState.dirty ? landuseState.draftItems : null,
-  ]) : "", [agentOpen, problemType, dataVersion, routing.engineering.voltage, routing.engineering.period, routing.edit.highriseClearance, routing.edit.values, routing.edit.existingLines, routing.edit.existingLineBuffer,
+  ]) : "", [agentOpen, problemType, dataVersion, routing.engineering.voltage, routing.engineering.period, routing.edit.highriseClearance, routing.edit.values, routing.edit.terrainOptions, routing.edit.existingLines, routing.edit.existingLineBuffer,
     routing.edit.values.parallel_line_clearance_m, routing.edit.values.parallel_line_angle_deg, routing.clusters.data?.pin?.digest, routing.sharedPower.layer?.pin, landuseState.dirty, landuseState.draftItems]);
   const filterSourceRef = useRef(activeFilterSource);
   filterSourceRef.current = activeFilterSource;
@@ -3716,6 +3722,8 @@ export function MapWorkspace({ health }: { health: string }) {
         onLanduseClass={chooseLanduseClass}
       />
       <RoutingWorkspace buildingMaskControl={buildingMaskControl} controlsOpen={routingControlsOpen}
+        terrainControl={<TerrainControls state={routing} visible={terrainVisible} toggle={() => setTerrainVisible(v => !v)}
+          percent={terrainUrl ? terrainImage?.percent : undefined} preparing={terrainPreparing} error={terrainError} />}
         onCloseControls={closeControls} resultsTopInset={resultsTopInset}
         resultsOpen={routingResultsOpen} onCloseResults={() => setRoutingResultsOpen(false)} positionRef={schemePosition} obstacles={routingSchemeSnapshot?.boxes ?? null}
         projection={routingSchemeSnapshot ? routingProjection : null} workspaceBounds={workspaceBounds} {...routingProps} state={routing} resizeHandle={resizeHandle}
@@ -3899,6 +3907,7 @@ export function MapWorkspace({ health }: { health: string }) {
         feasibilityPreparing={feasibilityPreparing}
         feasibilityRefreshing={feasibilityVisible && feasibilityUrl !== null && !edit.elevationProblem() && (feasibilityPreparing || edit.elevationEnabled !== overlayElevation.enabled || edit.elevationDraft !== overlayElevation.draft)}
         terrainVisible={terrainVisible}
+        terrainPercent={terrainUrl ? terrainImage?.percent : undefined}
         terrainPreparing={terrainPreparing}
         terrainError={terrainError}
         onToggleTerrain={() => setTerrainVisible((visible) => !visible)}

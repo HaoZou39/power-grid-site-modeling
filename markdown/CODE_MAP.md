@@ -353,4 +353,4 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 
 人工调整记录的几何与差异在 `backend/app/domain/adjustments.py`，SQLite 记录与评价匹配在 `backend/app/infrastructure/adjustments.py`，案例冻结和查询在 `backend/app/application/adjustment_history.py`。两个地图详情卡共用 `frontend/src/results/adjustment_panel.tsx`，操作与历史规则见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`「方案调整记录」。
 
-选线工程规则和场景档位校验位于 `config/routing_engineering.py`，任务快照由 `config/routing_task.py` 生成。`backend/app/infrastructure/routing_engineering.py` 持久保存场景档位和全系统分电压的覆冰计价表，前端编辑入口为 `frontend/src/routing/icing_pricing_dialog.tsx`。逐塔覆冰报告使用 `experiments/routing_icing.py` 和 `modeling/routing/icing.py`。
+`frontend/src/routing/terrain_controls.tsx` 提供山地判定、预览和本场景保存入口。`frontend/src/routing/use_scene_engineering.ts` 管理按场景读取和保存工程参数。选线工程规则和场景档位校验位于 `config/routing_engineering.py`，任务快照由 `config/routing_task.py` 生成。`backend/app/infrastructure/routing_engineering.py` 持久保存场景档位和全系统分电压的覆冰计价表，前端编辑入口为 `frontend/src/routing/icing_pricing_dialog.tsx`。逐塔覆冰报告使用 `experiments/routing_icing.py` 和 `modeling/routing/icing.py`。

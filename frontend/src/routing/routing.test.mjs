@@ -232,6 +232,13 @@ assert.equal(savedThreads.task("test", "threads", frame).algorithm.cpu_threads, 
 assert.deepEqual(savedThreads.task("test", "threads", frame).algorithm.devices, ["cuda:0", "cuda:1"]);
 assert.throws(() => edit.copy({ algorithm: { ...edit.algorithm, cpu_threads: "0" } }).task("test", "threads", frame), /CPU计算线程数/);
 const savedCase = RoutingEdit.fromTask({ ...task, algorithm: { ...task.algorithm } });
+const terrainPrefs = {relief_factor: 1.5, valley_strength: "enhanced"};
+const valleyRun = {...task, terrain_classification_mode:"dem_semantic_fusion", terrain_options:terrainPrefs};
+const valleyEdit = RoutingEdit.fromTask(valleyRun).defaults(schema);
+assert.deepEqual(valleyEdit.terrainOptions, terrainPrefs);
+assert.deepEqual(valleyEdit.searchTask("test","rerun",frame).terrain_options,terrainPrefs);
+assert.throws(()=>RoutingEdit.fromTask({...valleyRun, terrain_options:{...terrainPrefs,valley_strength:"invalid"}}), /地形/);
+assert.equal(savedCase.terrainOptions, null);
 assert.equal(task.water_setback_m, defaults.routing_constraints.water_setback_m);
 const {parallel_line_clearance_m, parallel_line_angle_deg, ...legacyLineTask} = task;
 const restoredLines = RoutingEdit.fromTask(legacyLineTask).defaults(schema);
@@ -1672,7 +1679,10 @@ const cpRoute = {
   tower_slopes_deg: [1, 1, 1],
   tower_ranges_m: [0.5, 0.5, 0.5],
 };
-const cpSaved = snapshotRoute(cpRoute, {...cpTask, terrain_classification_mode: "dem_semantic_fusion"});
+const cpSaved = snapshotRoute(cpRoute, {...cpTask, terrain_classification_mode: "dem_semantic_fusion", terrain_options: terrainPrefs});
+assert.deepEqual(cpSaved.parameters.terrain_options, terrainPrefs);
+assert.notEqual(routingEvaluation(valleyRun, saveVersion).settings,
+  routingEvaluation({...valleyRun, terrain_options: {...terrainPrefs, valley_strength: "off"}}, saveVersion).settings);
 assert.deepEqual(cpSaved.parameters.checkpoint, cpTask.checkpoint);
 assert.equal(cpSaved.parameters.terrain_classification_mode, "dem_semantic_fusion");
 assert.equal(moveTower(cpRoute, 1, { x: 1600, y: 510 }), cpRoute, "卡口固定塔不可拖动");

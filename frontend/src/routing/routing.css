@@ -16,6 +16,9 @@
 .routing-connection-head button { margin:0; flex:none; }
 .routing-pair { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px 10px; margin-top:8px; }
 .routing-pair label { margin:0; }
+.routing-terrain .terrain-preview { display:flex; align-items:flex-end; }
+.routing-terrain .terrain-preview button { width:100%; }
+.routing-terrain .hud-actions { margin-top:8px; flex-wrap:wrap; }
 .routing-constraints { margin:10px 0 4px; }
 .routing-constraints > strong { display:block; }
 .routing-constraints .hud-note { margin:8px 0 0; }

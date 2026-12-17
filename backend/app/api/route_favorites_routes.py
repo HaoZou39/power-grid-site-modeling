@@ -5,7 +5,7 @@ from backend.app.api.favorites_routes import _validate_scene, _writable_scene
 from backend.app.infrastructure.route_favorites import scene_routing_frame
 from experiments.route_favorite_snapshot import archived_favorite_snapshots, favorite_snapshot, same_favorite_points
 from config.routing_task import CheckpointSpan
-from config.routing_engineering import IcingCostMultipliers, validate_icing_thresholds
+from config.routing_engineering import IcingCostMultipliers, TerrainOptions, validate_icing_thresholds
 from plugins.routing_reevaluation_plugin import SubmittedPoint
 
 router = APIRouter(prefix="/api/v1/scenes/{scene_id}/route-favorites", tags=["route-favorites"])
@@ -55,19 +55,24 @@ class FavoriteRouteReport(BaseModel):
 class FavoriteSnapshot(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     report: FavoriteRouteReport
-    parameters: dict[str, float | str | CheckpointSpan | IcingCostMultipliers | dict[str, dict[str, list[float]]] | None] = Field(default_factory=dict)
+    parameters: dict[str, float | str | CheckpointSpan | TerrainOptions | IcingCostMultipliers | dict[str, dict[str, list[float]]] | None] = Field(default_factory=dict)
     data_version: dict[str, str | None] = Field(default_factory=dict)
 
 
     @field_validator("parameters")
     @classmethod
     def check_parameter_types(cls, parameters):
+        if parameters.get("terrain_options") is not None and parameters.get("terrain_classification_mode") != "dem_semantic_fusion":
+            raise ValueError("收藏线路的地形设置需要融合判定口径。")
         for key, value in parameters.items():
             if value is None:
                 continue
             if key == "checkpoint":
                 if not isinstance(value, CheckpointSpan):
                     raise ValueError("收藏卡口必须包含入口塔和出口塔。")
+            elif key == "terrain_options":
+                if not isinstance(value, TerrainOptions):
+                    raise ValueError("收藏线路的地形参数无效。")
             elif key == "terrain_classification_mode":
                 if value not in ("disk_max_slope", "dem_semantic_fusion"):
                     raise ValueError("收藏线路的山地判定口径无效。")

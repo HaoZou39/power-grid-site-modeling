@@ -174,3 +174,56 @@ def test_simultaneous_display_requests_share_one_render(tmp_path, monkeypatch):
         images = list(pool.map(render, range(barrier.parties)))
     assert len(renders) == 1
     assert all(image is images[0] for image in images)
+
+
+def test_preview_uses_scene_terrain_and_measures_final_image_without_overwriting(tmp_path, monkeypatch):
+    scene, _, _ = _write_scene(tmp_path)
+    monkeypatch.setenv("SCENE_ROOT", str(tmp_path))
+    client = TestClient(create_app("sqlite://:memory:", ""))
+    url = f"/api/v1/scenes/{scene.name}"
+    saved = {"mountain_slope_deg": 50, "terrain_options": {"relief_factor": 2, "valley_strength": "off"}}
+    assert client.put(url + "/routing-engineering", json=saved).status_code == 200
+
+    def get(**params):
+        return client.get(url + "/terrain-classification-overlay", params=params)
+
+    values = []
+    for response in (get(), get(mountain_slope_deg=15, relief_factor=1, valley_strength="standard"), get()):
+        assert response.status_code == 200
+        pct = float(response.headers["X-Terrain-Mountain-Percent"])
+        assert abs(np.asarray(Image.open(BytesIO(response.content))).mean() * 100 - pct) < 1.e-4
+        values.append(pct)
+    assert values[0] == values[2] == 0 and values[1] > 0
+    assert get(valley_strength="unknown").status_code == 422
+    assert get(relief_factor=0).status_code == 422
+
+
+def test_valley_preview_cache_switches_profiles_without_rebuilding_dem(tmp_path, monkeypatch):
+    from config.routing_engineering import SceneTerrainSettings
+    import modeling.routing.terrain_classification as terrain
+    from test_routing_terrain_classification import _raised_valley
+
+    scene = tmp_path / "basin"
+    scene.mkdir()
+    dem, landuse = _raised_valley()
+    np.save(scene / "dem_1m.npy", dem)
+    np.save(scene / "landuse_1m.npy", landuse)
+    monkeypatch.setenv("SCENE_ROOT", str(tmp_path))
+    client = TestClient(create_app("sqlite://:memory:", ""))
+    settings = SceneTerrainSettings.defaults()
+    expected = classify_dem_semantic_terrain(dem, landuse, settings.mountain_slope_deg, options=settings.terrain_options)
+    prepare = terrain.prepare_terrain_features
+    calls = []
+
+    def count(*args):
+        calls.append(True)
+        return prepare(*args)
+
+    monkeypatch.setattr(terrain, "prepare_terrain_features", count)
+    url = "/api/v1/scenes/basin/terrain-classification-overlay"
+    legacy = client.get(url, params={"valley_strength": "off"})
+    updated = client.get(url)
+    assert legacy.content != updated.content
+    np.testing.assert_array_equal(np.asarray(Image.open(BytesIO(updated.content))), expected == 1)
+    assert legacy.content == client.get(url, params={"valley_strength": "off"}).content
+    assert len(calls) == 1

@@ -1,8 +1,8 @@
 import type { CheckSchema as JsonSchema } from "../config_check.js";
 import type { LngLat, LocalPoint, SiteFrame } from "../map/site_frame.js";
 import { isIcingMultipliers, type IcingMultipliers } from "./icing_pricing.js";
-import { isIcingThresholds, profileUpdate, validIcingPeriod, validVoltage } from "./routing_engineering.js";
-import type { IcingPeriod, IcingThresholds, Voltage } from "./routing_engineering.js";
+import { isIcingThresholds, isTerrainOptions, profileUpdate, validIcingPeriod, validVoltage } from "./routing_engineering.js";
+import type { IcingPeriod, IcingThresholds, Voltage, TerrainOptions, SceneTerrain } from "./routing_engineering.js";
 import { validateRoutingPolygon } from "./routing_polygon.js";
 
 export type ExistingPowerLine = { id: string; points: LocalPoint[] };
@@ -79,6 +79,8 @@ export class RoutingEdit {
   highriseClearance = "";
   icingMultipliers: IcingMultipliers | null = null;
   icingSnapshot: { icing_map_version: string; icing_thresholds_m: IcingThresholds } | null = null;
+  // undefined is waiting for scene settings, null keeps the historical task unchanged.
+  terrainOptions?: TerrainOptions | null;
   terrainClassificationMode: "disk_max_slope" | "dem_semantic_fusion" | null = null;
   buildingClearance: string | undefined;
   buildingClearanceMode?: "off" | "objective" | "filter";
@@ -108,6 +110,11 @@ export class RoutingEdit {
     return generations === undefined ? this : this.copy({
       algorithm: { ...this.algorithm, max_generations: generations },
     });
+  }
+
+  withTerrain(terrain: SceneTerrain): RoutingEdit {
+    return this.copy({terrainOptions: terrain.terrain_options, terrainClassificationMode: "dem_semantic_fusion",
+      values: {...this.values, mountain_slope_deg: String(terrain.mountain_slope_deg)}});
   }
 
   resetAlgorithm(): RoutingEdit { return this.copy({ algorithm: { ...this.algorithmDefaults } }); }
@@ -374,6 +381,7 @@ export class RoutingEdit {
     return { scene_name: sceneName, experiment_name: experimentName, start, end,
       ...(checkpointPayload ? { checkpoint: checkpointPayload } : {}), ...values,
       ...engineering,
+      ...(this.terrainOptions && { terrain_options: this.terrainOptions }),
       ...(this.terrainClassificationMode && { terrain_classification_mode: this.terrainClassificationMode }),
       algorithm, no_tower_zones: rings("no_tower"), no_cross_zones: rings("no_cross"),
       existing_power_lines: lines, existing_line_crossing_buffer_m: buffer,
@@ -403,6 +411,9 @@ export class RoutingEdit {
     } else if (task.terrain_classification_mode !== undefined) {
       throw new Error("选线配置的山地/平地判定口径无效。");
     }
+    if (task.terrain_options != null && (!isTerrainOptions(task.terrain_options) ||
+        edit.terrainClassificationMode !== "dem_semantic_fusion")) throw new Error("案例的地形参数无效。");
+    edit.terrainOptions = task.terrain_options ?? null;
     if (task.engineering_rules_version === 1) {
       if (!validVoltage(task.voltage_kv) || !validIcingPeriod(task.icing_return_period_years) ||
         typeof task.highrise_clearance_m !== "number" || !Number.isFinite(task.highrise_clearance_m) || task.highrise_clearance_m < 0)

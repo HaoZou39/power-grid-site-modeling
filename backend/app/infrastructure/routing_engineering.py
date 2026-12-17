@@ -5,7 +5,7 @@ from copy import deepcopy
 
 from backend.app.infrastructure.user_state_database import UserStateDatabase
 from config.project_config import load_default_config
-from config.routing_engineering import ICING_TOWER_TYPES, IcingPricingUpdate, SceneEngineeringUpdate, validate_icing_amounts
+from config.routing_engineering import ICING_TOWER_TYPES, IcingPricingUpdate, SceneEngineeringUpdate, SceneTerrainSettings, validate_icing_amounts
 
 
 class IcingPricingChanged(ValueError):
@@ -19,6 +19,8 @@ class RoutingEngineeringRepository(UserStateDatabase):
             db.execute("""CREATE TABLE IF NOT EXISTS routing_engineering (
                 scene TEXT PRIMARY KEY, period INTEGER NOT NULL, profiles TEXT NOT NULL)""")
 
+            db.execute("""CREATE TABLE IF NOT EXISTS routing_terrain (
+                scene TEXT PRIMARY KEY, settings TEXT NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS routing_icing_prices (
                 voltage_kv TEXT PRIMARY KEY, multipliers TEXT NOT NULL)""")
 
@@ -65,16 +67,24 @@ class RoutingEngineeringRepository(UserStateDatabase):
         profiles = deepcopy(defaults.profiles)
         if row:
             profiles.update(json.loads(row["profiles"]))
-        return {"rules_version": defaults.rules_version, "icing_return_period_years": row["period"] if row else None,
+        terrain = db.execute("SELECT settings FROM routing_terrain WHERE scene=?", (scene,)).fetchone()
+        return {"terrain": json.loads(terrain["settings"]) if terrain else SceneTerrainSettings.defaults().model_dump(),
+                "rules_version": defaults.rules_version, "icing_return_period_years": row["period"] if row else None,
                 "profiles": profiles}
 
     def get(self, scene):
         with self._connection() as db:
             return self._settings(db, scene)
 
-    def set(self, scene, change: SceneEngineeringUpdate):
+    def set(self, scene, change: SceneEngineeringUpdate | SceneTerrainSettings):
         with self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
+            terrain = change if isinstance(change, SceneTerrainSettings) else change.terrain
+            if terrain is not None:
+                db.execute("""INSERT INTO routing_terrain VALUES (?, ?)
+                    ON CONFLICT(scene) DO UPDATE SET settings=excluded.settings""", (scene, terrain.model_dump_json()))
+            if isinstance(change, SceneTerrainSettings):
+                return self._settings(db, scene)
             row = db.execute("SELECT profiles FROM routing_engineering WHERE scene=?", (scene,)).fetchone()
             overrides = json.loads(row["profiles"]) if row else {}
             overrides[str(change.voltage_kv)] = change.profile.model_dump()
@@ -86,3 +96,4 @@ class RoutingEngineeringRepository(UserStateDatabase):
     def delete_for_scene(self, scene):
         with self._connection() as db:
             db.execute("DELETE FROM routing_engineering WHERE scene=?", (scene,))
+            db.execute("DELETE FROM routing_terrain WHERE scene=?", (scene,))

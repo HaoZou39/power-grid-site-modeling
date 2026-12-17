@@ -30,6 +30,7 @@ export function LayerPanel({
   feasibilityPreparing,
   feasibilityRefreshing = false,
   terrainVisible = false,
+  terrainPercent,
   terrainPreparing = false,
   terrainError = "",
   farmlandVisible,
@@ -74,6 +75,7 @@ export function LayerPanel({
   feasibilityPreparing: boolean;
   feasibilityRefreshing?: boolean;
   terrainVisible?: boolean;
+  terrainPercent?: number;
   terrainPreparing?: boolean;
   terrainError?: string;
   farmlandVisible: boolean;
@@ -174,7 +176,7 @@ export function LayerPanel({
                 {!terrainPreparing && terrainError && <p className="layer-status error">{terrainError}</p>}
                 {!terrainPreparing && !terrainError && terrainVisible && (
                   <div className="terrain-legend" aria-label="山地/平地判定图例">
-                    <span><i className="mountain" />山地</span>
+                    <span><i className="mountain" />山地{terrainPercent != null ? ` ${terrainPercent.toFixed(2)}%` : ""}</span>
                     <span><i className="flat" />平地（透明）</span>
                   </div>
                 )}

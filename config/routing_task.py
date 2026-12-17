@@ -4,7 +4,7 @@ from copy import deepcopy
 from dataclasses import asdict, fields
 from typing import Annotated, Literal, get_type_hints
 
-from config.routing_engineering import IcingCostMultipliers, validate_icing_amounts, validate_icing_thresholds
+from config.routing_engineering import IcingCostMultipliers, SceneTerrainSettings, TerrainOptions, validate_icing_amounts, validate_icing_thresholds
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, create_model, model_serializer, model_validator
 
@@ -129,6 +129,12 @@ def resolve_new_engineering(config: dict, scene_settings: dict | None = None) ->
     resolved["icing_cost_multipliers"] = deepcopy(tables[str(resolved["voltage_kv"])])
     if "terrain_classification_mode" not in resolved:
         resolved["terrain_classification_mode"] = "dem_semantic_fusion"
+    if resolved["terrain_classification_mode"] == "dem_semantic_fusion":
+        terrain = (scene_settings or {}).get("terrain") or SceneTerrainSettings.defaults().model_dump()
+        if "mountain_slope_deg" not in config:
+            resolved["mountain_slope_deg"] = terrain["mountain_slope_deg"]
+        if resolved.get("terrain_options") is None:
+            resolved["terrain_options"] = deepcopy(terrain["terrain_options"])
     return resolved
 
 
@@ -251,6 +257,7 @@ class RoutingRunConfig(BaseModel):
     steel_pipe_wan: float = Field(default=_DEFAULTS.routing_tower_pricing.steel_pipe_wan, ge=0, strict=True, title="钢管塔（万元/基）")
     straight_turn_limit_deg: float = Field(default=_DEFAULTS.routing_tower_pricing.straight_turn_limit_deg, strict=True, title="直线塔转角分界（°）")
     mountain_slope_deg: float = Field(default=_DEFAULTS.routing_tower_pricing.mountain_slope_deg, strict=True, title="山地坡度分界（°）")
+    terrain_options: TerrainOptions | None = None
     terrain_classification_mode: Literal["disk_max_slope", "dem_semantic_fusion"] = "disk_max_slope"
     icing_elevation_m: float = Field(default=_DEFAULTS.routing_tower_pricing.icing_elevation_m, strict=True, title="覆冰海拔分界（m）")
     algorithm: RoutingParameters = Field(default_factory=RoutingParameters, title="算法配置")
@@ -287,6 +294,8 @@ class RoutingRunConfig(BaseModel):
         data = serialize(self)
         if self.icing_cost_multipliers is None:
             data.pop("icing_cost_multipliers", None)  # Preserve historical evaluation digests.
+        if self.terrain_options is None:
+            data.pop("terrain_options", None)
         if self.terrain_classification_mode == "disk_max_slope":
             data.pop("terrain_classification_mode", None)
         if self.checkpoint is None:
@@ -307,6 +316,8 @@ class RoutingRunConfig(BaseModel):
 
     @model_validator(mode="after")
     def validate_task(self):
+        if self.terrain_options is not None and self.terrain_classification_mode != "dem_semantic_fusion":
+            raise ValueError("仅融合地形计价支持谷地和周边高差设置。")
         pricing = self.tower_pricing  # Validate the four prices and angular thresholds together.
         if self.icing_cost_multipliers is not None:
             prices = {kind: getattr(pricing, f"{kind}_wan") for kind in self.icing_cost_multipliers}

@@ -11,6 +11,7 @@ import numpy as np
 from shapely.geometry import Polygon
 
 from config.project_config import TowerPricing, load_default_config
+from config.routing_engineering import TerrainOptions
 from .icing import IcingProfile, SceneIcingCosts
 from .geometry import slope_degrees
 from .terrain_classification import classify_dem_semantic_terrain
@@ -87,6 +88,7 @@ class RoutingProblem:
     checkpoint: tuple[np.ndarray, np.ndarray] | None = None
     start_heading: np.ndarray | None = None
     end_heading: np.ndarray | None = None
+    terrain_options: TerrainOptions | None = None
     _cached_pricing_terrain: tuple | None = field(default=None, repr=False, compare=False)
 
     @property
@@ -103,12 +105,13 @@ class RoutingProblem:
     def pricing_terrain(self):
         """Plain (0), mountain (1), or unknown (2) according to terrain_classification_mode."""
         key_slope = float(self.tower_pricing.mountain_slope_deg)
+        key = (self.terrain_classification_mode, key_slope, self.terrain_options)
         cached = self._cached_pricing_terrain
         if (cached is not None and cached[0] is self.dem and cached[1] is self.landuse
-                and cached[2] == self.terrain_classification_mode and cached[3] == key_slope):
-            return cached[4]
+                and cached[2] == key):
+            return cached[3]
         fusion = self.terrain_classification_mode == "dem_semantic_fusion"
-        terrain = (classify_dem_semantic_terrain(self.dem, self.landuse, key_slope)
+        terrain = (classify_dem_semantic_terrain(self.dem, self.landuse, key_slope, options=self.terrain_options)
                    if fusion else np.empty(self.dem.shape, dtype=np.uint8))
         # A missing neighbor outside the disk can invalidate a slope inside it.
         if min(terrain.shape) < 2:
@@ -125,12 +128,15 @@ class RoutingProblem:
                     terrain[start:stop] = np.where(valid, slopes >= key_slope, 2)
         terrain = readonly(terrain)
         object.__setattr__(self, "_cached_pricing_terrain",
-                           (self.dem, self.landuse, self.terrain_classification_mode, key_slope, terrain))
+                           (self.dem, self.landuse, key, terrain))
         return terrain
 
     def __post_init__(self):
         if self.terrain_classification_mode not in ("disk_max_slope", "dem_semantic_fusion"):
             raise ValueError(f"unsupported terrain_classification_mode: {self.terrain_classification_mode!r}")
+        if self.terrain_options is not None and (not isinstance(self.terrain_options, TerrainOptions)
+                                                 or self.terrain_classification_mode != "dem_semantic_fusion"):
+            raise ValueError("terrain_options require DEM fusion and valid terrain settings")
         if not math.isfinite(self.highrise_clearance_m) or self.highrise_clearance_m < 0:
             raise ValueError("楼群中心线退距必须为非负有限米数。")
         if self.building_cluster_ids and len(self.building_cluster_ids) != len(self.building_cluster_zones):
@@ -288,6 +294,7 @@ def build_routing_problem(
     no_cross_zones: Sequence = (),
     building_clearance_target_m: float | None = None,
     building_clearance_filter_m: float | None = None,
+    terrain_options: TerrainOptions | None = None,
     tower_pricing: TowerPricing = load_default_config().routing_tower_pricing,
     terrain_classification_mode: Literal["disk_max_slope", "dem_semantic_fusion"] = "disk_max_slope",
 ) -> RoutingProblem:
@@ -322,5 +329,5 @@ def build_routing_problem(
         readonly(start_point.copy()), readonly(end_point.copy()), frame, constraints,
         polygons(no_tower_zones), polygons(no_cross_zones), building_clearance_target_m=building_clearance_target_m,
         building_clearance_filter_m=building_clearance_filter_m, tower_pricing=tower_pricing,
-        terrain_classification_mode=terrain_classification_mode,
+        terrain_classification_mode=terrain_classification_mode, terrain_options=terrain_options,
     )

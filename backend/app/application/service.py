@@ -98,9 +98,9 @@ class JobService:
                     from config.routing_task import RoutingRunConfig
                     from experiments.routing_constraints import bind_routing_sources
                     if plugin_id == "routing.reevaluate_routes":
-                        from experiments.routing_edited_store import inherit_source_icing_costs
+                        from experiments.routing_edited_store import inherit_source_engineering
                         root = self.route_favorites.edits.root if self.route_favorites else Path(os.getenv("EXPERIMENT_OUTPUT_ROOT", "outputs"))
-                        config = inherit_source_icing_costs(root, config.get("source_experiment_id"), config)
+                        config = inherit_source_engineering(root, config.get("source_experiment_id"), config)
                     config = bind_workspace_geometry(scene.name, config, self.scene_regions, self.route_favorites,
                                                      review=plugin_id == "routing.reevaluate_routes")
                     routing_config = {key: value for key, value in config.items() if key in RoutingRunConfig.model_fields}

@@ -130,8 +130,8 @@ def save_routing_case(
         record = catalog.get_experiment(source_id)
         source_name = "filter_snapshot.json" if record.summary.get("case_kind") == "filter_result" else "routes.json"
         source, _ = catalog.resolve_artifact(source_id, source_name)
-        from experiments.routing_edited_store import inherit_icing_costs
-        task_config = inherit_icing_costs(source.parent, task_config)
+        from experiments.routing_edited_store import inherit_engineering_snapshot
+        task_config = inherit_engineering_snapshot(source.parent, task_config)
         task = RoutingRunConfig.model_validate(bind_workspace_geometry(scene.name, task_config, scene_regions, favorites))
         if routes is None:
             return save_routing_workspace(catalog.root, name, task, source, edited_towers, retained_route_ids)

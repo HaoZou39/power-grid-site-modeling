@@ -15,10 +15,10 @@ type Controls = Pick<RoutingController, "edit" | "checkpointLineDistanceM" | "ch
   "update" | "beginPick" | "removeRegion" | "removeExistingLine" | "start" | "landuseStartBlocked" | "locateRegion" | "savedRegions" | "outsideRegions" | "regionProblem" | "cancel" | "clearRoutes" | "clearRoutesDisabled" |
   "routeFavorites" | "constraintsPending" | "catalog" | "reviewRoutes" | "reviewJob" | "reviewJobId" | "towerEditRouteId" | "sketchPending">;
 
-export function RoutingControls({ open, onClose, state, scene, landuseBlocked, resizeHandle, buildingMaskControl, children }: {
+export function RoutingControls({ open, onClose, state, scene, landuseBlocked, resizeHandle, buildingMaskControl, terrainControl, children }: {
   open: boolean; onClose: () => void;
   state: Controls; scene: SceneRecord | null;
-  landuseBlocked: boolean; buildingMaskControl: ReactNode; resizeHandle?: ReactNode; children?: ReactNode;
+  landuseBlocked: boolean; buildingMaskControl: ReactNode; terrainControl: ReactNode; resizeHandle?: ReactNode; children?: ReactNode;
 }) {
   const { edit, computeInventory, pick, draft, busy, endpointsLocked, resultRead, jobId, job, error, notice, update,
     beginPick, removeRegion, removeExistingLine, start, cancel, clearRoutes, clearRoutesDisabled,
@@ -28,7 +28,7 @@ export function RoutingControls({ open, onClose, state, scene, landuseBlocked, r
   const reviewingLines = shownJob?.plugin_id === "routing.reevaluate_routes";
   const elapsed = shownJob ? jobElapsedSeconds(shownJob) : null;
   const parameterInputs = (pricing: boolean) => (Object.keys(ROUTING_FIELD_LABELS) as RoutingFields[])
-    .filter(name => (name in PRICING_LABELS) === pricing && (name !== "icing_elevation_m" || (state.historicalRules && !edit.voltage)))
+    .filter(name => name !== "mountain_slope_deg" && (name in PRICING_LABELS) === pricing && (name !== "icing_elevation_m" || (state.historicalRules && !edit.voltage)))
     .map(name => <label key={name}>{ROUTING_FIELD_LABELS[name]}
       <input aria-label={ROUTING_FIELD_LABELS[name]} value={edit.values[name]}
         onChange={event => update(edit.copy({ values: { ...edit.values, [name]: event.target.value } }))} />
@@ -133,6 +133,7 @@ export function RoutingControls({ open, onClose, state, scene, landuseBlocked, r
           </label>
           <p className="hud-note">该距离控制中心线两侧计入跨越长度的范围。绘有既有线路时，搜索也尽量减少与中心线的平面交叉次数，影响距离为 0 m 时仍计次。</p>
         </section>
+        {terrainControl}
         <details className="routing-constraints"><summary>逐塔投资预算</summary>
           <div className="routing-pair">{parameterInputs(true)}</div>
           <p className="hud-note">{state.historicalRules && !edit.voltage ? "历史评价按覆冰海拔阈值计价。" : (state.resultTask?.engineering_rules_version === 1 && !state.resultTask.icing_cost_multipliers && !state.engineering.voltage) ? "该历史案例记录推定冰厚，按原塔价计价。" : "逐塔预算为本场景塔型基价乘以覆冰系数。系数在「设置 → 默认参数」中维护。"} </p>

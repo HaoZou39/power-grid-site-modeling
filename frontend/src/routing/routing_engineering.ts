@@ -2,6 +2,23 @@ import type { components } from "../generated/api.js";
 import type { RoutingEdit } from "./routing_edit.js";
 
 export type ProfileUpdate = components["schemas"]["SceneEngineeringUpdate"];
+export type TerrainOptions = components["schemas"]["TerrainOptions"];
+export type SceneTerrain = components["schemas"]["SceneTerrainSettings"];
+export function isTerrainOptions(value: unknown): value is TerrainOptions {
+  if (!value || typeof value !== "object") return false;
+  const o = value as Partial<TerrainOptions>;
+  return typeof o.relief_factor === "number" && Number.isFinite(o.relief_factor) && o.relief_factor >= 1
+    && (o.valley_strength === "off" || o.valley_strength === "conservative" ||
+        o.valley_strength === "standard" || o.valley_strength === "enhanced");
+}
+
+export function terrainSettings(edit: RoutingEdit): SceneTerrain {
+  const slope = edit.values.mountain_slope_deg.trim();
+  if (!slope || !Number.isFinite(+slope) || +slope < 0 || +slope > 90 || !edit.terrainOptions)
+    throw new Error("请检查地形参数和山地坡度分界（0–90°）。");
+  return {mountain_slope_deg: +slope, terrain_options: edit.terrainOptions};
+}
+
 export type SceneEngineering = components["schemas"]["SceneEngineeringSettings"];
 export type EngineeringProfile = ProfileUpdate["profile"];
 export type Voltage = ProfileUpdate["voltage_kv"];
@@ -42,5 +59,6 @@ export function profileUpdate(edit: RoutingEdit): ProfileUpdate {
   }
   if (profile.flat_straight_wan >= profile.flat_turn_wan || profile.mountain_straight_wan >= profile.mountain_turn_wan)
     throw new Error("同地形的转角塔单价须高于直线塔。");
-  return { voltage_kv: edit.voltage, icing_return_period_years: edit.icingPeriod, profile };
+  return { voltage_kv: edit.voltage, icing_return_period_years: edit.icingPeriod, profile,
+    ...(edit.terrainOptions && {terrain: terrainSettings(edit)}) };
 }

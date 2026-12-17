@@ -165,7 +165,7 @@ def problem_from_snapshot(directory: Path, task, metadata: dict, *, cache_report
                              no_tower_zones=polygons(task.no_tower_zones) + zones, no_cross_zones=polygons(task.no_cross_zones) + zones,
                              building_cluster_zones=zones, building_cluster_ids=tuple(z.id for z in clusters.zones) if clusters else (),
                              engineering_rules_version=task.engineering_rules_version, highrise_clearance_m=task.highrise_clearance_m,
-                             terrain_classification_mode=task.terrain_classification_mode,
+                             terrain_classification_mode=task.terrain_classification_mode, terrain_options=task.terrain_options,
                              tower_pricing=task.tower_pricing, icing_profile=task_icing_profile(task),
                              building_clearance_target_m=task.building_clearance_target_m,
                              building_clearance_filter_m=task.building_clearance_filter_m, cached_buildings=buildings,

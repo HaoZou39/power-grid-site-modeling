@@ -115,7 +115,7 @@ def create_app(
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=["X-Scene-Revision"],
+        expose_headers=["X-Scene-Revision", "X-Terrain-Mountain-Percent"],
     )
     def active_experiment_names() -> set[str]:
         names: set[str] = set()

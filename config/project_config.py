@@ -779,11 +779,27 @@ class TowerPricing:
 
 
 @dataclass(frozen=True)
+class ValleyRule:
+    max_slope_deg: float
+    max_relief_m: float
+    min_area_m2: float
+    min_rise_m: float
+
+    def __post_init__(self):
+        if any(type(v) not in (int, float) or not math.isfinite(v) or v <= 0 for v in vars(self).values()) or self.max_slope_deg > 90:
+            raise ValueError("invalid valley slope, relief, area or rise threshold")
+
+
+@dataclass(frozen=True)
 class RoutingTerrainClassificationConfig:
     coarse_step_m: int
     smooth_sigma_m: float
     valley_step_m: int
     valley_scales_m: list[list[float]]
+    relief_factors: list[float]
+    default_valley_strength: str
+    valley_probe_m: float
+    valley_rules: dict[str, ValleyRule]
     foothill_relief_ratio: float
     natural_slope_offset_deg: float
     non_natural_slope_offset_deg: float
@@ -794,13 +810,29 @@ class RoutingTerrainClassificationConfig:
             raise ValueError("routing_terrain_classification.coarse_step_m must be a positive integer")
         if type(self.valley_step_m) is not int or self.valley_step_m < self.coarse_step_m:
             raise ValueError("routing_terrain_classification.valley_step_m must be an integer >= coarse_step_m")
-        for name in ("smooth_sigma_m", "foothill_relief_ratio", "natural_slope_offset_deg",
+        for name in ("valley_probe_m", "smooth_sigma_m", "foothill_relief_ratio", "natural_slope_offset_deg",
                      "non_natural_slope_offset_deg", "foothill_local_relief_m"):
             value = getattr(self, name)
-            positive_only = name in ("smooth_sigma_m", "foothill_relief_ratio")
+            positive_only = name in ("valley_probe_m", "smooth_sigma_m", "foothill_relief_ratio")
             if (type(value) not in (int, float) or not math.isfinite(value)
                     or (value <= 0 if positive_only else value < 0)):
                 raise ValueError(f"routing_terrain_classification.{name} has an invalid numeric value")
+        if (not self.relief_factors or self.relief_factors[0] != 1 or
+                not all(type(v) in (float, int) and math.isfinite(v) for v in self.relief_factors)
+                or self.relief_factors != sorted(set(self.relief_factors))):
+            raise ValueError("relief factors must increase from one")
+        levels = ("conservative", "standard", "enhanced")
+        if set(self.valley_rules) != set(levels):
+            raise ValueError("expected the three valley profiles")
+        rules = {k: v if isinstance(v, ValleyRule) else ValleyRule(**v) for k, v in self.valley_rules.items()}
+        object.__setattr__(self, "valley_rules", rules)
+        for a, b in zip(levels, levels[1:]):
+            left, right = rules[a], rules[b]
+            if (left.max_slope_deg > right.max_slope_deg or left.max_relief_m > right.max_relief_m
+                    or left.min_area_m2 < right.min_area_m2 or left.min_rise_m < right.min_rise_m):
+                raise ValueError("stronger valley profiles must not tighten thresholds")
+        if self.default_valley_strength not in ("off", *levels):
+            raise ValueError("unknown valley strength")
         if self.foothill_relief_ratio < 1.0:
             raise ValueError("routing_terrain_classification.foothill_relief_ratio must be >= 1.0")
         if (not isinstance(self.valley_scales_m, list) or not self.valley_scales_m
