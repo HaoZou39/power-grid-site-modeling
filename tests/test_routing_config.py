@@ -105,6 +105,20 @@ def test_frame_matches_independent_projection_and_rejects_outside():
         frame.validate_point([float("nan"), 1])
 
 
+def test_wgs84_roundtrip_preserves_grid_edges_without_rounding_real_offsets():
+    frame = RoutingFrame("EPSG:32651", (1, 0, 247192.57636577394, 0, -1, 3050166.89280367), 1800, 1800)
+    # The first tower on a Lingjiang route touches the west boundary at a 10 m radius.
+    x, y = 10.0, 1165.7116703378128
+    restored = frame.to_local(*frame.to_wgs84((x, y)))
+    assert restored[0] == x
+    assert restored[1] == pytest.approx(y, abs=1e-8)
+    for corner in ((0, 0), (0, 1800), (1800, 0), (1800, 1800)):
+        np.testing.assert_array_equal(frame.to_local(*frame.to_wgs84(corner)), corner)
+    assert frame.to_local(*frame.to_wgs84((x - 1e-6, y)))[0] < x
+    with pytest.raises(ValueError, match="outside"):
+        frame.validate_point([-1e-10, y])
+
+
 def test_saved_task_without_generations_keeps_the_old_generation_ceiling():
     import math
     from config.routing_task import RoutingParameters

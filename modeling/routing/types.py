@@ -90,7 +90,11 @@ class RoutingFrame:
     def to_local(self, lng: float, lat: float) -> np.ndarray:
         if not np.isfinite([lng, lat]).all() or not (-180 <= lng <= 180 and -90 <= lat <= 90):
             raise ValueError("invalid WGS84 longitude/latitude")
-        return self.validate_point(lonlat_to_local(self._coordinate_frame(), lng, lat))
+        local = np.asarray(lonlat_to_local(self._coordinate_frame(), lng, lat))
+        # Projection roundoff can move a tangent tower a few nanometres past a grid edge.
+        grid = np.rint(local)
+        on_grid = np.isclose(local, grid, rtol=0, atol=math.sqrt(np.finfo(float).eps))
+        return self.validate_point(np.where(on_grid, grid, local))
 
     def to_wgs84(self, point: Any) -> tuple[float, float]:
         x, y = self.validate_point(point)
