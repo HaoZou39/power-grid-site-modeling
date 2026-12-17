@@ -247,7 +247,7 @@ def _launch_routing_run(task, reporter, output_root, routing_search, thread_repo
         if outcome and outcome.get("status") == "failed":
             message += outcome["message"]
     else:
-        message = display_completion_message(outcome)
+        message = result.execution.get("checkpoint", {}).get("no_route_message") or display_completion_message(outcome)
     reporter(1., "completed", message)
     return output_dir
 

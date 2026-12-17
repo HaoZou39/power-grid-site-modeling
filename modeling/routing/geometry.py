@@ -6,6 +6,8 @@ import math
 import numpy as np
 
 DISTANCE_TOL_M = 1e-9
+# A WGS84 round trip can move two tangent fixed points by a few nanometres.
+CHECKPOINT_DISTANCE_TOL_M = 1e-7
 # Two cell centers that a point and one of its search candidates can occupy differ by at most √2,
 # and the float32 distance field can sit 0.05 below the true center distance.
 FIELD_BASE_SLACK_M = math.sqrt(2) + 0.05
@@ -77,6 +79,23 @@ def circle_cells(point: np.ndarray, radius: float, shape: tuple[int, int]) -> tu
     return rows[inside], cols[inside]
 
 
+def validate_checkpoint_footprints(dem, checkpoint, radius):
+    """Only the ordinary siting restrictions are waived for a fixed tower."""
+    entry, exit_ = checkpoint
+    if np.linalg.norm(exit_ - entry) < 2 * radius - CHECKPOINT_DISTANCE_TOL_M:
+        raise ValueError(f"卡口两基塔中心至少相距 {2 * radius:g} m，请调整塔位。")
+    height, width = dem.shape
+    for name, point in zip(("卡口入口塔", "卡口出口塔"), checkpoint):
+        x, y = point
+        if not (radius <= x <= width - radius and radius <= y <= height - radius):
+            raise ValueError(f"{name}半径 {radius:g} m 的塔基控制圆超出场景边界，请调整塔位。")
+        relief, slope = footprint_terrain(dem, point, radius)
+        if not np.isfinite(relief) or not np.isfinite(sample_dem(dem, point[None])[0]):
+            raise ValueError(f"{name}的塔基控制圆内缺少有效高程，请调整塔位。")
+        if not np.isfinite(slope):
+            raise ValueError(f"{name}的塔基坡度计算所需高程缺失，请调整塔位。")
+
+
 def mask_intersection_length(start: np.ndarray, end: np.ndarray, mask: np.ndarray) -> float:
     delta = end - start
     length = float(np.linalg.norm(delta))
@@ -146,6 +165,12 @@ def turn_angles(points: np.ndarray) -> np.ndarray:
     cross = left[..., 0] * right[..., 1] - left[..., 1] * right[..., 0]
     dot = np.einsum("...i,...i->...", left, right)
     return np.arctan2(np.abs(cross), dot)
+
+
+def heading_deflections(vectors, heading):
+    """Unsigned angles to a fixed direction for an array of horizontal spans."""
+    cross = vectors[..., 0] * heading[1] - vectors[..., 1] * heading[0]
+    return np.arctan2(np.abs(cross), vectors @ heading)
 
 
 def heading_turn_angle(a: np.ndarray, b: np.ndarray) -> float:

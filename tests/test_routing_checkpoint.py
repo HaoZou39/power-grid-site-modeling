@@ -194,12 +194,13 @@ def test_checkpoint_exemptions_accounting_and_retained_rules():
     ev_ov = evaluator.evaluate(Route(np.array([[28.0, 20.0], ta, tb, [66.0, 20.0]])))
     assert not ev_ov.is_feasible and ev_ov.violations["tower_overlap_m"] > 0
 
-    # Checkpoint pair itself closer than 2 * radius does NOT self-overlap.
-    close_problem = replace(base, checkpoint=(np.array([30.0, 20.0]), np.array([32.0, 20.0])))
-    ev_close = RouteEvaluator(close_problem).evaluate(
-        Route(np.array([[18.0, 20.0], [30.0, 20.0], [32.0, 20.0], [50.0, 20.0], [65.0, 20.0]]))
-    )
-    assert ev_close.violations["tower_overlap_m"] == 0.0
+    with pytest.raises(ValueError, match="卡口.*4"):
+        RouteEvaluator(replace(base, checkpoint=(ta, np.array([32., 20.]))))
+    tangent = np.array([34., 20.])
+    clear = make_problem(landuse=np.zeros_like(landuse), start=(5, 20), end=(75, 20),
+                         constraints=base.constraints)
+    evaluator = RouteEvaluator(replace(clear, checkpoint=(ta, tangent)))
+    assert evaluator.evaluate(Route(np.array([[18., 20.], ta, tangent, [50., 20.], [65., 20.]]))).is_feasible
 
 
 def test_checkpoint_search_bridges_wall_and_terrain_refiner_locks_checkpoint():

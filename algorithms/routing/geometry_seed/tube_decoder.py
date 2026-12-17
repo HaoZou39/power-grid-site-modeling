@@ -15,7 +15,7 @@ from algorithms.routing.strict_seed import eligible
 from config.project_config import load_default_config
 from modeling.routing.compiled_evaluator import CompiledRouteEvaluator
 from modeling.routing.evaluator import RouteEvaluator
-from modeling.routing.geometry import DISTANCE_TOL_M, sample_dem
+from modeling.routing.geometry import DISTANCE_TOL_M, heading_deflections, sample_dem
 from modeling.routing.pricing import TURN_TOL_RAD, tower_costs
 from modeling.routing.terrain import terrain_scorer
 from modeling.routing.terrain_classification import point_terrain_classes
@@ -51,9 +51,7 @@ def _prices(p, xy, heights, terrain):
 
 
 def _directions_allowed(vectors, heading, limit):
-    dot = vectors @ heading
-    cross = vectors[:, 0] * heading[1] - vectors[:, 1] * heading[0]
-    return np.arctan2(np.abs(cross), dot) - limit <= TURN_TOL_RAD
+    return heading_deflections(vectors, heading) - limit <= TURN_TOL_RAD
 
 
 def _pairs(p, xy, core, scale):
@@ -106,6 +104,13 @@ def _chain(decoder, xy, pairs, weights, guide, width, deadline):
     prices[~available] = 0.
     prices *= weights[0]
     cost = spatial * weights[1]
+    if weights[0] and (p.start_tower_prices is not None or p.end_tower_prices is not None):
+        limit = math.radians(p.tower_pricing.straight_turn_limit_deg)
+        for mask, heading, rates in ((src == 0, p.start_heading, p.start_tower_prices),
+                                     (dst == len(xy) - 1, p.end_heading, p.end_tower_prices)):
+            if rates is not None:
+                straight = _directions_allowed(unit[mask], heading, limit)
+                cost[mask] += weights[0] * np.where(straight, rates[0], rates[1])
     if weights[2]:
         for lo in range(0, len(src), 1024):
             _check(deadline)

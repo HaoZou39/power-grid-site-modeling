@@ -12,10 +12,11 @@ from .context import RoutingProblem
 from .existing_lines import tower_hits_existing_line
 from .line_crossings import reference_crossings
 from .building_clearance import reference_gaps
-from .geometry import (DISTANCE_TOL_M, checkpoint_tower_indices, circle_cells, footprint_terrain,
-                       heading_turn_angle, mask_intersection_length, sample_dem, turn_angles)
-from .building_clearance import reference_gaps
-from .pricing import price_towers
+from .geometry import (CHECKPOINT_DISTANCE_TOL_M, DISTANCE_TOL_M, checkpoint_tower_indices,
+                       circle_cells, footprint_terrain,
+                       heading_turn_angle, mask_intersection_length, sample_dem, turn_angles,
+                       validate_checkpoint_footprints)
+from .pricing import TURN_TOL_RAD, price_towers
 from .terrain_classification import point_terrain_classes
 from .types import Route, RouteEvaluation
 
@@ -41,8 +42,8 @@ class RouteEvaluator:
         self._crossing_cache_capacity = 0
         if not np.isfinite(sample_dem(problem.dem, np.vstack([problem.start, problem.end]))).all():
             raise ValueError("fixed connection points require valid DEM elevations")
-        if problem.checkpoint is not None and not np.isfinite(sample_dem(problem.dem, np.vstack(problem.checkpoint))).all():
-            raise ValueError("checkpoint towers require valid DEM elevations")
+        if problem.checkpoint is not None:
+            validate_checkpoint_footprints(problem.dem, problem.checkpoint, problem.constraints.tower_radius_m)
 
     def cache_tower_checks(self, budget_bytes):
         radius = self.problem.constraints.tower_radius_m
@@ -155,8 +156,9 @@ class RouteEvaluator:
         cp_pair = checkpoint_tower_indices(towers, problem.checkpoint)
         cp_span = cp_pair[0] + 1 if cp_pair is not None else -1
         missing_checkpoint = problem.checkpoint is not None and cp_pair is None
+        self_crossing = problem.checkpoint is not None and not LineString(points).is_simple
         violations = {
-            "invalid_geometry": float(np.count_nonzero(lengths == 0)) + float(missing_checkpoint),
+            "invalid_geometry": float(np.count_nonzero(lengths == 0)) + float(missing_checkpoint) + float(self_crossing),
             "outside_tower_count": 0.0,
             "blocked_tower_count": 0.0, "invalid_dem_count": 0.0,
             "tower_overlap_m": 0.0, "span_excess_m": 0.0, "turn_excess_rad": 0.0,
@@ -172,6 +174,8 @@ class RouteEvaluator:
             for endpoint, elevation in (("start", elevations[0]), ("end", elevations[-1])):
                 if not np.isfinite(elevation):
                     details.append({"kind": "invalid_dem", "endpoint": endpoint})
+            if self_crossing:
+                details.append({"kind": "self_intersection"})
             if missing_checkpoint:
                 details.append({"kind": "missing_checkpoint"})
             for index in np.flatnonzero(lengths == 0):
@@ -205,8 +209,8 @@ class RouteEvaluator:
             left, right = np.triu_indices(len(towers), 1)
             overlap = 2 * radius - np.linalg.norm(towers[left] - towers[right], axis=1)
             if cp_pair is not None:
-                # T_a and T_b form the fixed checkpoint span; only check overlap against other towers.
-                overlap[(left == cp_pair[0]) & (right == cp_pair[1])] = 0.0
+                fixed = (left == cp_pair[0]) & (right == cp_pair[1])
+                overlap[fixed & (overlap <= CHECKPOINT_DISTANCE_TOL_M)] = 0.
             violations["tower_overlap_m"] = float(overlap[overlap > DISTANCE_TOL_M].sum())
             if report:
                 for index in np.flatnonzero(overlap > DISTANCE_TOL_M):
@@ -229,8 +233,12 @@ class RouteEvaluator:
             for index in np.flatnonzero(angle_excess > 1e-12):
                 details.append({"kind": "turn_excess", "tower": int(index) + 1,
                                 "angle_deg": float(np.degrees(angles[index])), "limit_deg": limit_deg})
+        endpoint_cost = 0.
+        straight_limit = math.radians(problem.tower_pricing.straight_turn_limit_deg)
         if problem.start_heading is not None and lengths[0] > 0:
             boundary = heading_turn_angle(problem.start_heading, points[1] - points[0])
+            if problem.start_tower_prices is not None:
+                endpoint_cost += problem.start_tower_prices[int(boundary - straight_limit > TURN_TOL_RAD)]
             if boundary - max_turn_rad > 1e-12:
                 violations["turn_excess_rad"] += boundary - max_turn_rad
                 if report:
@@ -238,6 +246,8 @@ class RouteEvaluator:
                                     "angle_deg": float(np.degrees(boundary)), "limit_deg": float(constraints.max_turn_deg)})
         if problem.end_heading is not None and lengths[-1] > 0:
             boundary = heading_turn_angle(points[-1] - points[-2], problem.end_heading)
+            if problem.end_tower_prices is not None:
+                endpoint_cost += problem.end_tower_prices[int(boundary - straight_limit > TURN_TOL_RAD)]
             if boundary - max_turn_rad > 1e-12:
                 violations["turn_excess_rad"] += boundary - max_turn_rad
                 if report:
@@ -294,7 +304,7 @@ class RouteEvaluator:
                                          icing_limit_m=problem.icing_price_limit_m, icing_costs=problem.icing_costs,
                                          xy=towers, report=report, tower_types=tower_types,
                                          terrain_classes=terrain_classes)
-        objectives = np.array([investment, spatial.sum(), crossing], dtype=float)
+        objectives = np.array([investment + endpoint_cost, spatial.sum(), crossing], dtype=float)
         target = problem.building_clearance_target_m
         if target is not None:
             free_towers = np.delete(towers, list(cp_pair), axis=0) if cp_pair is not None else towers

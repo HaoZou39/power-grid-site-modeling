@@ -44,5 +44,9 @@ def bind_routing_sources(scene, task, *, replay: bool, validate_endpoints=False)
             frame = RoutingFrame.from_metadata(read_scene_json(scene / "data_metadata.json"))
             start = frame.to_local(task.start.lng, task.start.lat)
             end = frame.to_local(task.end.lng, task.end.lat)
-            resolve_checkpoint(frame, start, end, task.checkpoint)
+            from modeling.routing.geometry import validate_checkpoint_footprints
+            import numpy as np
+            checkpoint = resolve_checkpoint(frame, start, end, task.checkpoint)
+            dem = np.load(scene / "dem_1m.npy", mmap_mode="r", allow_pickle=False)
+            validate_checkpoint_footprints(dem, checkpoint, task.tower_radius_m)
     return task

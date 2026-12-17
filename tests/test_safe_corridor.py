@@ -182,3 +182,20 @@ def test_checkpoint_keeps_proof_for_mandatory_segment(entry_x, segment):
         assert not any("后段（" in message for message in messages)
     else:
         assert result.generation_count == info["prefix"]["generation_count"] > 0
+
+
+@pytest.mark.parametrize("side", ["start", "end"])
+def test_cones_keep_the_boundary_heading_while_shortening(side):
+    from time import perf_counter
+    from algorithms.routing.continuous_siting import optimize_chain
+
+    angle = np.radians(26. if side == "start" else -26.)
+    p = replace(make_problem(constraints=RoutingConstraints(16., .4, 20., 0., 0.)),
+                **{side + "_heading": np.array([np.cos(angle), np.sin(angle)])})
+    initial = Route([[15., 10.]])
+    ev = RouteEvaluator(p)
+    assert ev.evaluate(initial).is_feasible
+    result = optimize_chain(p, initial.points(p.start, p.end), settings().routing_safe_corridor,
+                            perf_counter() + 10., lambda: None, {})
+    assert result is not None and ev.evaluate(result).is_feasible
+    assert 8. < result.towers[0, 1] < 10.

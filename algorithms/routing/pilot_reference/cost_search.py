@@ -7,7 +7,7 @@ import numpy as np
 from algorithms.routing.clearance_screen import meets_clearance
 from config.project_config import load_default_config
 from modeling.routing.compiled_evaluator import CompiledRouteEvaluator
-from modeling.routing.geometry import DISTANCE_TOL_M, sample_dem, turn_angles
+from modeling.routing.geometry import DISTANCE_TOL_M, heading_deflections, sample_dem, turn_angles
 from modeling.routing.pricing import TURN_TOL_RAD, tower_costs
 from modeling.routing.terrain import terrain_scorer
 from modeling.routing.terrain_classification import point_terrain_classes
@@ -24,7 +24,7 @@ def _amounts(problem, xy, angles, slopes):
 
 
 def _savings(problem, points, slopes, index, sites, site_slopes):
-    # The two affected spans change at most three prices. Endpoints never have a price.
+    # The two affected spans change at most three prices, including a fixed checkpoint.
     window = points[np.clip(index[:, None] + np.arange(-2, 3), 0, len(points) - 1)]
     window[:, 2] = sites
     angles = turn_angles(window)
@@ -37,6 +37,20 @@ def _savings(problem, points, slopes, index, sites, site_slopes):
     amounts = _amounts(problem, window[:, 1:-1][interior], angles[interior], local_slopes[interior])
     delta = np.zeros_like(angles)
     delta[interior] = old[positions] - amounts
+    for endpoint, column, neighbor, sign, heading, rates in (
+        (0, 0, 1, 1., problem.start_heading, problem.start_tower_prices),
+        (-1, 2, len(points) - 2, -1., problem.end_heading, problem.end_tower_prices),
+    ):
+        if heading is None:
+            continue
+        at_edge = index == neighbor
+        after = heading_deflections(sign * (sites[at_edge] - points[endpoint]), heading)
+        angles[at_edge, column] = after
+        if rates is not None:
+            limit = math.radians(problem.tower_pricing.straight_turn_limit_deg)
+            before = heading_deflections(sign * (points[neighbor] - points[endpoint]), heading)
+            old_rate = rates[int(before - limit > TURN_TOL_RAD)]
+            delta[at_edge, column] = old_rate - np.where(after - limit > TURN_TOL_RAD, rates[1], rates[0])
     within = (angles <= math.radians(problem.constraints.max_turn_deg) + TURN_TOL_RAD).all(axis=1)
     return np.where(within, delta.sum(axis=1), -np.inf)
 
@@ -47,7 +61,8 @@ def _trials(route, evaluator, terrain, core):
     limit = math.radians(min(p.tower_pricing.straight_turn_limit_deg, p.constraints.max_turn_deg))
     # Keep sampled straight towers just inside the price boundary after a WGS84 round trip.
     angle = limit - min(limit / 2, math.sqrt(np.finfo(float).eps))
-    index, sites = straight_sites(points, p.constraints.max_span_m, angle, core)
+    index, sites = straight_sites(points, p.constraints.max_span_m, angle, core,
+                                  start_heading=p.start_heading, end_heading=p.end_heading)
     if not len(index):
         return []
     slopes = terrain(sites)[:, 0]

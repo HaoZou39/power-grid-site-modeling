@@ -70,6 +70,8 @@ assert.equal(largeGroup[0].member_route_ids.length, largeCorridor.length);
 assert.equal(largeGroup[0].max_member_distance_m, 0);
 const defaultMechanisms = defaults.routing.pilot.enabled_mechanisms;
 assert.equal(routingEndpointNotice({ stop_reason: "generation_limit" }), "");
+const checkpointMiss = "前段在本次搜索预算内未找到合规线路。";
+assert.equal(routingEndpointNotice({execution_details: {checkpoint: {no_route_message: checkpointMiss}}}), checkpointMiss);
 assert.match(routingEndpointNotice({ stop_reason: "endpoint_unreachable", unreachable_endpoints: ["end"] }), /^终点/);
 assert.match(routingEndpointNotice({ stop_reason: "endpoint_unreachable", unreachable_endpoints: ["end", "start"] }), /^起点和终点/);
 assert.equal(routingFlowMatchingNotice({}), "");
@@ -1358,6 +1360,7 @@ assert.deepEqual(routingViolationLines(violationRoute), [
   "高程无效：起点、第2基塔高程数据缺失或无效。",
   "无效几何：第3、4档长度为0。",
 ]);
+assert.match(routingViolationLines({...violationRoute, violation_details: [{kind: "self_intersection"}]})[0], /卡口顺序/);
 const threeSpans = ["start", "tower", "tower", "end"].map((role, x) => ({ x, y: 0, role }));
 for (const [span, endpoints] of [[1, "起点到1号塔"], [2, "1号塔到2号塔"], [3, "2号塔到终点"]]) {
   const single = { ...violationRoute, points: threeSpans, violation_details: [{ kind: "forbidden_crossing", span }] };
@@ -1653,6 +1656,12 @@ assert.throws(() => cpEdit.task("long_scene", "short_cp", longFrame), new RegExp
 
 cpEdit = cpEdit.picked("end", { x: 5600, y: 500 }, longFrame);
 assert.equal(cpEdit.checkpointEligible(longFrame), true);
+const cpRadius = Number(cpEdit.values.tower_radius_m);
+const exitAt = distance => cpEdit.pickedCheckpoint("exit", { x: 1500 + distance, y: 500 }, longFrame);
+assert.throws(() => exitAt(cpRadius).task("long_scene", "close", longFrame), /卡口.*至少/);
+assert.ok(exitAt(2 * cpRadius).task("long_scene", "tangent", longFrame).checkpoint);
+assert.throws(() => cpEdit.pickedCheckpoint("entry", { x: cpRadius / 2, y: 500 }, longFrame)
+  .task("long_scene", "outside", longFrame), /入口塔.*边界/);
 const cpTask = cpEdit.task("long_scene", "long_cp", longFrame);
 assert.ok(cpTask.checkpoint && typeof cpTask.checkpoint === "object");
 const cpRestored = RoutingEdit.fromTask(cpTask);

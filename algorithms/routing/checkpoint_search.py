@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from itertools import chain, islice, product, zip_longest
 import time
 from typing import Callable
 
@@ -13,20 +14,32 @@ from config.project_config import RoutingConfig, load_default_config
 from modeling.routing.context import RoutingProblem
 from modeling.routing.endpoint_preflight import unreachable_endpoints
 from modeling.routing.evaluator import RouteEvaluator, tower_cache_budget
+from modeling.routing.pricing import checkpoint_prices
 from modeling.routing.types import Route
 from .archive import merge_similar_front
+from .clearance_screen import clearance_front, meets_clearance
 from .pareto import routing_front_indices
 from .ranges import minimum_towers
 from .types import ENDPOINT_UNREACHABLE, ENGINEERING_DISCONNECTED, RoutingResult
 
 
-def _select_segment_routes(result: RoutingResult, max_keep: int) -> list[Route]:
+def _select_segment_routes(result, problem, config, max_keep, summary):
+    checked = {}
     indices = list(result.published_indices or result.pareto_indices)
+    summary["feasible_count"] = sum(int(e.is_feasible) for e in result.evaluations)
+    if problem.building_clearance_filter_m is not None and result.routes:
+        front, checked, count = clearance_front(result, RouteEvaluator(problem), config.evaluation_batch_size)
+        indices = front.tolist()
+        summary.update(clearance_qualified=count, clearance_front=len(indices))
+    return _representatives(result, indices, max_keep, checked)
+
+
+def _representatives(result, indices, max_keep, checked):
     if not indices:
         return []
     if len(indices) <= max_keep:
         return [result.routes[i] for i in indices]
-    values = np.array([result.evaluations[i].objectives for i in indices], dtype=float)
+    values = np.array([checked.get(i, result.evaluations[i]).objectives for i in indices], dtype=float)
     span = np.ptp(values, axis=0)
     minimum = values.min(axis=0)
     score = ((values - minimum) / np.where(span > 0, span, 1.0)).sum(axis=1)
@@ -48,6 +61,32 @@ def _select_segment_routes(result: RoutingResult, max_keep: int) -> list[Route]:
             seen.add(idx)
             chosen.append(idx)
     return [result.routes[i] for i in chosen]
+
+
+def _alternatives(result, problem, selected, config, limit):
+    seen = {route.towers.tobytes() for route in selected}
+    ids = []
+    for i, (route, ev) in enumerate(zip(result.routes, result.evaluations, strict=True)):
+        if not ev.is_feasible:
+            continue
+        key = route.towers.tobytes()
+        if key not in seen:
+            ids.append(i)
+            seen.add(key)
+    if problem.building_clearance_filter_m is not None:
+        kept = []
+        for offset in range(0, len(ids), config.evaluation_batch_size):
+            batch = ids[offset:offset + config.evaluation_batch_size]
+            passed = meets_clearance(problem, [result.routes[i] for i in batch])
+            kept.extend(i for i, ok in zip(batch, passed) if ok)
+        ids = kept
+    return _representatives(result, ids, limit, {})
+
+
+def _retry_pairs(prefix, suffix, more_prefix, more_suffix, capacity):
+    groups = zip_longest(product(more_prefix, suffix), product(prefix, more_suffix),
+                         product(more_prefix, more_suffix))
+    return islice((pair for pair in chain.from_iterable(groups) if pair is not None), capacity)
 
 
 def _scaled_reporter(reporter: Callable[[float, str, str], None] | None,
@@ -73,6 +112,27 @@ def _segment_summary(result: RoutingResult, generations: int) -> dict:
     }
 
 
+def _empty_result_message(info, problem, evaluations):
+    reasons = []
+    for key, label in (("prefix", "前段（起点到卡口入口塔）"), ("suffix", "后段（卡口出口塔到终点）")):
+        if info[key + "_candidates"]:
+            continue
+        summary = info[key]
+        if summary["feasible_count"] and summary.get("clearance_qualified") == 0:
+            reasons.append(f"{label}没有线路达到 {problem.building_clearance_filter_m:g} m 建筑净距。")
+        else:
+            reasons.append(f"{label}在本次搜索预算内未找到合规线路。")
+    if not reasons:
+        conflicts = []
+        if any(e.violations["tower_overlap_m"] > 0 for e in evaluations):
+            conflicts.append("塔基重叠")
+        if any(e.violations["invalid_geometry"] > 0 for e in evaluations):
+            conflicts.append("线路自交或几何无效")
+        why = "，发现" + "、".join(conflicts) if conflicts else ""
+        reasons.append(f"前后段都有候选，但拼合后未通过整线复核{why}。请检查卡口顺序和塔位。")
+    return "".join(reasons) + "目前不能据此判定无解。"
+
+
 def _allocate_generations(total: int, prefix_dist: float, suffix_dist: float) -> tuple[int, int]:
     if total <= 1:
         return 1, 1
@@ -88,6 +148,7 @@ def checkpoint_routing_search(problem: RoutingProblem, config: RoutingConfig,
                               flow_rgb: np.ndarray | None = None) -> RoutingResult:
     if problem.checkpoint is None:
         raise ValueError("checkpoint_routing_search requires problem.checkpoint")
+    reference = RouteEvaluator(problem)
     ta, tb = problem.checkpoint
     delta = tb - ta
     heading = delta / np.linalg.norm(delta)
@@ -99,6 +160,7 @@ def checkpoint_routing_search(problem: RoutingProblem, config: RoutingConfig,
         if radius > 0 else ()
     )
     zones = (*problem.no_tower_zones, *guard_zones)
+    entry_prices, exit_prices = checkpoint_prices(problem)
     prefix_problem = replace(
         problem,
         start=problem.start,
@@ -106,6 +168,7 @@ def checkpoint_routing_search(problem: RoutingProblem, config: RoutingConfig,
         checkpoint=None,
         start_heading=None,
         end_heading=heading,
+        end_tower_prices=entry_prices,
         no_tower_zones=zones,
     )
     suffix_problem = replace(
@@ -114,6 +177,7 @@ def checkpoint_routing_search(problem: RoutingProblem, config: RoutingConfig,
         end=problem.end,
         checkpoint=None,
         start_heading=heading,
+        start_tower_prices=exit_prices,
         end_heading=None,
         no_tower_zones=zones,
     )
@@ -121,7 +185,7 @@ def checkpoint_routing_search(problem: RoutingProblem, config: RoutingConfig,
     search_started = time.perf_counter()
     if reporter:
         reporter(0.0, "preflight", "正在检查起点、卡口两端和终点是否可在最大档距内接出")
-    reference = RouteEvaluator(problem).cache_geometry_checks(
+    reference.cache_geometry_checks(
         tower_cache_budget(problem, config.context_cache_mib)
     )
     blocked_names: list[str] = []
@@ -181,17 +245,18 @@ def checkpoint_routing_search(problem: RoutingProblem, config: RoutingConfig,
         reporter(0.93, "validation", "正在拼合前后段并做整线卡口精确复核")
     combine_started = time.perf_counter()
     settings = load_default_config().routing_result
-    prefix_candidates = _select_segment_routes(prefix_result, settings.checkpoint_segment_candidates)
-    suffix_candidates = _select_segment_routes(suffix_result, settings.checkpoint_segment_candidates)
+    limit = settings.checkpoint_segment_candidates
+    prefix_candidates = _select_segment_routes(prefix_result, prefix_problem, cfg1, limit, checkpoint["prefix"])
+    suffix_candidates = _select_segment_routes(suffix_result, suffix_problem, cfg2, limit, checkpoint["suffix"])
     checkpoint_pair = np.vstack([ta, tb])
 
     routes: list[Route] = []
     evaluations = []
     seen: set[bytes] = set()
-    for pre in prefix_candidates:
-        for suf in suffix_candidates:
-            parts = [part for part in (pre.towers, checkpoint_pair, suf.towers) if len(part)]
-            towers = np.vstack(parts)
+
+    def combine(pairs):
+        for pre, suf in pairs:
+            towers = np.vstack((pre.towers, checkpoint_pair, suf.towers))
             key = towers.tobytes()
             if key in seen:
                 continue
@@ -199,6 +264,15 @@ def checkpoint_routing_search(problem: RoutingProblem, config: RoutingConfig,
             route = Route(towers)
             routes.append(route)
             evaluations.append(reference.evaluate(route).compact())
+
+    combine(product(prefix_candidates, suffix_candidates))
+    first_count = len(routes)
+    if evaluations and all(e.violations["invalid_geometry"] or e.violations["tower_overlap_m"] for e in evaluations):
+        if reporter:
+            reporter(0.94, "validation", "首批拼合有几何冲突，正在用其他已搜索线路补试")
+        more_prefix = _alternatives(prefix_result, prefix_problem, prefix_candidates, cfg1, limit)
+        more_suffix = _alternatives(suffix_result, suffix_problem, suffix_candidates, cfg2, limit)
+        combine(_retry_pairs(prefix_candidates, suffix_candidates, more_prefix, more_suffix, first_count))
 
     objectives = np.array([e.objectives for e in evaluations], dtype=float).reshape(-1, len(problem.objective_names))
     feasible = np.array([e.is_feasible for e in evaluations], dtype=bool)
@@ -248,9 +322,13 @@ def checkpoint_routing_search(problem: RoutingProblem, config: RoutingConfig,
         **checkpoint,
         "prefix_candidates": len(prefix_candidates),
         "suffix_candidates": len(suffix_candidates),
+        "first_candidates": first_count,
+        "retry_candidates": len(routes) - first_count,
         "combined_candidates": len(routes),
         "feasible_combined": int(feasible.sum()),
     }
+    if not published:
+        execution["checkpoint"]["no_route_message"] = _empty_result_message(execution["checkpoint"], problem, evaluations)
     if "flow_matching" in prefix_result.execution or "flow_matching" in suffix_result.execution:
         execution["checkpoint"]["flow_matching"] = {
             "prefix": prefix_result.execution.get("flow_matching"),

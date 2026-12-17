@@ -12,6 +12,23 @@ TOWER_TYPES = get_args(TowerType)
 TURN_TOL_RAD = 1e-12
 
 
+def checkpoint_prices(problem):
+    """Freeze straight and turn alternatives with the same footprint and icing as the whole line."""
+    from .geometry import footprint_terrain, sample_dem
+    from .terrain_classification import point_terrain_classes
+
+    xy = np.vstack(problem.checkpoint)
+    slopes = [footprint_terrain(problem.dem, point, problem.constraints.tower_radius_m)[1] for point in xy]
+    classes = (point_terrain_classes(problem.pricing_terrain, xy)
+               if problem.terrain_classification_mode == "dem_semantic_fusion" else None)
+    height = sample_dem(problem.dem, xy)
+    amounts = [tower_costs(problem.tower_pricing, np.zeros(2), slopes, height, xy=xy,
+                           icing_limit_m=problem.icing_price_limit_m, icing_costs=problem.icing_costs,
+                           terrain_classes=classes, tower_types=[kind, kind])[0]
+               for kind in ("straight", "turn")]
+    return tuple(zip(*amounts))
+
+
 def price_towers(pricing, angles, slopes, elevations, *, icing_limit_m=None, icing_costs=None, xy=None,
                  report=False, tower_types=None, terrain_classes=None):
     amounts, records = tower_costs(pricing, angles, slopes, elevations, icing_limit_m=icing_limit_m,

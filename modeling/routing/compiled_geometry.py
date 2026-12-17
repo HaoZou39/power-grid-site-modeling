@@ -289,14 +289,16 @@ def center_terrain_class(terrain, x, y):
 
 
 @njit(cache=True, nogil=True)
-def _boundary_turn_excess(ax, ay, bx, by, max_turn):
+def _boundary_turn(ax, ay, bx, by, max_turn, turn_limit, prices):
     angle = math.atan2(abs(ax * by - ay * bx), ax * bx + ay * by)
-    return angle - max_turn if angle - max_turn > 1e-12 else 0.
+    excess = angle - max_turn if angle - max_turn > 1e-12 else 0.
+    return excess, prices[int(angle - turn_limit > TURN_TOL_RAD)]
 
 
 @njit(cache=True, nogil=True)
 def evaluate_route(points, dem, blocked, crossing, radius, max_span, max_turn, terrain, prices, turn_limit, ice_limit, water=None, icing=None, center_terrain=False, check_missing_slope=False,
-                   has_start_heading=False, start_hx=0., start_hy=0., has_end_heading=False, end_hx=0., end_hy=0.):
+                   has_start_heading=False, start_hx=0., start_hy=0., has_end_heading=False, end_hx=0., end_hy=0.,
+                   start_prices=(0., 0.), end_prices=(0., 0.)):
     count = len(points) - 2
     values = np.zeros(8)
     elevations = np.empty(len(points))
@@ -365,11 +367,16 @@ def evaluate_route(points, dem, blocked, crossing, radius, max_span, max_turn, t
                 values[6] += angle - max_turn
     if has_start_heading and spans[0, 0] > 0:
         d0 = points[1] - points[0]
-        values[6] += _boundary_turn_excess(start_hx, start_hy, d0[0] / spans[0, 0], d0[1] / spans[0, 0], max_turn)
+        excess, amount = _boundary_turn(start_hx, start_hy, d0[0] / spans[0, 0], d0[1] / spans[0, 0],
+                                        max_turn, turn_limit, start_prices)
+        values[6] += excess
+        investment += amount
     if has_end_heading and spans[len(spans) - 1, 0] > 0:
         dn = points[len(points) - 1] - points[len(points) - 2]
         ln = spans[len(spans) - 1, 0]
-        values[6] += _boundary_turn_excess(dn[0] / ln, dn[1] / ln, end_hx, end_hy, max_turn)
+        excess, amount = _boundary_turn(dn[0] / ln, dn[1] / ln, end_hx, end_hy, max_turn, turn_limit, end_prices)
+        values[6] += excess
+        investment += amount
     objectives = np.array([investment, spans[:, 1].sum(), spans[:, 2].sum()])
     for i in range(len(objectives)):
         if not math.isfinite(objectives[i]):
@@ -387,7 +394,8 @@ def _route_icing(icing, index):
 @njit(cache=True, nogil=True, parallel=True)
 def evaluate_routes_compact(towers, counts, start, end, dem, blocked, crossing,
                             radius, max_span, max_turn, terrain, prices, turn_limit, ice_limit, water=None, icing=None, center_terrain=False, check_missing_slope=False,
-                            has_start_heading=False, start_hx=0., start_hy=0., has_end_heading=False, end_hx=0., end_hy=0.):
+                            has_start_heading=False, start_hx=0., start_hy=0., has_end_heading=False, end_hx=0., end_hy=0.,
+                            start_prices=(0., 0.), end_prices=(0., 0.)):
     """Evaluate packed variable-length routes in parallel without reports."""
     objectives = np.empty((len(towers), 3), dtype=np.float64)
     values = np.empty((len(towers), 8), dtype=np.float64)
@@ -401,7 +409,7 @@ def evaluate_routes_compact(towers, counts, start, end, dem, blocked, crossing,
         tower_icing = _route_icing(icing, index)
         objective, violation, _, _, _ = evaluate_route(
             points, dem, blocked, crossing, radius, max_span, max_turn, terrain, prices, turn_limit, ice_limit, water, tower_icing, center_terrain, check_missing_slope,
-            has_start_heading, start_hx, start_hy, has_end_heading, end_hx, end_hy)
+            has_start_heading, start_hx, start_hy, has_end_heading, end_hx, end_hy, start_prices, end_prices)
         objectives[index] = objective
         values[index] = violation
     return objectives, values

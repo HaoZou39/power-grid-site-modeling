@@ -69,9 +69,19 @@ def _neighbor_sites(points, span, angle, core):
     return np.repeat(index[valid], s.shape[1]), sites.reshape(-1, 2)
 
 
-def straight_sites(points, span, angle, core):
+def straight_sites(points, span, angle, core, *, start_heading=None, end_heading=None):
     center, xy = _chord_sites(points, span, angle, core)
-    adjacent, neighbors = _neighbor_sites(points, span, angle, core)
+    # A virtual span lets a fixed checkpoint propose a new position for its neighbor only.
+    extended = points
+    if start_heading is not None:
+        extended = np.vstack((points[0] - span * start_heading, extended))
+    if end_heading is not None:
+        extended = np.vstack((extended, points[-1] + span * end_heading))
+    adjacent, neighbors = _neighbor_sites(extended, span, angle, core)
+    if extended is not points:
+        adjacent -= int(start_heading is not None)
+        keep = (adjacent > 0) & (adjacent < len(points) - 1)
+        adjacent, neighbors = adjacent[keep], neighbors[keep]
     index = np.concatenate((center, adjacent))
     sites = np.vstack((xy, neighbors))
     moved = np.linalg.norm(sites - points[index], axis=1) > DISTANCE_TOL_M

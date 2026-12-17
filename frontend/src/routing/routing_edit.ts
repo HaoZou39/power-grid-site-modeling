@@ -290,7 +290,7 @@ export class RoutingEdit {
   pickedCheckpoint(which: "entry" | "exit", point: LocalPoint, frame: SiteFrame): RoutingEdit {
     if (!frame.inside(point)) throw new Error("卡口塔位必须位于当前场景内。");
     const { lng, lat } = frame.localToLngLat(point);
-    return this.checkpointEndpoint(which, { lng: lng.toFixed(9), lat: lat.toFixed(9) });
+    return this.checkpointEndpoint(which, { lng: String(lng), lat: String(lat) });
   }
 
   connectionPoints(frame: SiteFrame): { start: LngLat; end: LngLat } {
@@ -375,6 +375,15 @@ export class RoutingEdit {
       if (same(entry, exit)) throw new Error("卡口两基塔坐标不能重合。");
       if (same(entry, start) || same(entry, end) || same(exit, start) || same(exit, end)) {
         throw new Error("卡口塔位不能与起终点重合。");
+      }
+      const radius = values.tower_radius_m;
+      // Let the server decide sub-micrometre differences after the UTM round trip.
+      const tolerance = 1e-7;
+      if (Math.hypot(entryLocal.x - exitLocal.x, entryLocal.y - exitLocal.y) < 2 * radius - tolerance)
+        throw new Error(`卡口两基塔中心至少相距 ${2 * radius} m，请调整塔位。`);
+      for (const [name, p] of [["入口塔", entryLocal], ["出口塔", exitLocal]] as const) {
+        if (Math.min(p.x, p.y, frame.widthM - p.x, frame.heightM - p.y) < radius - tolerance)
+          throw new Error(`卡口${name}半径 ${radius} m 的塔基控制圆超出场景边界，请调整塔位。`);
       }
       checkpointPayload = { entry, exit };
     }

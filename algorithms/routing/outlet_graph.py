@@ -9,6 +9,7 @@ from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 from scipy.spatial import cKDTree
 
+from modeling.routing.geometry import heading_deflections
 from .landing_grid import candidates, representatives, screen
 from .strict_seed import SearchBudgetExhausted
 
@@ -38,6 +39,17 @@ class OutletGraph:
             ok[part] = self.grid.fast.spans_allowed(a[part], b[part])
         return ok
 
+    def approach_allowed(self, anchor, sites):
+        p = self.p
+        if np.array_equal(anchor, p.start):
+            heading = p.start_heading
+        else:
+            heading = None if p.end_heading is None else -p.end_heading
+        if heading is None:
+            return np.ones(len(sites), dtype=bool)
+        angles = heading_deflections(sites - anchor, heading)
+        return angles <= math.radians(p.constraints.max_turn_deg) + 1e-12
+
     def patches(self):
         pts = self.grid.points(self.check)
         gap = self.p.building_clearance_filter_m
@@ -58,6 +70,7 @@ class OutletGraph:
             if reverse and not self.grid.limits.bidirectional:
                 break
             near = np.flatnonzero(np.linalg.norm(pts - anchor, axis=1) <= self.p.constraints.max_span_m)
+            near = near[self.approach_allowed(anchor, pts[near])]
             visible = self.clear(np.broadcast_to(anchor, (len(near), 2)), pts[near])
             inside = np.isin(zones, np.unique(zones[near[visible]]))
             size = int(inside.sum())
@@ -119,6 +132,10 @@ class OutletGraph:
         for i, j in candidates(xy, xy, c.max_span_m, self.grid.limits, self.check, unique=True):
             lengths = np.linalg.norm(xy[i] - xy[j], axis=1)
             ok = ((i == 0) | (lengths >= 2 * c.tower_radius_m)) & screen(xy[i], xy[j], wall)
+            # An illegal shortest edge would otherwise hide every valid alternative to that node.
+            if self.p.start_heading is not None or self.p.end_heading is not None:
+                terminal = i == 0
+                ok[terminal] &= self.approach_allowed(end, xy[j[terminal]])
             if ok.any():
                 pieces.append((i[ok], j[ok], lengths[ok]))
         if not pieces:

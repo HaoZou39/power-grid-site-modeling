@@ -45,7 +45,7 @@ def safe_radii(p, xy, settings, check):
     return radii
 
 
-def heading_bounds(xy, max_turn_deg):
+def heading_bounds(xy, max_turn_deg, start_heading=None, end_heading=None):
     """Each incident pair shares a wedge of at most max_turn; intersect at internal spans."""
     dx, dy = np.diff(xy, axis=0).T
     angles = np.unwrap(np.arctan2(dy, dx))
@@ -53,4 +53,11 @@ def heading_bounds(xy, max_turn_deg):
     half = max(0., math.radians(max_turn_deg) / 2 - 1e-7)
     low = np.maximum(np.r_[-np.inf, mid], np.r_[mid, -np.inf]) - half
     high = np.minimum(np.r_[np.inf, mid], np.r_[mid, np.inf]) + half
+    # Unwrap each fixed heading onto the same branch as the adjacent movable span.
+    for i, heading in ((0, start_heading), (-1, end_heading)):
+        if heading is not None:
+            direction = math.atan2(heading[1], heading[0])
+            center = angles[i] + math.remainder(direction - angles[i], 2 * math.pi)
+            low[i] = max(low[i], center - 2 * half)
+            high[i] = min(high[i], center + 2 * half)
     return low, high

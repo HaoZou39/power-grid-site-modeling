@@ -113,6 +113,8 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
                               if problem.start_heading is not None else None)
         self.end_heading = (torch.tensor(np.asarray(problem.end_heading), device=self.device, dtype=torch.float64)
                             if problem.end_heading is not None else None)
+        self.start_prices = self.start.new_tensor(problem.start_tower_prices) if problem.start_tower_prices else None
+        self.end_prices = self.end.new_tensor(problem.end_tower_prices) if problem.end_tower_prices else None
         self.blocked_distance = self._distance_tensor(problem.blocked_distance)
         self.missing_distance = self._distance_tensor(problem.missing_distance)
         self.tower_zone_distance = self._distance_tensor(problem.tower_zone_distance) if problem.no_tower_zones else None
@@ -325,20 +327,23 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         near |= (spans_valid & ((excess - DISTANCE_TOL_M).abs() <= 128 * torch.finfo(xy.dtype).eps * horizontal.clamp_min(c.max_span_m))).any(1)
         near |= (tower_valid & ((excess_turn - 1e-12).abs() <= 128 * torch.finfo(xy.dtype).eps)).any(1)
         max_turn_rad = math.radians(c.max_turn_deg)
-        if self.start_heading is not None:
-            sh = self.start_heading
-            u0 = unit[:, 0]
-            first_ok = spans_valid[:, 0] & (horizontal[:, 0] > 0)
-            ex0 = torch.atan2((sh[0] * u0[:, 1] - sh[1] * u0[:, 0]).abs(), sh[0] * u0[:, 0] + sh[1] * u0[:, 1]) - max_turn_rad
-            values[:, 6] += torch.where(first_ok & (ex0 > 1e-12), ex0, 0)
-            near |= first_ok & ((ex0 - 1e-12).abs() <= 128 * torch.finfo(xy.dtype).eps)
-        if self.end_heading is not None:
-            eh = self.end_heading
-            un = unit[rows, counts]
-            last_ok = horizontal[rows, counts] > 0
-            exn = torch.atan2((un[:, 0] * eh[1] - un[:, 1] * eh[0]).abs(), un[:, 0] * eh[0] + un[:, 1] * eh[1]) - max_turn_rad
-            values[:, 6] += torch.where(last_ok & (exn > 1e-12), exn, 0)
-            near |= last_ok & ((exn - 1e-12).abs() <= 128 * torch.finfo(xy.dtype).eps)
+        total_cost = investment.sum(1)
+        for heading, first, rates in ((self.start_heading, True, self.start_prices),
+                                      (self.end_heading, False, self.end_prices)):
+            if heading is None:
+                continue
+            edge = unit[:, 0] if first else unit[rows, counts]
+            ok = (horizontal[:, 0] if first else horizontal[rows, counts]) > 0
+            angle = torch.atan2((heading[0] * edge[:, 1] - heading[1] * edge[:, 0]).abs(),
+                                heading[0] * edge[:, 0] + heading[1] * edge[:, 1])
+            excess = angle - max_turn_rad
+            values[:, 6] += torch.where(ok & (excess > 1e-12), excess, 0)
+            near |= ok & ((excess - 1e-12).abs() <= 128 * torch.finfo(xy.dtype).eps)
+            if rates is not None:
+                delta = angle - math.radians(pricing.straight_turn_limit_deg)
+                rate = torch.where(delta > TURN_TOL_RAD, rates[1], rates[0])
+                total_cost += torch.where(ok, rate, 0)
+                near |= ok & ((delta - TURN_TOL_RAD).abs() <= 128 * torch.finfo(xy.dtype).eps)
         within = point_valid & (points >= 0).all(-1) & (points[..., 0] <= p.frame.width) & (points[..., 1] <= p.frame.height)
         crossings = xy.new_zeros(horizontal.shape)
         if self._has_crossing_mask:
@@ -375,7 +380,7 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
                     hits = p.span_hits(a, b)
                     added[rows_in_tile, spans_in_tile] = torch.as_tensor(hits, device=xy.device, dtype=xy.dtype)
                 values[:, 7] += added.sum(1)
-        objectives = torch.stack((investment.sum(1), torch.where(spans_valid, spatial, 0).sum(1),
+        objectives = torch.stack((total_cost, torch.where(spans_valid, spatial, 0).sum(1),
             torch.where(spans_valid, crossings, 0).sum(1)), 1)
         if p.building_clearance_target_m is not None:
             if p.building_index.empty or not active_width:

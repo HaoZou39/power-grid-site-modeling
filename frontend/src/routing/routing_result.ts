@@ -85,7 +85,7 @@ export type RoutingSolution = {
 };
 
 export type RoutingViolationDetail = {
-  kind: "blocked" | "highrise_clearance" | "parallel_clearance" | "forbidden_crossing" | "span_excess" | "turn_excess" | "tower_overlap" | "outside" | "invalid_dem" | "invalid_geometry";
+  kind: "blocked" | "highrise_clearance" | "parallel_clearance" | "forbidden_crossing" | "span_excess" | "turn_excess" | "tower_overlap" | "outside" | "invalid_dem" | "invalid_geometry" | "self_intersection";
   tower?: number;
   towers?: number[];
   span?: number;
@@ -131,6 +131,8 @@ export function routingEndpointNotice(summary: Record<string, unknown> | null): 
       default: return (scope || "当前工程约束下起终点无法连通。") + "全场景放宽检查仍不连通，已提前结束选线。";
     }
   }
+  const checkpoint = (summary?.execution_details as {checkpoint?: {no_route_message?: unknown}} | undefined)?.checkpoint;
+  if (typeof checkpoint?.no_route_message === "string") return checkpoint.no_route_message;
   const names = summary?.unreachable_endpoints;
   if (summary?.stop_reason !== "endpoint_unreachable" || !Array.isArray(names)) return "";
   const labels: Record<string, string> = {
@@ -349,7 +351,7 @@ function readViolationDetails(route: RoutingSolution) {
       : item.kind === "highrise_clearance" ? spanOk(item.span) && [item.gap_m, item.limit_m].every(Number.isFinite) && typeof item.cluster_id === "string"
       : item.kind === "parallel_clearance" ? spanOk(item.span) && [item.gap_m, item.limit_m, item.angle_deg, item.limit_deg].every(Number.isFinite)
       : item.kind === "span_excess" ? spanOk(item.span) && Number.isFinite(item.length_m) && Number.isFinite(item.limit_m)
-      : (item.kind === "forbidden_crossing" || item.kind === "invalid_geometry") && spanOk(item.span);
+      : item.kind === "self_intersection" || ((item.kind === "forbidden_crossing" || item.kind === "invalid_geometry") && spanOk(item.span));
     if (!located) throw new Error("线路约束违反明细无效。");
   }
 }
@@ -509,6 +511,7 @@ function formatViolationDetails(details: readonly RoutingViolationDetail[], span
     ];
     lines.push(`高程无效：${places.join("、")}高程数据缺失或无效。`);
   }
+  if (grouped.has("self_intersection")) lines.push("卡口线路自身相交或重叠，请检查卡口顺序和塔位。");
   const broken = detailNumbers(grouped.get("invalid_geometry") ?? [], "span");
   if (broken.length) lines.push(`无效几何：第${broken.join("、")}档长度为0。`);
   return lines;

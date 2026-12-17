@@ -23,7 +23,7 @@ def _constraints(xy, radii, problem, solver):
     n = len(xy)
     m = n - 1
     c = problem.constraints
-    low, high = heading_bounds(xy, c.max_turn_deg)
+    low, high = heading_bounds(xy, c.max_turn_deg, problem.start_heading, problem.end_heading)
     if np.any(low > high):
         return None
     basis = sparse.eye(2 * n + m, format="csr")

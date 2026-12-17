@@ -88,6 +88,9 @@ class RoutingProblem:
     checkpoint: tuple[np.ndarray, np.ndarray] | None = None
     start_heading: np.ndarray | None = None
     end_heading: np.ndarray | None = None
+    # Only a checkpoint segment has a priced endpoint (straight, turn), in 万元.
+    start_tower_prices: tuple[float, float] | None = None
+    end_tower_prices: tuple[float, float] | None = None
     terrain_options: TerrainOptions | None = None
     _cached_pricing_terrain: tuple | None = field(default=None, repr=False, compare=False)
 

@@ -124,3 +124,24 @@ def test_backwards_prefix_uses_configured_angle_and_does_not_overlap():
     assert paths(1, 90)
     assert not paths(1, 89)
     assert not paths(2, 180)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_outlet_shortest_path_excludes_incompatible_last_heading(reverse):
+    from algorithms.routing.outlet_graph import OutletGraph
+
+    angle = np.radians(40.)
+    direction = np.array([np.cos(angle), np.sin(angle)])
+    p = make_problem(constraints=RoutingConstraints(18., .4, 45., 0., 0.))
+    if reverse:
+        p = replace(p, start=p.end, end=p.start, start_heading=-direction)
+    else:
+        p = replace(p, end_heading=direction)
+    cfg = settings()
+    grid = LandingGrid(CompiledRouteEvaluator(p), cfg.routing_global_recovery)
+    graph = OutletGraph(grid, cfg, dict(span_checks=0), lambda: None)
+    # The cheapest direct tail is invalid. The intermediate site makes the final approach legal.
+    lines = graph.tails(np.array([[15., 12.], [21., 8.]]), np.array([[10., 12., 15., 12.]]),
+                        p.start if reverse else p.end, 1., 123)
+    assert len(lines) == 1
+    np.testing.assert_equal(lines[0][-2], [21., 8.])

@@ -44,7 +44,7 @@ def _preceding(points, start, tail, path, minimum, span, cosine, first):
     return np.flatnonzero(keep)
 
 
-def _prefixes(start, points, tail, depth, c, check):
+def _prefixes(start, points, tail, depth, c, check, first_allowed=None):
     """Enumerate exactly depth towers in reverse, starting at the outlet."""
     cosine = math.cos(math.radians(c.max_turn_deg)) - 1e-12
     stack = [()]
@@ -56,6 +56,8 @@ def _prefixes(start, points, tail, depth, c, check):
             continue
         prev = _preceding(points, start, tail, np.asarray(path, dtype=np.int64),
                           2 * c.tower_radius_m, c.max_span_m, cosine, len(path) + 1 == depth)
+        if first_allowed is not None and len(path) + 1 == depth:
+            prev = prev[first_allowed[prev]]
         stack.extend(path + (j,) for j in prev[::-1])
 
 
@@ -63,11 +65,15 @@ def _join(graph, inside, tails, reverse):
     p = graph.p
     start = p.end if reverse else p.start
     reference = RouteEvaluator(p)
+    first_allowed = graph.approach_allowed(start, inside)
+    direct = graph.approach_allowed(start, np.asarray([tail[0] for tail in tails]))
     for depth in range(graph.extra.prefix_towers + 1):
-        for tail in tails:
+        for i, tail in enumerate(tails):
+            if depth == 0 and not direct[i]:
+                continue
             if len(tail) - 1 + depth > graph.grid.limits.max_route_towers:
                 continue
-            for xy in _prefixes(start, inside, tail, depth, p.constraints, graph.check):
+            for xy in _prefixes(start, inside, tail, depth, p.constraints, graph.check, first_allowed):
                 if reverse:
                     xy = xy[::-1]
                 if not graph.clear(xy[:-1], xy[1:]).all() or not shapely.is_simple(shapely.LineString(xy)):

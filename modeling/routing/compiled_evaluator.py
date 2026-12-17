@@ -99,7 +99,8 @@ class CompiledRouteEvaluator(RouteEvaluator):
     def _heading_args(self):
         sh, eh = self.problem.start_heading, self.problem.end_heading
         return (sh is not None, float(sh[0]) if sh is not None else 0., float(sh[1]) if sh is not None else 0.,
-                eh is not None, float(eh[0]) if eh is not None else 0., float(eh[1]) if eh is not None else 0.)
+                eh is not None, float(eh[0]) if eh is not None else 0., float(eh[1]) if eh is not None else 0.,
+                self.problem.start_tower_prices or (0., 0.), self.problem.end_tower_prices or (0., 0.))
 
     def evaluate(self, route, *, report=False, details=True, tower_types=None):
         if report or tower_types is not None or self.problem.checkpoint is not None:

@@ -162,3 +162,19 @@ def test_new_straight_towers_keep_their_type_after_wgs84_roundtrip():
         line = trial.points(p.start, p.end)
         rebuilt = np.array([p.frame.to_local(*p.frame.to_wgs84(point)) for point in line])
         assert turn_angles(rebuilt)[0] <= np.deg2rad(p.tower_pricing.straight_turn_limit_deg) + TURN_TOL_RAD
+
+
+@pytest.mark.parametrize("side", ["start", "end"])
+def test_fixed_turn_prices_and_heading_limits_guide_cheap_neighbor_search(side):
+    # A small bend can make the fixed tower straight without changing the movable tower's type.
+    angle = np.radians(4. if side == "start" else -4.)
+    p = replace(_problem(), **{side + "_heading": np.array([np.cos(angle), np.sin(angle)]),
+                               side + "_tower_prices": (65., 110.)})
+    p = replace(p, constraints=replace(p.constraints, max_turn_deg=5.))
+    original = Route([[110., 50.]])
+    sites = np.array([[110., 52.], [110., 48.]])
+    gains = _savings(p, original.points(p.start, p.end), np.zeros(1), np.array([1, 1]), sites, np.zeros(2))
+    assert gains[0] == 45. and gains[1] == -np.inf
+    candidate, value = _search(p, original, limit=2)[0]
+    assert candidate.towers[0, 1] > 50.
+    assert value.objectives[0] == 65. + p.tower_pricing.flat_straight_wan

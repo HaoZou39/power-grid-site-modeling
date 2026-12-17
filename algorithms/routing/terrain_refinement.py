@@ -4,6 +4,7 @@ import math
 from functools import lru_cache, partial
 
 import numpy as np
+from shapely.geometry import LineString
 
 from algorithms.routing.three_mode import horizontal_tortuosity
 from modeling.routing.geometry import (
@@ -61,6 +62,8 @@ class TowerTerrainRefiner:
                 return False
         local = points[max(first - 2, 0):last + 3]
         if np.any(turn_angles(local) > math.radians(problem.constraints.max_turn_deg) + 1e-12):
+            return False
+        if problem.checkpoint is not None and not LineString(points).is_simple:
             return False
         k = horizontal_tortuosity(points)
         return k is not None and (max_tortuosity is None or k <= max_tortuosity)
