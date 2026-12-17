@@ -93,10 +93,11 @@ class RunState:
     def checkpoint(self, message="正在执行 PILOT CPU 搜索"):
         self.report("evolution", message)
 
-    def remember(self):
-        for index, (route, checked) in enumerate(self.budget.records):
+    def remember(self, start=0, origin="reference"):
+        for index in range(start, len(self.budget.records)):
+            route, checked = self.budget.records[index]
             self.candidates[route.towers.tobytes()] = Candidate(route, checked, index)
-            self.origins[route.towers.tobytes()] = "reference"
+            self.origins[route.towers.tobytes()] = origin
 
     def score(self, route, window):
         checked = window.evaluate(route)

@@ -393,6 +393,25 @@
         "max_span_checks": 24000000,
         "max_route_towers": 256
     },
+    "routing_geometry_seed": {
+        "enabled": true,
+        "max_seconds": 3,
+        "seconds_per_guide": 0.5,
+        "edge_probes": 7,
+        "penalty": 2,
+        "noise": 0.12,
+        "graph_nodes": 2400,
+        "weights": [[1, 0, 0, 0], [0, 1, 0, 0], [0.5, 0.35, 0.1, 0.05], [0.2, 0.2, 0.6, 0], [0.3, 0.15, 0.05, 0.5], [0.7, 0.3, 0, 0], [0.25, 0.5, 0.25, 0], [0.25, 0.25, 0.25, 0.25]]
+    },
+    "routing_tube_decoder": {
+        "half_widths_m": [40, 80],
+        "steps_m": [4, 2, 1],
+        "max_nodes": 400,
+        "guide_points": 34,
+        "pocket_radius_m": 80,
+        "pocket_nodes": 108,
+        "seed": 99071
+    },
     "routing_safe_corridor": {
         "mode": "continuous",
         "precheck": "stop",

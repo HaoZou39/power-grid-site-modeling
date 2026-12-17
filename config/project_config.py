@@ -594,6 +594,60 @@ class RoutingGlobalRecoveryConfig:
 
 
 @dataclass(frozen=True)
+class RoutingGeometrySeedConfig:
+    enabled: bool
+    max_seconds: float
+    seconds_per_guide: float
+    edge_probes: int
+    penalty: float
+    noise: float
+    graph_nodes: int
+    weights: list[list[float]]
+
+    def __post_init__(self):
+        def nonnegative(value):
+            return type(value) in (float, int) and math.isfinite(value) and value >= 0
+
+        if (type(self.enabled) is not bool or type(self.graph_nodes) is not int or self.graph_nodes < 3
+                or type(self.edge_probes) is not int or self.edge_probes < 1
+                or not all(nonnegative(v) and v > 0 for v in (self.max_seconds, self.seconds_per_guide))
+                or not nonnegative(self.penalty) or not nonnegative(self.noise)):
+            raise ValueError("invalid routing_geometry_seed limits")
+        if (not isinstance(self.weights, list) or len(self.weights) < 2
+                or any(not isinstance(w, list) or len(w) != 4 or not all(map(nonnegative, w))
+                       or not math.isclose(sum(w), 1.) for w in self.weights)):
+            raise ValueError("routing_geometry_seed.weights requires four unit-sum weights per row")
+
+
+@dataclass(frozen=True)
+class RoutingTubeDecoderConfig:
+    half_widths_m: list[float]
+    steps_m: list[int]
+    max_nodes: int
+    guide_points: int
+    pocket_radius_m: float
+    pocket_nodes: int
+    seed: int
+
+    def __post_init__(self):
+        if not self.half_widths_m or any(type(w) not in (int, float) or not math.isfinite(w) or w <= 0
+                                         for w in self.half_widths_m):
+            raise ValueError("tube widths must be positive and finite")
+        if not self.steps_m or any(type(s) is not int or s < 1 for s in self.steps_m):
+            raise ValueError("tube steps must be positive integers")
+        if (sorted(set(self.half_widths_m)) != self.half_widths_m
+                or sorted(set(self.steps_m), reverse=True) != self.steps_m):
+            raise ValueError("tube widths must increase and sampling steps decrease")
+        if (type(self.max_nodes) is not int or self.max_nodes < 3
+                or type(self.guide_points) is not int or self.guide_points < 2
+                or type(self.pocket_nodes) is not int or self.pocket_nodes < 1
+                or type(self.pocket_radius_m) not in (int, float) or not math.isfinite(self.pocket_radius_m)
+                or self.pocket_radius_m <= 0
+                or type(self.seed) is not int or self.seed < 0):
+            raise ValueError("invalid tube sampling limits or seed")
+
+
+@dataclass(frozen=True)
 class RoutingSafeCorridorConfig:
     mode: str
     precheck: str
@@ -893,6 +947,8 @@ class ProjectConfig:
     routing_building_clearance_filter_m: float | None
     routing_recovery: RoutingRecoveryConfig
     routing_global_recovery: RoutingGlobalRecoveryConfig
+    routing_geometry_seed: RoutingGeometrySeedConfig
+    routing_tube_decoder: RoutingTubeDecoderConfig
     routing_safe_corridor: RoutingSafeCorridorConfig
     routing_detour: RoutingDetourConfig
     routing_result: RoutingResultConfig
@@ -973,6 +1029,8 @@ def load_project_config(path: str | Path) -> ProjectConfig:
         routing_building_clearance_filter_m=raw["routing_building_clearance_filter_m"],
         routing_recovery=RoutingRecoveryConfig(**raw["routing_recovery"]),
         routing_global_recovery=RoutingGlobalRecoveryConfig(**raw["routing_global_recovery"]),
+        routing_geometry_seed=RoutingGeometrySeedConfig(**raw["routing_geometry_seed"]),
+        routing_tube_decoder=RoutingTubeDecoderConfig(**raw["routing_tube_decoder"]),
         routing_safe_corridor=RoutingSafeCorridorConfig(**raw["routing_safe_corridor"]),
         routing_detour=RoutingDetourConfig(**raw["routing_detour"]),
         routing_result=RoutingResultConfig(**raw["routing_result"]),

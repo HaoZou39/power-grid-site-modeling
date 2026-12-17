@@ -77,14 +77,18 @@ def _try_chains(fast, settings, guides, stats, check, deadline):
     return None
 
 
-def additional_search(evaluator, settings, guides, remaining, notify, *, grid=None, seed=None):
-    """One deadline covers both the unrestricted A* pass and the subsequent corridor trials."""
+def additional_search(evaluator, settings, guides, remaining, notify, *, grid=None, seed=None, outlet_only=False):
+    """When a detour is already safe, only try its bounded alternative at the endpoint."""
     started = perf_counter()
-    deadline = started + remaining
     extra = settings.routing_safe_corridor
     limits = replace(settings.routing_recovery, max_seconds=min(remaining, settings.routing_recovery.max_seconds))
-    route, expanded = recover_strict_seed(evaluator, max_tortuosity=None, limits=limits, checkpoint=notify)
-    stats = dict(mode=extra.mode, expanded_recovery=expanded, status=expanded["status"])
+    deadline = started + (limits.max_seconds if outlet_only else remaining)
+    if outlet_only:
+        route = None
+        stats = dict(mode=extra.mode, outlet_only=True, max_seconds=limits.max_seconds, status="no_candidate")
+    else:
+        route, expanded = recover_strict_seed(evaluator, max_tortuosity=None, limits=limits, checkpoint=notify)
+        stats = dict(mode=extra.mode, expanded_recovery=expanded, status=expanded["status"])
     if route is not None:
         stats["method"] = "expanded"
     elif extra.mode in ("discrete", "continuous"):
@@ -112,11 +116,16 @@ def additional_search(evaluator, settings, guides, remaining, notify, *, grid=No
                 if xy is not None:
                     route = _evaluate_chain(fast, settings, stats, check, deadline, "outlet",
                                             stats["outlet"]["step_m"], xy)
-            if route is None:
+            if route is None and not outlet_only:
                 route = _try_chains(fast, settings, guides, stats, check, deadline)
+            if outlet_only:
+                check()
+                if stats.get("outlet", {}).get("status") == "budget_exhausted":
+                    stats["status"] = "budget_exhausted"
             if route is not None:
                 stats["status"] = "found"
         except SearchBudgetExhausted as exc:
+            route = None
             stats.update(status="budget_exhausted", budget=str(exc))
     stats["elapsed_s"] = perf_counter() - started
     return route, stats

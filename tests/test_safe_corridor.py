@@ -29,7 +29,8 @@ def test_full_map_pass_finds_real_detour_and_preserves_it(monkeypatch):
     cfg = settings(precheck="stop")
     short = cfg.routing_result.max_tortuosity
     steps = replace(cfg.routing_recovery, steps_m=[2])
-    cfg = replace(cfg, routing_recovery=steps)
+    cfg = replace(cfg, routing_recovery=steps,
+                  routing_geometry_seed=replace(cfg.routing_geometry_seed, enabled=False))
     ev = RouteEvaluator(p)
     assert recover_strict_seed(ev, max_tortuosity=short, limits=steps)[0] is None
     route, stats = recover_strict_seed(ev, max_tortuosity=None, limits=steps)

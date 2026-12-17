@@ -9,6 +9,50 @@ from .strict_seed import eligible, recover_strict_seed
 from .types import ENGINEERING_DISCONNECTED
 
 
+def _add_seeds(initial, evaluator, budget, routes, source):
+    """Commit new routes once and keep population, tensor inputs and PILOT identities in sync."""
+    existing = {r.towers.tobytes() for r, _ in budget.records}
+    fresh = []
+    for route in routes:
+        key = route.towers.tobytes()
+        if key not in existing:
+            fresh.append(route)
+            existing.add(key)
+    if not fresh:
+        return []
+    start = len(budget.records)
+    values = budget.window(source, len(fresh)).evaluate_many(fresh)
+    state = getattr(initial, "run_state", None)
+    if state is not None:
+        state.remember(start, source)
+    accepted = [(r, ev) for r, ev in zip(fresh, values) if eligible(evaluator.problem, r, ev)]
+    if not accepted:
+        return []
+    initial.candidates.extend(accepted)
+    largest = max(len(r.towers) for r, _ in accepted)
+    initial.bounds.upper = max(initial.bounds.upper, largest)
+    initial.bounds.initial_upper = max(initial.bounds.initial_upper, largest)
+
+    population = initial.population
+    if not population:
+        population.extend(Individual(r.towers, ev.objectives, ev.violation) for r, ev in accepted)
+    elif source == "initialization_recovery":
+        # Preserve the original tie-break for the single conventional recovery route.
+        slot = max(range(len(population)), key=lambda i: population[i].violation)
+        r, ev = accepted[0]
+        population[slot] = Individual(r.towers, ev.objectives, ev.violation)
+    else:
+        seen, slots = set(), []
+        for i, item in enumerate(population):
+            key = item.genes.tobytes()
+            slots.append((item.violation, key in seen, item.objectives[0], i))
+            seen.add(key)
+        replacements = sorted(accepted, key=lambda pair: tuple(pair[1].objectives[:2]))
+        for (_, _, _, i), (r, ev) in zip(sorted(slots, reverse=True), replacements):
+            population[i] = Individual(r.towers, ev.objectives, ev.violation)
+    return accepted
+
+
 def recover_initial_population(initial, evaluator, budget, report, *, seed=None):
     settings = load_default_config()
     limit = settings.routing_result.max_tortuosity
@@ -18,14 +62,45 @@ def recover_initial_population(initial, evaluator, budget, report, *, seed=None)
             and "global_injection" in state.config.pilot.enabled_mechanisms):
         state.detour_settings = settings
         state.diagnostics["local_detour_limits"] = asdict(settings.routing_detour)
-    if any(eligible(problem, route, checked, limit) for route, checked in budget.records):
+    short = any(eligible(problem, route, checked, limit) for route, checked in budget.records)
+    constrained = bool(problem.no_cross_zones or problem.building_cluster_zones)
+    if short and not (settings.routing_geometry_seed.enabled and constrained):
         return {"status": "skipped", "reason": "eligible_seed", "search_preferred_k": limit}
-    detour = any(eligible(problem, route, checked) for route, checked in budget.records)
+    detour = not short and any(eligible(problem, route, checked) for route, checked in budget.records)
 
     def checkpoint():
         report("initialization", progress_message)
 
     started = perf_counter()
+    geometry = None
+    first_detour_from_geometry = False
+    if settings.routing_geometry_seed.enabled:
+        from .geometry_seed.search import geometry_seeds
+
+        progress_message = "正在搜索不同绕障走廊，比较塔价、长度和跨越"
+        checkpoint()
+        seeds, geometry = geometry_seeds(problem, settings, seed, checkpoint)
+        checkpoint()
+        accepted = _add_seeds(initial, evaluator, budget, seeds, "geometry_seed")
+        geometry.update(accepted=len(accepted), trigger="restricted_zones" if constrained else "no_short_route")
+        if accepted:
+            best = min(accepted, key=lambda pair: tuple(pair[1].objectives[:2]))
+            geometry.update(best_cost_wan=float(best[1].objectives[0]), tower_count=len(best[0].towers))
+            report("initialization", f"多走廊搜索新增 {len(accepted)} 条合规候选，已纳入后续优化")
+        if short or any(eligible(problem, route, checked, limit) for route, checked in accepted):
+            result = dict(status="found" if accepted else "skipped", search_preferred_k=limit,
+                          selected_stage="geometry_seed" if accepted else None, geometry_seed=geometry,
+                          elapsed_s=perf_counter() - started)
+            if accepted:
+                result["tower_count"] = geometry["tower_count"]
+            else:
+                result["reason"] = "eligible_seed"
+            if detour:
+                result["retained_detour"] = True
+            return result
+        first_detour_from_geometry = bool(accepted) and not detour
+        detour = detour or first_detour_from_geometry
+
     progress_message = ("已保留合规绕行线，正在补搜更短的线路" if detour else
                         "初始线路均未达标，正在常规补搜可落塔且可跨越的绕行路线")
     checkpoint()
@@ -52,7 +127,8 @@ def recover_initial_population(initial, evaluator, budget, report, *, seed=None)
                 budget.stop_reason = ENGINEERING_DISCONNECTED
                 report("initialization", "放宽条件后全场景仍无法连通，提前结束选线")
                 return dict(status=ENGINEERING_DISCONNECTED, feasibility_check=precheck,
-                            default_recovery=stats, selected_stage=None, elapsed_s=perf_counter() - started)
+                            default_recovery=stats, geometry_seed=geometry, selected_stage=None,
+                            elapsed_s=perf_counter() - started)
         guides = []
         progress_message = "常规补搜未找到合格短线，正在全图搜索其他走廊和可落塔位置"
         checkpoint()
@@ -63,14 +139,20 @@ def recover_initial_population(initial, evaluator, budget, report, *, seed=None)
         if precheck:
             stats["feasibility_check"] = precheck
         remaining = extra.max_seconds - (precheck["elapsed_s"] if precheck else 0.)
+        outlet_only = first_detour_from_geometry and grid is not None and extra.mode in ("discrete", "continuous")
         if route is not None:
             selected_stage = "global"
-        elif not detour and extra.mode != "off" and remaining > 0:
-            progress_message = "短线未接通，正在取消曲折系数限制并扩大绕行搜索"
+        elif (not detour or outlet_only) and extra.mode != "off" and remaining > 0:
+            progress_message = ("已保留几何绕行线，正在限时补搜楼群窄口路线参与比价" if outlet_only else
+                                "短线未接通，正在取消曲折系数限制并扩大绕行搜索")
             checkpoint()
             from .corridor_recovery import additional_search
             route, additional = additional_search(search_evaluator, settings, guides, remaining, checkpoint,
-                                                  grid=grid, seed=seed)
+                                                  grid=grid, seed=seed, outlet_only=outlet_only)
+            if outlet_only and route is not None and any(
+                    r.towers.tobytes() == route.towers.tobytes() for r, _ in budget.records):
+                additional["status"] = "duplicate"
+                route = None
             stats.update(safe_corridor=additional, status=additional["status"])
             stats["added_seconds"] = additional["elapsed_s"] + (precheck["elapsed_s"] if precheck else 0.)
             if route is not None:
@@ -78,6 +160,10 @@ def recover_initial_population(initial, evaluator, budget, report, *, seed=None)
                 if additional.get("outlet", {}).get("status") == "found":
                     selected_stage = "outlet"
     stats.update(search_preferred_k=limit, selected_stage=selected_stage, elapsed_s=perf_counter() - started)
+    if geometry is not None:
+        stats["geometry_seed"] = geometry
+        if route is None and geometry["accepted"]:
+            stats.update(selected_stage="geometry_seed", tower_count=geometry["tower_count"])
     if detour:
         stats["retained_detour"] = True
         if route is None:
@@ -89,29 +175,12 @@ def recover_initial_population(initial, evaluator, budget, report, *, seed=None)
         report("initialization", message + "，继续使用原种群优化")
         return stats
 
-    window = budget.window("initialization_recovery", 1)
-    if state is None:
-        checked = window.evaluate(route)
-    else:
-        candidate = state.score(route, window)
-        checked = candidate.evaluation if candidate is not None else None
-    if checked is None or not eligible(problem, route, checked):
+    if not _add_seeds(initial, evaluator, budget, [route], "initialization_recovery"):
         stats["status"] = "evaluation_rejected"
         report("initialization", "补充路线未通过搜索评价，继续使用原种群优化")
         return stats
 
-    # PILOT evolves selected individuals; the standard tensor driver selects from
-    # all ordered candidate entries. Preserve the existing inputs to both paths.
-    individual = Individual(route.towers, checked.objectives, checked.violation)
-    if initial.population:
-        slot = max(range(len(initial.population)), key=lambda i: initial.population[i].violation)
-        initial.population[slot] = individual
-    else:
-        initial.population.append(individual)
-    initial.candidates.append((route, checked))
     count = len(route.towers)
-    initial.bounds.upper = max(initial.bounds.upper, count)
-    initial.bounds.initial_upper = max(initial.bounds.initial_upper, count)
     stats["tower_count"] = count
     report("initialization", f"补充搜索找到一条含 {count} 基塔的合格线路，已纳入后续优化")
     return stats

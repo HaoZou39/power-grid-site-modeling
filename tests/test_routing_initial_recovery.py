@@ -63,6 +63,10 @@ def test_normal_initialization_skips_the_planner(monkeypatch):
 
 @pytest.mark.parametrize("backend", ["numpy", "tensor", "pilot_tensor"])
 def test_recovered_route_reaches_real_evolution_and_exact_archive(monkeypatch, backend):
+    # Exercise the original one-route fallback in isolation.
+    cfg = initial_recovery.load_default_config()
+    monkeypatch.setattr(initial_recovery, "load_default_config", lambda: replace(
+        cfg, routing_geometry_seed=replace(cfg.routing_geometry_seed, enabled=False)))
     p = make_problem(no_cross_zones=[[[12, 4], [18, 4], [18, 14], [12, 14]]])
     initial_route = Route(np.empty((0, 2)))
     assert not RouteEvaluator(p).evaluate(initial_route).is_feasible
@@ -94,7 +98,11 @@ def test_recovered_route_reaches_real_evolution_and_exact_archive(monkeypatch, b
 
 
 @pytest.mark.parametrize("gate", ["tortuosity", "building_clearance"])
-def test_try_short_seed_while_retaining_the_eligible_detour(monkeypatch, gate):
+@pytest.mark.parametrize("geometry", [True, False])
+def test_try_short_seed_while_retaining_the_eligible_detour(monkeypatch, gate, geometry):
+    cfg = initial_recovery.load_default_config()
+    monkeypatch.setattr(initial_recovery, "load_default_config", lambda: replace(
+        cfg, routing_geometry_seed=replace(cfg.routing_geometry_seed, enabled=geometry)))
     landuse = np.zeros((32, 32), dtype=np.int32)
     if gate == "building_clearance":
         landuse[10, 15] = 2
@@ -110,7 +118,8 @@ def test_try_short_seed_while_retaining_the_eligible_detour(monkeypatch, gate):
         assert result.execution["initialization_recovery"]["retained_detour"]
         assert result.evaluations[0].is_feasible
     assert result.execution["initialization_recovery"]["status"] == "found"
-    assert result.execution["phase_evaluations"]["initialization_recovery"] == 1
+    phase = "geometry_seed" if geometry else "initialization_recovery"
+    assert result.execution["phase_evaluations"][phase] == 1
 
 
 def test_search_continues_after_unsuccessful_recovery(monkeypatch):
@@ -144,7 +153,8 @@ def test_cascade_after_default_miss(monkeypatch, enabled):
     p = make_problem(no_cross_zones=[[[12, 4], [18, 4], [18, 14], [12, 14]]])
     observed = fixed_initial_route(monkeypatch, Route(np.empty((0, 2))))
     settings = initial_recovery.load_default_config()
-    settings = replace(settings, routing_global_recovery=replace(settings.routing_global_recovery, enabled=enabled))
+    settings = replace(settings, routing_global_recovery=replace(settings.routing_global_recovery, enabled=enabled),
+                       routing_geometry_seed=replace(settings.routing_geometry_seed, enabled=False))
     monkeypatch.setattr(initial_recovery, "load_default_config", lambda: settings)
     calls = []
 
