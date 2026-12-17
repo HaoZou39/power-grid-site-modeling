@@ -23,22 +23,16 @@ def bounded_png(content: bytes, max_size_px: int) -> bytes:
 def study_domain_png(content: bytes, frame: dict[str, Any] | None) -> bytes:
     """Crop a full display-grid PNG to the study domain window. ``None`` frames are not cropped."""
 
-    from PIL import Image
-    from PIL.PngImagePlugin import PngImageFile
-
-    from data_tools.display_grid import display_grid
-
     if frame is None:
         return content
-    full = display_grid(frame)
-    col, row, width, height = frame["study_domain"]["window"]
+
+    from PIL.PngImagePlugin import PngImageFile
+    from data_tools.display_grid import study_domain_image
+
     with PngImageFile(BytesIO(content)) as image:
-        if image.size != (full["width"], full["height"]):
-            raise ValueError(f"map image {image.size} does not match the scene display grid {(full['width'], full['height'])}")
-        if (col, row, width, height) == (0, 0, *image.size):
+        cropped = study_domain_image(image, frame)
+        if cropped is image:
             return content
         output = BytesIO()
-        # A same-resolution box resize is an exact crop, without crop's global pixel guard.
-        image.resize((width, height), Image.Resampling.NEAREST,
-                     box=(col, row, col + width, row + height)).save(output, format="PNG")
+        cropped.save(output, format="PNG")
         return output.getvalue()

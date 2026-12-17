@@ -1,5 +1,8 @@
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 import json
+import os
+import threading
 
 import numpy as np
 from fastapi.testclient import TestClient
@@ -94,3 +97,80 @@ def test_terrain_classification_overlay_crops_to_study_domain(monkeypatch, tmp_p
     response = client.get("/api/v1/scenes/utm50/terrain-classification-overlay", params={"mountain_slope_deg": 15.0})
     assert response.status_code == 200
     assert Image.open(BytesIO(response.content)).size == (expected_w, expected_h)
+
+
+def test_adjusting_slope_reuses_only_the_current_dem_features(tmp_path, monkeypatch):
+    import modeling.routing.terrain_classification as tc
+    from experiments.scene_overlays import terrain_classification_png
+
+    scene, dem, landuse = _write_scene(tmp_path)
+    calls = []
+    prepare = tc.prepare_terrain_features
+
+    def count(*args):
+        calls.append(1)
+        return prepare(*args)
+
+    monkeypatch.setattr(tc, "prepare_terrain_features", count)
+    low = terrain_classification_png("demo", 10., tmp_path)
+    assert terrain_classification_png("demo", 40., tmp_path) != low
+    assert len(calls) == 1
+    np.save(scene / "landuse_1m.npy", np.full_like(landuse, 5))
+    assert terrain_classification_png("demo", 10., tmp_path) != low
+    assert len(calls) == 1
+    restored = scene / "restored.npy"
+    np.save(restored, landuse)
+    restored.replace(scene / "landuse_1m.npy")
+    path = scene / "dem_1m.npy"
+    old = path.stat()
+    np.save(path, np.zeros_like(dem))
+    os.utime(path, ns=(old.st_atime_ns, old.st_mtime_ns))
+    flat = terrain_classification_png("demo", 10., tmp_path)
+    assert not np.asarray(Image.open(BytesIO(flat))).any()
+    assert len(calls) == 2
+    other, _, _ = _write_scene(tmp_path, "other")
+    assert terrain_classification_png(other.name, 10., tmp_path) == low
+    assert len(calls) == 3
+
+
+def test_cached_display_png_matches_original_crop_then_bound(tmp_path):
+    from backend.app.api.map_images import bounded_png, study_domain_png
+    from experiments.scene_files import scene_frame_info
+    from experiments.scene_overlays import terrain_classification_png
+
+    scene, _, _ = _write_scene(tmp_path, shape=(128, 141))
+    for easting in (800000., 340000.):
+        dem = {"reference_crs": "EPSG:32650", "shape": [128, 141],
+               "target_transform": [1., 0., easting, 0., -1., 3050000.]}
+        (scene / "data_metadata.json").write_text(json.dumps({"dem": dem}))
+        frame = scene_frame_info(scene)
+        original = terrain_classification_png(scene.name, 10., tmp_path)
+        for limit in (65, 4096):
+            expected = bounded_png(study_domain_png(original, frame), limit)
+            display = terrain_classification_png(scene.name, 10., tmp_path, max_size_px=limit)
+            assert display == expected
+            assert terrain_classification_png(scene.name, 10., tmp_path, max_size_px=limit) is display
+
+
+def test_simultaneous_display_requests_share_one_render(tmp_path, monkeypatch):
+    import modeling.routing.terrain_classification as tc
+    from experiments.scene_overlays import terrain_classification_png
+
+    scene, _, _ = _write_scene(tmp_path)
+    barrier = threading.Barrier(4)
+    renders = []
+    classify = tc.classify_terrain_features
+
+    def count(*args):
+        renders.append(1)
+        return classify(*args)
+
+    def render(_):
+        barrier.wait(timeout=5)
+        return terrain_classification_png(scene.name, 10., tmp_path, max_size_px=32)
+
+    monkeypatch.setattr(tc, "classify_terrain_features", count)
+    with ThreadPoolExecutor(max_workers=barrier.parties) as pool:
+        images = list(pool.map(render, range(barrier.parties)))
+    assert len(renders) == 1
+    assert all(image is images[0] for image in images)

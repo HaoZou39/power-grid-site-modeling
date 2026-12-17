@@ -11,7 +11,7 @@ from collections import OrderedDict
 from dataclasses import asdict
 from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -20,6 +20,9 @@ from experiments.scene_files import (
     SCENE_METADATA, ensure_scene_readable, read_scene_json, scene_directory, scene_frame_info, scenes_root,
 )
 from experiments.scene_lock import scene_write_lock
+
+if TYPE_CHECKING:
+    from modeling.routing.terrain_classification import TerrainFeatures
 
 
 OBSTACLE_OVERLAY = "obstacle_overlay.png"
@@ -31,6 +34,7 @@ _TERRAIN_CACHE_MAX_BYTES = 96 * 1024 * 1024
 _TERRAIN_LOCK = threading.Lock()
 _TERRAIN_CACHE: OrderedDict[tuple[Any, ...], bytes] = OrderedDict()
 _TERRAIN_INFLIGHT: dict[tuple[Any, ...], dict[str, Any]] = {}
+_TERRAIN_FEATURES: dict[tuple[Any, ...], TerrainFeatures] = {}
 
 
 def write_obstacle_overlay(scene_dir: Path) -> Path:
@@ -121,11 +125,11 @@ def construction_feasibility_png(
     return render_construction_feasibility_png(scene_name, form, root)
 
 
-def _file_signature(path: Path) -> tuple[int, int, int] | None:
+def _file_signature(path: Path) -> tuple[int, int, int, int] | None:
     if not path.is_file():
         return None
     stat = path.stat()
-    return (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+    return (stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
 
 
 def _remember_terrain_png(key: tuple[Any, ...], content: bytes) -> None:
@@ -141,13 +145,16 @@ def terrain_classification_png(
     scene_name: str,
     mountain_slope_deg: float | None = None,
     root: str | Path | None = None,
+    *,
+    max_size_px: int | None = None,
 ) -> bytes:
     """Render routing DEM + 1 m semantic mountain mask (1 -> warm orange, 0/2 -> transparent)."""
 
     from PIL import Image
     from config.project_config import load_default_config
-    from data_tools.display_grid import project_landuse_classes
-    from modeling.routing.terrain_classification import classify_dem_semantic_terrain
+    from data_tools.display_grid import project_landuse_classes, study_domain_image
+    from experiments.compute_resources import available_cpu_count
+    from modeling.routing.terrain_classification import classify_terrain_features, prepare_terrain_features
 
     cfg = load_default_config()
     slope = float(cfg.routing_tower_pricing.mountain_slope_deg if mountain_slope_deg is None else mountain_slope_deg)
@@ -170,14 +177,8 @@ def terrain_classification_png(
                 raise FileNotFoundError(f"场景 {scene_name} 缺少 dem_1m.npy")
             if not landuse_path.is_file():
                 raise FileNotFoundError(f"场景 {scene_name} 缺少 landuse_1m.npy")
-            key = (
-                str(scene_dir.resolve()),
-                _file_signature(dem_path),
-                _file_signature(landuse_path),
-                _file_signature(scene_dir / SCENE_METADATA),
-                slope,
-                cfg_sig,
-            )
+            dem_key = (str(scene_dir.resolve()), _file_signature(dem_path), cfg_sig)
+            key = (dem_key, _file_signature(landuse_path), _file_signature(scene_dir / SCENE_METADATA), slope, max_size_px)
             with _TERRAIN_LOCK:
                 cached = _TERRAIN_CACHE.get(key)
                 if cached is not None:
@@ -203,15 +204,30 @@ def terrain_classification_png(
             raise ValueError(f"DEM must be a non-empty 2D array, got {dem.shape}")
         if landuse.shape != dem.shape:
             raise ValueError(f"landuse shape {landuse.shape} does not match DEM shape {dem.shape}")
-        terrain = classify_dem_semantic_terrain(dem, landuse, slope, terrain_cfg)
-        mountain = (terrain == 1).astype(np.uint8)
+        with _TERRAIN_LOCK:
+            features = _TERRAIN_FEATURES.get(dem_key)
+        if features is None:
+            features = prepare_terrain_features(dem, terrain_cfg)
+            if features is not None and features.nbytes <= _TERRAIN_CACHE_MAX_BYTES:
+                with _TERRAIN_LOCK:
+                    _TERRAIN_FEATURES.clear()
+                    _TERRAIN_FEATURES[dem_key] = features
+        terrain = classify_terrain_features(dem, landuse, slope, terrain_cfg, features)
+        mountain = (terrain == 1).view(np.uint8)
         if frame is not None and frame["crs"] != "EPSG:3857":
-            mountain = project_landuse_classes(mountain, frame)
+            threads = min(cfg.routing.cpu_threads, available_cpu_count())
+            mountain = project_landuse_classes(mountain, frame, num_threads=threads)
         image = Image.fromarray(mountain, mode="P")
         image.putpalette([0, 0, 0, *_TERRAIN_MOUNTAIN_COLOR[:3]])
         image.info["transparency"] = bytes((0, _TERRAIN_MOUNTAIN_COLOR[3]))
+        original_size = image.size
+        if max_size_px is not None:
+            image = study_domain_image(image, frame)
+            if max(image.size) > max_size_px:
+                image.thumbnail((max_size_px, max_size_px), Image.Resampling.NEAREST)
         output = BytesIO()
-        image.save(output, format="PNG", compress_level=1)
+        # Match the previous raw PNG and Pillow's default for re-encoded crops.
+        image.save(output, format="PNG", compress_level=1 if image.size == original_size else 6)
         content = output.getvalue()
         with _TERRAIN_LOCK:
             _remember_terrain_png(key, content)

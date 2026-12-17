@@ -40,7 +40,23 @@ def project_overlay_rgba(rgba: np.ndarray, frame: dict) -> np.ndarray:
     return np.moveaxis(destination, 0, -1)
 
 
-def project_landuse_classes(classes: np.ndarray, frame: dict) -> np.ndarray:
+def study_domain_image(image, frame: dict | None):
+    """Crop a PIL image at display resolution without changing the global pixel guard."""
+    from PIL import Image
+
+    if frame is None:
+        return image
+    full = display_grid(frame)
+    if image.size != (full["width"], full["height"]):
+        raise ValueError(f"map image {image.size} does not match the scene display grid {(full['width'], full['height'])}")
+    col, row, width, height = frame["study_domain"]["window"]
+    if (col, row, width, height) == (0, 0, *image.size):
+        return image
+    return image.resize((width, height), Image.Resampling.NEAREST,
+                        box=(col, row, col + width, row + height))
+
+
+def project_landuse_classes(classes: np.ndarray, frame: dict, *, num_threads: int = 1) -> np.ndarray:
     """Nearest-neighbour class ids on the map grid. Class 0 stays a real background."""
 
     if classes.ndim != 2 or classes.size == 0:
@@ -62,5 +78,5 @@ def project_landuse_classes(classes: np.ndarray, frame: dict) -> np.ndarray:
     reproject(source, destination,
               src_transform=Affine(*frame["transform"]), src_crs=frame["crs"],
               dst_transform=Affine(*target["transform"]), dst_crs=target["crs"],
-              resampling=Resampling.nearest)
+              resampling=Resampling.nearest, num_threads=num_threads)
     return destination

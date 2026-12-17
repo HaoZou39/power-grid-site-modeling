@@ -250,7 +250,7 @@ API 层不读取算法代码，Worker 不处理 HTTP，插件不读取数据库�
 - `GET /api/v1/scenes/{scene_id}/obstacle-overlay`
 - `GET /api/v1/scenes/{scene_id}/map-layers`
 - `GET /api/v1/scenes/{scene_id}/dem-overlay`
-- `GET /api/v1/scenes/{scene_id}/terrain-classification-overlay`（选线山地/平地判定只读参考图，接受 `mountain_slope_deg`）
+- `GET /api/v1/scenes/{scene_id}/terrain-classification-overlay`（选线山地/平地判定只读参考图，接受 `mountain_slope_deg`）。进程内按场景、DEM、用地、网格元数据、判定配置、坡度与显示尺寸缓存完成投影、研究区裁剪和最近邻缩放的 PNG。文件版本同时检查文件标识、大小、修改时间和状态变更时间。相同请求共用计算，响应保持 `no-store`。调坡度时复用同一 DEM 和判定配置的只读粗网格特征，仅留最近一组，受内存上限约束且不写场景文件。仅地形预览对最近邻重投影使用可用的选线计算线程，在同一张调色板图上依次完成研究区裁剪和限长边缩放，最后仅编码一次。未指定显示尺寸的内部调用仍返回完整图。
 - `GET /api/v1/scenes/{scene_id}/road-segments`
 - `GET /api/v1/scenes/{scene_id}/admin-boundaries`
 - `POST /api/v1/scenes/{scene_id}/data-import/preview`（multipart：可选 farmland、roads，外部道路须 provider）

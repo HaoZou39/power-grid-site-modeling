@@ -917,7 +917,8 @@ d_i = \sqrt{(x_{i+1}-x_i)^2 + (y_{i+1}-y_i)^2} \leq D_{\max}
 - `dem_semantic_fusion`（新版及按新工程规则升级任务默认）：
   1. **粗网格有效值归一化平滑**：按 `routing_terrain_classification.coarse_step_m`（4 m）下采样 DEM，先对有限高程掩膜做高斯归一化平滑（`smooth_sigma_m`），避免 30 m 原始 DEM 重采样阶梯锯齿与 `NaN` 缺测向外扩散，再求宏观坡度。
   2. **多尺度谷底相对高差**：在 `valley_step_m`（16 m）网格上按 `valley_scales_m` 多个半径提取局部谷底最小值并平滑，计算各尺度相对高差与高差门槛比值的最大值 `E`。`E >= 1` 判定处于抬升山体基座上，覆盖山顶缓台、宽山脊、高山梯田及图幅边缘山体。
-  3. **山脚过渡带 1 m 语义边界融合**：水体（类 5）恒为平地（`0`）；在山脚过渡带（`E < foothill_relief_ratio`）内，自然/林地（类 4）在宏观坡度达到 `max(0, mountain_slope_deg - natural_slope_offset_deg)` 且满足局部微高差或核心坡度 `mountain_slope_deg` 时判山地（`1`），非自然类（类 `0/1/2/3`）须达到陡坡 `mountain_slope_deg + non_natural_slope_offset_deg` 才判山地；当 `E >= foothill_relief_ratio` 时保留山体判定，不因高山梯田或山顶建筑挖洞。原始 1 m `dem` 非有限格仍记为未知（`2`）。
+     每个整数半径的圆按行拆成水平弦，半弦长取 `floor(sqrt(r² - dy²))`。各尺度共用一份行区间最小值稀疏表，两段等长的二次幂区间覆盖整条弦，按行取最小值。边界沿用最近像元延拓，缺测点在最小值计算中取正无穷。
+  3. **山脚过渡带 1 m 语义边界融合**：水体（类 5）恒为平地（`0`）；在山脚过渡带（`E < foothill_relief_ratio`）内，自然/林地（类 4）在宏观坡度达到 `max(0, mountain_slope_deg - natural_slope_offset_deg)` 且满足局部微高差或核心坡度 `mountain_slope_deg` 时判山地（`1`），非自然类（类 `0/1/2/3`）须达到陡坡 `mountain_slope_deg + non_natural_slope_offset_deg` 才判山地；当 `E >= foothill_relief_ratio` 时保留山体判定，不因高山梯田或山顶建筑挖洞。原始 1 m `dem` 非有限格仍记为未知（`2`）。并行按行执行双线性插值和分类，保持先水平后垂直的 float32 运算顺序与阈值比较，禁用浮点快速重排。
   4. **塔心像元取地形**：新增塔计价时按塔心所在 1 m 像元 `pricing_terrain[floor(y), floor(x)]` 判平地/山地（边界 `[0, width] × [0, height]` 贴边夹回最后有效格），消除控制圆在山脚的 10 m 外扩；`tower_radius_m` 控制圆仍检查 DEM 及原始 1 m 坡度完整性。即使缺值在圆外，只要使圆内的坡度无法计算，所有评价器都判为高程无效。有效塔位将局部最大坡度记入报告 `max_slope_deg`。参考、编译 CPU、张量评价器与塔位精修器统一使用此 `pricing_terrain` 口径。
   5. **参数与缓存**：融合超参数集中定义在 `config/default_config.json` 的 `routing_terrain_classification`，不向前端表单暴露；核心坡度分界联动 `mountain_slope_deg`。该只读地形栅格随 `dem_1m.npy`、`landuse_1m.npy` 内容及 `mountain_slope_deg` 变化而重算，不复用旧模式结果。
 - `disk_max_slope`（未记录 `terrain_classification_mode` 的历史实验、收藏与兼容测试保留）：沿用控制圆内 1 m 原始 DEM 最大坡度达到 `mountain_slope_deg` 即判山地的旧口径。

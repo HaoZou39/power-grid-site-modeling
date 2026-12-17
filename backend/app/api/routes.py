@@ -1142,7 +1142,6 @@ def router() -> APIRouter:
         mountain_slope_deg: float | None = Query(default=None, ge=0.0, le=90.0),
     ) -> Response:
         from experiments.scene_overlays import terrain_classification_png
-        from experiments.scene_store import scene_frame_info
 
         if mountain_slope_deg is not None and not math.isfinite(mountain_slope_deg):
             raise HTTPException(
@@ -1150,14 +1149,11 @@ def router() -> APIRouter:
                 detail={"code": "terrain_classification_overlay_rejected", "message": "mountain_slope_deg 必须是有限数值"},
             )
 
-        def render():
-            content = terrain_classification_png(scene_id, mountain_slope_deg)
-            return content, scene_frame_info(_scene_directory(scene_id))
-
         try:
-            content, frame = await asyncio.to_thread(_compute_scene, request, scene_id, render)
             content = await asyncio.to_thread(
-                lambda: bounded_png(study_domain_png(content, frame), load_default_config().data.display_max_size_px))
+                _compute_scene, request, scene_id, terrain_classification_png, scene_id, mountain_slope_deg,
+                max_size_px=load_default_config().data.display_max_size_px,
+            )
         except FileNotFoundError as exc:
             raise HTTPException(
                 status_code=404,

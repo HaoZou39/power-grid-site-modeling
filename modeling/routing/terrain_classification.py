@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 import math
 
 import numpy as np
-from scipy.ndimage import distance_transform_edt, gaussian_filter, minimum_filter
+from numba import get_num_threads, njit
+from scipy.ndimage import distance_transform_edt, gaussian_filter
 
 from config.project_config import RoutingTerrainClassificationConfig, load_default_config
 
@@ -19,6 +23,34 @@ def _fill_nonfinite(grid: np.ndarray, valid: np.ndarray) -> np.ndarray:
     return grid[tuple(indices)]
 
 
+def _disk_minima(grid: np.ndarray, radii: list[int]) -> Iterator[np.ndarray]:
+    """Exact nearest-edge disk erosion for all valley scales, on finite values or +inf."""
+    h, w = grid.shape
+    pad_y, pad_x = min(max(radii), h - 1), min(max(radii), w - 1)
+    table = [np.pad(grid, ((pad_y, pad_y), (pad_x, pad_x)), mode="edge")]
+    # Level k stores the minimum of 2**k consecutive columns. Prefer the first pixel on ties.
+    step = 1
+    while step <= pad_x:
+        last = table[-1]
+        table.append(np.minimum(last[:, step:], last[:, :-step]))
+        step *= 2
+
+    chord = np.empty_like(grid)
+    for radius in radii:
+        out = np.full_like(grid, np.inf)
+        for dy in range(-radius, radius + 1):
+            dx = min(pad_x, math.isqrt(radius * radius - dy * dy))
+            length = 2 * dx + 1
+            level = length.bit_length() - 1
+            start = pad_y + min(pad_y, max(-pad_y, dy))
+            band = table[level][start:start + h]
+            left = pad_x - dx
+            right = left + length - (1 << level)
+            np.minimum(band[:, right:right + w], band[:, left:left + w], out=chord)
+            np.minimum(chord, out, out=out)
+        yield out
+
+
 def _bilinear_weights(length: int, stride: float, coarse_length: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     coords = np.clip(np.arange(length, dtype=np.float64) / stride, 0.0, max(0, coarse_length - 1))
     i0 = np.floor(coords).astype(np.intp)
@@ -27,18 +59,76 @@ def _bilinear_weights(length: int, stride: float, coarse_length: int) -> tuple[n
     return i0, i1, frac
 
 
-def _bilinear_chunk(
-    grid: np.ndarray,
-    ry0: np.ndarray,
-    ry1: np.ndarray,
-    fy: np.ndarray,
-    cx0: np.ndarray,
-    cx1: np.ndarray,
-    fx: np.ndarray,
-) -> np.ndarray:
-    top = grid[ry0][:, cx0] * (1.0 - fx) + grid[ry0][:, cx1] * fx
-    bottom = grid[ry1][:, cx0] * (1.0 - fx) + grid[ry1][:, cx1] * fx
-    return (top * (1.0 - fy)[:, None] + bottom * fy[:, None]).astype(np.float32, copy=False)
+@njit(inline="always")
+def _bilinear_pixel(grid, rows, cols, y, x):
+    y0, y1, fy = rows[0][y], rows[1][y], rows[2][y]
+    x0, x1, fx = cols[0][x], cols[1][x], cols[2][x]
+    # Keep each operation float32, in the same order as the NumPy array expressions.
+    wx, wy = np.float32(1) - fx, np.float32(1) - fy
+    top = grid[y0, x0] * wx + grid[y0, x1] * fx
+    bottom = grid[y1, x0] * wx + grid[y1, x1] * fx
+    return top * wy + bottom * fy
+
+
+@njit(nogil=True)
+def _fuse_rows(start, stop, terrain, dem, landuse, slopes, ratios, reliefs, cy, cx, vy, vx,
+               core, natural, non_natural, foothill_ratio, foothill_relief):
+    for y in range(start, stop):
+        for x in range(dem.shape[1]):
+            if not np.isfinite(dem[y, x]):
+                terrain[y, x] = 2
+                continue
+            land = landuse[y, x]
+            if land == 5:
+                terrain[y, x] = 0
+                continue
+            ratio = _bilinear_pixel(ratios, vy, vx, y, x)
+            if ratio >= foothill_ratio or (land == 4 and ratio >= 1):
+                terrain[y, x] = 1
+                continue
+            slope = _bilinear_pixel(slopes, cy, cx, y, x)
+            if land == 4:
+                terrain[y, x] = slope >= natural and (
+                    slope >= core or _bilinear_pixel(reliefs, vy, vx, y, x) >= foothill_relief
+                )
+            else:
+                terrain[y, x] = slope >= non_natural
+
+
+def _kernel_grid(grid: np.ndarray) -> np.ndarray:
+    # Numba requires native byte order and cannot read float16 arrays.
+    dtype = np.float32 if grid.dtype.type is np.float16 else grid.dtype.type
+    return np.asarray(grid, dtype=dtype)
+
+
+def _fuse_terrain(dem: np.ndarray, landuse: np.ndarray, *args) -> np.ndarray:
+    # A GIL-free serial kernel on disjoint rows keeps first-call compilation short.
+    out = np.empty(dem.shape, dtype=np.uint8)
+    inputs = (out, _kernel_grid(dem), _kernel_grid(landuse), *args)
+    workers = min(get_num_threads(), load_default_config().routing.cpu_threads, len(dem))
+    if workers == 1:
+        _fuse_rows(0, len(dem), *inputs)
+    else:
+        rows = math.ceil(len(dem) / workers)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            tasks = [pool.submit(_fuse_rows, y, min(y + rows, len(dem)), *inputs)
+                     for y in range(0, len(dem), rows)]
+            for task in tasks:
+                task.result()
+    return out
+
+
+@dataclass(frozen=True)
+class TerrainFeatures:
+    step: int
+    valley_step: float
+    slope: np.ndarray
+    ratio: np.ndarray
+    relief: np.ndarray
+
+    @property
+    def nbytes(self) -> int:
+        return self.slope.nbytes + self.ratio.nbytes + self.relief.nbytes
 
 
 def classify_dem_semantic_terrain(
@@ -61,10 +151,15 @@ def classify_dem_semantic_terrain(
         raise ValueError("mountain_slope_deg must be in [0, 90]")
 
     cfg = load_default_config().routing_terrain_classification if config is None else config
+    features = prepare_terrain_features(dem_arr, cfg)
+    return classify_terrain_features(dem_arr, lu_arr, mountain_slope_deg, cfg, features)
+
+
+def prepare_terrain_features(dem_arr: np.ndarray, cfg: RoutingTerrainClassificationConfig) -> TerrainFeatures | None:
+    """Coarse DEM-only grids. Never retain the full-resolution scene in the feature cache."""
     height, width = dem_arr.shape
-    terrain = np.full((height, width), 2, dtype=np.uint8)
     if min(height, width) < 2:
-        return terrain
+        return None
 
     step = cfg.coarse_step_m
     if min(height // step, width // step) < 2:
@@ -72,7 +167,7 @@ def classify_dem_semantic_terrain(
     dem_c = np.asarray(dem_arr[::step, ::step], dtype=np.float64)
     valid_c = np.isfinite(dem_c)
     if not valid_c.any():
-        return terrain
+        return None
 
     sigma_c = cfg.smooth_sigma_m / step
     weights_c = gaussian_filter(valid_c.astype(np.float64), sigma=sigma_c, mode="nearest")
@@ -92,11 +187,10 @@ def classify_dem_semantic_terrain(
     elev_ratio_v = np.zeros_like(dem_v, dtype=np.float64)
     local_relief_v = np.zeros_like(dem_v, dtype=np.float64)
     sorted_scales = sorted(cfg.valley_scales_m, key=lambda item: item[0])
-    for scale_index, (radius_m, relief_thresh_m) in enumerate(sorted_scales):
-        r_px = max(1, int(round(radius_m / eff_step_v)))
-        yy, xx = np.ogrid[-r_px:r_px + 1, -r_px:r_px + 1]
-        footprint = (xx * xx + yy * yy) <= r_px * r_px
-        valley = minimum_filter(dem_v_for_min, footprint=footprint, mode="nearest")
+    radii = [max(1, round(radius / eff_step_v)) for radius, _ in sorted_scales]
+    for scale_index, valley in enumerate(_disk_minima(dem_v_for_min, radii)):
+        r_px = radii[scale_index]
+        relief_thresh_m = sorted_scales[scale_index][1]
         valley_valid = np.isfinite(valley)
         sigma_v = max(1.0, r_px / 3.0)
         vw = gaussian_filter(valley_valid.astype(np.float64), sigma=sigma_v, mode="nearest")
@@ -110,36 +204,27 @@ def classify_dem_semantic_terrain(
     elev_ratio_v = _fill_nonfinite(elev_ratio_v, valid_v).astype(np.float32)
     local_relief_v = _fill_nonfinite(local_relief_v, valid_v).astype(np.float32)
 
-    cy0, cy1, cfy = _bilinear_weights(height, float(step), dem_c.shape[0])
-    cx0, cx1, cfx = _bilinear_weights(width, float(step), dem_c.shape[1])
-    vy0, vy1, vfy = _bilinear_weights(height, eff_step_v, dem_v.shape[0])
-    vx0, vx1, vfx = _bilinear_weights(width, eff_step_v, dem_v.shape[1])
+    for grid in (macro_slope_c, elev_ratio_v, local_relief_v):
+        grid.flags.writeable = False
+    return TerrainFeatures(step, eff_step_v, macro_slope_c, elev_ratio_v, local_relief_v)
 
-    core_slope = float(mountain_slope_deg)
-    natural_slope = max(0.0, core_slope - cfg.natural_slope_offset_deg)
-    non_natural_slope = core_slope + cfg.non_natural_slope_offset_deg
-    foothill_ratio = float(cfg.foothill_relief_ratio)
-    foothill_relief = float(cfg.foothill_local_relief_m)
 
-    for start in range(0, height, 512):
-        stop = min(start + 512, height)
-        slope = _bilinear_chunk(macro_slope_c, cy0[start:stop], cy1[start:stop], cfy[start:stop], cx0, cx1, cfx)
-        ratio = _bilinear_chunk(elev_ratio_v, vy0[start:stop], vy1[start:stop], vfy[start:stop], vx0, vx1, vfx)
-        relief = _bilinear_chunk(local_relief_v, vy0[start:stop], vy1[start:stop], vfy[start:stop], vx0, vx1, vfx)
-        lu = lu_arr[start:stop]
-        is_water = lu == 5
-        is_natural = lu == 4
-        mountain = (
-            (ratio >= foothill_ratio)
-            | (is_natural & (ratio >= 1.0))
-            | (is_natural & (slope >= natural_slope) & ((slope >= core_slope) | (relief >= foothill_relief)))
-            | ((~is_natural) & (slope >= non_natural_slope))
-        )
-        mountain &= ~is_water
-        valid_dem = np.isfinite(dem_arr[start:stop])
-        terrain[start:stop] = np.where(valid_dem, mountain.astype(np.uint8), 2)
-
-    return terrain
+def classify_terrain_features(dem: np.ndarray, landuse: np.ndarray, mountain_slope_deg: float,
+                              cfg: RoutingTerrainClassificationConfig, features: TerrainFeatures | None) -> np.ndarray:
+    if features is None:
+        return np.full(dem.shape, 2, dtype=np.uint8)
+    height, width = dem.shape
+    cy = _bilinear_weights(height, features.step, features.slope.shape[0])
+    cx = _bilinear_weights(width, features.step, features.slope.shape[1])
+    vy = _bilinear_weights(height, features.valley_step, features.ratio.shape[0])
+    vx = _bilinear_weights(width, features.valley_step, features.ratio.shape[1])
+    core = float(mountain_slope_deg)
+    return _fuse_terrain(
+        dem, landuse, features.slope, features.ratio, features.relief, cy, cx, vy, vx,
+        np.float32(core), np.float32(max(0., core - cfg.natural_slope_offset_deg)),
+        np.float32(core + cfg.non_natural_slope_offset_deg),
+        np.float32(cfg.foothill_relief_ratio), np.float32(cfg.foothill_local_relief_m),
+    )
 
 
 def point_terrain_classes(pricing_terrain: np.ndarray, points: np.ndarray) -> np.ndarray:

@@ -169,3 +169,79 @@ def test_missing_height_outside_disk_invalidates_edge_gradient_on_all_backends(d
     assert [r.violations["invalid_dem_count"] for r in rows] == [1, 0, 0, 0]
     assert np.isinf(rows[0].objectives[0])
     assert all(r.is_feasible for r in rows[1:])
+
+
+@pytest.mark.parametrize("shape", [(1, 7), (8, 1), (11, 18), (30, 23)])
+def test_valley_disk_minima_match_scipy_at_edges_and_missing_cells(shape):
+    from scipy.ndimage import minimum_filter
+    from modeling.routing.terrain_classification import _disk_minima
+
+    values = np.random.default_rng(217).normal(size=shape)
+    values[::3, ::2] = np.inf
+    values.flat[1:3] = [0., -0.]
+    radii = [1, 2, 3, 5, 5, 11, 16]
+    for radius, actual in zip(radii, _disk_minima(values, radii), strict=True):
+        y, x = np.ogrid[-radius:radius + 1, -radius:radius + 1]
+        expected = minimum_filter(values, footprint=x*x + y*y <= radius**2, mode="nearest")
+        assert actual.tobytes() == expected.tobytes()
+
+
+def test_fused_terrain_preserves_float32_thresholds_and_numpy_interpolation():
+    from modeling.routing.terrain_classification import (
+        TerrainFeatures, _bilinear_weights, classify_terrain_features,
+    )
+
+    rng = np.random.default_rng(5)
+    shape = (39, 52)
+    dem = rng.normal(size=shape).astype(np.float32)
+    dem[::11] = np.nan
+    landuse = rng.integers(0, 6, size=shape, dtype=np.int32)
+    slope = rng.uniform(0, 29, size=(6, 8)).astype(np.float32)
+    ratio = rng.uniform(.5, 1.5, size=(2, 3)).astype(np.float32)
+    relief = rng.uniform(0, 13, size=(2, 3)).astype(np.float32)
+
+    # Both locations pass only if the Python threshold is compared in float32.
+    dem[0, [0, 21]] = 20.
+    landuse[0, [0, 21]] = [4, 1]
+    slope[0, [0, 3]] = [15., 0.]
+    ratio[0, :2] = [.5, 1.125]
+    relief[0, 0] = 0.
+
+    def weights(step, grid):
+        return tuple(_bilinear_weights(n, step, m) for n, m in zip(shape, grid.shape, strict=True))
+
+    def interpolate(grid, rows, cols):
+        y, yy, fy = rows
+        x, xx, fx = cols
+        top = grid[y][:, x] * (1. - fx) + grid[y][:, xx] * fx
+        bottom = grid[yy][:, x] * (1. - fx) + grid[yy][:, xx] * fx
+        return top * (1. - fy)[:, None] + bottom * fy[:, None]
+
+    coarse, valley = weights(7, slope), weights(21, ratio)
+    s = interpolate(slope, *coarse)
+    r = interpolate(ratio, *valley)
+    h = interpolate(relief, *valley)
+    natural = landuse == 4
+    core, fraction, height = 15. + 1.e-8, 1.125 + 1.e-8, 7.31
+    cfg = replace(load_default_config().routing_terrain_classification,
+                  coarse_step_m=7, valley_step_m=21, foothill_relief_ratio=fraction, foothill_local_relief_m=height)
+    low = max(0., core - cfg.natural_slope_offset_deg)
+    high = core + cfg.non_natural_slope_offset_deg
+    expected = ((r >= fraction) | (natural & (r >= 1.)) |
+                (natural & (s >= low) & ((s >= core) | (h >= height))) | (~natural & (s >= high)))
+    expected = np.where(np.isfinite(dem), expected & (landuse != 5), 2).astype(np.uint8)
+    assert expected[0, 0] == expected[0, 21] == 1
+    features = TerrainFeatures(7, 21., slope, ratio, relief)
+    actual = classify_terrain_features(dem, landuse, core, cfg, features)
+    np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("dem_dtype,land_dtype", [(">f4", ">i4"), ("f2", "u1"), ("f4", "f2")])
+def test_fusion_preserves_half_precision_and_non_native_input_grids(dem_dtype, land_dtype):
+    dem = np.broadcast_to(np.arange(64) * .5, (32, 64)).astype(dem_dtype)
+    dem[3, 7] = np.nan
+    landuse = np.full(dem.shape, 4, dtype=land_dtype)
+    landuse[:, -8:] = 5
+    expected = classify_dem_semantic_terrain(dem.astype(np.float32), landuse.astype(np.int32), 15.)
+    assert set(np.unique(expected)) == {0, 1, 2}
+    np.testing.assert_array_equal(classify_dem_semantic_terrain(dem, landuse, 15.), expected)
