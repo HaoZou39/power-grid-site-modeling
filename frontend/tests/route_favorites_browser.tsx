@@ -5,6 +5,7 @@ import { useSceneRegions } from "../src/map/scene_regions";
 import type { RoutingController, RoutingWorkspaceProps } from "../src/routing/use_routing_controller";
 import { SiteFrame } from "../src/map/site_frame";
 import type { RouteFavoriteDetail } from "../src/routing/route_favorites";
+import type { ProfileUpdate } from "../src/routing/routing_engineering";
 import type { RoutingSolution } from "../src/routing/routing_result";
 import type { ExperimentRecord, SceneRecord, StoredSceneRegion } from "../src/api";
 import defaults from "../../config/default_config.json";
@@ -22,6 +23,12 @@ let failWrite = false, delayWrite: (() => void) | null = null, delayList: (() =>
 let delayedScene = "", posts = 0;
 let prepareStart: (() => Promise<void>) | undefined;
 const submitted: Record<string, unknown>[] = [];
+const { profiles, rules_version, icing_thresholds_m, icing_map_version, icing_cost_multipliers } = defaults.routing_engineering;
+const { relief_factors, default_valley_strength } = defaults.routing_terrain_classification;
+const terrain = { mountain_slope_deg: defaults.routing_tower_pricing.mountain_slope_deg,
+  terrain_options: { relief_factor: relief_factors[0], valley_strength: default_valley_strength } };
+const customTerrain = { ...terrain, terrain_options: { relief_factor: relief_factors[1], valley_strength: "conservative" as const } };
+let savedProfile: ProfileUpdate | undefined;
 let submittedJob: Record<string, unknown> | null = null;
 let currentReviewRegions: StoredSceneRegion[] = [], reviewConfig: Record<string, unknown> = {};
 const cluster = { id: "0123456789abcdef", kind: "building_cluster", area_m2: 96, coverage: 0.6, patches: 3,
@@ -30,6 +37,12 @@ const pinInfo = { digest: "1".repeat(64), source: reviewVersion, parameters: def
 let groupActive = false;
 window.fetch = async (input, init) => {
   const url = String(input), method = init?.method ?? "GET";
+  if (url.endsWith("/routing-engineering")) {
+    if (method === "PUT") savedProfile = JSON.parse(String(init?.body));
+    const saved = url.endsWith("/start/routing-engineering") ? savedProfile : undefined;
+    return Response.json({ rules_version, profiles: saved ? { ...profiles, [saved.voltage_kv]: saved.profile } : profiles,
+      icing_return_period_years: saved?.icing_return_period_years ?? null, terrain: saved?.terrain ?? terrain });
+  }
   if (url.endsWith("/regions?catalog=true")) {
     const reviewing = url.includes("/review/regions"), group = reviewing && groupActive;
     return Response.json({ regions: reviewing ? [...currentReviewRegions, ...(group ? [cluster] : [])] : [],
@@ -51,7 +64,7 @@ window.fetch = async (input, init) => {
     submittedJob = { job_id: "workflow-job", plugin_id: payload.plugin_id, config: payload.config, status: "queued", progress: 0 };
     return Response.json(submittedJob, { status: 202 });
   }
-  if (url.endsWith("/jobs/restored-route")) return Response.json({ job_id: "restored-route", status: "succeeded", result: { data: { data_version: reviewVersion, routes: [restoredReport] } } });
+  if (url.endsWith("/jobs/restored-route")) return Response.json({ job_id: "restored-route", config: reviewConfig, status: "succeeded", result: { data: { data_version: reviewVersion, routes: [restoredReport] } } });
   if (url.endsWith("/jobs/lost-review")) return Response.json({ detail: "job not found" }, { status: 404 });
   if (url.includes("/jobs/workflow-job")) return Response.json(submittedJob);
   const match = /scenes\/([^/]+)\/route-favorites(?:\/(.*))?$/.exec(url);
@@ -71,7 +84,12 @@ window.fetch = async (input, init) => {
     if (id) return Response.json(database.get(scene)?.find(item => item.id === id));
     return Response.json((database.get(scene) ?? []).map(({snapshot, ...summary}) => summary));
   }
-  if (url.endsWith("/plugins")) return Response.json({ items: [{ id: "routing.nsga2", config_schema: { properties: { ...Object.fromEntries(Object.entries(defaults.routing_tower_pricing).map(([k,v]) => [k,{default:v}])), algorithm: { default: defaults.routing } } } }] });
+  if (url.endsWith("/plugins")) {
+    const fields = { ...defaults.routing_constraints, ...defaults.routing_tower_pricing };
+    const properties = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, { default: v }]));
+    return Response.json({ items: [{ id: "routing.nsga2",
+      config_schema: { properties: { ...properties, algorithm: { default: defaults.routing } } } }] });
+  }
   return Response.json({ cuda: false, logical_cpus: 4, available_cpus: 4, cpu_quota: null, gpus: [] });
 };
 let controller: RoutingController;
@@ -102,7 +120,7 @@ const root = createRoot(document.querySelector("#root")!);
 function check(value: unknown, message: string) { if (!value) throw new Error(message); }
 async function until(condition: () => boolean) {
   for (let i = 0; i < 200; i++) { if (condition()) return; await new Promise((resolve) => setTimeout(resolve, 10)); }
-  throw new Error("等待界面状态超时");
+  throw new Error(`等待界面状态超时 ${condition}，${controller?.error || controller?.notice || ""}`);
 }
 async function run() {
   flushSync(() => root.render(<Harness sceneId="a" />));
@@ -186,7 +204,13 @@ async function run() {
   prepareStart = async () => { throw new Error("模拟土地保存失败"); };
   flushSync(() => root.render(<Harness key="start" sceneId="start" />));
   await until(() => controller.routeFavorites.ready && !controller.clusters.blocked && !controller.sharedPower.blocked && Boolean(controller.computeInventory) && Object.keys(controller.edit.algorithm).length > 0);
-  flushSync(() => controller.update(controller.edit.picked("start", { x: 2, y: 8 }, frame).picked("end", { x: 28, y: 8 }, frame)
+  await until(() => Boolean(controller.engineering.settings));
+  await controller.start();
+  await until(() => controller.error.includes("选择本次选线的电压等级"));
+  check(submitted.length === 0 && !savedProfile, "未选择电压时不应保存工程参数或提交选线");
+  flushSync(() => controller.selectVoltage(110));
+  flushSync(() => controller.selectPeriod(50));
+  flushSync(() => controller.update(controller.edit.withTerrain(customTerrain).picked("start", { x: 2, y: 8 }, frame).picked("end", { x: 28, y: 8 }, frame)
     .copy({ values: { ...controller.edit.values, max_span_m: "30", tower_radius_m: "1", max_turn_deg: "90", road_setback_m: "0", highway_setback_m: "0", water_setback_m: "0" }, existingLineBuffer: "0" }).algorithmParameter("devices", ["cpu"])));
   await until(() => !controller.clusters.blocked && !controller.sharedPower.blocked && !controller.busy);
   flushSync(() => root.render(<Harness key="start" sceneId="start" blockStart />));
@@ -205,10 +229,14 @@ async function run() {
   check(submitted.length === 0, "保存未完成不得提前提交选线");
   releasePublish!(); await pendingStart;
   await until(() => submitted.length === 1);
+  check(savedProfile?.voltage_kv === 110 && savedProfile.icing_return_period_years === 50 &&
+    JSON.stringify(savedProfile.terrain) === JSON.stringify(customTerrain), "场景未保存本次电压、覆冰重现期和地形参数");
+  check(submitted[0].voltage_kv === 110 && submitted[0].icing_return_period_years === 50 &&
+    JSON.stringify(submitted[0].terrain_options) === JSON.stringify(customTerrain.terrain_options), "选线任务未沿用场景工程参数");
   prepareStart = undefined;
   flushSync(() => root.render(<Harness key="review" sceneId="review" />));
   await until(() => controller.routeFavorites.ready && !controller.sharedPower.blocked && !controller.clusters.blocked);
-  const task = { ...submitted[0], scene_name: "review" };
+  const task = { ...submitted[0], scene_name: "review", icing_map_version, icing_thresholds_m, icing_cost_multipliers: icing_cost_multipliers[110] };
   const routes = ["old", "current"].map((id, i) => ({ ...route, id, number: i + 1, is_feasible: true, is_pareto: false,
     points: route.points.map((p, j) => ({ ...p, z: 0, role: ["start", "tower", "end"][j] })),
     objectives: { tower_count: 1, length_3d_m: 30, crossing_3d_m: 0 }, spans: [], turns_deg: [], tower_slopes_deg: [] }));
@@ -232,6 +260,7 @@ async function run() {
   let joined: boolean[] | undefined;
   void Promise.all([controller.reviewRoutes([older]), controller.reviewRoutes([older])]).then(results => { joined = results; });
   await until(() => controller.notice.includes("已中断"));
+  check(JSON.stringify(reviewConfig.terrain_options) === JSON.stringify(customTerrain.terrain_options), "历史重评丢失案例地形参数");
   check(reviewPosts === 1, "同时等待同一次重评只能提交一个任务");
   await until(() => joined !== undefined);
   check(joined!.every(ok => !ok), "任务丢失须结束所有等待中的操作");
