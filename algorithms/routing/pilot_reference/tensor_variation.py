@@ -1,12 +1,17 @@
 """Ordered PILOT operators, parallel across independent route lanes."""
 
+import math
+
 import torch
 
 from modeling.routing.geometry import DISTANCE_TOL_M
+from modeling.routing.pricing import TURN_TOL_RAD
 from modeling.routing.tensor_types import TowerBatch
 from modeling.routing.device_memory import require_workspace
 from .cd_contextual_q_learning import ContextualDimensionQLearner
 from .tensor_repair import sample_routes
+
+_SLIDE_OFFSETS = (1, -1, 2, -2, 3, -3)
 
 
 def _replace(routes, indices, positions):
@@ -287,6 +292,170 @@ def smooth(current, state, window):
     return _fold_trials(current, candidates, selections, state, window, "smooth")
 
 
+def _place_on_chord_tensor(origin, unit, s0, s_min, s_max, projection, active, slide_step, state):
+    """Place active points on a straight chord, sliding longitudinally before lateral projection."""
+    target = origin + s0[..., None] * unit
+    placed = target.clone()
+    if not bool(active.any()):
+        return placed
+    geometry = state.geometry.geometry
+    ok = ~active
+    idx = active.nonzero(as_tuple=False).flatten()
+    hit = geometry.towers(target[idx])
+    ok[idx] = hit
+    for k in _SLIDE_OFFSETS:
+        pending = (~ok).nonzero(as_tuple=False).flatten()
+        if not len(pending):
+            return placed
+        s = (s0[pending] + k * slide_step).clamp(min=s_min[pending], max=s_max[pending])
+        trial = origin[pending] + s[:, None] * unit[pending]
+        hit = geometry.towers(trial)
+        if bool(hit.any()):
+            found = pending[hit]
+            placed[found] = trial[hit]
+            ok[found] = True
+    pending = (~ok).nonzero(as_tuple=False).flatten()
+    if len(pending):
+        proj = projection[pending] if torch.is_tensor(projection) else projection
+        placed[pending] = state.geometry.project(target[pending], proj, prefer_clearance=0.0)
+    return placed
+
+
+def _turn_angles_batch(points, valid):
+    a = points[:, 1:-1] - points[:, :-2]
+    b = points[:, 2:] - points[:, 1:-1]
+    la = torch.linalg.vector_norm(a, dim=-1)
+    lb = torch.linalg.vector_norm(b, dim=-1)
+    valid_seg = (la > 0) & (lb > 0)
+    ua = a / la.clamp_min(1e-30)[..., None]
+    ub = b / lb.clamp_min(1e-30)[..., None]
+    cross = (ua[..., 0] * ub[..., 1] - ua[..., 1] * ub[..., 0]).abs()
+    dot = (ua * ub).sum(-1)
+    return torch.where(valid_seg & valid, torch.atan2(cross, dot), torch.zeros_like(la))
+
+
+def straighten(current, state, window, *, active=None):
+    routes = current.routes
+    width = routes.xy.shape[1]
+    if not width or not window.remaining:
+        return current
+    points = state.points(routes)
+    angles = _turn_angles_batch(points, routes.valid)
+    limit_rad = math.radians(state.problem.tower_pricing.straight_turn_limit_deg) + TURN_TOL_RAD
+    lane_active = torch.ones(len(routes), dtype=torch.bool, device=routes.xy.device) if active is None else active.clone()
+    is_turn = routes.valid & (angles > limit_rad) & lane_active[:, None]
+    if not bool(is_turn.any()):
+        return current
+
+    device = routes.xy.device
+    n_routes = len(routes)
+    rows = torch.arange(n_routes, device=device)
+    max_span = float(state.problem.constraints.max_span_m)
+    slide_step = max(float(state.scale), float(state.problem.constraints.tower_radius_m))
+    geometry = state.geometry.geometry
+    reusable = geometry.stable_paths(routes, lane_active & (routes.counts > 0))
+    old_turn_counts = is_turn.sum(dim=1)
+    candidates, selections = [], []
+    remaining = window.remaining
+
+    verts = torch.arange(width + 2, device=device)[None, :].expand(n_routes, -1)
+    turn_v = torch.zeros((n_routes, width + 2), dtype=torch.long, device=device)
+    turn_v[:, 1:-1] = is_turn.long()
+    turn_prefix = torch.cat((torch.zeros((n_routes, 1), dtype=torch.long, device=device), turn_v.cumsum(dim=1)), dim=1)
+    seen_masks = []
+    chain_proj = state.core.sanitize_radius * state.scale
+    # Anchor-chord runs align consecutive soft bends between true corners in one step.
+    for corner_deg in state.core.straighten_corner_angles_deg:
+        if not remaining:
+            return _fold_trials(current, candidates, selections, state, window, "straighten")
+        corner_rad = math.radians(corner_deg)
+        is_anchor = torch.zeros((n_routes, width + 2), dtype=torch.bool, device=device)
+        is_anchor[:, 0] = True
+        is_anchor[:, 1:-1] = routes.valid & (angles > corner_rad)
+        # A shorter route ends inside the padded tower slice.
+        is_anchor[rows, routes.counts + 1] = True
+        duplicate = torch.zeros(n_routes, dtype=torch.bool, device=device)
+        for prev in seen_masks:
+            duplicate |= (is_anchor == prev).all(dim=1)
+        seen_masks.append(is_anchor)
+
+        left_a = torch.where(is_anchor, verts, 0).cummax(dim=1).values[:, 1:-1]
+        right_b = torch.where(is_anchor, verts, width + 1).flip(1).cummin(dim=1).values.flip(1)[:, 1:-1]
+        m = right_b - left_a
+        run_turns = turn_prefix.gather(1, right_b) - turn_prefix.gather(1, (left_a + 1).clamp_max(width + 2))
+        pa = points.gather(1, left_a[..., None].expand(-1, -1, 2))
+        pb = points.gather(1, right_b[..., None].expand(-1, -1, 2))
+        chord = pb - pa
+        length = torch.linalg.vector_norm(chord, dim=-1)
+        move = (routes.valid & ~is_anchor[:, 1:-1] & (m >= 2) & (run_turns > 0)
+                & (length > DISTANCE_TOL_M) & (length <= m * max_span + DISTANCE_TOL_M)
+                & ~duplicate[:, None] & lane_active[:, None])
+        live = move.any(dim=1)
+        if not bool(live.any()):
+            continue
+        new_xy = routes.xy.clone()
+        flat_move = move.reshape(-1)
+        if bool(flat_move.any()):
+            idx_m = flat_move.nonzero(as_tuple=False).flatten()
+            pa_f = pa.reshape(-1, 2)[idx_m]
+            length_f = length.reshape(-1)[idx_m]
+            unit_f = chord.reshape(-1, 2)[idx_m] / length_f[:, None]
+            m_f = m.reshape(-1)[idx_m].double()
+            v_f = verts[:, 1:-1].reshape(-1)[idx_m].double()
+            a_f = left_a.reshape(-1)[idx_m].double()
+            s0_f = ((v_f - a_f) / m_f) * length_f
+            span_f = length_f / m_f
+            margin_f = (0.35 * span_f).minimum((0.5 * (max_span - span_f)).clamp_min(0.0))
+            s_min_f = (s0_f - margin_f).clamp_min(DISTANCE_TOL_M)
+            s_max_f = (s0_f + margin_f).clamp_max(length_f - DISTANCE_TOL_M)
+            placed = _place_on_chord_tensor(pa_f, unit_f, s0_f, s_min_f, s_max_f, chain_proj,
+                                            torch.ones(len(idx_m), dtype=torch.bool, device=device), slide_step, state)
+            new_xy.reshape(-1, 2)[idx_m] = placed
+        candidate = state.geometry.deduplicate(TowerBatch(new_xy, routes.counts))
+        cand_turns = (_turn_angles_batch(state.points(candidate), candidate.valid) > limit_rad).sum(dim=1)
+        live &= cand_turns < old_turn_counts
+        if not bool(live.any()):
+            continue
+        allowed = live & geometry.paths(candidate, selected=live)
+        selected, remaining = _budgeted(allowed, remaining)
+        candidates.append(candidate)
+        selections.append(selected)
+
+    # Single-tower orthogonal projections prioritize the smallest excess turn angles first.
+    sort_key = angles.masked_fill(~is_turn, torch.inf)
+    priority = sort_key.argsort(dim=1, stable=True)
+    for position in range(min(width, state.core.straighten_max_points)):
+        if not remaining:
+            return _fold_trials(current, candidates, selections, state, window, "straighten")
+        pos_active = position < old_turn_counts
+        if not bool(pos_active.any()):
+            break
+        index = priority[:, position]
+        previous, center, following = points[rows, index], points[rows, index + 1], points[rows, index + 2]
+        chord = following - previous
+        length = torch.linalg.vector_norm(chord, dim=-1)
+        s_lo = (0.05 * length).maximum(length - max_span)
+        s_hi = (0.95 * length).minimum(torch.full_like(length, max_span))
+        live = pos_active & (length > DISTANCE_TOL_M) & (s_lo <= s_hi)
+        if not bool(live.any()):
+            continue
+        unit = chord / length.clamp_min(DISTANCE_TOL_M)[:, None]
+        s0 = ((center - previous) * unit).sum(-1).clamp(min=s_lo, max=s_hi)
+        radius = state.geometry.radii(center)
+        projection = (radius / state.scale).round().clamp_min(state.core.projection_min_radius) * state.scale
+        moved = _place_on_chord_tensor(previous, unit, s0, s_lo, s_hi, projection, live, slide_step, state)
+        candidate = state.geometry.deduplicate(_replace(routes, index, moved))
+        cand_turns = (_turn_angles_batch(state.points(candidate), candidate.valid) > limit_rad).sum(dim=1)
+        live &= cand_turns < old_turn_counts
+        if not bool(live.any()):
+            continue
+        allowed = geometry.paths_after_move(candidate, index, live, reusable & (candidate.counts == routes.counts))
+        selected, remaining = _budgeted(allowed, remaining)
+        candidates.append(candidate)
+        selections.append(selected)
+    return _fold_trials(current, candidates, selections, state, window, "straighten")
+
+
 def encode_candidate(best, hint, bounds, state):
     clean = state.geometry.sanitize(best.routes)
     desired = hint.clamp(bounds.lower, bounds.upper)
@@ -337,15 +506,24 @@ def offspring(first, second, bounds, state, window, *, target_count=None, preser
     merge_mask = controller.merge_mask() if contextual else None
     merged = torch.zeros_like(best.ids, dtype=torch.bool) if contextual else None
     shortened = None
-    for name, operation in (("shorten", shorten), ("smooth", smooth)):
+    for name, operation in (("shorten", shorten), ("smooth", smooth), ("straighten", straighten)):
         if name in mechanisms:
-            state.count(name + "_calls", len(best))
-            if name == "shorten" and controller is not None:
-                merge_active = merge_mask & (best.routes.counts > hint) if merge_mask is not None else None
-                candidate = shorten(best, state, window, controller=controller,
-                                    merge_active=merge_active, merged_out=merged)
+            if name == "straighten":
+                probability = state.core.straighten_probability
+                if probability == 0:
+                    continue
+                active = torch.rand(len(best), device=state.device, generator=state.generator,
+                                    dtype=torch.float64) < probability
+                state.count("straighten_calls", active.sum())
+                candidate = straighten(best, state, window, active=active)
             else:
-                candidate = operation(best, state, window)
+                state.count(name + "_calls", len(best))
+                if name == "shorten" and controller is not None:
+                    merge_active = merge_mask & (best.routes.counts > hint) if merge_mask is not None else None
+                    candidate = shorten(best, state, window, controller=controller,
+                                        merge_active=merge_active, merged_out=merged)
+                else:
+                    candidate = operation(best, state, window)
             accepted = state.better(best, candidate)
             if preserve_shortens and name == "shorten":
                 shortened = accepted & (candidate.routes.counts < best.routes.counts)

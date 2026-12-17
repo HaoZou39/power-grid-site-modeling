@@ -137,6 +137,15 @@ class PilotCoreConfig:
     smooth_previous_fraction: float
     smooth_next_fraction: float
     smooth_clearance_bias: float
+    straighten_probability: float
+    straighten_max_points: int
+    straighten_cost_search: bool
+    straighten_cost_routes: int
+    straighten_cost_passes: int
+    straighten_cost_trials: int
+    straighten_along_samples: int
+    straighten_side_samples: int
+    straighten_corner_angles_deg: list[int]
     vns_exhaustive_min_tries: int
     vns_fast_min_tries: int
     vns_fast_try_factor: float
@@ -187,6 +196,8 @@ class PilotCoreConfig:
                 raise ValueError(f"pilot.core.{field.name} must be at most one")
         if self.bispace_samples < 2:
             raise ValueError("pilot.core.bispace_samples requires at least two shape samples")
+        if any(angle > 180 for angle in self.straighten_corner_angles_deg):
+            raise ValueError("pilot.core.straighten_corner_angles_deg must be in [1, 180]")
         if self.radius_min > self.radius_max:
             raise ValueError("PILOT neighborhood radius limits are reversed")
 
@@ -331,7 +342,7 @@ class PilotRoutingConfig:
             raise ValueError("unknown PILOT initialization mode")
         known_mechanisms = PILOT_CORRIDOR_SCHEDULERS | {
             "rrt", "cpu_driver", "astar", "nearby_crossover", "distinct_parents", "path_mutation", "shorten",
-            "preserve_shortens", "smooth", "elite_local_search", "preserve_vns", "corridor_bispace",
+            "preserve_shortens", "smooth", "straighten", "elite_local_search", "preserve_vns", "corridor_bispace",
             "global_injection", "population_dedup",
         }
         if (not isinstance(self.enabled_mechanisms, list) or any(type(item) is not str or item not in known_mechanisms for item in self.enabled_mechanisms)

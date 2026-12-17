@@ -58,7 +58,7 @@ def record_decisions(state, start, *, native):
     return decisions
 
 
-@pytest.mark.parametrize("name", ["crossover", "shorten", "smooth"])
+@pytest.mark.parametrize("name", ["crossover", "shorten", "smooth", "straighten"])
 def test_deterministic_operator_matches_cpu_requests_and_acceptance(tensor_state, name):
     state = tensor_state
     genes = [np.array([[8., 12.], [18., 11.]]), np.array([[10., 7.], [20., 9.]])]
@@ -207,6 +207,91 @@ def test_offspring_preserves_scored_shorten_and_encodes_forced_probe(tensor_stat
     assert result.ids.tolist() == [4, 3]
     assert window.used == 3
     assert state.diagnostics["shorten_retained_offspring"] == state.diagnostics["shorten_forced_targets"] == 1
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_straighten_aligns_multi_tower_curve_and_slides_around_chord_obstacle(device):
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    # Curve of three turn towers on flat clear ground -> anchor-chord turns all 3 into 0° straight towers.
+    landuse = np.zeros((32, 32), dtype=np.int32)
+    problem = make_problem(landuse=landuse, start=(2.5, 16.5), end=(29.5, 16.5))
+    problem = replace(problem, constraints=replace(problem.constraints, max_span_m=12.0, tower_radius_m=1.0))
+    host = state_for(problem=problem, limit=256)
+    engine = TensorRouteEvaluator(problem, native_config(device))
+    host.budget.evaluator = engine
+    geometry = PilotTensorGeometry(TensorRouteGeometry(engine), host.config)
+    state = TensorRunState(host, geometry, torch.Generator(device=device).manual_seed(7))
+    try:
+        curved = np.array([[9.5, 18.5], [16.0, 19.5], [22.5, 18.5]])
+        current = scored(state, [curved])
+        before_cost = float(current.values.objectives[0, 0])
+        result = tensor.straighten(current, state, state.budget.window("offspring", 64))
+        after_cost = float(result.values.objectives[0, 0])
+        after_towers = result.routes.routes()[0].towers
+        assert after_cost == 3 * problem.tower_pricing.flat_straight_wan < before_cost
+        np.testing.assert_allclose(after_towers[:, 1], 16.5, atol=1e-9)
+    finally:
+        geometry.close()
+        engine.close()
+
+    # No-tower zone directly at chord midpoint (16, 16.5): longitudinal slide keeps tower strictly collinear (0°).
+    no_tower = [[(15.0, 15.0), (17.0, 15.0), (17.0, 18.0), (15.0, 18.0)]]
+    problem2 = make_problem(landuse=np.zeros((32, 32), dtype=np.int32), start=(2.5, 16.5), end=(29.5, 16.5),
+                            no_tower_zones=no_tower)
+    problem2 = replace(problem2, constraints=replace(problem2.constraints, max_span_m=18.0, tower_radius_m=1.0))
+    host2 = state_for(problem=problem2, limit=256)
+    engine2 = TensorRouteEvaluator(problem2, native_config(device))
+    host2.budget.evaluator = engine2
+    geometry2 = PilotTensorGeometry(TensorRouteGeometry(engine2), host2.config)
+    state2 = TensorRunState(host2, geometry2, torch.Generator(device=device).manual_seed(7))
+    try:
+        offset = np.array([[16.0, 20.5]])
+        current2 = scored(state2, [offset])
+        assert float(current2.values.objectives[0, 0]) == problem2.tower_pricing.flat_turn_wan
+        result2 = tensor.straighten(current2, state2, state2.budget.window("offspring", 64))
+        towers2 = result2.routes.routes()[0].towers
+        assert float(result2.values.objectives[0, 0]) == problem2.tower_pricing.flat_straight_wan
+        assert abs(float(towers2[0, 1]) - 16.5) < 1e-9
+    finally:
+        geometry2.close()
+        engine2.close()
+
+
+def test_zero_straightening_probability_preserves_scalar_random_stream(monkeypatch):
+    state = state_for()
+    state.config = replace(state.config, pilot=replace(state.config.pilot, enabled_mechanisms=["straighten"],
+        core=replace(state.core, straighten_probability=0.)))
+    parent = state.score(Route([[14., 10.]]), state.budget.window("initialization", 1))
+    monkeypatch.setattr(variation, "encode_candidate", lambda *args: parent.route)
+    before = state.adapter.python_rng.getstate()
+    variation.offspring(parent, parent, TowerRange(0, 2, 3), state, state.budget.window("offspring", 1))
+    assert state.adapter.python_rng.getstate() == before
+
+
+def test_zero_straightening_probability_preserves_tensor_random_stream(tensor_state, monkeypatch):
+    state = tensor_state
+    state.config = replace(state.config, pilot=replace(state.config.pilot, enabled_mechanisms=["straighten"],
+        core=replace(state.core, straighten_probability=0.)))
+    state.core = state.config.pilot.core
+    parent = scored(state, [[[14., 10.]]])
+    monkeypatch.setattr(tensor, "encode_candidate", lambda *args: parent.routes)
+    before = state.generator.get_state()
+    tensor.offspring(parent, parent, TowerRange(0, 2, 3), state, state.budget.window("offspring", 1))
+    assert torch.equal(before, state.generator.get_state())
+
+
+def test_straighten_uses_each_routes_endpoint_in_a_mixed_batch(tensor_state):
+    state = tensor_state
+    curved = np.array([[9., 10.], [15., 11.], [21., 10.]])
+    longer = np.array([[7., 8.], [12., 8.], [17., 8.], [23., 8.]])
+    alone = tensor.straighten(scored(state, [curved]), state, state.budget.window("offspring", 64))
+    mixed = scored(state, [longer, curved, np.empty((0, 2))])
+    result = tensor.straighten(mixed, state, state.budget.window("offspring", 64))
+    expected = np.linspace(state.problem.start, state.problem.end, len(curved) + 2)[1:-1]
+    np.testing.assert_allclose(alone.routes.routes()[0].towers, expected, atol=1e-10)
+    np.testing.assert_allclose(result.routes.routes()[1].towers, expected, atol=1e-10)
+    torch.testing.assert_close(result.values.objectives[1], alone.values.objectives[0])
 
 
 def test_corridor_lookahead_backup_matches_scalar_neighbors():

@@ -48,17 +48,36 @@ def test_four_types_ice_and_fixed_connections(device):
     dem = np.zeros((32, 32))
     dem[:, 13:] = 900. + np.arange(19)
     p = make_problem(dem=dem, start=(2.5, 8.5), end=(24.5, 16.5))
-    routes = [route((8.5, 8.5), (16.5, 8.5)), route(), route((8.5, 10.5)), route((19., 14.5))]
+    assert p.tower_pricing.straight_turn_limit_deg == 3.0
+    # The two single-tower routes turn by about 2.12° and 19.65°.
+    routes = [route((8.5, 8.5), (16.5, 8.5)), route(), route((8.5, 12.5)), route((19., 14.5)), route((8.5, 10.5))]
     rows = all_budgets(p, routes, device)
     rates = p.tower_pricing
     assert rows[0].objectives[0] == rates.flat_straight_wan + 2 * rates.mountain_turn_wan == 49
     assert rows[1].objectives[0] == 0 and rows[1].tower_costs == []
     assert rows[2].objectives[0] == rates.flat_turn_wan
     assert rows[3].objectives[0] == 2 * rates.mountain_straight_wan
+    assert rows[4].objectives[0] == rates.flat_straight_wan
+    assert rows[4].tower_costs[0]["tower_type"] == "straight"
     costs = rows[0].tower_costs
     assert [(c["tower_number"], c["terrain"], c["tower_type"], c["iced"]) for c in costs] == [
         (1, "flat", "straight", False), (2, "mountain", "turn", True)]
     assert sum(c["investment_wan"] for c in costs) == rows[0].objectives[0]
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_turn_pricing_straddles_configured_limit_and_respects_old_tasks(device):
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        pytest.skip("CUDA required")
+    problem = make_problem(start=(2., 16.), end=(30., 16.))
+    limit = load_default_config().routing_tower_pricing.straight_turn_limit_deg
+    # Symmetric spans give a deflection of twice the angle of one span.
+    routes = [route((16., 16. + 14. * np.tan(np.deg2rad(angle / 2))))
+              for angle in (limit - .001, limit, limit + .001)]
+    rows = all_budgets(problem, routes, device)
+    assert [r.tower_costs[0]["tower_type"] for r in rows] == ["straight", "straight", "turn"]
+    legacy = replace(problem, tower_pricing=replace(problem.tower_pricing, straight_turn_limit_deg=0.))
+    assert all(r.tower_costs[0]["tower_type"] == "turn" for r in all_budgets(legacy, routes, device))
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda:0"])

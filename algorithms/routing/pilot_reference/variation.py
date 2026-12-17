@@ -68,11 +68,15 @@ def offspring(first, second, bounds, state, window, *, target_count=None):
         candidate = mutate(best, state, window)
         if state.better(best, candidate):
             best = candidate
-    if "shorten" in mechanisms or "smooth" in mechanisms:
-        from .refinement import shorten, smooth
-        for name, operation in (("shorten", shorten), ("smooth", smooth)):
+    if "shorten" in mechanisms or "smooth" in mechanisms or "straighten" in mechanisms:
+        from .refinement import shorten, smooth, straighten
+        for name, operation in (("shorten", shorten), ("smooth", smooth), ("straighten", straighten)):
             if name not in mechanisms:
                 continue
+            if name == "straighten":
+                probability = state.core.straighten_probability
+                if probability == 0 or state.adapter.python_rng.random() >= probability:
+                    continue
             state.count(name + "_calls")
             candidate = operation(best, state, window)
             if state.better(best, candidate):

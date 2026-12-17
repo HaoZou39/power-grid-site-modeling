@@ -138,11 +138,13 @@ def horizontal_tortuosity(line: np.ndarray) -> float | None:
 
 
 def turn_angles(points: np.ndarray) -> np.ndarray:
-    edges = np.diff(points, axis=0)
-    lengths = np.linalg.norm(edges, axis=1)
-    unit = edges / np.maximum(lengths[:, None], np.finfo(float).tiny)
-    cross = unit[:-1, 0] * unit[1:, 1] - unit[:-1, 1] * unit[1:, 0]
-    dot = np.einsum("ij,ij->i", unit[:-1], unit[1:])
+    """Horizontal deflections for a line or a batch of lines [..., points, 2]."""
+    edges = np.diff(points, axis=-2)
+    lengths = np.linalg.norm(edges, axis=-1, keepdims=True)
+    unit = edges / np.maximum(lengths, np.finfo(float).tiny)
+    left, right = unit[..., :-1, :], unit[..., 1:, :]
+    cross = left[..., 0] * right[..., 1] - left[..., 1] * right[..., 0]
+    dot = np.einsum("...i,...i->...", left, right)
     return np.arctan2(np.abs(cross), dot)
 
 

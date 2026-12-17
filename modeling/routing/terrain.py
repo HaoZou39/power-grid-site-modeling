@@ -8,7 +8,7 @@ import numpy as np
 from .building_clearance import capped_gaps
 from .compiled_geometry import terrain_extrema
 from .context import needs_exact_tower
-from .geometry import sample_dem, slope_degrees
+from .geometry import DISTANCE_TOL_M, sample_dem, slope_degrees
 
 
 def terrain_scorer(evaluator, cache_sites):
@@ -41,9 +41,9 @@ def terrain_scorer(evaluator, cache_sites):
             heights, slopes, top, left = tile(tx, ty)
             scores[group] = terrain_extrema(sites[group], radius, heights, problem.tower_blocked, slopes, top, left)
         if needs_exact_tower(problem):
-            for i in np.flatnonzero(np.isfinite(scores[:, 1])):
-                if evaluator.tower_hits_vector_exclusion(sites[i]):
-                    scores[i] = np.inf
+            valid = np.flatnonzero(np.isfinite(scores[:, 1]))
+            blocked = problem.zone_index.tower_hits(sites[valid], radius + DISTANCE_TOL_M)
+            scores[valid[blocked]] = np.inf
         return scores
 
     return score

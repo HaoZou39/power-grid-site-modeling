@@ -39,7 +39,7 @@ export const ROUTING_ALGORITHM_LABELS: Record<string, string> = { seed: "随机�
 const MECHANISM_LABELS: Record<string, string> = {
   cpu_driver: "独立搜索驱动", astar: "多尺度 A*", rrt: "RRT", nearby_crossover: "邻近交叉",
   distinct_parents: "父代重选", path_mutation: "多次变异", shorten: "删塔", preserve_shortens: "保留少塔子代",
-  smooth: "转角平滑", elite_local_search: "精英 VNS", preserve_vns: "保留精英原塔位",
+  smooth: "转角平滑", straighten: "塔位拉直", elite_local_search: "精英 VNS", preserve_vns: "保留精英原塔位",
   corridor_bispace: "走廊双空间选择", cd_rl: "走廊与塔数前瞻调度", cd_ql: "走廊与塔数 Q-learning",
   ctx_ql: "上下文塔数 Q-learning",
   global_injection: "全局注入", population_dedup: "精确去重",

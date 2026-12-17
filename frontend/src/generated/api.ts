@@ -2277,6 +2277,24 @@ export interface components {
             smooth_next_fraction: number;
             /** Smooth Clearance Bias */
             smooth_clearance_bias: number;
+            /** Straighten Probability */
+            straighten_probability: number;
+            /** Straighten Max Points */
+            straighten_max_points: number;
+            /** Straighten Cost Search */
+            straighten_cost_search: boolean;
+            /** Straighten Cost Routes */
+            straighten_cost_routes: number;
+            /** Straighten Cost Passes */
+            straighten_cost_passes: number;
+            /** Straighten Cost Trials */
+            straighten_cost_trials: number;
+            /** Straighten Along Samples */
+            straighten_along_samples: number;
+            /** Straighten Side Samples */
+            straighten_side_samples: number;
+            /** Straighten Corner Angles Deg */
+            straighten_corner_angles_deg: number[];
             /** Vns Exhaustive Min Tries */
             vns_exhaustive_min_tries: number;
             /** Vns Fast Min Tries */
@@ -3032,6 +3050,18 @@ export interface components {
              *         "sparse_fraction": 0.25,
              *         "sparse_min_elites": 2,
              *         "stagnation_limit": 20,
+             *         "straighten_along_samples": 17,
+             *         "straighten_corner_angles_deg": [
+             *           15,
+             *           35
+             *         ],
+             *         "straighten_cost_passes": 3,
+             *         "straighten_cost_routes": 16,
+             *         "straighten_cost_search": true,
+             *         "straighten_cost_trials": 8,
+             *         "straighten_max_points": 3,
+             *         "straighten_probability": 0.3,
+             *         "straighten_side_samples": 2,
              *         "vns_clearance_bias": 0.45,
              *         "vns_exhaustive_min_tries": 4,
              *         "vns_exhaustive_sigma": 0.26,
@@ -3050,6 +3080,7 @@ export interface components {
              *         "shorten",
              *         "preserve_shortens",
              *         "smooth",
+             *         "straighten",
              *         "elite_local_search",
              *         "preserve_vns",
              *         "corridor_bispace",

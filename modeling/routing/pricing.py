@@ -14,6 +14,15 @@ TURN_TOL_RAD = 1e-12
 
 def price_towers(pricing, angles, slopes, elevations, *, icing_limit_m=None, icing_costs=None, xy=None,
                  report=False, tower_types=None, terrain_classes=None):
+    amounts, records = tower_costs(pricing, angles, slopes, elevations, icing_limit_m=icing_limit_m,
+                                   icing_costs=icing_costs, xy=xy, report=report, tower_types=tower_types,
+                                   terrain_classes=terrain_classes)
+    return float(amounts.sum()), records
+
+
+def tower_costs(pricing, angles, slopes, elevations, *, icing_limit_m=None, icing_costs=None, xy=None,
+                report=False, tower_types=None, terrain_classes=None):
+    """Individual prices in input order, also for independent local alternatives."""
     slopes = np.asarray(slopes)
     if terrain_classes is not None:
         classes = np.asarray(terrain_classes, dtype=np.int64)
@@ -54,4 +63,4 @@ def price_towers(pricing, angles, slopes, elevations, *, icing_limit_m=None, ici
             if bands is not None:
                 records[-1].update(icing_cost_multiplier=float(multiplier[i]) if valid[i] else None,
                                    icing_cost_provisional=bool(valid[i] and bands[i] == UNCLASSIFIED_BAND), iced=None)
-    return float(amounts.sum()), records
+    return amounts, records

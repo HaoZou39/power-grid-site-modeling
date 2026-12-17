@@ -129,6 +129,12 @@ def _routing_search(problem, config, reporter, evaluator, search_started, prefli
     if population and budget.stop_reason != ENGINEERING_DISCONNECTED:
         expansions, driver_times, generation = components.driver(evaluator, config, initial, budget, rng, report)
         stage_times.update({name: value for name, value in driver_times.items() if name != "evaluation_s"})
+        if (config.search_strategy == "pilot_reference" and "straighten" in config.pilot.enabled_mechanisms
+                and config.pilot.core.straighten_probability > 0 and config.pilot.core.straighten_cost_search):
+            from .pilot_reference.cost_search import search_lower_costs
+            started = time.perf_counter()
+            execution["straighten_cost"] = search_lower_costs(problem, config, budget, report)
+            stage_times["straighten_cost_s"] = time.perf_counter() - started
     stage_times["evaluation_s"] = budget.evaluation_s
     execution["phase_evaluations"] = budget.counts
     execution["evaluation_cache_hits"] = budget.cache_hits
