@@ -58,16 +58,12 @@ export interface RoutingWorkspaceProps {
 }
 
 import { useSceneEngineering } from "./use_scene_engineering";
-import type { Voltage, IcingPeriod } from "./routing_engineering";
+import { currentTerrain, terrainMethodChanged, type Voltage, type IcingPeriod } from "./routing_engineering";
 
 export function useRoutingController({ active, scene, sceneRevision, sceneVersion, frame, onBusy, onBeginPick, sceneRegions, requestRegionRemoval, landuseBlocked, landuseStartBlocked: landusePublishBlocked = false, beforeStart, externalBusy }: RoutingWorkspaceProps) {
   const engineering = useSceneEngineering(active && scene?.ready ? scene.id : null);
   const resetVoltage = engineering.reset;
   const [storedEdit, setEdit] = useState(new RoutingEdit());
-  useEffect(() => {
-    const terrain = engineering.settings?.terrain;
-    if (terrain) setEdit(current => current.terrainOptions === undefined ? current.withTerrain(terrain) : current);
-  }, [engineering.settings?.terrain]);
   const experimentIdRef = useRef<string | null>(null);
   const routeFavorites = useRouteFavorites(scene?.id, frame, experimentIdRef);
   const { routing: savedRegions, manualRouting, outside: outsideRegions } = sceneRegions.snapshot();
@@ -95,6 +91,10 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   const [history, setHistory] = useState<ExperimentRecord[]>([]);
   const [bundle, setBundle] = useState<RoutingBundle | null>(null);
   const [resultTask, setResultTask] = useState<Record<string, unknown> | null>(null);
+  useEffect(() => {
+    const terrain = engineering.settings?.terrain;
+    if (terrain && !resultTask) setEdit(current => currentTerrain(current, terrain));
+  }, [engineering.settings?.terrain, resultTask]);
   const [resultSummary, setResultSummary] = useState<Record<string, unknown> | null>(null);
   const archivedEvaluation = useRef<RoutingEvaluation | null>(null);
   const reviewedGeometry = useRef(new Map<string, RoutingEvaluation | null>());
@@ -242,7 +242,9 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   }, [edit, endpointsLocked, resultSummary]);
   function selectVoltage(value: Voltage) {
     try {
-      const selected = engineering.select(edit, value);
+      const resolved = engineering.select(edit, value);
+      const selected = resultTask && (resultTask.voltage_kv !== value || !resultTask.icing_cost_multipliers)
+        ? currentTerrain(resolved, engineering.settings?.terrain) : resolved;
       if (resultTask?.voltage_kv === value && edit.voltage !== value) {
         const archived = RoutingEdit.fromTask(resultTask);
         update(selected.copy({icingSnapshot: archived.icingSnapshot, icingMultipliers: archived.icingMultipliers}));
@@ -694,7 +696,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   async function submitRouting(editInput = edit, voltage: Voltage | null = engineering.voltage): Promise<string> {
     const blocked = startBlockedReason();
     if (blocked || !scene || !frame) throw new Error(blocked ?? "选线场景尚未准备完成。");
-    const next = engineering.resolve(editInput, voltage);
+    const next = currentTerrain(engineering.resolve(editInput, voltage), engineering.settings?.terrain);
     const task = next.copy({ regions: sceneRegions.snapshot().manualRouting }).searchTask(scene.id, `${routingExperimentName(scene.title, {
       lng: Number(next.start.lng), lat: Number(next.start.lat),
     }, { lng: Number(next.end.lng), lat: Number(next.end.lat) })}_${Date.now()}`, frame);
@@ -828,7 +830,10 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
         }) };
     });
   }
-  const forkEngineering = Boolean(resultTask && engineering.voltage && (resultTask.engineering_rules_version !== 1 || resultTask.voltage_kv !== engineering.voltage || !resultTask.icing_cost_multipliers || (!engineering.legacyTerrainApi && !resultTask.terrain_options)));
+  const forkEngineering = Boolean(resultTask && engineering.voltage && (
+    resultTask.engineering_rules_version !== 1 || resultTask.voltage_kv !== engineering.voltage ||
+    !resultTask.icing_cost_multipliers || (!engineering.legacyTerrainApi && !resultTask.terrain_options) ||
+    terrainMethodChanged(resultTask.terrain_options, edit.terrainOptions)));
   async function reviewRoutes(routes: RoutingBundle["routes"]): Promise<boolean> {
     if (reviewWait.current) return new Promise((resolve) => {
       const previous = reviewWait.current;

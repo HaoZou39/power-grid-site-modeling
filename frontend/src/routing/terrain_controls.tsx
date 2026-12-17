@@ -1,6 +1,6 @@
 import defaults from "../../../config/default_config.json";
 import type { RoutingController } from "./use_routing_controller";
-import type { SceneTerrain, TerrainOptions } from "./routing_engineering";
+import { currentTerrain, type SceneTerrain, type TerrainOptions } from "./routing_engineering";
 
 const rules = defaults.routing_terrain_classification;
 const base: SceneTerrain = {
@@ -17,6 +17,8 @@ export function TerrainControls({state, visible, toggle, percent, preparing, err
   const { edit, update, engineering } = state;
   const options = edit.terrainOptions;
   const legacy = options === null;
+  const current = options?.method === "slope_support";
+  const canUpgrade = !!options && !current && engineering.settings?.terrain?.terrain_options.method === "slope_support";
   const set = (change: Partial<TerrainOptions>) => {
     if (options) update(edit.copy({terrainOptions: {...options, ...change}}));
   };
@@ -47,9 +49,15 @@ export function TerrainControls({state, visible, toggle, percent, preparing, err
       percent != null ? `图中山地占比 ${percent.toFixed(2)}%` : engineering.legacyTerrainApi ? "" : "正在读取地形参数…")}</p>}
     <p className="hud-note">{engineering.legacyTerrainApi ? "当前服务仅支持调节坡度。更新后端后可使用谷地识别和场景保存。" :
       legacy ? "沿用历史计价。预览展示原融合地形，选择电压可按新版重评并另存。" :
-      "提高门槛可减小中远处高差的影响。谷地识别只校正两侧较高、连片平缓的谷底。"}</p>
+      current ? "坡度分界同时影响当地坡面和周边山体。提高高差门槛可减小远处低地的影响。谷地识别需两侧山坡和连片平缓地面。" :
+      "旧版坡度分界只影响山脚过渡带。新选线使用新版，旧方案可选定电压后切换新版重评并另存。"}</p>
+    <p className="hud-note">平地和山地按综合塔价作规划估算，未单列征地补偿。</p>
+    {canUpgrade && <button type="button" disabled={!engineering.voltage}
+      onClick={() => update(currentTerrain(edit, engineering.settings?.terrain))}>切换新版判定</button>}
     <div className="hud-actions">
-      <button type="button" disabled={!options} onClick={() => update(edit.withTerrain(base))}>恢复默认</button>
+      <button type="button" disabled={!options} onClick={() => update(edit.withTerrain({
+        ...base, terrain_options: {...options, ...base.terrain_options},
+      }))}>恢复默认</button>
       <button type="button" disabled={!options || !engineering.settings || engineering.saving}
         onClick={() => void state.saveTerrain()}>保存到本场景</button>
     </div>

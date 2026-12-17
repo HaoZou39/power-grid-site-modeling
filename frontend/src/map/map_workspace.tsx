@@ -3275,10 +3275,11 @@ export function MapWorkspace({ health }: { health: string }) {
     && layerInfo?.scene_id === scene.id && layerInfo.dem.available ? scene.id : null;
   const terrainFactor = routing.edit.terrainOptions?.relief_factor ?? defaultConfig.routing_terrain_classification.relief_factors[0];
   const valleyStrength = routing.edit.terrainOptions?.valley_strength ?? "off";
+  const terrainMethod = routing.edit.terrainOptions?.method ?? "legacy";
   const terrainReady = routing.edit.terrainOptions !== undefined || routing.engineering.legacyTerrainApi;
   const terrainRequest = terrainSceneId && terrainReady && routing.edit.values.mountain_slope_deg.trim()
     ? terrainOverlayRequest(terrainSceneId, sceneVersion, dataVersion.scene_revision ?? "", routing.edit.values.mountain_slope_deg,
-        terrainFactor, valleyStrength)
+        terrainFactor, valleyStrength, terrainMethod)
     : null;
   const terrainKey = terrainRequest?.key ?? null;
   const terrainSlope = terrainRequest?.slope ?? null;
@@ -3296,7 +3297,7 @@ export function MapWorkspace({ health }: { health: string }) {
     const delay = lastTerrainScene.current === terrainSceneId ? 250 : 0;
     lastTerrainScene.current = terrainSceneId;
     const timer = window.setTimeout(() => {
-      fetchTerrainClassificationOverlay(terrainSceneId, terrainSlope, controller.signal, terrainFactor, valleyStrength)
+      fetchTerrainClassificationOverlay(terrainSceneId, terrainSlope, controller.signal, terrainFactor, valleyStrength, terrainMethod)
         .then(({blob, percent}) => {
           if (controller.signal.aborted) return;
           const url = URL.createObjectURL(blob);
@@ -3315,7 +3316,7 @@ export function MapWorkspace({ health }: { health: string }) {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [terrainSceneId, terrainReady, terrainKey, terrainSlope, terrainFactor, valleyStrength]);
+  }, [terrainSceneId, terrainReady, terrainKey, terrainSlope, terrainFactor, valleyStrength, terrainMethod]);
   useEffect(() => () => {
     terrainImages.current.releaseAll();
   }, []);

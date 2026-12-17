@@ -565,9 +565,9 @@ export const fetchConstructionFeasibilityOverlay = (
 );
 
 export async function fetchTerrainClassificationOverlay(
-  sceneId: string, slope: number | null, signal: AbortSignal, reliefFactor: number, valleyStrength: string,
+  sceneId: string, slope: number | null, signal: AbortSignal, reliefFactor: number, valleyStrength: string, terrainMethod: string,
 ) {
-  const query = new URLSearchParams({relief_factor: String(reliefFactor), valley_strength: valleyStrength});
+  const query = new URLSearchParams({relief_factor: String(reliefFactor), valley_strength: valleyStrength, terrain_method: terrainMethod});
   if (slope !== null) query.set("mountain_slope_deg", String(slope));
   let percent: number | undefined;
   const blob = await requestBlob(

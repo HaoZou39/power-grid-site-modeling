@@ -8,8 +8,21 @@ export function isTerrainOptions(value: unknown): value is TerrainOptions {
   if (!value || typeof value !== "object") return false;
   const o = value as Partial<TerrainOptions>;
   return typeof o.relief_factor === "number" && Number.isFinite(o.relief_factor) && o.relief_factor >= 1
+    && (o.method === undefined || o.method === "legacy" || o.method === "slope_support")
     && (o.valley_strength === "off" || o.valley_strength === "conservative" ||
         o.valley_strength === "standard" || o.valley_strength === "enhanced");
+}
+
+export function currentTerrain(edit: RoutingEdit, scene?: SceneTerrain): RoutingEdit {
+  if (!scene) return edit;
+  if (!edit.terrainOptions) return edit.withTerrain(scene);
+  const method = scene.terrain_options.method;
+  return !method || method === edit.terrainOptions.method ? edit :
+    edit.copy({terrainOptions: {...edit.terrainOptions, method}});
+}
+
+export function terrainMethodChanged(original: unknown, edited: TerrainOptions | undefined | null) {
+  return isTerrainOptions(original) && !!edited && (original.method ?? "legacy") !== (edited.method ?? "legacy");
 }
 
 export function terrainSettings(edit: RoutingEdit): SceneTerrain {

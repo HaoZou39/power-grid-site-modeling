@@ -192,7 +192,8 @@ def check_engineering_version(directory: Path, evaluation: dict) -> None:
         if original.get(key) != evaluation.get(key):
             raise EditedRoutesError("工程版本或规划电压已变化，请按新版规则重评并另存独立案例。")
     if ((original.get("terrain_classification_mode") or "disk_max_slope") != (evaluation.get("terrain_classification_mode") or "disk_max_slope")
-            or (original.get("terrain_options") is None) != (evaluation.get("terrain_options") is None)):
+            or (original.get("terrain_options") is None) != (evaluation.get("terrain_options") is None)
+            or (original.get("terrain_options") or {}).get("method") != (evaluation.get("terrain_options") or {}).get("method")):
         raise EditedRoutesError("山地/平地判定口径已变化，请按新版规则重评并另存独立案例。")
 
 

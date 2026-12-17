@@ -68,7 +68,8 @@ class RoutingEngineeringRepository(UserStateDatabase):
         if row:
             profiles.update(json.loads(row["profiles"]))
         terrain = db.execute("SELECT settings FROM routing_terrain WHERE scene=?", (scene,)).fetchone()
-        return {"terrain": json.loads(terrain["settings"]) if terrain else SceneTerrainSettings.defaults().model_dump(),
+        settings = SceneTerrainSettings.model_validate_json(terrain["settings"]) if terrain else SceneTerrainSettings.defaults()
+        return {"terrain": settings.model_dump(),
                 "rules_version": defaults.rules_version, "icing_return_period_years": row["period"] if row else None,
                 "profiles": profiles}
 

@@ -11,6 +11,7 @@ import type { ExperimentRecord, SceneRecord, StoredSceneRegion } from "../src/ap
 import defaults from "../../config/default_config.json";
 import { RouteFavoritesList } from "../src/routing/route_favorite_details";
 import { RoutingFavoriteAction } from "../src/routing/routing_favorite_action";
+import { TerrainControls } from "../src/routing/terrain_controls";
 import { RoutingAlgorithmControls } from "../src/routing/routing_algorithm_controls";
 
 const output = document.querySelector("#result")!;
@@ -26,8 +27,9 @@ const submitted: Record<string, unknown>[] = [];
 const { profiles, rules_version, icing_thresholds_m, icing_map_version, icing_cost_multipliers } = defaults.routing_engineering;
 const { relief_factors, default_valley_strength } = defaults.routing_terrain_classification;
 const terrain = { mountain_slope_deg: defaults.routing_tower_pricing.mountain_slope_deg,
-  terrain_options: { relief_factor: relief_factors[0], valley_strength: default_valley_strength } };
-const customTerrain = { ...terrain, terrain_options: { relief_factor: relief_factors[1], valley_strength: "conservative" as const } };
+  terrain_options: { relief_factor: relief_factors[0], valley_strength: default_valley_strength, method: "slope_support" as const } };
+const archivedOptions = { relief_factor: relief_factors[1], valley_strength: "conservative" as const };
+const customTerrain = { ...terrain, terrain_options: { ...archivedOptions, method: terrain.terrain_options.method } };
 let savedProfile: ProfileUpdate | undefined;
 let submittedJob: Record<string, unknown> | null = null;
 let currentReviewRegions: StoredSceneRegion[] = [], reviewConfig: Record<string, unknown> = {};
@@ -105,6 +107,7 @@ function Harness({ sceneId, blockStart, readOnly = false }: { sceneId: string; b
   const favoriteId = favorites.findFavorite(route)?.id ?? null;
   return <div>{favorites.favorites.length}<RoutingFavoriteAction key={`${route.id}:${favoriteId}`} favoriteId={favoriteId}
     busy={!favorites.ready} saving={favorites.saving} onSave={() => void favorites.save(route)} onRemove={(id) => void favorites.remove(id)} />
+    <TerrainControls state={controller} visible={false} toggle={noop} preparing={false} error="" />
     <RouteFavoritesList favorites={favorites} readOnly={readOnly} />
     <RoutingAlgorithmControls edit={controller.edit} update={controller.update} inventory={controller.computeInventory} /></div>;
 }
@@ -236,7 +239,7 @@ async function run() {
   prepareStart = undefined;
   flushSync(() => root.render(<Harness key="review" sceneId="review" />));
   await until(() => controller.routeFavorites.ready && !controller.sharedPower.blocked && !controller.clusters.blocked);
-  const task = { ...submitted[0], scene_name: "review", icing_map_version, icing_thresholds_m, icing_cost_multipliers: icing_cost_multipliers[110] };
+  const task = { ...submitted[0], terrain_options: archivedOptions, scene_name: "review", icing_map_version, icing_thresholds_m, icing_cost_multipliers: icing_cost_multipliers[110] };
   const routes = ["old", "current"].map((id, i) => ({ ...route, id, number: i + 1, is_feasible: true, is_pareto: false,
     points: route.points.map((p, j) => ({ ...p, z: 0, role: ["start", "tower", "end"][j] })),
     objectives: { tower_count: 1, length_3d_m: 30, crossing_3d_m: 0 }, spans: [], turns_deg: [], tower_slopes_deg: [] }));
@@ -260,7 +263,8 @@ async function run() {
   let joined: boolean[] | undefined;
   void Promise.all([controller.reviewRoutes([older]), controller.reviewRoutes([older])]).then(results => { joined = results; });
   await until(() => controller.notice.includes("已中断"));
-  check(JSON.stringify(reviewConfig.terrain_options) === JSON.stringify(customTerrain.terrain_options), "历史重评丢失案例地形参数");
+  check(!reviewConfig.fork_engineering_version && JSON.stringify(reviewConfig.terrain_options) === JSON.stringify(archivedOptions),
+    "历史重评应保持原判定和案例地形参数");
   check(reviewPosts === 1, "同时等待同一次重评只能提交一个任务");
   await until(() => joined !== undefined);
   check(joined!.every(ok => !ok), "任务丢失须结束所有等待中的操作");
@@ -300,6 +304,17 @@ async function run() {
   await controller.reviewRoutes([controller.catalog[0]]);
   check(JSON.stringify(reviewConfig.no_cross_zones) === JSON.stringify([live]), "重新评价使用当前场景禁止跨越区");
   check(reviewConfig.building_cluster_zones == null, "已删除楼群不能回到新提交的重评任务");
+  await until(() => !controller.reviewing && !controller.reviewJobId);
+  flushSync(() => controller.selectVoltage(110));
+  flushSync(() => controller.selectPeriod(50));
+  check(!controller.edit.terrainOptions?.method, "选择原电压不应升级旧方案");
+  await click("切换新版判定");
+  await until(() => controller.edit.terrainOptions?.method === "slope_support");
+  restoredReport = undefined;
+  await controller.reviewRoutes([controller.catalog[0]]);
+  check(reviewConfig.fork_engineering_version && (reviewConfig.routes as unknown[]).length === 2 &&
+    JSON.stringify(reviewConfig.terrain_options) === JSON.stringify(customTerrain.terrain_options), "升级应保留参数并另存全部线路");
+  check(JSON.stringify(controller.resultTask?.terrain_options) === JSON.stringify(archivedOptions), "切换新版不能覆盖原案例");
   output.textContent = "PASS: historic geometry compared with current scene regions, favorites, lookup by review context, interrupted review, retry, and restore of an infeasible route";
   output.setAttribute("data-result", "PASS");
 }

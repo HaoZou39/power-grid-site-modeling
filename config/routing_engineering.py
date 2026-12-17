@@ -4,7 +4,7 @@ import math
 from dataclasses import dataclass
 from typing import Annotated, Literal, get_args
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_serializer, model_validator
 
 
 TowerPriceKind = Literal["flat_straight", "flat_turn", "mountain_straight", "mountain_turn", "steel_pipe"]
@@ -62,10 +62,25 @@ class EngineeringProfile(BaseModel):
 ValleyStrength = Literal["off", "conservative", "standard", "enhanced"]
 
 
+TerrainMethod = Literal["legacy", "slope_support"]
+CURRENT_TERRAIN_METHOD: TerrainMethod = "slope_support"
+
+
 class TerrainOptions(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True, allow_inf_nan=False)
     relief_factor: float
     valley_strength: ValleyStrength
+    method: TerrainMethod = "legacy"  # Unversioned task snapshots predate slope support.
+
+    def current(self):
+        return self.model_copy(update={"method": CURRENT_TERRAIN_METHOD})
+
+    @model_serializer(mode="wrap")
+    def historical_wire_format(self, serialize):
+        data = serialize(self)
+        if self.method == "legacy":
+            data.pop("method", None)
+        return data
 
     @model_validator(mode="after")
     def check_factor(self):
@@ -80,6 +95,12 @@ class SceneTerrainSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True, allow_inf_nan=False)
     mountain_slope_deg: float = Field(ge=0, le=90)
     terrain_options: TerrainOptions
+
+    @field_validator("terrain_options")
+    @classmethod
+    def use_current_method(cls, options):
+        # Scene preferences apply to new jobs. Frozen tasks use TerrainOptions directly.
+        return options.current()
 
     @classmethod
     def defaults(cls):

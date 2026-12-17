@@ -133,8 +133,10 @@ def resolve_new_engineering(config: dict, scene_settings: dict | None = None) ->
         terrain = (scene_settings or {}).get("terrain") or SceneTerrainSettings.defaults().model_dump()
         if "mountain_slope_deg" not in config:
             resolved["mountain_slope_deg"] = terrain["mountain_slope_deg"]
-        if resolved.get("terrain_options") is None:
-            resolved["terrain_options"] = deepcopy(terrain["terrain_options"])
+        options = resolved.get("terrain_options")
+        if options is None:
+            options = terrain["terrain_options"]
+        resolved["terrain_options"] = TerrainOptions.model_validate(options).current().model_dump()
     return resolved
 
 

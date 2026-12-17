@@ -150,7 +150,10 @@ def test_terrain_options_are_frozen_and_legacy_fusion_does_not_upgrade(tmp_path)
     cfg = load_default_config().routing_terrain_classification
     snapshot = RoutingRunConfig.model_validate(resolve_new_engineering(raw)).model_dump()
     assert snapshot["terrain_options"] == {"relief_factor": cfg.relief_factors[0],
-                                            "valley_strength": cfg.default_valley_strength}
+                                            "valley_strength": cfg.default_valley_strength, "method": "slope_support"}
+    frozen = {**snapshot, "terrain_options": {"relief_factor": 2., "valley_strength": "standard"}}
+    assert RoutingRunConfig.model_validate(frozen).model_dump() == frozen
+    assert resolve_new_engineering(frozen)["terrain_options"] == {**frozen["terrain_options"], "method": "slope_support"}
     assert "terrain_options" in EVALUATION_FIELDS
     old = {k: v for k, v in snapshot.items() if k != "terrain_options"}
     assert RoutingRunConfig.model_validate(old).model_dump() == old
@@ -174,7 +177,10 @@ def test_scene_terrain_is_independent_of_voltage_and_applied_to_new_jobs(tmp_pat
     original = client.get(url).json()
     assert original["terrain"] == SceneTerrainSettings.defaults().model_dump()
     custom = {"mountain_slope_deg": 18, "terrain_options": {"relief_factor": 1.5, "valley_strength": "off"}}
-    assert client.put(url, json=custom).json()["terrain"] == custom
+    # A scene saved before versioning keeps all three choices when opened for new work.
+    previous = custom
+    custom = {**previous, "terrain_options": {**previous["terrain_options"], "method": "slope_support"}}
+    assert client.put(url, json=previous).json()["terrain"] == custom
     assert client.put(url, json={**custom, "mountain_slope_deg": 100}).status_code == 422
     update = dict(voltage_kv=110, icing_return_period_years=30, profile=original["profiles"]["110"])
     assert client.put(url, json=update).json()["terrain"] == custom
@@ -203,6 +209,9 @@ def test_replay_inherits_missing_terrain_even_with_an_explicit_ice_table(tmp_pat
                     if k not in ("terrain_options", "terrain_classification_mode", "mountain_slope_deg")}
     assert inherit_source_engineering(tmp_path, "snapshot", older_client) == raw
     assert inherit_source_engineering(tmp_path, "snapshot", {**older_client, "mountain_slope_deg": 13.})["mountain_slope_deg"] == 13.
+    first_fusion = {**raw, "terrain_options": {"relief_factor": 1, "valley_strength": "standard"}}
+    with pytest.raises(EditedRoutesError, match="山地"):
+        check_engineering_version(directory, first_fusion)
     legacy = {k: v for k, v in raw.items() if k != "terrain_options"}
     with pytest.raises(EditedRoutesError, match="山地"):
         check_engineering_version(directory, legacy)

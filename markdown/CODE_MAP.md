@@ -321,7 +321,7 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 
 `algorithms/routing/pilot_reference/tensor_geometry.py` 处理设备上的 PILOT 净距提示、一次邻域投影和变长路径去重/重采样。与禁立塔区及既有线路的影响范围都不相交时，投影使用净距表；邻近矢量约束时逐候选核对塔基。`projection_cache.py` 管理当前任务内已求出的精确塔位修复。线路目标由建模层评价。`tests/test_pilot_tensor_paths.py` 对照现有 CPU 几何流程；TowerBatch 的复制、补齐和按掩膜合并仅维护张量表示。
 
-`modeling/routing/building_clearance.py` 维护已标建筑的栅格索引与独立距离校验。`modeling/routing/terrain_classification.py` 提取多尺度 DEM 粗网格特征并融合 1 m 语义边界，供选线上下文和山地预览共用。`experiments/scene_overlays.py` 复用粗网格特征并缓存最终显示图。`algorithms/routing/clearance_screen.py` 从三目标搜索的完整可行归档提取达标前沿。`experiments/routing_three_mode_output.py` 组装地形精修、复核与两档产物，保存案例时读取已记录的编号和几何。
+`modeling/routing/building_clearance.py` 维护已标建筑的栅格索引与独立距离校验。`modeling/routing/terrain_classification.py` 提取多尺度 DEM 粗网格特征并融合 1 m 语义边界，供选线上下文和山地预览共用。`modeling/routing/terrain_profiles.py` 按八个方向检查下坡段高差和两侧谷壁。`experiments/scene_overlays.py` 复用粗网格特征并缓存最终显示图。`algorithms/routing/clearance_screen.py` 从三目标搜索的完整可行归档提取达标前沿。`experiments/routing_three_mode_output.py` 组装地形精修、复核与两档产物，保存案例时读取已记录的编号和几何。
 
 `algorithms/routing/pilot_reference/tensor_repair.py` 批量执行有限塔位/最长档修复，并组合原重采样、投影和一次必要的重复处理；它不评价目标。固定正态提案的参考对照在 `tests/test_pilot_tensor_repair.py`。
 

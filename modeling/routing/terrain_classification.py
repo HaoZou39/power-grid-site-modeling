@@ -13,6 +13,7 @@ from scipy.ndimage import distance_transform_edt, gaussian_filter, label
 
 from config.project_config import RoutingTerrainClassificationConfig, ValleyRule, load_default_config
 from config.routing_engineering import TerrainOptions
+from .terrain_profiles import profile_limits, support_rows, valley_rows
 
 
 def _fill_nonfinite(grid: np.ndarray, valid: np.ndarray) -> np.ndarray:
@@ -74,7 +75,7 @@ def _bilinear_pixel(grid, rows, cols, y, x):
 @njit(nogil=True)
 def _fuse_rows(start, stop, terrain, dem, landuse, slopes, ratios, reliefs, cy, cx, vy, vx,
                core, natural, non_natural, foothill_ratio, foothill_relief,
-               valley_mask, valley_slope, valley_relief):
+               valley_mask, valley_slope, valley_relief, supported):
     for y in range(start, stop):
         for x in range(dem.shape[1]):
             if not np.isfinite(dem[y, x]):
@@ -85,13 +86,14 @@ def _fuse_rows(start, stop, terrain, dem, landuse, slopes, ratios, reliefs, cy, 
                 terrain[y, x] = 0
                 continue
             ratio = _bilinear_pixel(ratios, vy, vx, y, x)
-            if ratio >= foothill_ratio or (land == 4 and ratio >= 1):
+            cutoff = np.float32(1) if land == 4 else foothill_ratio
+            slope = _bilinear_pixel(slopes, cy, cx, y, x)
+            if ratio >= cutoff and (supported.size == 0 or slope >= core
+                                    or _bilinear_pixel(supported, vy, vx, y, x) >= cutoff):
                 if (valley_mask.size == 0 or _bilinear_pixel(valley_mask, vy, vx, y, x) < .5
-                        or _bilinear_pixel(slopes, cy, cx, y, x) > valley_slope
-                        or _bilinear_pixel(reliefs, vy, vx, y, x) > valley_relief):
+                        or slope > valley_slope or _bilinear_pixel(reliefs, vy, vx, y, x) > valley_relief):
                     terrain[y, x] = 1
                     continue
-            slope = _bilinear_pixel(slopes, cy, cx, y, x)
             if land == 4:
                 terrain[y, x] = slope >= natural and (
                     slope >= core or _bilinear_pixel(reliefs, vy, vx, y, x) >= foothill_relief
@@ -110,17 +112,20 @@ def _fuse_terrain(dem: np.ndarray, landuse: np.ndarray, *args) -> np.ndarray:
     # A GIL-free serial kernel on disjoint rows keeps first-call compilation short.
     out = np.empty(dem.shape, dtype=np.uint8)
     inputs = (out, _kernel_grid(dem), _kernel_grid(landuse), *args)
-    workers = min(get_num_threads(), load_default_config().routing.cpu_threads, len(dem))
-    if workers == 1:
-        _fuse_rows(0, len(dem), *inputs)
-    else:
-        rows = math.ceil(len(dem) / workers)
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            tasks = [pool.submit(_fuse_rows, y, min(y + rows, len(dem)), *inputs)
-                     for y in range(0, len(dem), rows)]
-            for task in tasks:
-                task.result()
+    _run_rows(_fuse_rows, len(dem), *inputs)
     return out
+
+
+def _run_rows(kernel, height, *inputs):
+    workers = min(get_num_threads(), load_default_config().routing.cpu_threads, height)
+    if workers == 1:
+        kernel(0, height, *inputs)
+        return
+    rows = math.ceil(height / workers)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        tasks = [pool.submit(kernel, y, min(y + rows, height), *inputs) for y in range(0, height, rows)]
+        for task in tasks:
+            task.result()
 
 
 @dataclass(frozen=True)
@@ -130,11 +135,11 @@ class TerrainFeatures:
     slope: np.ndarray
     ratio: np.ndarray
     relief: np.ndarray
-    opposing_rise: np.ndarray | None = None
+    heights: np.ndarray | None = None
 
     @property
     def nbytes(self) -> int:
-        return sum(a.nbytes for a in (self.slope, self.ratio, self.relief, self.opposing_rise) if a is not None)
+        return sum(a.nbytes for a in (self.slope, self.ratio, self.relief, self.heights) if a is not None)
 
 
 def _opposing_rise(heights: np.ndarray, distance: float) -> np.ndarray:
@@ -154,17 +159,22 @@ def _opposing_rise(heights: np.ndarray, distance: float) -> np.ndarray:
     return (best - heights).astype(np.float32)
 
 
-def _valley_mask(features: TerrainFeatures, rule: ValleyRule) -> np.ndarray:
-    rise = features.opposing_rise
-    if rise is None:
-        raise ValueError("valley recognition requires opposing terrain heights")
+def _valley_mask(features: TerrainFeatures, rule: ValleyRule, probe_m, count) -> np.ndarray:
+    heights = features.heights
+    if heights is None:
+        raise ValueError("valley recognition requires terrain heights")
     stride = int(features.valley_step / features.step)
-    gentle = (~np.isnan(rise) & (features.relief <= rule.max_relief_m)
+    gentle = (np.isfinite(heights) & (features.relief <= rule.max_relief_m)
               & (features.slope[::stride, ::stride] <= rule.max_slope_deg))
     regions, _ = label(gentle)
     large = np.bincount(regions.ravel()) * features.valley_step**2 >= rule.min_area_m2
     large[0] = False
-    return (large[regions] & (rise >= rule.min_rise_m)).astype(np.uint8)
+    if count is None:
+        rise = _opposing_rise(heights, probe_m / features.valley_step)
+        return (large[regions] & (rise >= rule.min_rise_m)).astype(np.uint8)
+    mask = np.zeros(heights.shape, dtype=np.uint8)
+    _run_rows(valley_rows, len(mask), heights, large[regions], count, rule.min_rise_m, rule.max_relief_m, mask)
+    return mask
 
 
 def classify_dem_semantic_terrain(
@@ -242,10 +252,9 @@ def prepare_terrain_features(dem_arr: np.ndarray, cfg: RoutingTerrainClassificat
     local_relief_v = _fill_nonfinite(local_relief_v, valid_v).astype(np.float32)
 
     heights = np.where(valid_c[::stride_v, ::stride_v], dem_v, np.nan)
-    rise = _opposing_rise(heights, cfg.valley_probe_m / eff_step_v)
-    for grid in (macro_slope_c, elev_ratio_v, local_relief_v, rise):
+    for grid in (macro_slope_c, elev_ratio_v, local_relief_v, heights):
         grid.flags.writeable = False
-    return TerrainFeatures(step, eff_step_v, macro_slope_c, elev_ratio_v, local_relief_v, rise)
+    return TerrainFeatures(step, eff_step_v, macro_slope_c, elev_ratio_v, local_relief_v, heights)
 
 
 def classify_terrain_features(dem: np.ndarray, landuse: np.ndarray, mountain_slope_deg: float,
@@ -264,15 +273,33 @@ def classify_terrain_features(dem: np.ndarray, landuse: np.ndarray, mountain_slo
         near = features.relief / min(cfg.valley_scales_m, key=lambda pair: pair[0])[1]
         ratio = np.maximum(near, ratio / options.relief_factor)
         ratio.flags.writeable = False
-    rule = cfg.valley_rules[options.valley_strength] if options and options.valley_strength != "off" else None
-    valley_mask = _valley_mask(features, rule) if rule else np.empty((0, 0), dtype=np.uint8)
     core = float(mountain_slope_deg)
+    count = None
+    supported = np.empty((0, 0), dtype=np.float32)
+    if options is not None and options.method == "slope_support":
+        if features.heights is None:
+            raise ValueError("slope support requires terrain heights")
+        count, limits, grade = profile_limits(cfg.valley_scales_m, features.valley_step, options.relief_factor, core)
+        supported = np.empty_like(ratio)
+        _run_rows(support_rows, len(ratio), features.heights, ratio, count, limits, grade,
+                  cfg.foothill_local_relief_m, supported)
+        # A nearby steep flank can support a bench between the sampled downhill rays.
+        stride = int(features.valley_step / features.step)
+        slopes = features.slope[::stride, ::stride]
+        radius = max(1, round(min(r for r, _ in cfg.valley_scales_m) / features.valley_step))
+        local = np.where(np.isfinite(features.heights), -slopes, np.inf)
+        flank = -next(_disk_minima(local, [radius]))
+        bench = (features.relief >= cfg.foothill_local_relief_m) & (flank >= core)
+        supported[bench] = ratio[bench]
+    rule = cfg.valley_rules[options.valley_strength] if options and options.valley_strength != "off" else None
+    valley_mask = (_valley_mask(features, rule, cfg.valley_probe_m, count)
+                   if rule else np.empty((0, 0), dtype=np.uint8))
     return _fuse_terrain(
         dem, landuse, features.slope, ratio, features.relief, cy, cx, vy, vx,
         np.float32(core), np.float32(max(0., core - cfg.natural_slope_offset_deg)),
         np.float32(core + cfg.non_natural_slope_offset_deg),
         np.float32(cfg.foothill_relief_ratio), np.float32(cfg.foothill_local_relief_m),
-        valley_mask, np.float32(rule.max_slope_deg if rule else 0), np.float32(rule.max_relief_m if rule else 0),
+        valley_mask, np.float32(rule.max_slope_deg if rule else 0), np.float32(rule.max_relief_m if rule else 0), supported,
     )
 
 

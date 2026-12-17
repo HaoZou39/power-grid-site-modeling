@@ -12,7 +12,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Upload
 from fastapi.responses import FileResponse, JSONResponse, Response
 from config.project_config import load_default_config
 from config.routing_task import RoutingParameters
-from config.routing_engineering import IcingPricingSettings, IcingPricingUpdate, SceneEngineeringSettings, SceneEngineeringUpdate, SceneTerrainSettings, TerrainOptions, ValleyStrength
+from config.routing_engineering import IcingPricingSettings, IcingPricingUpdate, SceneEngineeringSettings, SceneEngineeringUpdate, SceneTerrainSettings, TerrainMethod, TerrainOptions, ValleyStrength, CURRENT_TERRAIN_METHOD
 from backend.app.infrastructure.routing_engineering import IcingPricingChanged
 
 _DEFAULT_MODELING = load_default_config().modeling
@@ -1146,6 +1146,7 @@ def router() -> APIRouter:
         mountain_slope_deg: float | None = Query(default=None, ge=0.0, le=90.0),
         relief_factor: float | None = Query(default=None, gt=0),
         valley_strength: ValleyStrength | None = None,
+        terrain_method: TerrainMethod = CURRENT_TERRAIN_METHOD,
     ) -> Response:
         from experiments.scene_overlays import terrain_classification_preview
 
@@ -1156,6 +1157,7 @@ def router() -> APIRouter:
                 saved = request.app.state.routing_engineering.get(scene_id)["terrain"]
                 supplied = {"mountain_slope_deg": saved["mountain_slope_deg"], **saved["terrain_options"],
                             **{k: v for k, v in supplied.items() if v is not None}}
+            supplied["method"] = terrain_method
             slope = supplied.pop("mountain_slope_deg")
             return terrain_classification_preview(
                 scene_id, slope, max_size_px=load_default_config().data.display_max_size_px,

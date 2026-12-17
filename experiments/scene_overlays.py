@@ -32,6 +32,8 @@ DEM_OVERLAY_METADATA = "dem_elevation.json"
 _TERRAIN_MOUNTAIN_COLOR = (242, 140, 56, 125)
 _TERRAIN_CACHE_MAX_ENTRIES = 2
 _TERRAIN_CACHE_MAX_BYTES = 96 * 1024 * 1024
+# A single 18000² scene needs 101,250,000 bytes with the coarse elevation grid.
+_TERRAIN_FEATURE_CACHE_MAX_BYTES = 100 * 1024 * 1024
 _TERRAIN_LOCK = threading.Lock()
 _TERRAIN_CACHE: OrderedDict[tuple[Any, ...], tuple[bytes, float]] = OrderedDict()
 _TERRAIN_INFLIGHT: dict[tuple[Any, ...], dict[str, Any]] = {}
@@ -222,7 +224,7 @@ def terrain_classification_preview(
             features = _TERRAIN_FEATURES.get(dem_key)
         if features is None:
             features = prepare_terrain_features(dem, terrain_cfg)
-            if features is not None and features.nbytes <= _TERRAIN_CACHE_MAX_BYTES:
+            if features is not None and features.nbytes <= _TERRAIN_FEATURE_CACHE_MAX_BYTES:
                 with _TERRAIN_LOCK:
                     _TERRAIN_FEATURES.clear()
                     _TERRAIN_FEATURES[dem_key] = features

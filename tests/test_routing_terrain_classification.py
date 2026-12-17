@@ -8,6 +8,7 @@ import torch
 
 from algorithms.routing.terrain_refinement import TowerTerrainRefiner
 from config.project_config import TowerPricing, load_default_config
+from config.routing_engineering import SceneTerrainSettings, TerrainOptions
 from modeling.routing.evaluator import RouteEvaluator
 from modeling.routing.terrain_classification import classify_dem_semantic_terrain
 from modeling.routing.types import RoutingConstraints, RoutingFrame
@@ -271,6 +272,74 @@ def test_relief_factor_weakens_only_distant_scales_and_off_preserves_original():
         assert np.all(actual[1] == 1) and not actual[2].any() and np.all(actual[3] == 2)
     with pytest.raises(ValueError):
         TerrainOptions(relief_factor=1.1, valley_strength="off")
+
+
+@pytest.mark.parametrize("degrees", [3.2, 5.0])
+def test_uniform_gentle_trend_is_not_a_mountain_even_with_valley_review_off(degrees):
+    dem = np.tile(np.arange(3000) * np.tan(np.deg2rad(degrees)), (96, 1))
+    land = np.ones(dem.shape, np.uint8)
+    land[:48] = 4
+    options = SceneTerrainSettings.defaults().terrain_options
+    legacy = TerrainOptions(relief_factor=options.relief_factor, valley_strength=options.valley_strength)
+    before = classify_dem_semantic_terrain(dem, land, 15., options=legacy)
+    assert before[:48].any() and before[48:].any()
+    for strength in ("standard", "off"):
+        current = options.model_copy(update={"valley_strength": strength})
+        assert not classify_dem_semantic_terrain(dem, land, 15., options=current).any()
+
+
+def _wide_valley(width):
+    # Flat strip above a steep drop to a distant plain along the valley axis.
+    x = np.arange(1600) - 800
+    dem = np.tile(100. + np.clip((abs(x) - width / 2) * .6, 0, 85), (1200, 1))
+    dem[960:] = 0.
+    return dem, np.ones_like(dem, dtype=np.uint8)
+
+
+@pytest.mark.parametrize("width", [250, 350, 450, 600, 800])
+def test_valley_walls_need_not_be_equidistant_or_inside_fixed_probe_radius(width):
+    dem, land = _wide_valley(width)
+    opts = SceneTerrainSettings.defaults().terrain_options
+    off = classify_dem_semantic_terrain(dem, land, 15., options=opts.model_copy(update={"valley_strength": "off"}))
+    actual = classify_dem_semantic_terrain(dem, land, 15., options=opts)
+    inside = slice(800 - width // 2 + 40, 800 + width // 2 - 40)
+    assert off[480, 800] == 1
+    assert not actual[:500, inside].any()  # Even along the north edge, both side walls are observed.
+    assert actual[480, 800 - width//2 - 65] == 1
+    if width >= 450:
+        legacy = TerrainOptions(relief_factor=opts.relief_factor, valley_strength=opts.valley_strength)
+        assert classify_dem_semantic_terrain(dem, land, 15., options=legacy)[480, 800] == 1
+
+
+def test_higher_slope_threshold_requires_steeper_support_even_on_a_summit():
+    dem, land = _synthetic_ridge_scene()
+    opts = SceneTerrainSettings.defaults().terrain_options
+    previous = classify_dem_semantic_terrain(dem, land, 15., options=opts)
+    assert previous[210, 210] == 1
+    for angle in (25., 45., 80.):
+        current = classify_dem_semantic_terrain(dem, land, angle, options=opts)
+        assert np.all(current <= previous)
+        previous = current
+    assert not previous.any()
+
+
+@pytest.mark.parametrize("barrier", [np.nan, 40.])
+def test_search_for_opposite_wall_stops_before_a_gap_or_a_ravine(barrier):
+    dem, land = _wide_valley(600)
+    options = SceneTerrainSettings.defaults().terrain_options
+    assert classify_dem_semantic_terrain(dem, land, 15., options=options)[480, 800] == 0
+    dem[:, 576:672] = barrier
+    assert classify_dem_semantic_terrain(dem, land, 15., options=options)[480, 800] == 1
+
+
+def test_short_steep_flanks_support_a_high_bench_above_a_long_gentle_slope():
+    x = abs(np.arange(2400) - 1200)
+    height = 170. - np.clip((x - 48.) * .4, 0., 21.) - np.maximum(x - 104., 0.) * .07
+    dem = np.tile(height, (96, 1))
+    land = np.ones_like(dem, dtype=np.uint8)
+    options = SceneTerrainSettings.defaults().terrain_options
+    assert classify_dem_semantic_terrain(dem, land, 15., options=options)[48, 1200] == 1
+    assert classify_dem_semantic_terrain(dem, land, 30., options=options)[48, 1200] == 0
 
 
 def _raised_valley():

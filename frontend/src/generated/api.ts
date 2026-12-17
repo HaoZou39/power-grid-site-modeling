@@ -3690,6 +3690,12 @@ export interface components {
              * @enum {string}
              */
             valley_strength: "off" | "conservative" | "standard" | "enhanced";
+            /**
+             * Method
+             * @default legacy
+             * @enum {string}
+             */
+            method?: "legacy" | "slope_support";
         };
         /** UpdateModelRequest */
         UpdateModelRequest: {
@@ -5667,6 +5673,7 @@ export interface operations {
                 mountain_slope_deg?: number | null;
                 relief_factor?: number | null;
                 valley_strength?: ("off" | "conservative" | "standard" | "enhanced") | null;
+                terrain_method?: "legacy" | "slope_support";
             };
             header?: never;
             path: {

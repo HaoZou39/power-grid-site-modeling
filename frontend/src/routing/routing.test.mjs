@@ -91,7 +91,7 @@ const schema = { "x-checkpoint-min-line-distance-m": checkpointDistance,
   properties: { ...Object.fromEntries(Object.entries({ ...constraintFields, ...defaults.routing_tower_pricing }).map(([key, value]) => [key, { default: value }])),
   algorithm: { default: defaults.routing, "x-quick-generations": defaults.routing_quick_generations } } };
 let edit = new RoutingEdit().defaults(schema);
-const {applyProfile, profileUpdate} = await import("../../.tmp-routing/routing/routing_engineering.js");
+const {applyProfile, profileUpdate, currentTerrain, terrainMethodChanged} = await import("../../.tmp-routing/routing/routing_engineering.js");
 const sceneProfile = {flat_straight_wan:65, flat_turn_wan:110, mountain_straight_wan:45, mountain_turn_wan:65, steel_pipe_wan:90, parallel_line_clearance_m:10, highrise_clearance_m:10};
 const voltageEdit = applyProfile(edit, 110, 50, sceneProfile);
 assert.deepEqual(profileUpdate(voltageEdit), {voltage_kv:110, icing_return_period_years:50, profile:sceneProfile});
@@ -236,6 +236,14 @@ const terrainPrefs = {relief_factor: 1.5, valley_strength: "enhanced"};
 const valleyRun = {...task, terrain_classification_mode:"dem_semantic_fusion", terrain_options:terrainPrefs};
 const valleyEdit = RoutingEdit.fromTask(valleyRun).defaults(schema);
 assert.deepEqual(valleyEdit.terrainOptions, terrainPrefs);
+const sceneTerrain = {mountain_slope_deg:15, terrain_options:{relief_factor:1, valley_strength:"standard", method:"slope_support"}};
+const upgradedEdit = currentTerrain(valleyEdit, sceneTerrain);
+assert.deepEqual(upgradedEdit.terrainOptions, {...terrainPrefs,method:"slope_support"});
+assert.equal(upgradedEdit.values.mountain_slope_deg,valleyEdit.values.mountain_slope_deg);
+assert.equal(terrainMethodChanged(terrainPrefs,upgradedEdit.terrainOptions),true);
+assert.equal(terrainMethodChanged(terrainPrefs,valleyEdit.terrainOptions),false);
+assert.equal(currentTerrain(upgradedEdit,sceneTerrain),upgradedEdit);
+assert.throws(()=>RoutingEdit.fromTask({...valleyRun,terrain_options:{...terrainPrefs,method:"unknown"}}), /地形/);
 assert.deepEqual(valleyEdit.searchTask("test","rerun",frame).terrain_options,terrainPrefs);
 assert.throws(()=>RoutingEdit.fromTask({...valleyRun, terrain_options:{...terrainPrefs,valley_strength:"invalid"}}), /地形/);
 assert.equal(savedCase.terrainOptions, null);

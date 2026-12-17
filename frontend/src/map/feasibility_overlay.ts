@@ -58,10 +58,10 @@ export function feasibilityCacheKey(
 export type CachedOverlay = { key: string; url: string; percent?: number };
 
 export function terrainOverlayRequest(scene: string, version: number, revision: string, input: string,
-                                      reliefFactor?: number, valleyStrength?: string) {
+                                      reliefFactor?: number, valleyStrength?: string, terrainMethod?: string) {
   const slope = input.trim() ? Number(input) : null;
   if (slope !== null && (!Number.isFinite(slope) || slope < 0 || slope > 90)) return null;
-  return { key: JSON.stringify([scene, version, revision, slope, reliefFactor, valleyStrength]), slope };
+  return { key: JSON.stringify([scene, version, revision, slope, reliefFactor, valleyStrength, terrainMethod]), slope };
 }
 
 export function visibleOverlayUrl(image: CachedOverlay | null, requestedKey: string | null): string | null {

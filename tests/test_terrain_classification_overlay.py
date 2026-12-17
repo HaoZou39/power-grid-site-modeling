@@ -194,6 +194,7 @@ def test_preview_uses_scene_terrain_and_measures_final_image_without_overwriting
         assert abs(np.asarray(Image.open(BytesIO(response.content))).mean() * 100 - pct) < 1.e-4
         values.append(pct)
     assert values[0] == values[2] == 0 and values[1] > 0
+    assert get(terrain_method="unknown").status_code == 422
     assert get(valley_strength="unknown").status_code == 422
     assert get(relief_factor=0).status_code == 422
 
@@ -227,3 +228,22 @@ def test_valley_preview_cache_switches_profiles_without_rebuilding_dem(tmp_path,
     np.testing.assert_array_equal(np.asarray(Image.open(BytesIO(updated.content))), expected == 1)
     assert legacy.content == client.get(url, params={"valley_strength": "off"}).content
     assert len(calls) == 1
+
+
+def test_preview_separates_current_terrain_and_historical_valuation(tmp_path, monkeypatch):
+    scene = tmp_path / "incline"
+    scene.mkdir()
+    dem = np.tile(np.arange(1800, dtype=np.float32) * np.tan(np.deg2rad(5.)), (80, 1))
+    np.save(scene / "dem_1m.npy", dem)
+    np.save(scene / "landuse_1m.npy", np.ones_like(dem, dtype=np.uint8))
+    monkeypatch.setenv("SCENE_ROOT", str(tmp_path))
+    client = TestClient(create_app("sqlite://:memory:", ""))
+    url = "/api/v1/scenes/incline/terrain-classification-overlay"
+    same = dict(mountain_slope_deg=15, relief_factor=1, valley_strength="standard")
+    legacy = client.get(url, params={**same, "terrain_method": "legacy"})
+    current = client.get(url, params=same)
+    assert legacy.status_code == current.status_code == 200
+    assert float(legacy.headers["X-Terrain-Mountain-Percent"]) > 0
+    assert float(current.headers["X-Terrain-Mountain-Percent"]) == 0
+    assert client.get(url, params={**same, "terrain_method": "slope_support"}).content == current.content
+    assert client.get(url, params={**same, "terrain_method": "legacy"}).content == legacy.content

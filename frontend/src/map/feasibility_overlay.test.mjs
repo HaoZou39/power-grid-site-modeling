@@ -60,6 +60,8 @@ for (const slope of ["-1", "100", "NaN"]) {
 const valleyPreview = terrainOverlayRequest("demo", 1, "r1", "15", 1, "standard");
 assert.notEqual(valleyPreview.key, terrainOverlayRequest("demo", 1, "r1", "15", 2, "standard").key);
 assert.notEqual(valleyPreview.key, terrainOverlayRequest("demo", 1, "r1", "15", 1, "off").key);
+assert.notEqual(terrainOverlayRequest("demo", 1, "r1", "15", 1, "standard", "legacy").key,
+  terrainOverlayRequest("demo", 1, "r1", "15", 1, "standard", "slope_support").key);
 for (const key of [null, terrainOverlayRequest("demo", 1, "r2", "15").key,
   terrainOverlayRequest("demo", 1, "r1", "30").key, terrainOverlayRequest("demo", 2, "r1", "15").key,
   terrainOverlayRequest("other", 1, "r1", "15").key]) {
