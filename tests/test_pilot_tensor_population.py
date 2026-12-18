@@ -193,8 +193,14 @@ def test_bispace_crowding_protects_rare_corridor_leader_against_twin(device):
     assert set(one_cluster.ids.tolist()) == {0, 1, 2, 3, 4}
 
 
-def test_tiled_corridor_scores_preserve_order_and_nearest_positive_distance(device):
+def test_tiled_corridor_scores_preserve_order_and_nearest_positive_distance(device, monkeypatch):
     from algorithms.routing.pilot_reference.tensor_population import _corridor_partition, _front_shape_scores
+
+    if device.startswith("cuda"):
+        # Exclude persistent cuBLAS allocations from earlier tests, keeping the 2 MiB tile budget.
+        allocated = torch.cuda.memory_allocated
+        baseline = allocated(device)
+        monkeypatch.setattr(torch.cuda, "memory_allocated", lambda dev: allocated(dev) - baseline)
 
     offsets = torch.tensor([0., 3., 5., 9., 6., 9.] + [0.] * 120, dtype=torch.float64, device=device)
     order = torch.arange(len(offsets) - 1, -1, -1, device=device)

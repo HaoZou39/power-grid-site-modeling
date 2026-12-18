@@ -4,6 +4,12 @@ import math
 
 import torch
 
+from .device_memory import require_workspace
+from .geometry import DISTANCE_TOL_M
+
+GRID_ITEM_BYTES = 160
+PAIR_BYTES = 64
+
 
 def sample_dem(dem, points):
     height, width = dem.shape
@@ -110,7 +116,7 @@ def _disk_cells(points, radius, workspace_bytes, shape):
     offset = math.ceil(radius) + 2
     limit = radius + 32 * torch.finfo(points.dtype).eps * points.abs().amax(-1).clamp_min(max(1., radius))
     centers = points.floor().long()
-    cells_per_tile = max(1, workspace_bytes // max(1, len(points)) // 160)
+    cells_per_tile = max(1, workspace_bytes // max(1, len(points)) // GRID_ITEM_BYTES)
     for start in range(0, side * side, cells_per_tile):
         ids = torch.arange(start, min(start + cells_per_tile, side * side), device=points.device)
         cols = centers[:, 0, None] + ids[None, :] % side - offset
@@ -178,7 +184,60 @@ def _tower_flags_window(dem, blocked, points, radius, workspace_bytes):
     return outside, hit, missing, near
 
 
-def crossing_lengths(starts, ends, mask, workspace_bytes):
+def tower_overlaps(xy, counts, tower_valid, tower_columns, radius, active_width, pair_step, workspace_bytes):
+    """Tile independent routes without changing the summation order within any route."""
+    k = xy.shape[1]
+    total = xy.new_zeros(len(xy))
+    near = torch.zeros(len(xy), device=xy.device, dtype=torch.bool)
+    per_row = k * min(pair_step, k) * PAIR_BYTES
+    row_step = max(1, workspace_bytes // max(1, per_row))
+    for start in range(0, len(xy), row_step):
+        rows = slice(start, start + row_step)
+        for begin in range(0, active_width, pair_step):
+            stop = min(begin + pair_step, k)
+            active_stop = min(stop, active_width)
+            dist = torch.linalg.vector_norm(xy[rows, :, None] - xy[rows, None, begin:active_stop], dim=-1)
+            cols = torch.arange(begin, active_stop, device=xy.device)
+            valid = tower_valid[rows, :, None] & (cols[None, None, :] < counts[rows, None, None])
+            valid &= tower_columns[None, :, None] < cols[None, None, :]
+            overlap = 2 * radius - dist
+            contribution = torch.where(valid & (overlap > DISTANCE_TOL_M), overlap, 0)
+            contribution = torch.nn.functional.pad(contribution, (0, stop - active_stop))
+            total[rows] += contribution.sum((1, 2))
+            near[rows] |= (valid & ((overlap - DISTANCE_TOL_M).abs() <= 128 * torch.finfo(xy.dtype).eps * dist.clamp_min(1))).any((1, 2))
+    return total, near
+
+
+def _crossing_fractions(a, d, lower, n, mask, width_x, width_y):
+    height, width = mask.shape
+    pieces = [a.new_zeros((len(a), 1)), a.new_ones((len(a), 1))]
+    for axis, size in enumerate((width_x, width_y)):
+        k = torch.arange(size, device=a.device)[None, :]
+        lines = lower[:, axis, None].floor() + 1 + k
+        t = (lines - a[:, axis, None]) / torch.where(d[:, axis, None] != 0, d[:, axis, None], 1)
+        pieces.append(torch.where(k < n[:, axis, None], t, torch.inf))
+    boundaries = torch.cat(pieces, 1).sort(dim=1).values
+    left, right = boundaries[:, :-1], boundaries[:, 1:]
+    valid = (left >= 0) & (right <= 1) & (right > left)
+    t = torch.where(valid, (left + right) / 2, 0)
+    points = a[:, None] + t[..., None] * d[:, None]
+    cols, rows = points.floor().long().unbind(-1)
+    hit = torch.zeros_like(valid)
+    for dc, dr in ((0, 0), (1, 0), (0, 1), (1, 1)):
+        on_edge = torch.ones(len(a), device=a.device, dtype=torch.bool)
+        if dc:
+            on_edge &= (d[:, 0] == 0) & (a[:, 0] == a[:, 0].floor())
+        if dr:
+            on_edge &= (d[:, 1] == 0) & (a[:, 1] == a[:, 1].floor())
+        if (dc or dr) and a.device.type == "cpu" and not bool(on_edge.any()):
+            continue
+        rr, cc = rows - dr, cols - dc
+        inside = (rr >= 0) & (rr < height) & (cc >= 0) & (cc < width)
+        hit |= inside & on_edge[:, None] & mask[rr.clamp(0, height - 1), cc.clamp(0, width - 1)]
+    return torch.where(valid & hit, right - left, 0)
+
+
+def crossing_lengths(starts, ends, mask, workspace_bytes, tile_bytes=None, gpu_memory_budget_mib=None):
     result = starts.new_zeros(len(starts))
     if not len(starts):
         return result
@@ -188,36 +247,31 @@ def crossing_lengths(starts, ends, mask, workspace_bytes):
     counts = torch.where(delta != 0, counts, 0)
     width_x, width_y = counts.amax(0).tolist()
     events = width_x + width_y + 2
-    batch_size = max(1, workspace_bytes // max(1, events) // 160)
-    height, width = mask.shape
+    row_bytes = events * GRID_ITEM_BYTES
+    batch_size = min(len(starts), max(1, workspace_bytes // row_bytes))
+    tile = batch_size if tile_bytes is None else max(1, tile_bytes // row_bytes)
+    if tile < batch_size:
+        # CUDA can change the summation order with the row count and alignment.
+        # Keep the original reduction shape, tiling only the larger geometry intermediates.
+        stored = batch_size * (events - 1) * starts.element_size()
+        available = require_workspace(starts.device, stored + row_bytes, gpu_memory_budget_mib)
+        if available is not None:
+            tile = min(tile, max(1, (available - stored) // 4 // row_bytes))
+
+    def fractions(rows):
+        return _crossing_fractions(starts[rows], delta[rows], lo[rows], counts[rows], mask, width_x, width_y)
+
     for begin in range(0, len(starts), batch_size):
-        a, d, lower, n = starts[begin:begin + batch_size], delta[begin:begin + batch_size], lo[begin:begin + batch_size], counts[begin:begin + batch_size]
-        pieces = [a.new_zeros((len(a), 1)), a.new_ones((len(a), 1))]
-        for axis, size in enumerate((width_x, width_y)):
-            k = torch.arange(size, device=a.device)[None, :]
-            lines = lower[:, axis, None].floor() + 1 + k
-            t = (lines - a[:, axis, None]) / torch.where(d[:, axis, None] != 0, d[:, axis, None], 1)
-            pieces.append(torch.where(k < n[:, axis, None], t, torch.inf))
-        boundaries = torch.cat(pieces, 1).sort(dim=1).values
-        left, right = boundaries[:, :-1], boundaries[:, 1:]
-        valid = (left >= 0) & (right <= 1) & (right > left)
-        t = torch.where(valid, (left + right) / 2, 0)
-        points = a[:, None] + t[..., None] * d[:, None]
-        cols, rows = points.floor().long().unbind(-1)
-        hit = torch.zeros_like(valid)
-        for dc, dr in ((0, 0), (1, 0), (0, 1), (1, 1)):
-            on_edge = torch.ones(len(a), device=a.device, dtype=torch.bool)
-            if dc:
-                on_edge &= (d[:, 0] == 0) & (a[:, 0] == a[:, 0].floor())
-            if dr:
-                on_edge &= (d[:, 1] == 0) & (a[:, 1] == a[:, 1].floor())
-            if (dc or dr) and a.device.type == "cpu" and not bool(on_edge.any()):
-                continue
-            rr, cc = rows - dr, cols - dc
-            inside = (rr >= 0) & (rr < height) & (cc >= 0) & (cc < width)
-            hit |= inside & on_edge[:, None] & mask[rr.clamp(0, height - 1), cc.clamp(0, width - 1)]
-        amounts = torch.where(valid & hit, right - left, 0).sum(1)
-        result[begin:begin + len(a)] = amounts * torch.linalg.vector_norm(d, dim=1)
+        stop = min(begin + batch_size, len(starts))
+        if tile >= stop - begin:
+            amounts = fractions(slice(begin, stop)).sum(1)
+        else:
+            parts = starts.new_empty((stop - begin, events - 1))
+            for start in range(begin, stop, tile):
+                parts[start - begin:start - begin + tile] = fractions(slice(start, min(stop, start + tile)))
+            amounts = parts.sum(1)
+            del parts
+        result[begin:stop] = amounts * torch.linalg.vector_norm(delta[begin:stop], dim=1)
     return result
 
 

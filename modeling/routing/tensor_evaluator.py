@@ -13,8 +13,9 @@ from .geometry import DISTANCE_TOL_M
 from .device_memory import require_workspace
 from .existing_lines import CENTERLINE_RASTER_SLACK_M, tower_hits_existing_line
 from .tensor_crossing_cache import CrossingSpanCache
-from .tensor_geometry import (_distance_bounds, boxes_meet_zones, center_terrain_classes, clearance_miss, crossing_lengths,
-                              crossing_lengths_reusing_spans, disk_terrain_classes, sample_dem, tower_flags)
+from .tensor_geometry import (GRID_ITEM_BYTES, PAIR_BYTES, _distance_bounds, boxes_meet_zones, center_terrain_classes,
+                              clearance_miss, crossing_lengths, crossing_lengths_reusing_spans, disk_terrain_classes,
+                              sample_dem, tower_flags, tower_overlaps)
 from .pricing import TURN_TOL_RAD
 from .icing import UNCLASSIFIED_BAND
 from .types import RouteEvaluation
@@ -34,8 +35,10 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
     def _objective_crossings(self, starts, ends, mask, workspace_bytes):
         if self._span_cache is not None:
             return self._span_cache.lengths(starts, ends, mask, workspace_bytes)
-        evaluate = crossing_lengths_reusing_spans if self.device.type == "cpu" else crossing_lengths
-        return evaluate(starts, ends, mask, workspace_bytes)
+        if self.device.type == "cpu":
+            return crossing_lengths_reusing_spans(starts, ends, mask, workspace_bytes)
+        return crossing_lengths(starts, ends, mask, self.workspace_bytes, workspace_bytes,
+                                self.config.gpu_memory_budget_mib)
 
     def __init__(self, problem, config):
         super().__init__(problem)
@@ -51,6 +54,11 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         self.workspace_bytes = min(64 * 1024**2, budget // 16)
         estimated = problem.dem.nbytes + problem.tower_blocked.nbytes + problem.crossing_mask.nbytes
         estimated += problem.dem.size  # One terrain class per cell.
+        estimated += sum(field.nbytes for field in (problem.blocked_distance, problem.missing_distance)
+                         if field is not None)
+        self._has_crossing_mask = bool(np.asarray(problem.crossing_mask).any())
+        # A single span can traverse both axes. The grid kernel tiles spans, not their events.
+        self._min_tile_bytes = (sum(problem.dem.shape) + 2) * GRID_ITEM_BYTES if self._has_crossing_mask else GRID_ITEM_BYTES
         words = tiles = None
         self._cuda_building_deficits = None
         if self.device.type == "cuda" and problem.building_clearance_target_m is not None and not problem.building_index.empty:
@@ -79,10 +87,7 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         if self.device.type == "cuda":
             if not torch.cuda.is_available():
                 raise ValueError("routing explicitly requested CUDA but CUDA is unavailable")
-            free, _ = torch.cuda.mem_get_info(self.device)
-            allocated = torch.cuda.memory_allocated(self.device)
-            if estimated + 4 * self.workspace_bytes > min(budget - allocated, free):
-                raise MemoryError("routing scene and workspace exceed configured GPU memory budget")
+            self._workspace(estimated)
         if self.device.type == "cuda" and problem.existing_lines:
             from .line_crossings_cuda import DeviceLineCrossings
             self.device_crossings = DeviceLineCrossings(problem.line_crossings, self.device)
@@ -102,7 +107,6 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         self.dem = torch.tensor(dem, device=self.device)
         self.blocked = torch.tensor(blocked, device=self.device)
         self.crossing = torch.tensor(np.array(problem.crossing_mask), device=self.device)
-        self._has_crossing_mask = bool(np.asarray(problem.crossing_mask).any())
         # The entry estimate budgets the key, value and Python mapping overhead.
         capacity = min(16384, tower_cache_budget(problem, config.context_cache_mib) // 256)
         self._span_cache = (CrossingSpanCache(capacity)
@@ -121,6 +125,14 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         self.no_tower_bounds = self._zone_bounds(problem.no_tower_zones, problem.constraints.tower_radius_m + DISTANCE_TOL_M)
         self.no_cross_bounds = torch.as_tensor(problem.span_exclusion_bounds, device=self.device)
         self.existing_line_distance = self._distance_tensor(problem.existing_line_distance)
+
+    def _workspace(self, fixed_bytes, minimum_tile=0):
+        if self.device.type != "cuda":
+            return self.workspace_bytes
+        # Four concurrent work buffers. Their normal upper bound is not a minimum allocation.
+        required = fixed_bytes + 4 * max(minimum_tile, self._min_tile_bytes)
+        available = require_workspace(self.device, required, self.config.gpu_memory_budget_mib)
+        return min(self.workspace_bytes, (available - fixed_bytes) // 4)
 
     def _zone_bounds(self, zones, padding=0.):
         if not zones:
@@ -236,8 +248,10 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
             return self._checkpoint_numeric(batch, with_details)
         p, c = self.problem, self.problem.constraints
         xy, counts = batch.xy, batch.counts
-        require_workspace(xy.device, 4 * self.workspace_bytes + xy.numel() * 64, self.config.gpu_memory_budget_mib)
         k = xy.shape[1]
+        pair_step = max(1, self.workspace_bytes // max(1, len(xy) * max(1, k)) // PAIR_BYTES)
+        minimum_tile = max(len(xy) * (k + 2) * GRID_ITEM_BYTES, k * min(k, pair_step) * PAIR_BYTES)
+        workspace = self._workspace(xy.numel() * 64, minimum_tile)
         active_width = int(counts.max().item()) if len(counts) else 0
         rows, tower_columns, point_columns, span_columns = self._indices(len(xy), k)
         tower_valid = tower_columns[None, :] < counts[:, None]
@@ -265,15 +279,15 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         values[:, 3] = (~torch.isfinite(elevations[rows, 0])).long() + (~torch.isfinite(elevations[rows, counts + 1])).long()
         near = torch.zeros(len(xy), device=xy.device, dtype=torch.bool)
         tower_points = xy[tower_valid]
-        outside, hit, missing, critical = self.tower_flags(tower_points)
+        outside, hit, missing, critical = self.tower_flags(tower_points, workspace)
         if p.terrain_classification_mode == "dem_semantic_fusion":
             terrain, pricing_near = center_terrain_classes(self.pricing_terrain, tower_points)
             if p.missing_distance is not None:
-                peak, boundary = disk_terrain_classes(self.pricing_terrain, tower_points, c.tower_radius_m, self.workspace_bytes)
+                peak, boundary = disk_terrain_classes(self.pricing_terrain, tower_points, c.tower_radius_m, workspace)
                 missing |= peak == 2
                 pricing_near |= boundary
         else:
-            terrain, pricing_near = disk_terrain_classes(self.pricing_terrain, tower_points, c.tower_radius_m, self.workspace_bytes)
+            terrain, pricing_near = disk_terrain_classes(self.pricing_terrain, tower_points, c.tower_radius_m, workspace)
         missing |= outside | (terrain == 2)
         critical |= pricing_near
         pricing = p.tower_pricing
@@ -305,21 +319,9 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
                 added = torch.zeros_like(tower_valid, dtype=xy.dtype)
                 added[tower_valid] = extra
                 values[:, 2] += added.sum(1)
-        pair_step = max(1, self.workspace_bytes // max(1, len(xy) * max(1, k)) // 64)
-        for begin in range(0, active_width, pair_step):
-            stop = min(begin + pair_step, k)
-            active_stop = min(stop, active_width)
-            dist = torch.linalg.vector_norm(xy[:, :, None] - xy[:, None, begin:active_stop], dim=-1)
-            cols = torch.arange(begin, active_stop, device=xy.device)
-            valid = tower_valid[:, :, None] & (cols[None, None, :] < counts[:, None, None])
-            valid &= tower_columns[None, :, None] < cols[None, None, :]
-            overlap = 2 * c.tower_radius_m - dist
-            contribution = torch.where(valid & (overlap > DISTANCE_TOL_M), overlap, 0)
-            # Keep the original reduction width so removing storage-only
-            # columns cannot perturb float64 summation order.
-            contribution = torch.nn.functional.pad(contribution, (0, stop - active_stop))
-            values[:, 4] += contribution.sum((1, 2))
-            near |= (valid & ((overlap - DISTANCE_TOL_M).abs() <= 128 * torch.finfo(xy.dtype).eps * dist.clamp_min(1))).any((1, 2))
+        values[:, 4], close = tower_overlaps(xy, counts, tower_valid, tower_columns, c.tower_radius_m,
+                                            active_width, pair_step, workspace)
+        near |= close
         excess = horizontal - c.max_span_m
         values[:, 5] = torch.where(spans_valid & (excess > DISTANCE_TOL_M), excess, 0).sum(1)
         excess_turn = turns - math.radians(c.max_turn_deg)
@@ -349,7 +351,7 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
         if self._has_crossing_mask:
             traversal = spans_valid & (horizontal > 0) & within[:, :-1] & within[:, 1:]
             planar = self._objective_crossings(points[:, :-1][traversal], points[:, 1:][traversal],
-                                               self.crossing, self.workspace_bytes)
+                                               self.crossing, workspace)
             crossings[traversal] = spatial[traversal] * planar / horizontal[traversal]
         else:
             # Match the reference traversal when an in-frame span has unknown 3D length.
@@ -357,7 +359,7 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
             crossings.masked_fill_(invalid, torch.nan)
         if p.no_tower_zones:
             missed = clearance_miss(self.tower_zone_distance, tower_points, c.tower_radius_m + DISTANCE_TOL_M)
-            possible = boxes_meet_zones(tower_points, tower_points, self.no_tower_bounds, self.workspace_bytes)
+            possible = boxes_meet_zones(tower_points, tower_points, self.no_tower_bounds, workspace)
             zone_hit = torch.zeros_like(tower_valid)
             zone_hit[tower_valid] = ~missed & possible
             near |= zone_hit.any(1)
@@ -367,10 +369,10 @@ class TensorRouteEvaluator(CompiledRouteEvaluator):
             active = spans_valid & (horizontal > 0) & within[:, :-1] & within[:, 1:]
             segment_lo = points[:, :-1].minimum(points[:, 1:])
             segment_hi = points[:, :-1].maximum(points[:, 1:])
-            active &= boxes_meet_zones(segment_lo, segment_hi, self.no_cross_bounds, self.workspace_bytes)
+            active &= boxes_meet_zones(segment_lo, segment_hi, self.no_cross_bounds, workspace)
             if bool(active.any()):
                 route_ids, span_ids = active.nonzero(as_tuple=True)
-                tile = zone_query_rows(self.workspace_bytes, len(p.no_cross_zones), 128)
+                tile = zone_query_rows(workspace, len(p.no_cross_zones), 128)
                 added = torch.zeros_like(active, dtype=xy.dtype)
                 for start in range(0, len(span_ids), tile):
                     rows_in_tile = route_ids[start:start + tile]
