@@ -114,7 +114,16 @@ export type RoutingReference = {
   distance_m: number;
 });
 
-export type RoutingBundle = { references?: RoutingReference[]; objective_names?: string[]; screened_routes?: RoutingSolution[]; building_clearance_filter_m?: number | null; checkpoint?: { entry: { x: number; y: number; longitude_deg?: number; latitude_deg?: number }; exit: { x: number; y: number; longitude_deg?: number; latitude_deg?: number } }; schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[]; edited?: boolean };
+export type RoutingRelaxationLevel = { cap_m: number; highrise_clearance_m: number; road_setback_m: number; outcome: string };
+export type RoutingRelaxation = {
+  original_highrise_clearance_m: number; original_road_setback_m: number; step_m: number;
+  cap_m: number | null; highrise_clearance_m?: number; road_setback_m?: number;
+  stricter: RoutingRelaxationLevel | null; levels: RoutingRelaxationLevel[];
+  // Keyed by route id. Each report uses the source task's setbacks, not the relaxed cap.
+  route_issues: Record<string, { feasible: boolean; locations: number; severe_count: number; details: RoutingViolationDetail[] }>;
+};
+
+export type RoutingBundle = { relaxation?: RoutingRelaxation; references?: RoutingReference[]; objective_names?: string[]; screened_routes?: RoutingSolution[]; building_clearance_filter_m?: number | null; checkpoint?: { entry: { x: number; y: number; longitude_deg?: number; latitude_deg?: number }; exit: { x: number; y: number; longitude_deg?: number; latitude_deg?: number } }; schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[]; edited?: boolean };
 
 export type RoutingSortKey = keyof RoutingObjectives | "tower_count" | "bend_sum_rad" | "building_clearance_deficit_m" | "tortuosity_k" | "min_building_clearance_m" | "existing_line_crossing_count";
 export type RoutingSort = { objective: RoutingSortKey; direction: "ascending" | "descending" };
@@ -369,6 +378,15 @@ export function parseRoutingResult(text: string | RoutingBundle, sceneName: stri
       }
     }
     parseRoutingResult({ ...result, references: undefined, routes: result.references.map(item => item.route) }, sceneName, frame);
+  }
+  const relax = result.relaxation;
+  if (relax !== undefined) {
+    const values = [relax?.original_highrise_clearance_m, relax?.original_road_setback_m, relax?.step_m];
+    if (!relax || !values.every(v => Number.isFinite(v)) || !Array.isArray(relax.levels) || !relax.route_issues
+      || (relax.cap_m === null && (result.routes.length > 0 || relax.stricter !== null))
+      || (relax.cap_m !== null && ![relax.cap_m, relax.highrise_clearance_m, relax.road_setback_m].every(v => Number.isFinite(v)))) {
+      throw new Error("放宽探索记录无效。");
+    }
   }
   return result;
 }

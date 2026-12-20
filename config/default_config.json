@@ -437,6 +437,10 @@
         "span_factor": 1.5,
         "refine_steps_m": [24, 8, 2, 0.5]
     },
+    "routing_relaxation": {
+        "probe_seconds": 35,
+        "step_m": 0.5
+    },
     "routing_detour": {
         "enabled": true,
         "failed_rrt_attempts": 8,

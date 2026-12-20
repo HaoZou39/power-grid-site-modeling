@@ -1,9 +1,10 @@
 import type { RoutingController } from "./use_routing_controller";
-import type { RoutingReference, RoutingViolationDetail } from "./routing_result";
+import type { RoutingReference, RoutingRelaxation, RoutingViolationDetail } from "./routing_result";
 import { routingEndpointNotice } from "./routing_result";
 import "./routing_references.css";
 
-type State = Pick<RoutingController, "referenceIndex" | "setReferenceIndex" | "referenceStale" | "locateRegion" | "resultSummary">;
+type State = Pick<RoutingController, "referenceIndex" | "setReferenceIndex" | "referenceStale" | "locateRegion" | "resultSummary"
+  | "resultTask" | "startRelaxation" | "relaxationBlockedReason">;
 const blocked: Record<string, string> = {
   building: "建筑", road: "道路控制区", water: "水域", land: "禁落塔地块", zone: "禁落塔区", existing_line: "既有线路保护范围",
 };
@@ -13,7 +14,7 @@ function measure(value?: number | null) {
   return value > 0 && value < .01 ? "不足 0.01" : String(Number(value.toFixed(2)));
 }
 
-function describe(issue: RoutingViolationDetail): string {
+export function describe(issue: RoutingViolationDetail): string {
   const meters = (n?: number) => measure(n) + " 米";
   switch (issue.kind) {
     case "blocked": {
@@ -76,6 +77,28 @@ function ReferenceDetails({ item, state }: { item: RoutingReference; state: Stat
   </>;
 }
 
+const OUTCOMES: Record<string, string> = {
+  disconnected: "已证明接不通", not_found: "限时试探内未找到可行线", endpoint_unreachable: "起终点无法接入", source_task: "原任务未找到可行线",
+};
+
+export function RelaxationNotice({ relaxation: r, selectedId }: { relaxation: RoutingRelaxation; selectedId: string | null }) {
+  if (r.cap_m === null) return <section className="routing-relaxation" aria-label="放宽探索结果">
+    <strong>放宽探索：楼群与道路退距都降到 0 米仍未找到可行线</strong>
+    <p>阻碍不在这两项退距上。请检查禁落塔区、水域、档距或转角等其他条件。</p>
+  </section>;
+  const issues = selectedId ? r.route_issues[selectedId] : undefined;
+  return <section className="routing-relaxation" aria-label="放宽探索结果">
+    <strong>放宽条件下的方案，未达原标准</strong>
+    <p>楼群退距 {measure(r.original_highrise_clearance_m)} → {measure(r.highrise_clearance_m)} 米，道路退距 {measure(r.original_road_setback_m)} → {measure(r.road_setback_m)} 米。
+      {r.stricter && `再收紧到 ${measure(r.stricter.cap_m)} 米时${OUTCOMES[r.stricter.outcome] ?? r.stricter.outcome}。`}</p>
+    <p>该上限按 {measure(r.step_m)} 米一档二分试探得到，是保守上限：更严的值不一定接不通，限时未找到不等于无解。</p>
+    {issues && (issues.feasible ? <p>所选线路按原标准也满足要求。</p> : <div className="reference-issues">
+      <p>所选线路按原标准有 {issues.locations} 处不满足{issues.severe_count > 0 && `，其中 ${issues.severe_count} 处严重`}：</p>
+      {issues.details.map((d, i) => <p key={i}>{d.span ? `第 ${d.span} 档` : `第 ${d.towers?.join("、") ?? d.tower} 基塔`}：{describe(d)}</p>)}
+    </div>)}
+  </section>;
+}
+
 export function RoutingReferences({ items, state }: { items: RoutingReference[]; state: State }) {
   const current = state.referenceIndex === null ? null : items[state.referenceIndex];
   const reason = routingEndpointNotice(state.resultSummary) || "本次预算内没有找到可行线路，尚不能判断整个场景无解。";
@@ -95,5 +118,11 @@ export function RoutingReferences({ items, state }: { items: RoutingReference[];
     })}
     {current && <ReferenceDetails item={current} state={state} />}
     <small>仅供核查，不参与正式比选或收藏。</small>
+    <div className="reference-relax">
+      <button type="button" disabled={state.relaxationBlockedReason !== null} title={state.relaxationBlockedReason ?? undefined}
+        onClick={() => void state.startRelaxation()}>放宽退距探索</button>
+      <p>楼群退距（现为 {measure(state.resultTask?.highrise_clearance_m as number | undefined)} 米）和道路退距（现为 {measure(state.resultTask?.road_setback_m as number | undefined)} 米）一起逐档放宽，
+        找出两项都不超过多少米时能接通，再在该档正式选线。结果单独列出并标明未达原标准之处，原任务保持不变。</p>
+    </div>
   </section>;
 }

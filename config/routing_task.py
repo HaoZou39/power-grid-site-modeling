@@ -225,6 +225,17 @@ class BuildingClusterPin(BaseModel):
     zones: list[BuildingClusterZone] = Field(min_length=1)
 
 
+class RoutingRelaxation(BaseModel):
+    """Search the smallest common cap on highrise and road setbacks.
+
+    The worker records the source task's values here and writes the cap it used into the two setback fields.
+    """
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    source_experiment_id: str = Field(min_length=1)
+    original_highrise_clearance_m: float | None = Field(default=None, ge=0, strict=True)
+    original_road_setback_m: float | None = Field(default=None, ge=0, strict=True)
+
+
 class RoutingRunConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     engineering_rules_version: Literal[0, 1] = 0
@@ -271,6 +282,7 @@ class RoutingRunConfig(BaseModel):
     existing_line_crossing_buffer_m: float = Field(
         default=_DEFAULTS.routing.existing_line_crossing_buffer_m, ge=0, strict=True,
         title="既有线路跨越影响距离（m）")
+    relaxation: RoutingRelaxation | None = Field(default=None, title="楼群与道路退距联合放宽探索")
 
     @model_validator(mode="before")
     @classmethod
@@ -302,6 +314,8 @@ class RoutingRunConfig(BaseModel):
             data.pop("terrain_classification_mode", None)
         if self.checkpoint is None:
             data.pop("checkpoint", None)
+        if self.relaxation is None:
+            data.pop("relaxation", None)
         if self.engineering_rules_version == 0:
             for key in ("engineering_rules_version", "voltage_kv", "highrise_clearance_m",
                         "icing_return_period_years", "icing_map_version", "icing_thresholds_m"):
@@ -345,6 +359,19 @@ class RoutingRunConfig(BaseModel):
         identities = [line.id for line in self.existing_power_lines]
         if len(identities) != len(set(identities)):
             raise ValueError("existing power line ids must be unique")
+        if self.relaxation is not None:
+            if self.checkpoint is not None:
+                raise ValueError("放宽探索暂不支持长线路卡口任务。")
+            if not max(self.relaxation_originals):
+                raise ValueError("楼群退距和道路退距都为 0，没有可放宽的距离。")
         return self
+
+    @property
+    def relaxation_originals(self) -> tuple[float, float]:
+        """Source (highrise_clearance_m, road_setback_m); a replayed relaxed task keeps its recorded originals."""
+        r = self.relaxation
+        highrise = r.original_highrise_clearance_m if r and r.original_highrise_clearance_m is not None else self.highrise_clearance_m
+        road = r.original_road_setback_m if r and r.original_road_setback_m is not None else self.road_setback_m
+        return highrise, road
 
 

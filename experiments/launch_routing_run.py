@@ -175,6 +175,65 @@ def problem_from_snapshot(directory: Path, task, metadata: dict, *, cache_report
                                   imported=snapshot_records(metadata, task))
 
 
+def _relax(task, snapshot: Path, metadata: dict, reporter):
+    """Return the task at the smallest passing cap (unchanged when none passes) and the search record."""
+    from algorithms.routing.relaxation import FEASIBLE, capped, find_cap, probe
+    from config.project_config import load_default_config
+    settings = load_default_config().routing_relaxation
+    originals = task.relaxation_originals
+    config = RoutingConfig(**task.algorithm.model_dump())
+
+    def at(cap):
+        highrise, road = capped(originals, cap)
+        return task.model_copy(update={"highrise_clearance_m": highrise, "road_setback_m": road})
+
+    def test(cap):
+        label = f"正在试探楼群与道路退距都不超过 {cap:g} 米时能否接通"
+        reporter(.15, "relaxation", label)
+        return probe(problem_from_snapshot(snapshot, at(cap), metadata), config, settings.probe_seconds,
+                     lambda message: reporter(.15, "relaxation", f"{label}：{message}"))
+
+    cap, levels = find_cap(originals, test, settings.step_m)
+    stricter = None
+    if cap is not None:
+        tighter = cap + settings.step_m
+        stricter = next((level for level in levels if level["cap_m"] == tighter), None) or {
+            "cap_m": max(originals), "highrise_clearance_m": originals[0], "road_setback_m": originals[1], "outcome": "source_task"}
+    record = {"original_highrise_clearance_m": originals[0], "original_road_setback_m": originals[1],
+              "cap_m": cap, "step_m": settings.step_m, "probe_seconds": settings.probe_seconds,
+              "stricter": stricter, "levels": levels, "conservative": True}
+    if cap is not None:
+        record["highrise_clearance_m"], record["road_setback_m"] = capped(originals, cap)
+    recorded = task.relaxation.model_copy(update={"original_highrise_clearance_m": originals[0],
+                                                  "original_road_setback_m": originals[1]})
+    relaxed = (at(cap) if cap is not None else task).model_copy(update={"relaxation": recorded})
+    return relaxed, record
+
+
+def original_route_issues(original, result) -> dict:
+    """Exact report of each published route under the source task's setbacks, keyed by route id."""
+    from modeling.routing.evaluator import RouteEvaluator
+    from modeling.routing.reference_issues import violation_profile
+    evaluator = RouteEvaluator(original)
+    issues = {}
+    for index in result.published_indices:
+        route = result.routes[index]
+        report = evaluator.evaluate(route, report=True)
+        profile = None if report.is_feasible else violation_profile(evaluator, route, report)
+        issues[f"route-{index + 1:06d}"] = {"feasible": report.is_feasible,
+            "locations": profile.locations if profile else 0, "severe_count": profile.severe_count if profile else 0,
+            "details": profile.details if profile else []}
+    return issues
+
+
+def relaxation_message(record: dict) -> str:
+    original = f"原楼群退距 {record['original_highrise_clearance_m']:g} 米、道路退距 {record['original_road_setback_m']:g} 米"
+    if record["cap_m"] is None:
+        return f"{original}。两项都放到 0 米仍未找到可行线。"
+    return (f"{original}。两项都不超过 {record['cap_m']:g} 米时找到可行线，楼群 {record['highrise_clearance_m']:g} 米、"
+            f"道路 {record['road_setback_m']:g} 米。这是快速试探得到的偏保守上界，可在结果中查看各方案在原标准下的差额。")
+
+
 def launch_routing_run(task, reporter, *, output_root: str | Path | None = None) -> Path:
     from algorithms.routing.search import routing_search
     from experiments.compute_resources import cpu_thread_scope, require_routing_resources, thread_report
@@ -201,6 +260,12 @@ def _launch_routing_run(task, reporter, output_root, routing_search, thread_repo
         cache_report = {}
         problem = problem_from_snapshot(staged / "scene_snapshot", task, metadata, cache_report=cache_report)
         context_s = time.perf_counter() - started - snapshot_s
+        relaxation = None
+        if task.relaxation is not None:
+            original = problem
+            task, relaxation = _relax(task, staged / "scene_snapshot", metadata, reporter)
+            if relaxation["cap_m"] is not None:
+                problem = problem_from_snapshot(staged / "scene_snapshot", task, metadata)
         form = {**task.model_dump(), "experiment_name": output_dir.name}
         if "shared_power_snapshot" in metadata:
             form["shared_power_layer"] = metadata["shared_power_snapshot"]["layer"]
@@ -215,23 +280,35 @@ def _launch_routing_run(task, reporter, output_root, routing_search, thread_repo
         flow_inputs = {}
         if "rgb_1m.npy" in metadata.get("input_hashes", {}):
             flow_inputs["flow_rgb"] = np.load(snapshot / "rgb_1m.npy", allow_pickle=False)
-        result = routing_search(problem, RoutingConfig(**task.algorithm.model_dump()),
-            lambda progress, stage, message: reporter(.2 + .7 * progress, stage, message), **flow_inputs)
+        if relaxation is not None and relaxation["cap_m"] is None:
+            from algorithms.routing.ranges import minimum_towers
+            from algorithms.routing.types import RoutingResult
+            lower = minimum_towers(problem)
+            result = RoutingResult([], [], [], 0, lower, lower, lower, [], "relaxation_exhausted", 0, 0,
+                                   execution={"devices": ["cpu"], "requested_devices": list(task.algorithm.devices)})
+        else:
+            result = routing_search(problem, RoutingConfig(**task.algorithm.model_dump()),
+                lambda progress, stage, message: reporter(.2 + .7 * progress, stage, message), **flow_inputs)
         result.execution.update(requested_cpu_threads=task.algorithm.cpu_threads, **thread_report())
         search_s = time.perf_counter() - search_started
-        from algorithms.routing.reference_search import search_references
-        from config.project_config import load_default_config
-        defaults = load_default_config()
-        search_references(problem, result, defaults.routing_references, seed=task.algorithm.seed,
-                          checkpoint_min_distance=defaults.routing_constraints.checkpoint_min_line_distance_m,
-                          reporter=lambda msg: reporter(.9, "validation", msg), search_elapsed=search_s)
+        if relaxation is None:
+            from algorithms.routing.reference_search import search_references
+            from config.project_config import load_default_config
+            defaults = load_default_config()
+            search_references(problem, result, defaults.routing_references, seed=task.algorithm.seed,
+                              checkpoint_min_distance=defaults.routing_constraints.checkpoint_min_line_distance_m,
+                              reporter=lambda msg: reporter(.9, "validation", msg), search_elapsed=search_s)
+        else:
+            relaxation["route_issues"] = original_route_issues(original, result)
         if rgb_cache_report:
             result.execution["flow_rgb_cache"] = rgb_cache_report
         result.execution["context_cache"] = cache_report
         outcome = write_routing_outputs(staged, problem, result, form, metadata, time.perf_counter() - started,
             timings={"snapshot_s": snapshot_s, "context_s": context_s, "search_and_validation_s": search_s,
                      "reference_search_s": result.execution.get("reference_search", {}).get("elapsed_s", 0.),
-                     "evaluations_per_search_second": result.evaluation_count / search_s}, reporter=reporter)
+                     "relaxation_s": sum(level["elapsed_s"] for level in relaxation["levels"]) if relaxation else 0.,
+                     "evaluations_per_search_second": result.evaluation_count / search_s}, reporter=reporter,
+            relaxation=relaxation)
         reporter(.98, "publishing", "正在发布选线实验")
     from experiments.auto_result_retention import retain_published_auto_result
     from experiments.routing_three_mode_output import display_completion_message
@@ -259,6 +336,8 @@ def _launch_routing_run(task, reporter, output_root, routing_search, thread_repo
         if result.stop_reason != ENGINEERING_DISCONNECTED and not result.unreachable_endpoints:
             message = result.execution.get("checkpoint", {}).get("no_route_message") or "本次未找到工程可行线。"
         message += "可在选线结果中查看冲突与条件调整参考。"
+    if relaxation is not None:
+        message = relaxation_message(relaxation)
     reporter(1., "completed", message)
     return output_dir
 

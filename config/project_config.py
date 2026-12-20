@@ -706,6 +706,17 @@ class RoutingReferencesConfig:
 
 
 @dataclass(frozen=True)
+class RoutingRelaxationConfig:
+    probe_seconds: float
+    step_m: float
+
+    def __post_init__(self):
+        for value in (self.probe_seconds, self.step_m):
+            if type(value) not in (float, int) or not math.isfinite(value) or value <= 0:
+                raise ValueError("routing_relaxation limits must be finite and positive")
+
+
+@dataclass(frozen=True)
 class RoutingDetourConfig:
     enabled: bool
     failed_rrt_attempts: int
@@ -975,6 +986,7 @@ class ProjectConfig:
     routing_tube_decoder: RoutingTubeDecoderConfig
     routing_safe_corridor: RoutingSafeCorridorConfig
     routing_references: RoutingReferencesConfig
+    routing_relaxation: RoutingRelaxationConfig
     routing_detour: RoutingDetourConfig
     routing_result: RoutingResultConfig
     multistart_adam: MultiStartAdamConfig
@@ -1058,6 +1070,7 @@ def load_project_config(path: str | Path) -> ProjectConfig:
         routing_tube_decoder=RoutingTubeDecoderConfig(**raw["routing_tube_decoder"]),
         routing_safe_corridor=RoutingSafeCorridorConfig(**raw["routing_safe_corridor"]),
         routing_references=RoutingReferencesConfig(**raw["routing_references"]),
+        routing_relaxation=RoutingRelaxationConfig(**raw["routing_relaxation"]),
         routing_detour=RoutingDetourConfig(**raw["routing_detour"]),
         routing_result=RoutingResultConfig(**raw["routing_result"]),
         multistart_adam=MultiStartAdamConfig(**raw["multistart_adam"]),

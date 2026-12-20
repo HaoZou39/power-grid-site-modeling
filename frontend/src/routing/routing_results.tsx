@@ -1,5 +1,5 @@
 import { useFilterCaseSource, type FilterCaseSource } from "../results/use_filter_case_source.js";
-import { RoutingReferences } from "./routing_references";
+import { RelaxationNotice, RoutingReferences } from "./routing_references";
 import { TortuosityLimit } from "./tortuosity_limit.js";
 import { applyGlobalLimit, captureRoutingWorkspace, withinGlobalLimit } from "./routing_filter_snapshot.js";
 import type { RankingStage } from "../results/ranking_pipeline.js";
@@ -22,7 +22,7 @@ import type { RoutingCorridorView } from "./routing_layer.js";
 import { corridorColor } from "./corridor_colors.js";
 import type { SceneFrameInfo } from "../map/site_frame.js";
 
-type Results = Pick<RoutingController, "referenceIndex" | "referenceStale" | "setReferenceIndex" | "locateRegion" | "filterSnapshot" | "resultTask" | "bundle" | "front" | "catalog" | "routeNumbers" | "loadedExperimentId" | "resultLoad" | "resultSummary" | "resultStale" | "constraintsPending" | "selected" | "selectedId" | "compared" | "toggleCompared" | "selectRoute" | "deselectRoute" | "closeInspection" | "towerEditRouteId"
+type Results = Pick<RoutingController, "referenceIndex" | "referenceStale" | "startRelaxation" | "relaxationBlockedReason" | "setReferenceIndex" | "locateRegion" | "filterSnapshot" | "resultTask" | "bundle" | "front" | "catalog" | "routeNumbers" | "loadedExperimentId" | "resultLoad" | "resultSummary" | "resultStale" | "constraintsPending" | "selected" | "selectedId" | "compared" | "toggleCompared" | "selectRoute" | "deselectRoute" | "closeInspection" | "towerEditRouteId"
   | "portfolio" | "displayMode" | "setDisplayMode" | "paretoPage" | "setParetoPage" | "routeQuery" | "setRouteQuery">;
 const DEFAULT_DETAIL_WIDTH = 400;
 const DEFAULT_OVERVIEW_WIDTH = 560;
@@ -340,6 +340,7 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
           updateView(current => ({ ...current, showAllCorridorRoutes: false }));
         }} />}
       {hasReferences && <RoutingReferences items={references!} state={state} />}
+      {state.bundle?.relaxation && <RelaxationNotice relaxation={state.bundle.relaxation} selectedId={selectedId} />}
       {!hasReferences && (resultStale || state.constraintsPending) && <p role="status">{state.constraintsPending
         ? "当前工程约束已更新，线路指标待重新评价。" : "当前输入已变化，线路指标来自上次评价。"}</p>}
       {groups.length > 0 && !activeFocusGroupId && <section className="corridor-groups" aria-label="线路走廊分组">

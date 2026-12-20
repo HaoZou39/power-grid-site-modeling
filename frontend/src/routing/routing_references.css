@@ -46,3 +46,9 @@
 .reference-issues button:hover, .reference-trial button:hover { border-color: currentColor; }
 .reference-issues button :last-child, .reference-trial button b { grid-column: 1 / -1; overflow-wrap: anywhere; }
 .reference-metrics { justify-content: space-between; border-block: 1px solid #809bb344; padding: 10px 0; font-size: 13px; }
+.reference-relax { display: grid; gap: 6px; border-top: 1px solid #809bb344; padding-top: 10px; }
+.reference-relax button { justify-self: start; }
+.routing-relaxation { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid #ffc46e88; border-radius: 8px; font-size: 13px; line-height: 1.55; }
+.routing-relaxation p { margin: 0; }
+.routing-relaxation strong { color: #ffc46e; }
+[data-theme="light"] .routing-relaxation strong { color: #925400; }

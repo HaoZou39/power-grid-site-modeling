@@ -698,13 +698,13 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     return routingRunCheck(edit.algorithm, computeInventory);
   }
 
-  async function submitRouting(editInput = edit, voltage: Voltage | null = engineering.voltage): Promise<string> {
+  async function submitRouting(editInput = edit, voltage: Voltage | null = engineering.voltage, extra: Record<string, unknown> = {}): Promise<string> {
     const blocked = startBlockedReason();
     if (blocked || !scene || !frame) throw new Error(blocked ?? "选线场景尚未准备完成。");
     const next = currentTerrain(engineering.resolve(editInput, voltage), engineering.settings?.terrain);
-    const task = next.copy({ regions: sceneRegions.snapshot().manualRouting }).searchTask(scene.id, `${routingExperimentName(scene.title, {
+    const task = { ...next.copy({ regions: sceneRegions.snapshot().manualRouting }).searchTask(scene.id, `${routingExperimentName(scene.title, {
       lng: Number(next.start.lng), lat: Number(next.start.lat),
-    }, { lng: Number(next.end.lng), lat: Number(next.end.lat) })}_${Date.now()}`, frame);
+    }, { lng: Number(next.end.lng), lat: Number(next.end.lat) })}${extra.relaxation ? "_relax" : ""}_${Date.now()}`, frame), ...extra };
     const token = generation.current.advance();
     submitting.current = token;
     skipExperimentRestore.current = true;
@@ -748,6 +748,18 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     const scope = workspaceEpoch.current;
     try { await submitRouting(); }
     catch (reason) {
+      if (scope === workspaceEpoch.current) setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  }
+
+  const relaxationBlockedReason = !bundle?.references?.length || !loadedExperimentId ? "仅在没有工程可行线的结果上可用。"
+    : edit.checkpoint ? "放宽探索暂不支持长线路卡口任务。" : startBlockedReason();
+  async function startRelaxation() {
+    const scope = workspaceEpoch.current;
+    try {
+      if (relaxationBlockedReason || !loadedExperimentId) throw new Error(relaxationBlockedReason ?? "缺少来源结果。");
+      await submitRouting(edit, engineering.voltage, { relaxation: { source_experiment_id: loadedExperimentId } });
+    } catch (reason) {
       if (scope === workspaceEpoch.current) setError(reason instanceof Error ? reason.message : String(reason));
     }
   }
@@ -1027,10 +1039,10 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
 
   const checkpointLineDistanceM = frame ? edit.lineDistanceM(frame) : null;
   const checkpointEligible = frame ? edit.checkpointEligible(frame) : false;
-  return { engineering, forkEngineering, selectVoltage, selectPeriod, saveProfile, saveTerrain, historicalRules: resultTask && resultTask.engineering_rules_version !== 1, adjustmentBook, adjustmentSide, routeFavorites, favoriteParameters: liveTask ?? resultTask, edit, checkpointLineDistanceM, checkpointEligible, savedRegions, locateRegion, outsideRegions, regionProblem, landuseStartBlocked, sharedPower, clusters, beginClusterReview: () => { beginPick(null); onBeginPick(); setAddingTowerRouteId(null); setTowerEditRouteId(null); }, computeInventory, pick, draft, busy, endpointsLocked, jobId, job, error: [jobId && !missing ? error || pollError : error, reviewJobId && !reviewMissing ? reviewPollError : ""].filter(Boolean).join(" "), notice, history,
+  return { engineering, forkEngineering, selectVoltage, selectPeriod, saveProfile, saveTerrain, historicalRules: resultTask && resultTask.engineering_rules_version !== 1, adjustmentBook, adjustmentSide, routeFavorites, favoriteParameters: bundle?.relaxation && resultTask?.relaxation && liveTask ? { ...liveTask, relaxation: resultTask.relaxation } : liveTask ?? resultTask, edit, checkpointLineDistanceM, checkpointEligible, savedRegions, locateRegion, outsideRegions, regionProblem, landuseStartBlocked, sharedPower, clusters, beginClusterReview: () => { beginPick(null); onBeginPick(); setAddingTowerRouteId(null); setTowerEditRouteId(null); }, computeInventory, pick, draft, busy, endpointsLocked, jobId, job, error: [jobId && !missing ? error || pollError : error, reviewJobId && !reviewMissing ? reviewPollError : ""].filter(Boolean).join(" "), notice, history,
     bundle, resultTask, resultSummary, resultStale, referenceStale, referenceIndex, setReferenceIndex, loadedExperimentId, resultRead, filterSnapshot, saveCount, fileRoutes, regionVisibility, setRegionVisibility, front, catalog, routeNumbers, selected, selectedId, compared, portfolio, displayMode, setDisplayMode: changeDisplayMode, paretoPage, setParetoPage, routeQuery, setRouteQuery: (value: string) => { setRouteQuery(value); setParetoPage(0); }, update, beginPick, removeRegion, removeExistingLine,
     toggleCompared, clearCompared: () => setCompared([]), selectRoute, deselectRoute, inspection, inspectionToken,
-    closeInspection: () => { if (towerEditRouteId) return; setInspection(null); }, resultLoad, layer, start, submitRouting, startBlockedReason, cancel, refreshHistory, loadHistory, clearRoutes, clearRoutesDisabled,
+    closeInspection: () => { if (towerEditRouteId) return; setInspection(null); }, resultLoad, layer, start, startRelaxation, relaxationBlockedReason, submitRouting, startBlockedReason, cancel, refreshHistory, loadHistory, clearRoutes, clearRoutesDisabled,
     towerEditRouteId, addingTowerRouteId, deletingTowerRouteId, setTowerEditRouteId, setAddingTowerRouteId, setDeletingTowerRouteId, beginTowerEdit, finishTowerEdit, reviewRoutes, changeTowerType, restoreSelected, ensureReviewed, editRevision,
     reviewJob, reviewJobId, reviewing, savedReviewJobId, trustedReviews, constraintsPending: catalog.some((route) => route.constraint_review_pending === true),
     sketchPending: routingSketchPending(pick, draft.length, boxAnchor.current != null) };

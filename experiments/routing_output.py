@@ -119,7 +119,8 @@ def _reference_record(problem, item, index):
 
 
 def write_routing_outputs(directory: Path, problem: RoutingProblem, result: RoutingResult,
-                          form: dict, metadata: dict, elapsed_s: float, *, timings: dict | None = None, reporter=None) -> dict:
+                          form: dict, metadata: dict, elapsed_s: float, *, timings: dict | None = None, reporter=None,
+                          relaxation: dict | None = None) -> dict:
     write_started = time.perf_counter()
     published = result.published_indices
     numbers = {index: number for number, index in enumerate(result.pareto_indices, 1)}
@@ -137,6 +138,8 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
               "frame": asdict(problem.frame), "data_version": metadata["data_version"]}
     if result.references:
         header["references"] = [_reference_record(problem, ref, i) for i, ref in enumerate(result.references, 1)]
+    if relaxation is not None:
+        header["relaxation"] = relaxation
     evaluator = RouteEvaluator(problem).cache_geometry_checks(tower_cache_budget(problem, form["algorithm"]["context_cache_mib"]))
     reports = {}
     with (directory / "routes.json").open("w", encoding="utf-8") as stream:
@@ -185,6 +188,7 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
         "output_evaluations": len(published),
         "stop_reason": result.stop_reason, "elapsed_s": elapsed_s + output_s, "clearance_status": "净空未校核",
         **({"unreachable_endpoints": result.unreachable_endpoints} if result.unreachable_endpoints else {}),
+        **({"relaxation": {k: v for k, v in relaxation.items() if k != "route_issues"}} if relaxation is not None else {}),
         "execution": "CPU" if result.execution.get("devices", ["cpu"]) == ["cpu"] else "CUDA + CPU exact checks",
         "requested_devices": result.execution.get("requested_devices"), "devices": result.execution.get("devices"),
         "requested_cpu_threads": result.execution.get("requested_cpu_threads"),

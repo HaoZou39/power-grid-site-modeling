@@ -8,9 +8,15 @@ import { isIcingThresholds, isTerrainOptions, type TerrainOptions, type IcingThr
 export const FAVORITE_ROUTE_PREFIX = "favorite-route:";
 export type RouteFavorite = { id: string; scene_id: string; points: LngLat[]; created_at: string; experiment_id?: string | null; route_id?: string | null; geometry_hash?: string | null; updated_at?: string | null };
 type Checkpoint = {entry: LngLat; exit: LngLat};
+// Setbacks the source task used before the worker capped them.
+export type RelaxationRecord = {source_experiment_id: string; original_highrise_clearance_m: number; original_road_setback_m: number};
+const isRelaxation = (value: unknown): value is RelaxationRecord => {
+  const r = value as RelaxationRecord | undefined;
+  return typeof r?.source_experiment_id === "string" && Number.isFinite(r.original_highrise_clearance_m) && Number.isFinite(r.original_road_setback_m);
+};
 export type FavoriteSnapshot = {
   report: RoutingSolution;
-  parameters: Record<string, number | null | string | IcingThresholds | IcingMultipliers | Checkpoint | TerrainOptions>;
+  parameters: Record<string, number | null | string | IcingThresholds | IcingMultipliers | Checkpoint | TerrainOptions | RelaxationRecord>;
   data_version: Record<string, string>;
 };
 export type RouteFavoriteDetail = RouteFavorite & {snapshot: FavoriteSnapshot | null};
@@ -27,6 +33,7 @@ export function snapshotRoute(route: RoutingSolution, task?: Record<string, unkn
   if (pair && [pair.entry, pair.exit].every(p => Number.isFinite(p?.lng) && Number.isFinite(p?.lat))) {
     parameters.checkpoint = pair;
   }
+  if (isRelaxation(task?.relaxation)) parameters.relaxation = task.relaxation;
   if (task?.terrain_classification_mode === "disk_max_slope" || task?.terrain_classification_mode === "dem_semantic_fusion") {
     parameters.terrain_classification_mode = task.terrain_classification_mode;
     if (isTerrainOptions(task.terrain_options)) parameters.terrain_options = task.terrain_options;

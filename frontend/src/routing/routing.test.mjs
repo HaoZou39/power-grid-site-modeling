@@ -1439,6 +1439,13 @@ for (const change of [{endpoint: "both"}, { distance_m: 0 }, { distance_m: 4 }, 
     references: [{ ...trialReference, ...change }] }), "test", info), /参考|试移/);
 }
 assert.throws(() => parseRoutingResult({ ...trialBundle, routes: [solution] }, "test", info), /混合/);
+const relaxation = { original_highrise_clearance_m: 10, original_road_setback_m: 10, step_m: 0.5, cap_m: 0, highrise_clearance_m: 0,
+  road_setback_m: 0, stricter: { cap_m: 0.5, highrise_clearance_m: 0.5, road_setback_m: 0.5, outcome: "not_found" }, levels: [],
+  route_issues: { [solution.id]: { feasible: false, locations: 1, severe_count: 1, details: [{ kind: "blocked", tower: 1, severe: true }] } } };
+assert.equal(parseRoutingResult({ ...bundle, relaxation }, "test", info).relaxation.cap_m, 0);
+assert.equal(parseRoutingResult({ ...bundle, routes: [], relaxation: { ...relaxation, cap_m: null, stricter: null } }, "test", info).routes.length, 0);
+for (const change of [{ cap_m: null }, { route_issues: undefined }, { step_m: Number.NaN }, { highrise_clearance_m: undefined }])
+  assert.throws(() => parseRoutingResult({ ...bundle, relaxation: { ...relaxation, ...change } }, "test", info), /放宽/);
 const trialFeatures = routingFeatures(frame, { ...state, routes: [], reference: trialReference }).features;
 assert.ok(trialFeatures.some(f => f.properties.kind === "trial-displacement"));
 assert.ok(trialFeatures.some(f => f.properties.kind === "trial-endpoint"));

@@ -1,6 +1,6 @@
 import {useEffect, useState} from "react";
 import {getRouteFavorite} from "../api";
-import {type FavoriteSnapshot, type RouteFavorite, type RouteFavoriteDetail} from "./route_favorites";
+import {type FavoriteSnapshot, type RelaxationRecord, type RouteFavorite, type RouteFavoriteDetail} from "./route_favorites";
 import {investmentText, provisionalBudgetNote, towerName, buildingClearanceText, formatFinite, maxTurnText, routingMetricValue, routingViolationLines, visibleSpanColumns} from "./routing_result";
 import {icingDetails, worstTowerRelief} from "./routing_hover";
 import {RoutingSpanTable} from "./routing_span_table";
@@ -18,8 +18,10 @@ function EngineeringReport({snapshot}: {snapshot: FavoriteSnapshot}) {
   const turn = maxTurnText(report);
   const terrain = report.terrain_refinement;
   const spans = report.spans ?? [];
+  const relaxation = parameters.relaxation as RelaxationRecord | undefined;
   return <section className="favorite-engineering" aria-label="收藏线路工程属性">
-    <strong>保存的工程评价 · {report.is_feasible ? "可行" : "不可行"}</strong>
+    <strong>保存的工程评价 · {report.is_feasible ? "可行" : "不可行"}{relaxation && " · 放宽条件"}</strong>
+    {relaxation && <p>放宽探索所得：楼群退距原为 {value(relaxation.original_highrise_clearance_m, "m")}，道路退距原为 {value(relaxation.original_road_setback_m, "m")}。下方「可行」按放宽后的值评价。</p>}
     {!report.is_feasible && <ul>{(reasons.length ? reasons : ["原报告未记录具体原因。"]).map(line => <li key={line}>{line}</li>)}</ul>}
     <dl>
       {parameters.engineering_rules_version === 1 && <><dt>电压等级</dt><dd>{String(parameters.voltage_kv)} kV</dd><dt>楼群中心线退距</dt><dd>{value(parameters.highrise_clearance_m, "m")}</dd><dt>边导线净距</dt><dd>待核</dd><dt>覆冰重现期</dt><dd>{String(parameters.icing_return_period_years)} 年</dd></>}

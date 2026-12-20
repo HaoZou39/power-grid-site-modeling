@@ -4,7 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, Vali
 from backend.app.api.favorites_routes import _validate_scene, _writable_scene
 from backend.app.infrastructure.route_favorites import scene_routing_frame
 from experiments.route_favorite_snapshot import archived_favorite_snapshots, favorite_snapshot, same_favorite_points
-from config.routing_task import CheckpointSpan
+from config.routing_task import CheckpointSpan, RoutingRelaxation
 from config.routing_engineering import IcingCostMultipliers, TerrainOptions, validate_icing_thresholds
 from plugins.routing_reevaluation_plugin import SubmittedPoint
 
@@ -55,7 +55,7 @@ class FavoriteRouteReport(BaseModel):
 class FavoriteSnapshot(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     report: FavoriteRouteReport
-    parameters: dict[str, float | str | CheckpointSpan | TerrainOptions | IcingCostMultipliers | dict[str, dict[str, list[float]]] | None] = Field(default_factory=dict)
+    parameters: dict[str, float | str | CheckpointSpan | TerrainOptions | RoutingRelaxation | IcingCostMultipliers | dict[str, dict[str, list[float]]] | None] = Field(default_factory=dict)
     data_version: dict[str, str | None] = Field(default_factory=dict)
 
 
@@ -70,6 +70,9 @@ class FavoriteSnapshot(BaseModel):
             if key == "checkpoint":
                 if not isinstance(value, CheckpointSpan):
                     raise ValueError("收藏卡口必须包含入口塔和出口塔。")
+            elif key == "relaxation":
+                if not isinstance(value, RoutingRelaxation):
+                    raise ValueError("收藏线路的放宽条件记录无效。")
             elif key == "terrain_options":
                 if not isinstance(value, TerrainOptions):
                     raise ValueError("收藏线路的地形参数无效。")
