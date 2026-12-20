@@ -86,5 +86,5 @@ function edited(route: RoutingSolution, points: RoutingSolution["points"]): Rout
     turns_deg: points.slice(1, -1).map(() => null), tower_slopes_deg: points.slice(1, -1).map(() => null),
     tower_ranges_m: points.slice(1, -1).map(() => null),
     existing_line_crossings: [], tortuosity_k: null, tortuosity_status: undefined, manual_edit_pending_evaluation: true,
-    violation_details: undefined };
+    violation_details: undefined, original_issues: undefined };
 }

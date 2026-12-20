@@ -61,3 +61,42 @@ def test_probe_finds_open_routes_and_respects_its_wall_clock():
 def test_probe_reports_a_full_barrier_without_feasible_routes():
     wall = [[[12, -1], [18, -1], [18, 33], [12, 33]]]
     assert probe(make_problem(no_cross_zones=wall), small_config(), 30.) in (DISCONNECTED, NOT_FOUND)
+
+
+def _relaxed_run(tmp_path, monkeypatch, **fields):
+    import json
+    from experiments.launch_routing_run import launch_routing_run
+    from test_routing_output import routing_task
+    task, _ = routing_task(tmp_path, monkeypatch, road_setback_m=3., relaxation={"source_experiment_id": "source"}, **fields)
+    progress = []
+    output = launch_routing_run(task, lambda value, stage, message: progress.append((value, stage, message)),
+                                output_root=tmp_path / "runs")
+    read = lambda name: json.loads((output / name).read_text(encoding="utf-8"))
+    return read("routes.json"), read("routes_all_pareto.json"), read("resolved_config.json"), read("run_summary.json"), progress
+
+
+def test_relaxed_run_writes_the_cap_and_judges_every_saved_geometry_by_the_original_setbacks(tmp_path, monkeypatch):
+    routes, pareto, config, summary, progress = _relaxed_run(tmp_path, monkeypatch)
+    record = routes["relaxation"]
+    # Originals (0, 3): 0 m passes, bisection over six 0.5 m levels never tests 3 m itself.
+    assert record["cap_m"] == record["road_setback_m"] == 2.5 and record["stricter"]["outcome"] == "source_task"
+    assert [level["cap_m"] for level in record["levels"]] == [0., 1.5, 2., 2.5]
+    assert config["road_setback_m"] == 2.5 and config["relaxation"] == {
+        "source_experiment_id": "source", "original_highrise_clearance_m": 0., "original_road_setback_m": 3.}
+    assert summary["relaxation"] == record and summary["timings"]["relaxation_s"] > 0
+    variants = [r["terrain_variant"] for r in pareto["routes"] if "terrain_variant" in r]
+    saved = [*routes["routes"], *pareto["routes"], *variants]
+    assert variants and all(isinstance(r["original_issues"]["feasible"], bool) for r in saved)
+    probes = [(value, message) for value, stage, message in progress if stage == "relaxation" and message.endswith("能否接通")]
+    assert [value for value, _ in probes] == sorted(value for value, _ in probes) and all(.1 <= v < .2 for v, _ in probes)
+    assert probes[0][1].startswith("第 1 档（至多 4 档）")
+
+
+def test_relaxed_run_stops_without_a_full_search_when_zero_still_fails(tmp_path, monkeypatch):
+    wall = [[12, 0], [18, 0], [18, 32], [12, 32]]
+    routes, _, config, summary, _ = _relaxed_run(tmp_path, monkeypatch, no_cross_zones=[wall])
+    record = routes["relaxation"]
+    assert record["cap_m"] is None and record["stricter"] is None and len(record["levels"]) == 1
+    assert routes["routes"] == [] and "references" not in routes
+    assert summary["stop_reason"] == "relaxation_exhausted" and summary["generation_count"] == 0
+    assert config["road_setback_m"] == 3.

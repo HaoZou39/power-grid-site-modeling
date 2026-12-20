@@ -188,7 +188,7 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
         "output_evaluations": len(published),
         "stop_reason": result.stop_reason, "elapsed_s": elapsed_s + output_s, "clearance_status": "净空未校核",
         **({"unreachable_endpoints": result.unreachable_endpoints} if result.unreachable_endpoints else {}),
-        **({"relaxation": {k: v for k, v in relaxation.items() if k != "route_issues"}} if relaxation is not None else {}),
+        **({"relaxation": relaxation} if relaxation is not None else {}),
         "execution": "CPU" if result.execution.get("devices", ["cpu"]) == ["cpu"] else "CUDA + CPU exact checks",
         "requested_devices": result.execution.get("requested_devices"), "devices": result.execution.get("devices"),
         "requested_cpu_threads": result.execution.get("requested_cpu_threads"),

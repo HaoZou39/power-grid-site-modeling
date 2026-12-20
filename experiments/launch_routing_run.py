@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -176,28 +177,33 @@ def problem_from_snapshot(directory: Path, task, metadata: dict, *, cache_report
 
 
 def _relax(task, snapshot: Path, metadata: dict, reporter):
-    """Return the task at the smallest passing cap (unchanged when none passes) and the search record."""
-    from algorithms.routing.relaxation import FEASIBLE, capped, find_cap, probe
+    """Return the task at the largest passing cap (unchanged when none passes) and the search record."""
+    from algorithms.routing.relaxation import capped, find_cap, probe
     from config.project_config import load_default_config
     settings = load_default_config().routing_relaxation
     originals = task.relaxation_originals
     config = RoutingConfig(**task.algorithm.model_dump())
+    # 0 m first, then bisection over ceil(max / step) levels.
+    most = 1 + (math.ceil(max(originals) / settings.step_m) - 1).bit_length()
+    tested = []
 
     def at(cap):
         highrise, road = capped(originals, cap)
         return task.model_copy(update={"highrise_clearance_m": highrise, "road_setback_m": road})
 
     def test(cap):
-        label = f"正在试探楼群与道路退距都不超过 {cap:g} 米时能否接通"
-        reporter(.15, "relaxation", label)
+        progress = .1 + .1 * len(tested) / most
+        tested.append(cap)
+        label = f"第 {len(tested)} 档（至多 {most} 档）：正在试探楼群与道路退距都不超过 {cap:g} 米时能否接通"
+        reporter(progress, "relaxation", label)
         return probe(problem_from_snapshot(snapshot, at(cap), metadata), config, settings.probe_seconds,
-                     lambda message: reporter(.15, "relaxation", f"{label}：{message}"))
+                     lambda message: reporter(progress, "relaxation", f"{label}：{message}"))
 
     cap, levels = find_cap(originals, test, settings.step_m)
     stricter = None
     if cap is not None:
-        tighter = cap + settings.step_m
-        stricter = next((level for level in levels if level["cap_m"] == tighter), None) or {
+        # Every tested level above the cap failed; the nearest one is the next step.
+        stricter = min((level for level in levels if level["cap_m"] > cap), key=lambda level: level["cap_m"], default=None) or {
             "cap_m": max(originals), "highrise_clearance_m": originals[0], "road_setback_m": originals[1], "outcome": "source_task"}
     record = {"original_highrise_clearance_m": originals[0], "original_road_setback_m": originals[1],
               "cap_m": cap, "step_m": settings.step_m, "probe_seconds": settings.probe_seconds,
@@ -210,20 +216,43 @@ def _relax(task, snapshot: Path, metadata: dict, reporter):
     return relaxed, record
 
 
-def original_route_issues(original, result) -> dict:
-    """Exact report of each published route under the source task's setbacks, keyed by route id."""
+def annotate_original_issues(directory: Path, original) -> None:
+    """Attach `original_issues` to every saved geometry under the source task's setbacks.
+
+    Terrain refinement moves towers after the search, so each record is judged by its own points.
+    """
+    from experiments.routing_output import json_safe
+    from experiments.routing_three_mode_output import ALL_PARETO_NAME
     from modeling.routing.evaluator import RouteEvaluator
     from modeling.routing.reference_issues import violation_profile
-    evaluator = RouteEvaluator(original)
-    issues = {}
-    for index in result.published_indices:
-        route = result.routes[index]
-        report = evaluator.evaluate(route, report=True)
-        profile = None if report.is_feasible else violation_profile(evaluator, route, report)
-        issues[f"route-{index + 1:06d}"] = {"feasible": report.is_feasible,
-            "locations": profile.locations if profile else 0, "severe_count": profile.severe_count if profile else 0,
-            "details": profile.details if profile else []}
-    return issues
+    from modeling.routing.types import Route
+    evaluator, seen = RouteEvaluator(original), {}
+
+    def annotate(record):
+        towers = np.array([[p["x"], p["y"]] for p in record["points"][1:-1]], dtype=float).reshape(-1, 2)
+        key = towers.tobytes()
+        if key not in seen:
+            route = Route(towers)
+            report = evaluator.evaluate(route, report=True)
+            profile = None if report.is_feasible else violation_profile(evaluator, route, report)
+            seen[key] = {"feasible": report.is_feasible, "locations": profile.locations if profile else 0,
+                         "severe_count": profile.severe_count if profile else 0, "details": profile.details if profile else []}
+        record["original_issues"] = seen[key]
+
+    for name in ("routes.json", ALL_PARETO_NAME):
+        path = directory / name
+        if not path.is_file():
+            continue
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for group in ("routes", "screened_routes"):
+            for record in data.get(group, []):
+                annotate(record)
+                if "terrain_variant" in record:
+                    annotate(record["terrain_variant"])
+        if name == "routes.json":
+            path.write_text(json.dumps(json_safe(data), ensure_ascii=False, allow_nan=False), encoding="utf-8")
+        else:
+            write_routing_json(path, data)
 
 
 def relaxation_message(record: dict) -> str:
@@ -298,8 +327,6 @@ def _launch_routing_run(task, reporter, output_root, routing_search, thread_repo
             search_references(problem, result, defaults.routing_references, seed=task.algorithm.seed,
                               checkpoint_min_distance=defaults.routing_constraints.checkpoint_min_line_distance_m,
                               reporter=lambda msg: reporter(.9, "validation", msg), search_elapsed=search_s)
-        else:
-            relaxation["route_issues"] = original_route_issues(original, result)
         if rgb_cache_report:
             result.execution["flow_rgb_cache"] = rgb_cache_report
         result.execution["context_cache"] = cache_report
@@ -309,6 +336,9 @@ def _launch_routing_run(task, reporter, output_root, routing_search, thread_repo
                      "relaxation_s": sum(level["elapsed_s"] for level in relaxation["levels"]) if relaxation else 0.,
                      "evaluations_per_search_second": result.evaluation_count / search_s}, reporter=reporter,
             relaxation=relaxation)
+        if relaxation is not None:
+            reporter(.98, "report", "正在按原退距复核每条线路")
+            annotate_original_issues(staged, original)
         reporter(.98, "publishing", "正在发布选线实验")
     from experiments.auto_result_retention import retain_published_auto_result
     from experiments.routing_three_mode_output import display_completion_message

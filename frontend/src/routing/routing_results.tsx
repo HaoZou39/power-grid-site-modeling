@@ -340,7 +340,7 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
           updateView(current => ({ ...current, showAllCorridorRoutes: false }));
         }} />}
       {hasReferences && <RoutingReferences items={references!} state={state} />}
-      {state.bundle?.relaxation && <RelaxationNotice relaxation={state.bundle.relaxation} selectedId={selectedId} />}
+      {state.bundle?.relaxation && <RelaxationNotice relaxation={state.bundle.relaxation} selected={selected} />}
       {!hasReferences && (resultStale || state.constraintsPending) && <p role="status">{state.constraintsPending
         ? "当前工程约束已更新，线路指标待重新评价。" : "当前输入已变化，线路指标来自上次评价。"}</p>}
       {groups.length > 0 && !activeFocusGroupId && <section className="corridor-groups" aria-label="线路走廊分组">

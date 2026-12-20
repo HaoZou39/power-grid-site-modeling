@@ -226,7 +226,7 @@ class BuildingClusterPin(BaseModel):
 
 
 class RoutingRelaxation(BaseModel):
-    """Search the smallest common cap on highrise and road setbacks.
+    """Search the largest common cap on highrise and road setbacks at which a quick probe connects.
 
     The worker records the source task's values here and writes the cap it used into the two setback fields.
     """

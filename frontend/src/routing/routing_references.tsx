@@ -1,5 +1,5 @@
 import type { RoutingController } from "./use_routing_controller";
-import type { RoutingReference, RoutingRelaxation, RoutingViolationDetail } from "./routing_result";
+import type { RoutingReference, RoutingRelaxation, RoutingSolution, RoutingViolationDetail } from "./routing_result";
 import { routingEndpointNotice } from "./routing_result";
 import "./routing_references.css";
 
@@ -81,21 +81,24 @@ const OUTCOMES: Record<string, string> = {
   disconnected: "已证明接不通", not_found: "限时试探内未找到可行线", endpoint_unreachable: "起终点无法接入", source_task: "原任务未找到可行线",
 };
 
-export function RelaxationNotice({ relaxation: r, selectedId }: { relaxation: RoutingRelaxation; selectedId: string | null }) {
+export function RelaxationNotice({ relaxation: r, selected }: { relaxation: RoutingRelaxation; selected: RoutingSolution | null }) {
   if (r.cap_m === null) return <section className="routing-relaxation" aria-label="放宽探索结果">
     <strong>放宽探索：楼群与道路退距都降到 0 米仍未找到可行线</strong>
     <p>阻碍不在这两项退距上。请检查禁落塔区、水域、档距或转角等其他条件。</p>
   </section>;
-  const issues = selectedId ? r.route_issues[selectedId] : undefined;
+  const issues = selected?.original_issues;
   return <section className="routing-relaxation" aria-label="放宽探索结果">
     <strong>放宽条件下的方案，未达原标准</strong>
     <p>楼群退距 {measure(r.original_highrise_clearance_m)} → {measure(r.highrise_clearance_m)} 米，道路退距 {measure(r.original_road_setback_m)} → {measure(r.road_setback_m)} 米。
       {r.stricter && `再收紧到 ${measure(r.stricter.cap_m)} 米时${OUTCOMES[r.stricter.outcome] ?? r.stricter.outcome}。`}</p>
     <p>该上限按 {measure(r.step_m)} 米一档二分试探得到，是保守上限：更严的值不一定接不通，限时未找到不等于无解。</p>
-    {issues && (issues.feasible ? <p>所选线路按原标准也满足要求。</p> : <div className="reference-issues">
-      <p>所选线路按原标准有 {issues.locations} 处不满足{issues.severe_count > 0 && `，其中 ${issues.severe_count} 处严重`}：</p>
-      {issues.details.map((d, i) => <p key={i}>{d.span ? `第 ${d.span} 档` : `第 ${d.towers?.join("、") ?? d.tower} 基塔`}：{describe(d)}</p>)}
-    </div>)}
+    {selected && !issues && <p>所选线路的塔位或评价已更新，原标准下的差额未重新计算。</p>}
+    {issues && (issues.feasible ? <p>所选线路按原标准也满足要求。</p> : <details>
+      <summary>所选线路按原标准有 {issues.locations} 处不满足{issues.severe_count > 0 && `，其中 ${issues.severe_count} 处严重`}</summary>
+      <div className="reference-issues">
+        {issues.details.map((d, i) => <p key={i}>{d.span ? `第 ${d.span} 档` : `第 ${d.towers?.join("、") ?? d.tower} 基塔`}：{describe(d)}</p>)}
+      </div>
+    </details>)}
   </section>;
 }
 

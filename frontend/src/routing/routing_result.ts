@@ -53,6 +53,8 @@ export type RoutingSolution = {
   points: { x: number; y: number; z: number | null; role: "start" | "tower" | "end"; tower_type_override?: TowerType | null; fixed_checkpoint?: boolean; longitude_deg?: number; latitude_deg?: number }[];
   baseline_points?: RoutingSolution["points"];
   adjustment_point_ids?: string[];
+  // Relaxed runs only: this geometry judged by the source task's setbacks. Cleared once towers move.
+  original_issues?: RoutingOriginalIssues;
   spans: { highrise_clearance?: { gap_m: number | null; limit_m: number; cluster_id: string | null }; checkpoint_exempt?: boolean; horizontal_m: number | null; length_3d_m: number | null; crossing_3d_m: number | null }[];
   max_turn_deg?: number;
   max_turn_tower?: number | null;
@@ -119,9 +121,8 @@ export type RoutingRelaxation = {
   original_highrise_clearance_m: number; original_road_setback_m: number; step_m: number;
   cap_m: number | null; highrise_clearance_m?: number; road_setback_m?: number;
   stricter: RoutingRelaxationLevel | null; levels: RoutingRelaxationLevel[];
-  // Keyed by route id. Each report uses the source task's setbacks, not the relaxed cap.
-  route_issues: Record<string, { feasible: boolean; locations: number; severe_count: number; details: RoutingViolationDetail[] }>;
 };
+export type RoutingOriginalIssues = { feasible: boolean; locations: number; severe_count: number; details: RoutingViolationDetail[] };
 
 export type RoutingBundle = { relaxation?: RoutingRelaxation; references?: RoutingReference[]; objective_names?: string[]; screened_routes?: RoutingSolution[]; building_clearance_filter_m?: number | null; checkpoint?: { entry: { x: number; y: number; longitude_deg?: number; latitude_deg?: number }; exit: { x: number; y: number; longitude_deg?: number; latitude_deg?: number } }; schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[]; edited?: boolean };
 
@@ -382,7 +383,7 @@ export function parseRoutingResult(text: string | RoutingBundle, sceneName: stri
   const relax = result.relaxation;
   if (relax !== undefined) {
     const values = [relax?.original_highrise_clearance_m, relax?.original_road_setback_m, relax?.step_m];
-    if (!relax || !values.every(v => Number.isFinite(v)) || !Array.isArray(relax.levels) || !relax.route_issues
+    if (!relax || !values.every(v => Number.isFinite(v)) || !Array.isArray(relax.levels)
       || (relax.cap_m === null && (result.routes.length > 0 || relax.stricter !== null))
       || (relax.cap_m !== null && ![relax.cap_m, relax.highrise_clearance_m, relax.road_setback_m].every(v => Number.isFinite(v)))) {
       throw new Error("放宽探索记录无效。");

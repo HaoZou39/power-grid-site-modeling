@@ -51,4 +51,6 @@
 .routing-relaxation { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid #ffc46e88; border-radius: 8px; font-size: 13px; line-height: 1.55; }
 .routing-relaxation p { margin: 0; }
 .routing-relaxation strong { color: #ffc46e; }
+.routing-relaxation summary { cursor: pointer; }
+.routing-relaxation .reference-issues { gap: 2px; max-height: 30vh; overflow-y: auto; margin-top: 4px; }
 [data-theme="light"] .routing-relaxation strong { color: #925400; }

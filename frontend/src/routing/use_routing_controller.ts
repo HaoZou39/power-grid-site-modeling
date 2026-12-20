@@ -701,10 +701,12 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   async function submitRouting(editInput = edit, voltage: Voltage | null = engineering.voltage, extra: Record<string, unknown> = {}): Promise<string> {
     const blocked = startBlockedReason();
     if (blocked || !scene || !frame) throw new Error(blocked ?? "选线场景尚未准备完成。");
-    const next = currentTerrain(engineering.resolve(editInput, voltage), engineering.settings?.terrain);
+    // A relaxation repeats the loaded source task, so the voltage chosen for the next run and the scene's saved profiles stay out of it.
+    const relaxing = Boolean(extra.relaxation);
+    const next = currentTerrain(relaxing ? editInput : engineering.resolve(editInput, voltage), engineering.settings?.terrain);
     const task = { ...next.copy({ regions: sceneRegions.snapshot().manualRouting }).searchTask(scene.id, `${routingExperimentName(scene.title, {
       lng: Number(next.start.lng), lat: Number(next.start.lat),
-    }, { lng: Number(next.end.lng), lat: Number(next.end.lat) })}${extra.relaxation ? "_relax" : ""}_${Date.now()}`, frame), ...extra };
+    }, { lng: Number(next.end.lng), lat: Number(next.end.lat) })}${relaxing ? "_relax" : ""}_${Date.now()}`, frame), ...extra };
     const token = generation.current.advance();
     submitting.current = token;
     skipExperimentRestore.current = true;
@@ -719,7 +721,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
       if (!currentReview || currentReview.needs_review) throw new Error("场景建筑数据已变化，请先重新核对楼群禁区。");
       const buildingPin = currentReview.pin;
       if (!generation.current.isCurrent(token)) throw new Error("选线工作区已切换。");
-      await engineering.save(next);
+      if (!relaxing) await engineering.save(next);
       if (!generation.current.isCurrent(token)) throw new Error("选线工作区已切换。");
       onBeginPick();
       const created = await createJob({ plugin_id: "routing.nsga2", config: { ...task, shared_power_lines: sharedPower.layer?.pin ?? null, building_cluster_zones: buildingPin } });
@@ -758,7 +760,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     const scope = workspaceEpoch.current;
     try {
       if (relaxationBlockedReason || !loadedExperimentId) throw new Error(relaxationBlockedReason ?? "缺少来源结果。");
-      await submitRouting(edit, engineering.voltage, { relaxation: { source_experiment_id: loadedExperimentId } });
+      await submitRouting(edit, edit.voltage, { relaxation: { source_experiment_id: loadedExperimentId } });
     } catch (reason) {
       if (scope === workspaceEpoch.current) setError(reason instanceof Error ? reason.message : String(reason));
     }
