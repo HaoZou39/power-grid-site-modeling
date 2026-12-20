@@ -787,7 +787,7 @@ assert.equal(controlsSource.includes('className="primary" onClick={clearRoutes}'
 assert.doesNotMatch(controlsSource, /读取选线历史/, "案例从文件菜单导入");
 const controllerSource = readFileSync(new URL("./use_routing_controller.ts", import.meta.url), "utf8").replaceAll("\r\n", "\n");
 const clearBody = controllerSource.slice(controllerSource.indexOf("function clearRoutes()"), controllerSource.indexOf("function toggleCompared"));
-assert.equal(controllerSource.includes("const clearRoutesDisabled = routingBusy || !endpointsLocked"), true);
+assert.equal(controllerSource.includes("const clearRoutesDisabled = routingBusy || (!endpointsLocked && !bundle?.references?.length)"), true);
 assert.equal(clearBody.includes("setBundle(null)"), true);
 assert.equal(clearBody.includes("setSelectedId(null)"), true);
 assert.equal(clearBody.includes("setCompared([])"), true);
@@ -1414,6 +1414,40 @@ const mapRoute = { ...solution, is_feasible: false, violation_details: [
   { kind: "forbidden_crossing", span: 2 },
   { kind: "invalid_dem", endpoint: "start" },
 ] };
+const reference = { kind: "near", severe_count: 1, locations: 2, route: {
+  ...mapRoute, id: "near-01", is_pareto: false, violation_details: [
+    {kind: "blocked", tower: 1, severe: true, blocked_by: ["road"]},
+    {kind: "span_excess", span: 1, length_m: 20, limit_m: 10, shortfall_m: 10, severe: false},
+  ],
+} };
+const noResult = { ...bundle, routes: [], references: [reference] };
+assert.equal(parseRoutingResult(JSON.stringify(noResult), "test", info).routes.length, 0);
+for (const change of [{ is_feasible: true }, { is_pareto: true }, {violation_details: []}]) {
+  assert.throws(() => parseRoutingResult(JSON.stringify({ ...noResult,
+    references: [{ ...reference, route: { ...reference.route, ...change } }] }), "test", info), /参考/);
+}
+const trialReference = {
+  kind: "relocated", endpoint: "end", distance_m: 3, locations: 0, severe_count: 0,
+  original: { x: 31, y: 8, longitude_deg: 120.2, latitude_deg: 27.5 },
+  route: { ...solution, id: "trial-01", is_pareto: false, number: 2, violation_details: [],
+    points: solution.points.map(p => ({ ...p, longitude_deg: 120.1, latitude_deg: 27.5 })) },
+};
+const trialBundle = { ...noResult, references: [reference, trialReference] };
+assert.equal(parseRoutingResult(JSON.stringify(trialBundle), "test", info).references.length, 2);
+for (const change of [{endpoint: "both"}, { distance_m: 0 }, { distance_m: 4 }, {route: reference.route}]) {
+  assert.throws(() => parseRoutingResult(JSON.stringify({ ...noResult,
+    references: [{ ...trialReference, ...change }] }), "test", info), /参考|试移/);
+}
+assert.throws(() => parseRoutingResult({ ...trialBundle, routes: [solution] }, "test", info), /混合/);
+const trialFeatures = routingFeatures(frame, { ...state, routes: [], reference: trialReference }).features;
+assert.ok(trialFeatures.some(f => f.properties.kind === "trial-displacement"));
+assert.ok(trialFeatures.some(f => f.properties.kind === "trial-endpoint"));
+assert.ok(!trialFeatures.some(f => f.properties.kind === "route" || f.properties.violation));
+const ghost = routingFeatures(frame, { ...state, routes: [], reference }).features;
+assert.equal(ghost.filter(f => f.properties.kind === "reference-line").length, 1);
+assert.equal(ghost.filter(f => f.properties.kind === "violation-span").length, 1);
+assert.ok(ghost.some(f => f.properties.kind === "reference-tower" && f.properties.violation));
+assert.ok(!ghost.some(f => f.properties.kind === "route" || f.properties.kind === "tower"));
 const marked = routingFeatures(frame, { ...state, routes: [mapRoute], selectedId: mapRoute.id, towerRouteIds: [mapRoute.id] }).features;
 assert.equal(marked.find((feature) => feature.properties.kind === "tower").properties.violation, true);
 assert.equal(marked.find((feature) => feature.properties.kind === "tower").properties.color, "#ff3b30");

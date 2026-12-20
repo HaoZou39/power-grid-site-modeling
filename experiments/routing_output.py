@@ -104,6 +104,20 @@ def evaluated_route_report(problem, route, evaluation, route_id, *, is_pareto, s
         "tower_slopes_deg": evaluation.tower_slopes_deg, "tower_ranges_m": evaluation.tower_ranges_m})
 
 
+def _reference_record(problem, item, index):
+    line = evaluated_route_report(item.problem, item.route, item.evaluation, f"reference-{index:02d}", is_pareto=False)
+    if item.profile is not None:
+        line["violation_details"] = item.profile.details
+        return {"kind": "near", "locations": item.profile.locations,
+                "severe_count": item.profile.severe_count, "route": line}
+    old = getattr(problem, item.endpoint)
+    lng, lat = problem.frame.to_wgs84(tuple(old))
+    return {"kind": "relocated", "endpoint": item.endpoint, "locations": 0, "severe_count": 0,
+            "distance_m": np.linalg.norm(getattr(item.problem, item.endpoint) - old),
+            "original": {"x": old[0], "y": old[1], "longitude_deg": lng, "latitude_deg": lat},
+            "route": line}
+
+
 def write_routing_outputs(directory: Path, problem: RoutingProblem, result: RoutingResult,
                           form: dict, metadata: dict, elapsed_s: float, *, timings: dict | None = None, reporter=None) -> dict:
     write_started = time.perf_counter()
@@ -121,6 +135,8 @@ def write_routing_outputs(directory: Path, problem: RoutingProblem, result: Rout
               "objective_names": problem.objective_names, "building_clearance_target_m": problem.building_clearance_target_m,
               "building_clearance_filter_m": problem.building_clearance_filter_m,
               "frame": asdict(problem.frame), "data_version": metadata["data_version"]}
+    if result.references:
+        header["references"] = [_reference_record(problem, ref, i) for i, ref in enumerate(result.references, 1)]
     evaluator = RouteEvaluator(problem).cache_geometry_checks(tower_cache_budget(problem, form["algorithm"]["context_cache_mib"]))
     reports = {}
     with (directory / "routes.json").open("w", encoding="utf-8") as stream:

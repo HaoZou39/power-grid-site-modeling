@@ -238,11 +238,25 @@ def test_full_width_barrier_and_unrestricted_bypass(tmp_path, monkeypatch, wall_
     manifest = json.loads((output / "routing_portfolio_manifest.json").read_bytes())
     assert manifest["status"] == "complete"
     assert manifest["max_tortuosity"] is None and manifest["tortuosity_rejected_count"] == 0
+    result = json.loads((output / "routes.json").read_bytes())
     if wall_height == 32:
+        assert result["routes"] == [] and summary["no_feasible_solution"]
+        assert summary["execution_details"]["reference_search"]["near_count"] > 0
+        assert "references" not in json.loads((output / "routes_all_pareto.json").read_bytes())
+        for item in result["references"]:
+            line = item["route"]
+            assert not line["is_pareto"] and line["id"].startswith("reference-")
+            if item["kind"] == "near":
+                assert not line["is_feasible"] and item["severe_count"] > 0
+                assert any(d["severe"] for d in line["violation_details"])
+            else:
+                assert item["kind"] == "relocated" and line["is_feasible"]
+                assert item["original"]["longitude_deg"] and item["distance_m"] > 0
         assert summary["stop_reason"] == "engineering_disconnected"
         assert summary["generation_count"] == manifest["filtered_count"] == 0
         assert summary["min_display_k"] is None
     else:
+        assert "references" not in result and "reference_search" not in summary["execution_details"]
         assert summary["generation_count"] == task.algorithm.max_generations
         assert manifest["filtered_count"] > 0
         assert summary["min_display_k"] == manifest["min_display_k"] > summary["search_preferred_k"]

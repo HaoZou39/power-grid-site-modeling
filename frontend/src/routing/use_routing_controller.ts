@@ -96,6 +96,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     if (terrain && !resultTask) setEdit(current => currentTerrain(current, terrain));
   }, [engineering.settings?.terrain, resultTask]);
   const [resultSummary, setResultSummary] = useState<Record<string, unknown> | null>(null);
+  const [referenceIndex, setReferenceIndex] = useState<number | null>(0);
   const archivedEvaluation = useRef<RoutingEvaluation | null>(null);
   const reviewedGeometry = useRef(new Map<string, RoutingEvaluation | null>());
   const historicalClusters = resultTask && resultTask.scene_name === scene?.id
@@ -163,7 +164,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   const routingBusy = starting || reviewing || (!!jobId && (!job || shouldPoll(job.status))) || (!!reviewJobId && (!reviewJob || shouldPoll(reviewJob.status)));
   const busy = externalBusy || routingBusy;
   const endpointsLocked = (bundle?.routes.length ?? 0) > 0;
-  const clearRoutesDisabled = routingBusy || !endpointsLocked;
+  const clearRoutesDisabled = routingBusy || (!endpointsLocked && !bundle?.references?.length);
   useEffect(() => { onBusy(routingBusy); }, [routingBusy, onBusy]);
   useEffect(() => {
     if (!job || job.job_id !== jobId || job.plugin_id !== "routing.nsga2" || job.config.scene_name !== scene?.id
@@ -496,7 +497,10 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   }, [towerEditRouteId]);
   const routeFavoritesLive = useRef(routeFavorites);
   routeFavoritesLive.current = routeFavorites;
-  const layer = useMemo<RoutingMapState | null>(() => frame ? ({ active, picking: pick !== null, mode: pick,
+  const referenceStale = Boolean(bundle?.references?.length && (resultStale || landuseBlocked
+    || changedFavoriteLines(archivedEvaluation.current, liveEvaluation)?.size !== 0));
+  const reference = referenceStale || referenceIndex === null || routingBusy ? null : bundle?.references?.[referenceIndex];
+  const layer = useMemo<RoutingMapState | null>(() => frame ? ({ active, reference, picking: pick !== null, mode: pick,
     start: edit.localPoint("start", frame), end: edit.localPoint("end", frame),
     checkpoint: edit.checkpoint ? { entry: edit.checkpointLocalPoint("entry", frame), exit: edit.checkpointLocalPoint("exit", frame) } : null,
     regions: manualRouting.map((region, index) => ({ ...region, index })).filter((region) => regionVisibility[region.kind]),
@@ -525,7 +529,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
       void favorites.remove(id);
     },
     onSelect: selectRoute, onDeselect: deselectRoute }) : null,
-  [frame, active, pick, edit, manualRouting, catalog, regionVisibility, clusters.overlay, focus, sceneRegions, clusters.inspected, clusters.preview, clusters.work, clusters.toggle, busy, landuseBlocked, cursor, draft, front, routeNumbers, selectedId, compared, activePortfolio, resultTask, resultStale, towerEditRouteId, addingTowerRouteId, deletingTowerRouteId, onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onMoveTower, onAddTower, onDeleteTower, eraseRoute, removeRegion, removeExistingLine, selectRoute, deselectRoute]);
+  [frame, active, reference, pick, edit, manualRouting, catalog, regionVisibility, clusters.overlay, focus, sceneRegions, clusters.inspected, clusters.preview, clusters.work, clusters.toggle, busy, landuseBlocked, cursor, draft, front, routeNumbers, selectedId, compared, activePortfolio, resultTask, resultStale, towerEditRouteId, addingTowerRouteId, deletingTowerRouteId, onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onMoveTower, onAddTower, onDeleteTower, eraseRoute, removeRegion, removeExistingLine, selectRoute, deselectRoute]);
 
   const loadExperiment = useCallback(async (record: ExperimentRecord) => {
     if (!scene) throw new Error("当前场景没有有效网格。");
@@ -549,6 +553,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     setReviewJobId(null); setReviewing(false); setSavedReviewJobId(null); setTrustedReviews([]);
     const scope = snapshot?.scope as { display_mode?: RoutingDisplayMode; query?: string } | undefined;
     const mode = DEFAULT_ROUTING_MODE;
+    setReferenceIndex(0);
     setBundle(parsed); setPortfolio(loadedPortfolio ? mergePortfolioEdits(loadedPortfolio, edited) : null); setDisplayMode(mode); setParetoPage(0);
     setRouteQuery(typeof scope?.query === "string" ? scope.query : "");
     // Remember the initial panel values when an old report predates typed tower prices.
@@ -1023,7 +1028,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   const checkpointLineDistanceM = frame ? edit.lineDistanceM(frame) : null;
   const checkpointEligible = frame ? edit.checkpointEligible(frame) : false;
   return { engineering, forkEngineering, selectVoltage, selectPeriod, saveProfile, saveTerrain, historicalRules: resultTask && resultTask.engineering_rules_version !== 1, adjustmentBook, adjustmentSide, routeFavorites, favoriteParameters: liveTask ?? resultTask, edit, checkpointLineDistanceM, checkpointEligible, savedRegions, locateRegion, outsideRegions, regionProblem, landuseStartBlocked, sharedPower, clusters, beginClusterReview: () => { beginPick(null); onBeginPick(); setAddingTowerRouteId(null); setTowerEditRouteId(null); }, computeInventory, pick, draft, busy, endpointsLocked, jobId, job, error: [jobId && !missing ? error || pollError : error, reviewJobId && !reviewMissing ? reviewPollError : ""].filter(Boolean).join(" "), notice, history,
-    bundle, resultTask, resultSummary, resultStale, loadedExperimentId, resultRead, filterSnapshot, saveCount, fileRoutes, regionVisibility, setRegionVisibility, front, catalog, routeNumbers, selected, selectedId, compared, portfolio, displayMode, setDisplayMode: changeDisplayMode, paretoPage, setParetoPage, routeQuery, setRouteQuery: (value: string) => { setRouteQuery(value); setParetoPage(0); }, update, beginPick, removeRegion, removeExistingLine,
+    bundle, resultTask, resultSummary, resultStale, referenceStale, referenceIndex, setReferenceIndex, loadedExperimentId, resultRead, filterSnapshot, saveCount, fileRoutes, regionVisibility, setRegionVisibility, front, catalog, routeNumbers, selected, selectedId, compared, portfolio, displayMode, setDisplayMode: changeDisplayMode, paretoPage, setParetoPage, routeQuery, setRouteQuery: (value: string) => { setRouteQuery(value); setParetoPage(0); }, update, beginPick, removeRegion, removeExistingLine,
     toggleCompared, clearCompared: () => setCompared([]), selectRoute, deselectRoute, inspection, inspectionToken,
     closeInspection: () => { if (towerEditRouteId) return; setInspection(null); }, resultLoad, layer, start, submitRouting, startBlockedReason, cancel, refreshHistory, loadHistory, clearRoutes, clearRoutesDisabled,
     towerEditRouteId, addingTowerRouteId, deletingTowerRouteId, setTowerEditRouteId, setAddingTowerRouteId, setDeletingTowerRouteId, beginTowerEdit, finishTowerEdit, reviewRoutes, changeTowerType, restoreSelected, ensureReviewed, editRevision,

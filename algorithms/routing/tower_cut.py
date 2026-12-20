@@ -11,10 +11,11 @@ from .landing_grid import candidates, representatives, screen
 from .strict_seed import SearchBudgetExhausted
 
 
-def _partition(grid, step, check):
+def _partition(grid, samples, reverse, check):
     """Sampled connectivity only chooses a partition. Neither labels nor samples exclude any cell."""
     p = grid.p
-    nodes = np.vstack((p.start, p.end, representatives(grid.points(check), step)))
+    ends = (p.end, p.start) if reverse else (p.start, p.end)
+    nodes = np.vstack((*ends, samples))
     wall = grid.interior(check)
     seen = np.zeros(len(nodes), bool)
     seen[0] = True
@@ -34,7 +35,7 @@ def _partition(grid, step, check):
             if seen[1]:
                 return None
         frontier = other[seen[other]]
-    return nodes[2:], seen[2:]
+    return seen[2:]
 
 
 def _radius(step):
@@ -117,36 +118,61 @@ def certify_cut(grid, extra, info, check):
     if (p.constraints.tower_radius_m <= _radius(step) + math.sqrt(2) or
             p.highrise_clearance_m <= _radius(step)):
         return None
-    partition = _partition(grid, extra.partition_step_m, check)
-    if partition is None:
-        return None
-    samples, side = partition
-    xy = _outer_cells(grid, step, check)
-    check()
-    dist, indices = cKDTree(samples).query(xy)
-    labels = side[indices] if len(samples) else np.zeros(len(xy), bool)
-    local = labels & (dist <= extra.partition_step_m * math.sqrt(2))
+    samples = representatives(grid.points(check), extra.partition_step_m)
+    wall = grid.interior(check)
+
+    def exits(endpoint):
+        check()
+        near = samples[np.linalg.norm(samples - endpoint, axis=1) <= p.constraints.max_span_m]
+        if not len(near):
+            return 0
+        return int(screen(np.broadcast_to(endpoint, near.shape), near, wall).sum())
+
+    counts = info["sampled_exits"] = dict(start=exits(p.start), end=exits(p.end))
     attempts = info["partitions"] = []
-    for left in ([local] if np.array_equal(local, labels) else [local, labels]):
-        a = np.vstack((p.start, xy[left]))
-        b = np.vstack((p.end, xy[~left]))
-        row = dict(start_cells=len(a) - 1, end_cells=len(b) - 1, levels=[])
-        attempts.append(row)
-        size = step
-        blocks = _initial_pairs(grid, a, b, size, check)
-        while size > 1e-5:
-            pairs = _remaining(grid, blocks, size, check)
+    checked = info["checked_from"] = []
+    xy = None
+    for which in sorted(counts, key=counts.get):
+        reverse = which == "end"
+        checked.append(which)
+        side = _partition(grid, samples, reverse, check)
+        if side is None:
+            return None
+        if xy is None:
+            xy = _outer_cells(grid, step, check)
             check()
-            if pairs is None:
-                row["budget"] = "cell_pairs"
-                break
-            row["levels"].append(dict(step_m=size, remaining=len(pairs)))
-            if not len(pairs):
-                if len(a) == 1:
-                    return "start_span"
-                if len(b) == 1:
-                    return "end_span"
-                return "tower_cut"
-            size /= 2
-            blocks = _children(pairs, size)
+            dist, indices = cKDTree(samples).query(xy)
+        labels = side[indices] if len(samples) else np.zeros(len(xy), bool)
+        local = labels & (dist <= extra.partition_step_m * math.sqrt(2))
+        for seen in ([local] if np.array_equal(local, labels) else [local, labels]):
+            # Always certify and report in the user's original direction.
+            reason = _verify_cut(grid, xy, ~seen if reverse else seen, step, attempts, check)
+            if reason:
+                return reason
+    return None
+
+
+def _verify_cut(grid, xy, left, step, attempts, check):
+    p = grid.p
+    a = np.vstack((p.start, xy[left]))
+    b = np.vstack((p.end, xy[~left]))
+    row = dict(start_cells=len(a) - 1, end_cells=len(b) - 1, levels=[])
+    attempts.append(row)
+    size = step
+    blocks = _initial_pairs(grid, a, b, size, check)
+    while size > 1e-5:
+        pairs = _remaining(grid, blocks, size, check)
+        check()
+        if pairs is None:
+            row["budget"] = "cell_pairs"
+            break
+        row["levels"].append(dict(step_m=size, remaining=len(pairs)))
+        if not len(pairs):
+            if len(a) == 1:
+                return "start_span"
+            if len(b) == 1:
+                return "end_span"
+            return "tower_cut"
+        size /= 2
+        blocks = _children(pairs, size)
     return None

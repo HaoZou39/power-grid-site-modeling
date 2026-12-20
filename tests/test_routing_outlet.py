@@ -75,6 +75,15 @@ def test_certificate_is_based_on_all_continuous_positions(missing, expected):
     assert info["partitions"][-1]["levels"][-1]["remaining"] == 0
 
 
+@pytest.mark.parametrize("missing", ["start", "end"])
+def test_precheck_starts_at_the_constrained_endpoint_without_reversing_the_label(missing):
+    p = islands(block=True, missing=missing)
+    info = check_connectivity(p, settings(), lambda: None)
+    assert info["checked_from"] == [missing]
+    assert info["reason"] == f"{missing}_span"
+    assert info["partitions"][-1][f"{missing}_cells"] == 0
+
+
 def test_landing_budget_is_unknown_and_search_continues():
     cfg = settings()
     cfg = replace(cfg, routing_global_recovery=replace(cfg.routing_global_recovery, max_grid_cells=1))

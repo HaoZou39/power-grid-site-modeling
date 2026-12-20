@@ -97,9 +97,24 @@ export type RoutingViolationDetail = {
   overlap_m?: number;
   gap_m?: number;
   water_gap_m?: number;
+  severe?: boolean;
+  shortfall_m?: number;
+  shortfall_deg?: number;
+  blocked_by?: string[];
   cluster_id?: string;
 };
-export type RoutingBundle = { objective_names?: string[]; screened_routes?: RoutingSolution[]; building_clearance_filter_m?: number | null; checkpoint?: { entry: { x: number; y: number; longitude_deg?: number; latitude_deg?: number }; exit: { x: number; y: number; longitude_deg?: number; latitude_deg?: number } }; schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[]; edited?: boolean };
+export type RoutingReference = {
+  route: RoutingSolution;
+  locations: number;
+  severe_count: number;
+} & ({ kind: "near" } | {
+  kind: "relocated";
+  endpoint: "start" | "end";
+  original: { x: number; y: number; longitude_deg: number; latitude_deg: number };
+  distance_m: number;
+});
+
+export type RoutingBundle = { references?: RoutingReference[]; objective_names?: string[]; screened_routes?: RoutingSolution[]; building_clearance_filter_m?: number | null; checkpoint?: { entry: { x: number; y: number; longitude_deg?: number; latitude_deg?: number }; exit: { x: number; y: number; longitude_deg?: number; latitude_deg?: number } }; schema_version: number; problem_type: "routing"; scene_name: string; frame: SceneFrameInfo; data_version?: Record<string, unknown>; routes: RoutingSolution[]; edited?: boolean };
 
 export type RoutingSortKey = keyof RoutingObjectives | "tower_count" | "bend_sum_rad" | "building_clearance_deficit_m" | "tortuosity_k" | "min_building_clearance_m" | "existing_line_crossing_count";
 export type RoutingSort = { objective: RoutingSortKey; direction: "ascending" | "descending" };
@@ -148,6 +163,10 @@ export function routingEndpointNotice(summary: Record<string, unknown> | null): 
 
 export function routingOutcomeNotice(summary: Record<string, unknown> | null): string {
   const early = routingEndpointNotice(summary);
+  const diagnostics = (summary?.execution_details as { reference_search?: { near_count: number; relocated_count: number } })?.reference_search;
+  if (diagnostics && (diagnostics.near_count || diagnostics.relocated_count)) {
+    return (early || "本次搜索预算内没有找到可行线路，尚不能判断整个场景无解。") + "可在选线结果中查看参考线。";
+  }
   if (early) return early;
   if (!summary || summary.three_mode_status !== "complete") return "";
   if (summary.n_feasible === 0) return "本次搜索预算内没有找到可行线路，尚不能判断整个场景无解。";
@@ -324,6 +343,32 @@ export function parseRoutingResult(text: string | RoutingBundle, sceneName: stri
       throw new Error("线路逐档或塔基报告无效。");
     }
     readViolationDetails(route);
+  }
+  if (result.references !== undefined) {
+    if (!Array.isArray(result.references) || result.routes.length) throw new Error("参考线路与正式结果混合。");
+    for (const item of result.references) {
+      const route = item?.route;
+      if (!route || route.is_pareto !== false || route.manual_edit_pending_evaluation) throw new Error("参考线状态无效。");
+      if (item.kind === "relocated") {
+        const from = item.original;
+        const to = route.points?.at(item.endpoint === "start" ? 0 : -1);
+        if (route.is_feasible !== true || route.violation_details?.length || item.locations !== 0 || item.severe_count !== 0
+          || !["start", "end"].includes(item.endpoint) || !from || !to || item.distance_m <= 0
+          || ![item.distance_m, from.x, from.y, from.longitude_deg, from.latitude_deg, to.longitude_deg, to.latitude_deg].every(Number.isFinite)
+          || Math.abs(Math.hypot(to.x - from.x, to.y - from.y) - item.distance_m) > 1e-5) {
+          throw new Error("试移参考线的复核状态或位置无效。");
+        }
+        continue;
+      }
+      if (item.kind !== "near" || route.is_feasible !== false || !Array.isArray(route.violation_details)
+        || !route.violation_details.length || !Number.isSafeInteger(item.locations) || item.locations <= 0
+        || route.violation_details.some(d => typeof d?.severe !== "boolean" ||
+          (d.blocked_by !== undefined && !Array.isArray(d.blocked_by)))
+        || !Number.isSafeInteger(item.severe_count) || item.severe_count < 0 || item.severe_count > item.locations) {
+        throw new Error("不可行参考线的状态或冲突位置无效。");
+      }
+    }
+    parseRoutingResult({ ...result, references: undefined, routes: result.references.map(item => item.route) }, sceneName, frame);
   }
   return result;
 }

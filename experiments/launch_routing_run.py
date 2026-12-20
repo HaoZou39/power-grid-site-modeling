@@ -219,11 +219,18 @@ def _launch_routing_run(task, reporter, output_root, routing_search, thread_repo
             lambda progress, stage, message: reporter(.2 + .7 * progress, stage, message), **flow_inputs)
         result.execution.update(requested_cpu_threads=task.algorithm.cpu_threads, **thread_report())
         search_s = time.perf_counter() - search_started
+        from algorithms.routing.reference_search import search_references
+        from config.project_config import load_default_config
+        defaults = load_default_config()
+        search_references(problem, result, defaults.routing_references, seed=task.algorithm.seed,
+                          checkpoint_min_distance=defaults.routing_constraints.checkpoint_min_line_distance_m,
+                          reporter=lambda msg: reporter(.9, "validation", msg), search_elapsed=search_s)
         if rgb_cache_report:
             result.execution["flow_rgb_cache"] = rgb_cache_report
         result.execution["context_cache"] = cache_report
         outcome = write_routing_outputs(staged, problem, result, form, metadata, time.perf_counter() - started,
             timings={"snapshot_s": snapshot_s, "context_s": context_s, "search_and_validation_s": search_s,
+                     "reference_search_s": result.execution.get("reference_search", {}).get("elapsed_s", 0.),
                      "evaluations_per_search_second": result.evaluation_count / search_s}, reporter=reporter)
         reporter(.98, "publishing", "正在发布选线实验")
     from experiments.auto_result_retention import retain_published_auto_result
@@ -243,11 +250,15 @@ def _launch_routing_run(task, reporter, output_root, routing_search, thread_repo
             "end": "终点",
         }
         endpoints = "和".join(labels.get(name, name) for name in result.unreachable_endpoints)
-        message = f"{endpoints}在最大档距内无可落塔位置，已保存空结果。"
+        message = f"{endpoints}在最大档距内无可落塔位置。"
         if outcome and outcome.get("status") == "failed":
             message += outcome["message"]
     else:
         message = result.execution.get("checkpoint", {}).get("no_route_message") or display_completion_message(outcome)
+    if result.references:
+        if result.stop_reason != ENGINEERING_DISCONNECTED and not result.unreachable_endpoints:
+            message = result.execution.get("checkpoint", {}).get("no_route_message") or "本次未找到工程可行线。"
+        message += "可在选线结果中查看冲突与条件调整参考。"
     reporter(1., "completed", message)
     return output_dir
 

@@ -5,7 +5,7 @@ import type { LocalPoint, SiteFrame } from "../map/site_frame.js";
 import type { ExistingPowerLine, RoutingRegion } from "./routing_edit.js";
 import { EXISTING_LINE_COLOR } from "./routing_edit.js";
 import { routeMetricsPending, violationHighlight } from "./routing_result.js";
-import type { RoutingSolution } from "./routing_result.js";
+import type { RoutingReference, RoutingSolution } from "./routing_result.js";
 import type { RoutingTool } from "./routing_interaction.js";
 import { routingRegionKind } from "./routing_interaction.js";
 import { routingCompareColor } from "./routing_compare.js";
@@ -14,7 +14,7 @@ const FORBIDDEN_REGION_COLOR = { no_tower: "#a96432", no_cross: "#ff5a6a" } as c
 export const ROUTING_CORRIDOR_COLOR = "#7dfff1";
 const VIOLATION_COLOR = "#ff3b30";
 const POINT_FILTER: FilterSpecification = ["all", ["==", ["geometry-type"], "Point"], ["!=", ["get", "kind"], "corridor-tower-density"]];
-const BOUNDARY_FILTER: FilterSpecification = ["all", ["!=", ["get", "kind"], "route"], ["!=", ["get", "kind"], "corridor-density"], ["!=", ["get", "kind"], "violation-span"]];
+const BOUNDARY_FILTER: FilterSpecification = ["all", ["!=", ["get", "kind"], "route"], ["!=", ["get", "kind"], "corridor-density"], ["!=", ["get", "kind"], "violation-span"], ["!=", ["get", "kind"], "trial-displacement"]];
 
 export type RoutingInspection = {
   kind: "route" | "tower" | "endpoint";
@@ -42,6 +42,7 @@ export type RoutingMapState = {
   regions: (RoutingRegion & { id: string; index: number })[];
   clusters?: ClusterOverlay[];
   highriseClearance?: number;
+  reference?: RoutingReference | null;
   regionFocus?: { points: LocalPoint[] } | null;
   inspectedCluster?: string;
   onCluster?: (id: string) => void;
@@ -196,6 +197,28 @@ export function routingFeatures(frame: SiteFrame, state: RoutingMapState | null)
   if (preview.length > 1) add({ type: "LineString", coordinates: preview.map(xy) },
     { kind: drawingLine ? "existing-line" : "zone", color: drawingLine ? EXISTING_LINE_COLOR : FORBIDDEN_REGION_COLOR[routingRegionKind(state.mode) ?? "no_cross"] });
   if (drawingLine) for (const point of state.draft) add({ type: "Point", coordinates: xy(point) }, { kind: "existing-vertex", color: EXISTING_LINE_COLOR });
+  // Keep diagnostic features out of normal route picking, tower editing and erasing.
+  if (state.reference) {
+    const { route } = state.reference;
+    const flags = violationHighlight(route);
+    const coords = projectRoute(frame, route.points).line.coordinates;
+    const color = state.reference.kind === "near" ? "#ffbf52" : "#32dfdc";
+    if (state.reference.kind === "relocated") {
+      const point = coords[state.reference.endpoint === "start" ? 0 : coords.length - 1];
+      add({ type: "LineString", coordinates: [xy(state.reference.original), point] },
+        { kind: "trial-displacement", color: "#fff", boundary_width: 2 });
+      add({ type: "Point", coordinates: point }, { kind: "trial-endpoint", color });
+    }
+    add({ type: "LineString", coordinates: coords }, { kind: "reference-line", color, boundary_width: 3.5 });
+    for (const i of flags.spans) {
+      add({ type: "LineString", coordinates: coords.slice(i - 1, i + 1) }, { kind: "violation-span", color: VIOLATION_COLOR });
+    }
+    for (let i = 1; i < coords.length - 1; i++) {
+      const violation = flags.towers.includes(i);
+      add({ type: "Point", coordinates: coords[i] },
+        { kind: "reference-tower", color: violation ? VIOLATION_COLOR : color, violation });
+    }
+  }
   const towerIds = visibleTowerRoutes(state);
   for (const route of state.routes) {
     const projected = projectRoute(frame, route.points);
@@ -244,7 +267,7 @@ function sameGeometry(a: RoutingMapState | null, b: RoutingMapState | null): boo
   if (!a || !b || !samePoint(a.start, b.start) || !samePoint(a.end, b.end)
       || !samePoint(a.checkpoint?.entry, b.checkpoint?.entry) || !samePoint(a.checkpoint?.exit, b.checkpoint?.exit)
       || a.towerRadius !== b.towerRadius) return false;
-  if (a.clusters !== b.clusters || a.inspectedCluster !== b.inspectedCluster) return false;
+  if (a.reference !== b.reference || a.clusters !== b.clusters || a.inspectedCluster !== b.inspectedCluster) return false;
   if (!sameItems(a.regions, b.regions, (left, right) => left.id === right.id && left.index === right.index && left.kind === right.kind && left.points === right.points)) return false;
   if (!sameItems(a.existingLines ?? [], b.existingLines ?? [], (left, right) => left.id === right.id && left.points === right.points)) return false;
   const drawLine = a.mode === "existing_line";
@@ -317,6 +340,8 @@ export function syncRoutingLayer(map: Map, frame: SiteFrame, state: RoutingMapSt
     map.addLayer({ id: "routing-boundaries", source: "routing", type: "line", filter: BOUNDARY_FILTER,
       paint: { "line-color": ["get", "color"], "line-width": ["coalesce", ["get", "boundary_width"], ["case", ["==", ["get", "kind"], "existing-line"], 3, 1.5]],
         "line-opacity": ["coalesce", ["get", "boundary_opacity"], 1] } });
+    map.addLayer({ id: "routing-trial-move", source: "routing", type: "line", filter: ["==", ["get", "kind"], "trial-displacement"],
+      paint: { "line-color": "#fff", "line-width": 2.5, "line-dasharray": [2, 2] } });
     map.addLayer({ id: "routing-zone-highlight", source: "routing", type: "line", filter: ["==", ["get", "region_id"], ""],
       paint: { "line-color": "#ffe08a", "line-width": 4 } });
     map.addLayer({ id: "routing-existing-highlight", source: "routing", type: "line", filter: ["==", ["get", "line_id"], ""],
@@ -327,7 +352,7 @@ export function syncRoutingLayer(map: Map, frame: SiteFrame, state: RoutingMapSt
       paint: { "line-color": VIOLATION_COLOR, "line-width": 5 } });
     map.addLayer({ id: "routing-points", source: "routing", type: "circle", filter: POINT_FILTER,
       paint: { "circle-color": ["get", "color"], "circle-opacity": 1,
-        "circle-radius": ["case", ["==", ["get", "kind"], "endpoint"], 7, ["==", ["get", "kind"], "checkpoint"], 6.5, ["==", ["get", "fixed_checkpoint"], true], 6, 4],
+        "circle-radius": ["case", ["==", ["get", "kind"], "endpoint"], 7, ["==", ["get", "kind"], "trial-endpoint"], 8, ["==", ["get", "kind"], "checkpoint"], 6.5, ["==", ["get", "fixed_checkpoint"], true], 6, 4],
         "circle-stroke-color": "#102e37", "circle-stroke-width": 1.5,
         "circle-stroke-opacity": 1 } });
   }

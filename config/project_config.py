@@ -682,6 +682,30 @@ class RoutingSafeCorridorConfig:
 
 
 @dataclass(frozen=True)
+class RoutingReferencesConfig:
+    max_seconds: float
+    sampling_rounds: int
+    max_routes: int
+    archive_size: int
+    graph_nodes: int
+    sample_cells: int
+    span_factor: float
+    refine_steps_m: list[float]
+
+    def __post_init__(self):
+        for key in ("sampling_rounds", "max_routes", "archive_size", "graph_nodes", "sample_cells"):
+            if type(getattr(self, key)) is not int or getattr(self, key) <= 0:
+                raise ValueError(f"routing_references.{key} must be a positive integer")
+        if not isinstance(self.refine_steps_m, list) or not self.refine_steps_m:
+            raise ValueError("routing_references.refine_steps_m requires search steps")
+        for value in (self.max_seconds, self.span_factor, *self.refine_steps_m):
+            if type(value) not in (float, int) or not math.isfinite(value) or value <= 0:
+                raise ValueError("routing_references limits must be finite and positive")
+        if self.span_factor < 1 or self.graph_nodes > self.sample_cells:
+            raise ValueError("invalid routing_references sampling limits")
+
+
+@dataclass(frozen=True)
 class RoutingDetourConfig:
     enabled: bool
     failed_rrt_attempts: int
@@ -950,6 +974,7 @@ class ProjectConfig:
     routing_geometry_seed: RoutingGeometrySeedConfig
     routing_tube_decoder: RoutingTubeDecoderConfig
     routing_safe_corridor: RoutingSafeCorridorConfig
+    routing_references: RoutingReferencesConfig
     routing_detour: RoutingDetourConfig
     routing_result: RoutingResultConfig
     multistart_adam: MultiStartAdamConfig
@@ -1032,6 +1057,7 @@ def load_project_config(path: str | Path) -> ProjectConfig:
         routing_geometry_seed=RoutingGeometrySeedConfig(**raw["routing_geometry_seed"]),
         routing_tube_decoder=RoutingTubeDecoderConfig(**raw["routing_tube_decoder"]),
         routing_safe_corridor=RoutingSafeCorridorConfig(**raw["routing_safe_corridor"]),
+        routing_references=RoutingReferencesConfig(**raw["routing_references"]),
         routing_detour=RoutingDetourConfig(**raw["routing_detour"]),
         routing_result=RoutingResultConfig(**raw["routing_result"]),
         multistart_adam=MultiStartAdamConfig(**raw["multistart_adam"]),

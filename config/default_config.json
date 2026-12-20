@@ -427,6 +427,16 @@
         "neighborhood_m": 12,
         "length_tolerance_m": 0.01
     },
+    "routing_references": {
+        "max_seconds": 20,
+        "sampling_rounds": 4,
+        "max_routes": 3,
+        "archive_size": 20,
+        "graph_nodes": 800,
+        "sample_cells": 60000,
+        "span_factor": 1.5,
+        "refine_steps_m": [24, 8, 2, 0.5]
+    },
     "routing_detour": {
         "enabled": true,
         "failed_rrt_attempts": 8,

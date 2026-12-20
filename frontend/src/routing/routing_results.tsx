@@ -1,4 +1,5 @@
 import { useFilterCaseSource, type FilterCaseSource } from "../results/use_filter_case_source.js";
+import { RoutingReferences } from "./routing_references";
 import { TortuosityLimit } from "./tortuosity_limit.js";
 import { applyGlobalLimit, captureRoutingWorkspace, withinGlobalLimit } from "./routing_filter_snapshot.js";
 import type { RankingStage } from "../results/ranking_pipeline.js";
@@ -21,7 +22,7 @@ import type { RoutingCorridorView } from "./routing_layer.js";
 import { corridorColor } from "./corridor_colors.js";
 import type { SceneFrameInfo } from "../map/site_frame.js";
 
-type Results = Pick<RoutingController, "filterSnapshot" | "resultTask" | "bundle" | "front" | "catalog" | "routeNumbers" | "loadedExperimentId" | "resultLoad" | "resultSummary" | "resultStale" | "constraintsPending" | "selected" | "selectedId" | "compared" | "toggleCompared" | "selectRoute" | "deselectRoute" | "closeInspection" | "towerEditRouteId"
+type Results = Pick<RoutingController, "referenceIndex" | "referenceStale" | "setReferenceIndex" | "locateRegion" | "filterSnapshot" | "resultTask" | "bundle" | "front" | "catalog" | "routeNumbers" | "loadedExperimentId" | "resultLoad" | "resultSummary" | "resultStale" | "constraintsPending" | "selected" | "selectedId" | "compared" | "toggleCompared" | "selectRoute" | "deselectRoute" | "closeInspection" | "towerEditRouteId"
   | "portfolio" | "displayMode" | "setDisplayMode" | "paretoPage" | "setParetoPage" | "routeQuery" | "setRouteQuery">;
 const DEFAULT_DETAIL_WIDTH = 400;
 const DEFAULT_OVERVIEW_WIDTH = 560;
@@ -44,6 +45,8 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
   const { front, resultSummary, resultStale, selected, selectedId, compared, toggleCompared, selectRoute } = state;
   const flowNotice = routingFlowMatchingNotice(resultSummary);
   const outcome = routingOutcomeNotice(resultSummary);
+  const references = state.bundle?.references;
+  const hasReferences = Boolean(references?.length);
   const portfolio = state.portfolio?.status === "complete" ? state.portfolio : null;
   const content = useMemo(() => portfolio ? routingModeContent(portfolio, state.displayMode, {
     query: "", page: 0, sort: null, pinnedIds: [],
@@ -314,14 +317,14 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
     updateView((current) => ({ ...current, mapMode: "grouped", showAllCorridorRoutes: !current.showAllCorridorRoutes, manualRouteIds: null }));
   }
   return <section ref={panelRef} className={["routing-results", panel.dragging ? "panel-dragging" : ""].filter(Boolean).join(" ")}
-    style={{ ...panel.style, "--routing-panel-width": `${panel.frame?.width ?? DEFAULT_DETAIL_WIDTH}px`, width: !activeFocusGroupId && !fixedHeights.overview ? "max-content" : panel.frame?.width ?? DEFAULT_DETAIL_WIDTH, ...(panel.frame && fixedHeights[panelView] ? { height: panel.frame.height } : {}), display: active && open ? undefined : "none" } as CSSProperties} aria-label="选线结果">
+    style={{ ...panel.style, "--routing-panel-width": `${panel.frame?.width ?? DEFAULT_DETAIL_WIDTH}px`, width: hasReferences && !fixedHeights.overview ? DEFAULT_DETAIL_WIDTH : !activeFocusGroupId && !fixedHeights.overview ? "max-content" : panel.frame?.width ?? DEFAULT_DETAIL_WIDTH, ...(panel.frame && fixedHeights[panelView] ? { height: panel.frame.height } : {}), display: active && open ? undefined : "none" } as CSSProperties} aria-label="选线结果">
       <div className="routing-results-head panel-drag-handle" title="拖动选线结果" {...panel.dragHandleProps}>
         {activeFocusGroupId && <button type="button" className="corridor-back-icon" aria-label="返回走廊列表" title="返回走廊列表" onClick={overviewCorridors}>←</button>}
-        <h2>{groups.length ? "选线方案" : `选线方案 · ${portfolio ? modeCount(portfolio, state.displayMode) : `${front.length} 条线路}`}`}
+        <h2>{hasReferences ? "选线参考 · 未找到可行线" : groups.length ? "选线方案" : `选线方案 · ${portfolio ? modeCount(portfolio, state.displayMode) : `${front.length} 条线路}`}`}
           {groups.length > 0 && <> · <button type="button" className="corridor-count-toggle" aria-pressed={showAllCorridorRoutes}
             title={showAllCorridorRoutes ? "点击后地图仅显示筛选保留线路" : "点击后地图显示该范围内的全部线路；再次点击恢复筛选保留线路"}
             onClick={toggleCorridorRoutes}>{countText}</button></>}</h2>
-      {!groups.length && <RankingMapOptions mode={mapMode} onChange={setMapMode} grouped={false} showTopTen={false}
+      {!hasReferences && !groups.length && <RankingMapOptions mode={mapMode} onChange={setMapMode} grouped={false} showTopTen={false}
         retainedCount={activeIds.length} totalCount={sourceRoutes.length} />}
         <button type="button" className="agent-min" aria-label="关闭选线结果" title="关闭" onClick={onClose}>×</button>
       </div>
@@ -336,7 +339,8 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
           changeLimit(() => ({ limit: next }));
           updateView(current => ({ ...current, showAllCorridorRoutes: false }));
         }} />}
-      {(resultStale || state.constraintsPending) && <p role="status">{state.constraintsPending
+      {hasReferences && <RoutingReferences items={references!} state={state} />}
+      {!hasReferences && (resultStale || state.constraintsPending) && <p role="status">{state.constraintsPending
         ? "当前工程约束已更新，线路指标待重新评价。" : "当前输入已变化，线路指标来自上次评价。"}</p>}
       {groups.length > 0 && !activeFocusGroupId && <section className="corridor-groups" aria-label="线路走廊分组">
         <div className="corridor-groups-head">
@@ -365,7 +369,7 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
           </div>;
         })}</div>
       </section>}
-      {(groups.length === 0 || activeFocusGroupId !== null) && <div className="routing-results-body">
+      {!hasReferences && (groups.length === 0 || activeFocusGroupId !== null) && <div className="routing-results-body">
       {!activeFocusGroupId && state.filterSnapshot && <p>已恢复筛选案例，可继续调整后另存。</p>}
       {!activeFocusGroupId && !state.filterSnapshot && !portfolio && <p role="status">
         {state.portfolio?.status === "failed" && state.portfolio.message ? state.portfolio.message : LEGACY_PORTFOLIO_MESSAGE}

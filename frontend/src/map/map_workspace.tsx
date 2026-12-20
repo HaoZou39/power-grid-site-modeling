@@ -2000,7 +2000,7 @@ export function MapWorkspace({ health }: { health: string }) {
     const exportRoutes = sceneExportFilter?.problem_type === "routing"
       ? retainedFilterData(sceneExportFilter) as RoutingSolution[] : routing.fileRoutes;
     const captureRouting = problemType === "routing" && value.showRouting && routingLayer
-      ? { ...routingLayer, routes: exportRoutes, towerRouteIds: exportRoutes.map((route) => route.id), picking: false, draft: [],
+      ? { ...routingLayer, reference: null, routes: exportRoutes, towerRouteIds: exportRoutes.map((route) => route.id), picking: false, draft: [],
           selectedId: null, compared: [], corridorView: routingExportCorridors(sceneExportFilter?.context.corridor_grouping,
             sceneExportFilter?.candidates.map(item => item.data as RoutingSolution) ?? exportRoutes, exportRoutes) } : null;
     const rankIds = value.showRecommendRanks
@@ -3378,9 +3378,9 @@ export function MapWorkspace({ health }: { health: string }) {
       const route = catalogById.get(id);
       return route ? [route] : [];
     });
-    return { ...routingLayer, routes, corridorView: routingCorridorView,
+    return { ...routingLayer, reference: routingResultsOpen ? routingLayer.reference : null, routes, corridorView: routingCorridorView,
       towerRouteIds: routingCorridorView && routingCorridorView.focusedGroupId === null ? [] : visibleIds };
-  }, [routingLayer, displayedRoutes, routing.catalog, routingCorridorView]);
+  }, [routingLayer, routingResultsOpen, displayedRoutes, routing.catalog, routingCorridorView]);
   const schemePlacementRequest = problemType === "site"
     ? `site:${selected?.id ?? ""}:${schemeClickToken}`
     : `routing:${routing.selected?.id ?? ""}:${routing.inspectionToken}`;
