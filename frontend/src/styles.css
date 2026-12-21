@@ -166,6 +166,7 @@ pre { overflow: auto; padding: 14px; background: #f4f8f9; border-radius: 10px; f
   --hud-title-height: 76px;
   --map-chrome-bottom: 168px;
   position: relative; height: 100%; overflow: hidden; color: var(--ink); background: #071018;
+  color-scheme: dark;
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent;
 }
@@ -205,9 +206,92 @@ pre { overflow: auto; padding: 14px; background: #f4f8f9; border-radius: 10px; f
   --danger-wash: rgb(178 58 72 / 10%);
   --ok: #1a6b48;
   --shadow: 0 16px 40px rgb(24 50 75 / 14%);
+  color-scheme: light;
   background: #e7eef2;
 }
 .map-app[data-theme="light"] .map-viewport { background: #d7e0e6; }
+.map-app :is(
+  input:not([type]),
+  input[type="text"],
+  input[type="number"],
+  input[type="password"],
+  input[type="search"],
+  input[type="email"],
+  input[type="url"],
+  input[type="tel"],
+  textarea,
+  select
+) {
+  color: var(--ink-strong);
+  background-color: var(--field);
+  border-color: var(--line);
+  caret-color: var(--ink-strong);
+}
+.map-app :is(
+  input:not([type]),
+  input[type="text"],
+  input[type="number"],
+  input[type="password"],
+  input[type="search"],
+  input[type="email"],
+  input[type="url"],
+  input[type="tel"],
+  textarea,
+  select
+):focus {
+  border-color: var(--accent);
+}
+.map-app :is(
+  input:not([type]),
+  input[type="text"],
+  input[type="number"],
+  input[type="password"],
+  input[type="search"],
+  input[type="email"],
+  input[type="url"],
+  input[type="tel"],
+  textarea,
+  select
+):disabled {
+  color: var(--muted);
+}
+.map-app :is(input, textarea)::placeholder { color: var(--muted); opacity: 1; }
+.map-app select,
+.map-app option,
+.map-app optgroup {
+  color: var(--ink-strong);
+  background-color: #081c28;
+}
+.map-app[data-theme="light"] select,
+.map-app[data-theme="light"] option,
+.map-app[data-theme="light"] optgroup {
+  background-color: #f4f8fa;
+}
+.map-app option:checked:not(:disabled),
+.map-app option:hover:not(:disabled) {
+  color: var(--ink-strong);
+  background-color: #123044;
+}
+.map-app[data-theme="light"] option:checked:not(:disabled),
+.map-app[data-theme="light"] option:hover:not(:disabled) {
+  background-color: #dce8ee;
+}
+.map-app option:disabled,
+.map-app optgroup:disabled { color: var(--muted); }
+.map-app input:-webkit-autofill,
+.map-app input:-webkit-autofill:hover,
+.map-app input:-webkit-autofill:focus,
+.map-app textarea:-webkit-autofill {
+  -webkit-text-fill-color: var(--ink-strong);
+  caret-color: var(--ink-strong);
+  box-shadow: 0 0 0 1000px #081c28 inset;
+}
+.map-app[data-theme="light"] input:-webkit-autofill,
+.map-app[data-theme="light"] input:-webkit-autofill:hover,
+.map-app[data-theme="light"] input:-webkit-autofill:focus,
+.map-app[data-theme="light"] textarea:-webkit-autofill {
+  box-shadow: 0 0 0 1000px #f4f8fa inset;
+}
 
 .map-viewport-shell { position: absolute; inset: 0; overflow: hidden; }
 .map-rect-select { position: absolute; border: 2px dashed #4da3ff; background: rgba(77, 163, 255, 0.18); pointer-events: none; z-index: 5; }
