@@ -244,7 +244,8 @@ def _sha256(path: Path) -> str:
 
 
 def _fsync(path: Path) -> None:
-    with path.open("rb") as stream:
+    # Windows 的 fsync 不接受只读句柄。
+    with path.open("r+b") as stream:
         os.fsync(stream.fileno())
 
 

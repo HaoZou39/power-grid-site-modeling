@@ -365,6 +365,26 @@ def test_disk_budget_counts_complete_entries_across_concurrent_keys(tmp_path, mo
     assert sum(p.stat().st_size for p in entries[0].parent.iterdir()) <= budget
 
 
+def test_disk_cache_is_written_when_fsync_needs_a_writable_handle(tmp_path, monkeypatch):
+    import errno
+    import os
+    import experiments.routing_disk_cache as disk
+
+    if os.name != "nt":
+        import fcntl
+        fsync = os.fsync
+
+        # Windows 的 fsync 只接受可写句柄，只读句柄报 EBADF；其他平台按同样规则模拟。
+        def windows_fsync(fd):
+            if fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE == os.O_RDONLY:
+                raise OSError(errno.EBADF, os.strerror(errno.EBADF))
+            fsync(fd)
+        monkeypatch.setattr(os, "fsync", windows_fsync)
+    mask = np.zeros((4, 4), dtype=bool)
+    disk.save_derived(tmp_path, "key", {name: mask for name in ("road_control", "tower_blocked", "crossing_mask")})
+    assert disk.load_derived(tmp_path, "key") is not None
+
+
 def test_cache_eviction_only_removes_published_entries(tmp_path, monkeypatch):
     import os
     import experiments.routing_disk_cache as disk
