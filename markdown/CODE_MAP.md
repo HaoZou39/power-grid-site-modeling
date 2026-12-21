@@ -82,6 +82,7 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 - `environment.yml`：研究环境及 CUDA/PyTorch 依赖。pip 包名单在 `requirements.txt`。
 - `requirements.txt`：本机 `torch311` 的 pip 依赖，含 `requests`、`mercantile`、`transformers`。CUDA 版 PyTorch 仍只写在 `environment.yml`。
 - `restart.sh`：先快进拉取当前分支，再停掉本仓库占用 8010 和 5176 的进程并重新启动。工作区不干净、不能快进或依赖安装失败时不停止正在运行的进程。停进程时跳过脚本自己。新进程没有就绪时退回拉取前的提交再启动。页面上的「软件更新」走同一脚本，密码是 `UPDATE_PASSWORD`。`--no-pull` 只重启当前代码：不拉取、失败不回滚、不改写页面读取的更新状态，Windows WSL2 部署的开机任务用它。
+- `restart.ps1`：Windows 原生部署的重启脚本，对应 `./restart.sh --no-pull`。按启动命令行里的日志路径认出本仓库启动的进程并停掉；端口被别的程序占着就拒绝。构建前端，后台无窗口启动 API 和决策地图，做同样的健康检查。文件须为带 BOM 的 UTF-8。
 - `.gitattributes`：shell 脚本和 `.githooks/` 固定 LF。本机 `core.autocrlf=true`，拉取后若成了 CRLF，bash 跑不了 `restart.sh`。
 - `config/default_config.json`：建模与算法参数唯一的取值处，不放算法实现。插件表单默认值、助手说明和测试都经 `load_default_config()` 读取它；变电站占地 `rect_w_m`、`rect_h_m` 也在这里，决策界面和接口都可以改。前端地图的初始尺寸仍单独写在 `frontend/src/map/`。
 - `config/project_config.py`：各配置段的 dataclass，只定义字段和类型，不写数值默认值；`load_project_config` 对缺字段或多字段直接报错，`load_default_config` 缓存读取上面的 JSON。

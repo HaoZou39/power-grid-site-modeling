@@ -277,7 +277,7 @@ not submit this batch plugin.
 
 The map assistant reads `AGENT_BASE_URL`, `AGENT_MODEL`, and `AGENT_API_KEY` from the repo-root `.env` on every new chat. A process environment value that differs from `.env` wins for that key, and the settings page refuses to pretend a save changed it. Names and the confirm flow are in `markdown/AGENT_MODULE.md`. A missing value makes the assistant return 503. Do not commit `.env`. The assistant memory is `memory/MEMORY.md` under the repo root, or `AGENT_MEMORY_PATH`. The API creates it on first use; it stays on this machine and out of git.
 
-The in-app fast-forward update uses the POSIX `restart.sh` workflow and is not available when the API runs as a native Windows process. On Windows, fetch/pull the desired branch in Git and restart the API and frontend manually. A deployment inside WSL2 runs it as on Linux; see "Deploy on a Windows GPU machine through WSL2".
+The in-app fast-forward update uses the POSIX `restart.sh` workflow and is not available when the API runs as a native Windows process. On Windows, fetch/pull the desired branch in Git and run `.\restart.ps1`. A deployment inside WSL2 runs `restart.sh` as on Linux; see "Deploy on a Windows GPU machine".
 
 ### Checks before changing search code
 
@@ -292,13 +292,49 @@ cd frontend && npm run test:problem-snapshot
 
 The Compose stack in `deploy/compose.yaml` is a separate production-shaped layout. It uses PostgreSQL, Redis, and its own API port `8000`. Day-to-day work on the decision map uses the two commands above, not Compose.
 
-## Deploy on a Windows GPU machine through WSL2
+## Deploy on a Windows GPU machine
 
-A Windows machine with an NVIDIA GPU runs the decision map inside WSL2 with Ubuntu. It uses the same `torch311` environment, ports 8010 and 5176, and `restart.sh` as a Linux server. Do not deploy it as a native Windows process: whenever a scene has water or existing power lines, the CUDA routing evaluator runs Triton kernels for the water setback and line crossings, with no CPU fallback. Linux PyTorch wheels include Triton and Windows wheels do not. The Settings tab update also needs the POSIX `restart.sh`. The Compose stack has no recorded end-to-end GPU run.
+When an administrator can enable WSL, run the decision map inside WSL2 with Ubuntu. It then uses the same `torch311` environment, ports 8010 and 5176, and `restart.sh` as a Linux server. Without administrator rights, run it as native Windows processes from the user's own Conda installation. Whenever a scene has water or existing power lines, the CUDA routing evaluator runs Triton kernels for the water setback and line crossings, with no CPU fallback. Linux PyTorch wheels include Triton; native Windows needs the separately built `triton-windows` package, and the Settings tab update is unavailable there. The Compose stack has no recorded end-to-end GPU run.
 
-The deployment clones `master` from GitHub. It copies only the selected prepared scenes and this machine's user state; earlier result directories stay on the source machine. Colleagues open `http://<Windows LAN address>:5176`. A scheduled task starts the services when Windows boots, without pulling.
+Both layouts clone `master` from GitHub and copy only the selected prepared scenes and the source machine's user state. Earlier result directories stay on the source machine.
 
-### Windows prerequisites
+### Transfer archive
+
+The archive holds each selected scene directory with its catalog entry and raw source files, the shared `scenes/.power-lines/`, `outputs/user-state/favorites.sqlite3` (favorites, regions, and saved engineering and terrain settings), `memory/` and `.env`. Files tracked by Git are left out. Favorites and regions are stored per scene, so rows for scenes left behind stay hidden. `outputs/user-state/worker-compute.json` stays behind; the Worker rewrites it with the new machine's hardware.
+
+Run this in the source checkout. `SCENES` holds directory names under `scenes/`. The favorites database uses WAL, so a running API can hold recent changes outside the main file; SQLite's backup copies a consistent snapshot. The staging directory is private because the archive contains `.env`.
+
+```bash
+SCENES="scene-id-1 scene-id-2"
+stage=~/psm-transfer
+(umask 077 && mkdir -p "$stage/db/outputs/user-state")
+python3 - $SCENES > "$stage/paths.txt" <<'EOF'
+import json, subprocess, sys
+paths = ["scenes/.power-lines", "memory", ".env"]
+for scene_id in sys.argv[1:]:
+    paths += [f"scenes/{scene_id}", f"scenes/.catalog/{scene_id}.json"]
+    paths += [p for p in json.load(open(f"scenes/{scene_id}/scene.json"))["source_files"].values() if not p.startswith("/")]
+tracked = set(subprocess.run(["git", "ls-files", "--", *paths], capture_output=True, text=True, check=True).stdout.splitlines())
+print("\n".join(p for p in paths if p not in tracked))
+EOF
+python3 - "$stage/db/outputs/user-state/favorites.sqlite3" <<'EOF'
+import sqlite3, sys
+target = sqlite3.connect(sys.argv[1])
+sqlite3.connect("file:outputs/user-state/favorites.sqlite3?mode=ro", uri=True).backup(target)
+target.execute("pragma journal_mode=delete")
+target.close()
+EOF
+tar -cf "$stage/psm-transfer.tar" -T "$stage/paths.txt" -C "$stage/db" outputs/user-state/favorites.sqlite3
+sha256sum "$stage/psm-transfer.tar"
+```
+
+Fetch `psm-transfer/psm-transfer.tar` from the source home directory with `scp`, compare its SHA-256 with the printed one, and extract it in the new checkout. Delete `~/psm-transfer` on the source afterwards.
+
+### Through WSL2
+
+Colleagues open `http://<Windows LAN address>:5176`. A scheduled task starts the services when Windows boots, without pulling.
+
+#### Windows prerequisites
 
 - Windows 11 22H2 or later, which mirrored networking needs.
 - An NVIDIA Windows driver for CUDA 12.8 (R570 or newer). WSL uses this driver; do not install an NVIDIA driver inside Ubuntu.
@@ -327,11 +363,11 @@ New-NetFirewallHyperVRule -Name PowerGridMap -DisplayName "Power grid decision m
 New-NetFirewallRule -DisplayName "Power grid decision map" -Direction Inbound -Protocol TCP -LocalPort 5176 -Action Allow
 ```
 
-### Ubuntu tools
+#### Ubuntu tools
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y git curl rsync osmium-tool libarchive-tools
+sudo apt-get install -y git curl osmium-tool libarchive-tools
 curl -fsSLO https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh
 bash Miniconda3-latest-Linux-x86_64.sh -b -p "$HOME/miniconda3"
 "$HOME/miniconda3/bin/conda" init bash
@@ -349,7 +385,7 @@ nvidia-smi
 
 `nvidia-smi` must list the GPU. `osmium-tool` builds new coordinate scenes and `libarchive-tools` provides `bsdtar` for RAR road imports. DWG imports also need `dwg2dxf`; build it as in "Install the converter on a Linux host".
 
-### Code and environment
+#### Code and environment
 
 Keep the checkout in the Ubuntu file system. Paths under `/mnt/c` go through the Windows file-system bridge and slow down loading scene arrays.
 
@@ -365,32 +401,17 @@ npm install --prefix frontend
 
 The check prints `2.11.0+cu128`, the Triton version and the GPU name.
 
-### Scenes and user state
+#### Scenes and user state
 
-Copy each selected scene directory with its catalog entry and raw source files, the shared `scenes/.power-lines/`, `outputs/user-state/favorites.sqlite3` (favorites, regions, and saved engineering and terrain settings), `memory/` and `.env`. Favorites and regions are stored per scene, so rows for scenes left behind stay hidden. Do not copy `outputs/user-state/worker-compute.json`; the Worker rewrites it with this machine's hardware.
-
-Run this in the new checkout. `SCENES` holds the directory names under the source `scenes/`. The Python part runs in the source checkout and prints the paths to copy; the list goes to `/tmp` so the worktree stays clean for the Settings tab update.
+In the new checkout, after building the transfer archive on the source:
 
 ```bash
-SRC_HOST=user@source-host
-SRC_PORT=22
-SRC_ROOT=/path/to/power-grid-site-modeling
-SCENES="scene-id-1 scene-id-2"
-ssh -p "$SRC_PORT" "$SRC_HOST" "cd '$SRC_ROOT' && python3 - $SCENES" > /tmp/transfer-paths.txt <<'EOF'
-import json, sys
-print("scenes/.power-lines", "outputs/user-state/favorites.sqlite3", "memory", ".env", sep="\n")
-for scene_id in sys.argv[1:]:
-    print(f"scenes/{scene_id}", f"scenes/.catalog/{scene_id}.json", sep="\n")
-    for path in json.load(open(f"scenes/{scene_id}/scene.json"))["source_files"].values():
-        if not path.startswith("/"):
-            print(path)
-EOF
-rsync -arP --files-from=/tmp/transfer-paths.txt -e "ssh -p $SRC_PORT" "$SRC_HOST:$SRC_ROOT/" .
+scp -P <ssh port> <user>@<source host>:psm-transfer/psm-transfer.tar /tmp/
+sha256sum /tmp/psm-transfer.tar
+tar -xf /tmp/psm-transfer.tar && rm /tmp/psm-transfer.tar
 ```
 
-`--files-from` does not imply `-r`, so the flag stays explicit for the directories. When the machines cannot reach each other, run the Python part with `python3 - $SCENES > /tmp/transfer-paths.txt` in the source checkout, write `tar -cf <drive>/transfer.tar -T /tmp/transfer-paths.txt` to a removable drive, and run `tar -xf /mnt/<drive letter>/transfer.tar` in the new checkout.
-
-### Start and check
+#### Start and check
 
 ```bash
 PYTHON="$HOME/miniconda3/envs/torch311/bin/python" ./restart.sh --no-pull
@@ -399,7 +420,7 @@ conda run -n torch311 python -m pytest -q
 
 Open `http://<Windows LAN address>:5176` from another computer. The scene list shows the copied scenes. Run one routing job on CUDA in a scene with water or power lines; it exercises the Triton kernels.
 
-### Start when Windows boots
+#### Start when Windows boots
 
 Register the task in an administrator PowerShell as the Windows account that owns the Ubuntu distribution. Replace the Linux user name. The task runs whether or not anyone is signed in, so it asks for the Windows password.
 
@@ -411,6 +432,76 @@ Register-ScheduledTask -TaskName "PowerGridDecisionMap" -Action $action -Trigger
 ```
 
 `PYTHON` is explicit because a non-interactive login shell does not run the Conda block in `~/.bashrc`. `sleep infinity` keeps a Windows process attached; WSL can stop a distribution once none is attached, which would end the services. Restart Windows once and confirm the page opens before anyone signs in. Startup output is in `outputs/dev-servers/api.log` and `web.log`.
+
+### Natively without administrator rights
+
+Everything here runs as the signed-in user. The page is used on the machine itself at `http://127.0.0.1:5176`; LAN access needs an administrator to allow port 5176 in the firewall. The services start when that user signs in, not at boot. A Windows Defender Firewall prompt for Python or Node.js on the first start can be dismissed.
+
+#### Prerequisites
+
+- Conda installed for the current user, Git, and Node.js 22 or newer on `PATH`. `conda install -n base -c conda-forge git` provides Git inside the base environment.
+- A short checkout path such as `E:\psm`. Windows limits paths to 260 characters unless an administrator enables long paths, and scene caches and routing results reach about 230 characters below the checkout.
+- Local scripts allowed for the user: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+
+Without Node.js, extract the official archive into a user folder and add it to the user `PATH`, then open a new PowerShell:
+
+```powershell
+$node = (Invoke-RestMethod https://nodejs.org/dist/index.json | Where-Object version -like "v22.*" | Select-Object -First 1).version
+Invoke-WebRequest "https://nodejs.org/dist/$node/node-$node-win-x64.zip" -OutFile "$env:TEMP\node.zip" -UseBasicParsing
+Expand-Archive "$env:TEMP\node.zip" "$env:LOCALAPPDATA\Programs" -Force
+[Environment]::SetEnvironmentVariable("Path", "$env:LOCALAPPDATA\Programs\node-$node-win-x64;" + [Environment]::GetEnvironmentVariable("Path", "User"), "User")
+```
+
+#### Code and environment
+
+```powershell
+git clone https://github.com/HaoZou39/power-grid-site-modeling.git E:\psm
+cd E:\psm
+git config core.hooksPath .githooks
+conda env create -f environment.yml
+conda activate torch311
+python -m pip install "triton-windows<3.7"
+python -c "import torch, triton; print(torch.__version__, triton.__version__, torch.cuda.device_count(), torch.cuda.get_device_name(0))"
+npm install --prefix frontend
+```
+
+PyTorch 2.11 pairs with Triton 3.6. `triton-windows` 3.6 bundles the CUDA 12.8 toolchain and a C compiler. `ImportError: DLL load failed while importing libtriton` means the Visual C++ runtime is too old; `conda install -n torch311 -c conda-forge vc14_runtime` adds one to the environment. If `conda env create` reports unaccepted Terms of Service, run the two `conda tos accept` commands from "Ubuntu tools".
+
+#### Scenes and user state
+
+```powershell
+scp -P <ssh port> <user>@<source host>:psm-transfer/psm-transfer.tar E:\psm-transfer.tar
+(Get-FileHash E:\psm-transfer.tar -Algorithm SHA256).Hash
+tar -xf E:\psm-transfer.tar -C E:\psm
+Remove-Item E:\psm-transfer.tar
+```
+
+`Get-FileHash` prints the digest in upper case.
+
+#### Start and check
+
+```powershell
+python -m pytest -q tests/test_routing_water_setback.py tests/test_routing_line_crossings.py tests/test_routing_building_clearance.py
+.\restart.ps1
+python -m pytest -q
+```
+
+The first command runs the Triton kernels on one and two GPUs. `restart.ps1` stops the API and decision map that it started from this checkout, builds the frontend, starts both in the background without a window and waits for the same health checks as `restart.sh`. Logs are `outputs\dev-servers\api.log` and `web.log`. It refuses to stop anything when another program holds port 8010 or 5176. It runs `-Python` or `PYTHON`, otherwise the `torch311` interpreter under `conda info --base`. To update, run `git pull` and then `.\restart.ps1`. Open `http://127.0.0.1:5176` and run one routing job on CUDA in a scene with water or power lines.
+
+#### Start at sign-in
+
+Run this once in the checkout after the first successful `.\restart.ps1`. It adds a shortcut to the user's Startup folder and writes each run's output to `outputs\dev-servers\restart.log`.
+
+```powershell
+$python = (conda info --base | Select-Object -Last 1).Trim() + "\envs\torch311\python.exe"
+$link = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetFolderPath('Startup'))\PowerGridDecisionMap.lnk")
+$link.TargetPath = "powershell.exe"
+$link.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command `"& '$PWD\restart.ps1' -Python '$python' *> '$PWD\outputs\dev-servers\restart.log'`""
+$link.WorkingDirectory = "$PWD"
+$link.Save()
+```
+
+Signing out stops the services; lock the screen instead.
 
 ## Recorded Windows verification
 

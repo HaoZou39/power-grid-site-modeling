@@ -65,7 +65,7 @@ npm run preview -- --port 5176 --strictPort
 
 For frontend development with hot updates, use `npm run dev -- --port 5177`.
 
-From the repository root, `./restart.sh` fast-forwards the current branch, then stops this checkout's API and decision map and starts them again. If the pull fails, the running processes stay up. It uses the `torch311` interpreter and writes logs under `outputs/dev-servers/`. The decision map's Settings tab runs the same script after `UPDATE_PASSWORD` from the repo-root `.env`. A dirty worktree is rejected. If the new processes do not become healthy, the script resets to the pre-pull commit and starts again. `./restart.sh --no-pull` restarts the current checkout without fetching or rolling back. A Windows GPU machine runs the same workflow inside WSL2; see `markdown/LOCAL_RUN_GUIDE.md`.
+From the repository root, `./restart.sh` fast-forwards the current branch, then stops this checkout's API and decision map and starts them again. If the pull fails, the running processes stay up. It uses the `torch311` interpreter and writes logs under `outputs/dev-servers/`. The decision map's Settings tab runs the same script after `UPDATE_PASSWORD` from the repo-root `.env`. A dirty worktree is rejected. If the new processes do not become healthy, the script resets to the pre-pull commit and starts again. `./restart.sh --no-pull` restarts the current checkout without fetching or rolling back. A Windows GPU machine runs the same workflow inside WSL2. Without administrator rights, it runs natively and `.\restart.ps1` restarts the current checkout; see `markdown/LOCAL_RUN_GUIDE.md`.
 
 For the production-shaped local stack, use Docker Compose:
 

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import codecs
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -235,6 +237,23 @@ def test_no_pull_restarts_the_current_commit_without_update_status(tmp_path: Pat
     assert (repo / "commands").read_text().splitlines() == ["stop", "start"]
     assert not (repo / "outputs" / "dev-servers" / "update-status.json").exists()
     assert (repo / "README").read_text(encoding="utf-8") == "uncommitted\n"
+
+
+def test_windows_restart_script_is_utf8_with_bom() -> None:
+    assert (ROOT / "restart.ps1").read_bytes().startswith(codecs.BOM_UTF8)
+
+
+@pytest.mark.skipif(not (shutil.which("powershell") or shutil.which("pwsh")), reason="PowerShell is not installed")
+def test_windows_restart_script_parses() -> None:
+    command = (
+        "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile("
+        f"'{ROOT / 'restart.ps1'}', [ref]$null, [ref]$e); $e.Count"
+    )
+    errors = subprocess.run(
+        [shutil.which("powershell") or shutil.which("pwsh"), "-NoProfile", "-Command", command],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    assert errors == "0"
 
 
 def test_started_servers_do_not_keep_the_update_lock(tmp_path: Path) -> None:
