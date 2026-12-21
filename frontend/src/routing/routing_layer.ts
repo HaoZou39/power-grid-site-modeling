@@ -29,7 +29,7 @@ export type RoutingCorridorView = {
   paddingM: number;
   focusedGroupId: string | null;
   showTowerDensity: boolean;
-  cameraCommand?: { kind: "focus"; points: readonly LocalPoint[] } | { kind: "overview" };
+  cameraCommand?: { kind: "focus"; points: readonly LocalPoint[]; token?: number } | { kind: "overview"; token?: number };
 };
 
 export type RoutingMapState = {
@@ -43,7 +43,7 @@ export type RoutingMapState = {
   clusters?: ClusterOverlay[];
   highriseClearance?: number;
   reference?: RoutingReference | null;
-  regionFocus?: { points: LocalPoint[] } | null;
+  regionFocus?: { points: LocalPoint[]; token?: number } | null;
   inspectedCluster?: string;
   onCluster?: (id: string) => void;
   existingLines?: readonly ExistingPowerLine[];

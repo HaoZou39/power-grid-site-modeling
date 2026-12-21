@@ -101,8 +101,12 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   const reviewedGeometry = useRef(new Map<string, RoutingEvaluation | null>());
   const historicalClusters = resultTask && resultTask.scene_name === scene?.id
     ? resultTask.building_cluster_zones as BuildingClusterPin | null ?? null : undefined;
-  const [focus, setFocus] = useState<{ scene: SceneRegions; points: LocalPoint[] } | null>(null);
-  const locateRegion = useCallback((points: LocalPoint[]) => setFocus({ scene: sceneRegions, points }), [sceneRegions]);
+  const [focus, setFocus] = useState<{ scene: SceneRegions; points: LocalPoint[]; token: number } | null>(null);
+  const regionFocusToken = useRef(0);
+  const locateRegion = useCallback((points: LocalPoint[]) => {
+    regionFocusToken.current += 1;
+    setFocus({ scene: sceneRegions, points, token: regionFocusToken.current });
+  }, [sceneRegions]);
   const clusters = useBuildingClusters(sceneRegions, locateRegion, active && scene?.ready ? scene.id : null, sceneRevision ?? scene?.frame?.scene_revision);
   const resultStale = Boolean(bundle?.routes.some(route => route.constraint_review_pending)) || Boolean(resultTask && clusters.data && historicalClusters?.digest !== clusters.data.pin?.digest)
     || Boolean(resultTask && sharedPower.layer &&

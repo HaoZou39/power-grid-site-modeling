@@ -4,7 +4,7 @@ import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { basemapStyle, initialView } from "./basemap";
 import type { LocalPoint, SiteFrame } from "./site_frame";
-import { containShift, continuousLngLatRing, measureMapPadding, paddedView, screenBounds, siteLngLatBounds } from "./site_viewport";
+import { containShift, continuousLngLatRing, finiteLngLatBounds, measureMapPadding, paddedView, screenBounds, siteLngLatBounds } from "./site_viewport";
 import type { ViewportPadding } from "./site_viewport";
 import { RECOMMEND_COLORS, addSiteLayers, adminBoundaryLabels, emptyAgentPreview, syncConstructionFeasibilityOverlay, syncTerrainClassificationOverlay } from "./site_overlay";
 import type { AgentPreview, ConstructionFeasibilityLayer, ElevationLayer, FavoriteOverlayPoint, LanduseCorrection, LanduseDraftKind, LanduseLayer, LandusePreviewShape, RegionVisibility, RoadSegment, TerrainClassificationLayer } from "./site_overlay";
@@ -181,7 +181,9 @@ export function WorldMap({
   rectSelectingRef.current = rectSelecting;
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
-  const lastCorridorCommand = useRef<RoutingCorridorView["cameraCommand"]>(undefined);
+  const lastCorridorCommand = useRef<RoutingCorridorView["cameraCommand"] | number>(undefined);
+  const lastRegionFocus = useRef<NonNullable<RoutingMapState["regionFocus"]> | number | null>(null);
+  const lastBuildPreviewFocus = useRef(0);
   const [ready, setReady] = useState(false);
   const powerPopup = useRef<maplibregl.Popup | null>(null);
   useEffect(() => () => { powerPopup.current?.remove(); powerPopup.current = null; }, [ready, publishedPowerFeatures, powerEdit?.revision, powerEdit?.mode]);
@@ -1007,13 +1009,16 @@ export function WorldMap({
     const fit = (animate: boolean) => {
       if (disposed || buildPreviewActive.current || container.clientWidth < 2 || container.clientHeight < 2) return;
       // An automatic layout resize must not replace the corridor the operator is inspecting.
-      if (!animate && (interactionRef.current.kind === "tower" || routingRef.current?.corridorView?.focusedGroupId != null)) return;
+      if (!animate && (interactionRef.current.kind === "tower" || routingRef.current?.corridorView?.focusedGroupId != null
+        || map.dragPan.isActive() || map.scrollZoom.isZooming() || map.touchZoomRotate.isActive())) return;
+      const bounds = siteLngLatBounds(frame.ring());
+      if (!finiteLngLatBounds(bounds)) return;
       const padding = measureMapPadding(container);
       const key = viewportKey(container, padding);
       if (!animate && key === lastKey) return;
       lastKey = key;
       framing.current = true;
-      map.fitBounds(siteLngLatBounds(frame.ring()), {
+      map.fitBounds(bounds, {
         padding,
         duration: animate ? 900 : 0,
         linear: !animate,
@@ -1071,8 +1076,20 @@ export function WorldMap({
   useEffect(() => {
     const map = mapRef.current, container = containerRef.current;
     if (!map || !container || !ready || !regionFocus) return;
-    const bounds = new maplibregl.LngLatBounds();
-    for (const point of regionFocus.points) bounds.extend(frame.localToLngLat(point));
+    const focusId = regionFocus.token ?? regionFocus;
+    if (lastRegionFocus.current === focusId) return;
+    if (container.clientWidth < 2 || container.clientHeight < 2) return;
+    const corners: [number, number][] = [];
+    for (const point of regionFocus.points) {
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return;
+      const at = frame.localToLngLat(point);
+      if (!Number.isFinite(at.lng) || !Number.isFinite(at.lat)) return;
+      corners.push([at.lng, at.lat]);
+    }
+    if (corners.length === 0) return;
+    const bounds = siteLngLatBounds(corners);
+    if (!finiteLngLatBounds(bounds)) return;
+    lastRegionFocus.current = focusId;
     map.fitBounds(bounds, { padding: measureMapPadding(container, true), maxZoom: 18, duration: 450 });
   }, [regionFocus, frame, ready]);
 
@@ -1081,19 +1098,27 @@ export function WorldMap({
     const map = mapRef.current;
     const container = containerRef.current;
     // Refitting during a drag changes the geographic position under the pointer.
-    if (!map || !container || !ready || editingTower || !corridorCommand || lastCorridorCommand.current === corridorCommand) return;
-    lastCorridorCommand.current = corridorCommand;
+    const commandId = corridorCommand?.token ?? corridorCommand;
+    if (!map || !container || !ready || editingTower || !corridorCommand || lastCorridorCommand.current === commandId) return;
+    if ((container.clientWidth ?? 2) < 2 || (container.clientHeight ?? 2) < 2) return;
     map.stop();
     if (corridorCommand.kind === "overview") {
-      map.fitBounds(siteLngLatBounds(frame.ring()), { padding: measureMapPadding(container, true), duration: 650 });
+      const bounds = siteLngLatBounds(frame.ring());
+      if (!finiteLngLatBounds(bounds)) return;
+      lastCorridorCommand.current = commandId;
+      map.fitBounds(bounds, { padding: measureMapPadding(container, true), duration: 650 });
       return;
     }
-    const points = corridorCommand.points.map((point) => {
+    const points = corridorCommand.points.flatMap((point) => {
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return [];
       const at = frame.localToLngLat(point);
-      return [at.lng, at.lat] as [number, number];
+      return Number.isFinite(at.lng) && Number.isFinite(at.lat) ? [[at.lng, at.lat] as [number, number]] : [];
     });
     if (points.length < 2) return;
-    map.fitBounds(siteLngLatBounds(points), { padding: measureMapPadding(container, true), maxZoom: 17, duration: 650 });
+    const bounds = siteLngLatBounds(points);
+    if (!finiteLngLatBounds(bounds)) return;
+    lastCorridorCommand.current = commandId;
+    map.fitBounds(bounds, { padding: measureMapPadding(container, true), maxZoom: 17, duration: 650 });
   }, [corridorCommand, editingTower, ready, frame]);
 
   useEffect(() => {
@@ -1116,9 +1141,13 @@ export function WorldMap({
     const container = containerRef.current;
     const ring = buildPreviewRing;
     if (!map || !container || !ready || buildPreviewFocusToken === 0 || !ring || ring.length < 4) return;
+    if (lastBuildPreviewFocus.current === buildPreviewFocusToken) return;
     if (container.clientWidth < 2 || container.clientHeight < 2) return;
+    const bounds = siteLngLatBounds(ring);
+    if (!finiteLngLatBounds(bounds)) return;
+    lastBuildPreviewFocus.current = buildPreviewFocusToken;
     framing.current = true;
-    map.fitBounds(siteLngLatBounds(ring), {
+    map.fitBounds(bounds, {
       padding: measureMapPadding(container),
       duration: 900,
       bearing: 0,

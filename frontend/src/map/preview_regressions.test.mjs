@@ -163,7 +163,7 @@ test("dateline preview bounds and rendered polygon use a local continuous interv
     let stops = 0;
     const map = { getSource: () => ({setData: data => paints.push(data)}), fitBounds: b => fits.push(b), on() {}, off() {}, stop() { stops++; } };
     const context = { ...viewport, mapRef: {current: map}, containerRef: {current: {clientWidth: 1000, clientHeight: 800}},
-      ready: true, buildPreviewRing: ring, buildPreviewFocusToken: 1, framing: {current: false}, measureMapPadding: () => ({}),
+      ready: true, buildPreviewRing: ring, buildPreviewFocusToken: 1, lastBuildPreviewFocus: {current: 0}, framing: {current: false}, measureMapPadding: () => ({}),
       useEffect: fn => { const cleanup = fn(); if (cleanup) cleanups.push(cleanup); } };
     for (const effect of effects) runInNewContext(compile(effect), context);
     assert.equal(fits.length, 1);

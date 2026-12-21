@@ -254,6 +254,7 @@ const camera = {
   corridorCommand: { kind: "focus", points: [{ x: 1, y: 2 }, { x: 3, y: 4 }] },
   frame: { localToLngLat: ({ x, y }) => ({ lng: x, lat: y }) },
   siteLngLatBounds: (points) => points, measureMapPadding: () => ({}),
+  finiteLngLatBounds: (bounds) => bounds.every((pair) => pair.every(Number.isFinite)),
 };
 const applyCamera = () => vm.runInNewContext(handlers.get("corridorCamera"), camera)();
 applyCamera();

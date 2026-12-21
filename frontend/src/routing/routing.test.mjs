@@ -956,8 +956,8 @@ assert.match(resultsSource, /scene_version: \{ \.\.\.\(state\.filterSnapshot\?\.
 const retarget = resultsSource.slice(resultsSource.indexOf("keep the current view"), resultsSource.indexOf("const tableRows"));
 assert.equal(retarget.includes("cameraCommand"), false);
 assert.equal(resultsSource.includes("cameraGeometry.current.routes === sourceRoutes"), false);
-assert.match(resultsSource, /cameraCommand: \{ kind: "focus", points \}/);
-assert.match(resultsSource, /cameraCommand: \{ kind: "overview" \}/);
+assert.match(resultsSource, /cameraCommand: \{ kind: "focus", points, token: cameraToken.current \}/);
+assert.match(resultsSource, /cameraCommand: \{ kind: "overview", token: cameraToken.current \}/);
 const detailSource = readFileSync(new URL("./routing_detail_card.tsx", import.meta.url), "utf8");
 const routingCss = readFileSync(new URL("./routing.css", import.meta.url), "utf8");
 assert.equal(detailSource.includes("routing-detail-card"), true);

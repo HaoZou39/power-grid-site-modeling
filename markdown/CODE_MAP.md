@@ -193,7 +193,7 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 
 ### `frontend/src/`
 
-选址与选线详情共用 `frontend/src/map/use_scheme_panel.ts` 组装拖动、首次定位、位置保持和卡片边界测量；`frontend/src/map/scheme_panel_geometry.ts` 只计算空位与矩形关系，`frontend/src/map/panel_obstacles.ts` 观察界面面板并提供共用的面板选择器，`frontend/src/map/site_viewport.ts` 负责可见视区、界面遮挡测量和地理范围计算。`frontend/src/map/use_draggable_panel.ts` 保持通用拖动与缩放，不读取方案或操纵页面布局。两者的虚线由 `frontend/src/map/scheme_connector.tsx` 绘制；地图对象的屏幕投影仍由 `frontend/src/map/world_map.tsx` 负责。`frontend/tests/scheme_panel_browser.html`、`frontend/tests/scheme_panel_browser.tsx` 和 `frontend/tests/scheme_panel_browser.mjs` 组成隔离浏览器回归，不调用真实场景或优化任务。
+选址与选线详情共用 `frontend/src/map/use_scheme_panel.ts` 组装拖动、首次定位、位置保持和卡片边界测量；`frontend/src/map/scheme_panel_geometry.ts` 只计算空位与矩形关系，`frontend/src/map/panel_obstacles.ts` 观察界面面板并提供共用的面板选择器，供方案详情浮窗避让使用。`frontend/src/map/site_viewport.ts` 负责可见视区、相机定位边距和地理范围计算；相机边距只计入停靠在地图边缘的遮挡：横贯顶部的标题栏和工具栏按上边计算，内部浮窗不投影成整边 padding。`frontend/src/map/use_draggable_panel.ts` 保持通用拖动与缩放，不读取方案或操纵页面布局。两者的虚线由 `frontend/src/map/scheme_connector.tsx` 绘制；地图对象的屏幕投影仍由 `frontend/src/map/world_map.tsx` 负责。`frontend/tests/scheme_panel_browser.html`、`frontend/tests/scheme_panel_browser.tsx` 和 `frontend/tests/scheme_panel_browser.mjs` 组成隔离浏览器回归，不调用真实场景或优化任务。
 
 地图手动另存由 `map/save_experiment_dialog.tsx` 收集名称，`map/map_workspace.tsx` 固定当前候选与筛选快照，经 `api.ts` 的 `saveFilterCase` 提交，由 `backend/app/infrastructure/filter_cases.py` 保存案例。旧选址保存接口仍使用 `experiments/save_workspace.py` 与 `experiments/fast_save.py`。`map/decision_run.ts` 也可载入历史案例的 `workspace_solutions.json`。界面口径见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md`「筛选案例快照」。
 

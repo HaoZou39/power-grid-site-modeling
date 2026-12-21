@@ -183,20 +183,23 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
     if (activeMetric === "bend_sum_rad") setActiveMetric("tortuosity_k");
   }
   useEffect(() => { state.setParetoPage(0); }, [sourceKey]);
+  const cameraToken = useRef(0);
   function focusCorridor(groupId: string) {
     const group = groups.find((item) => item.id === groupId);
     const members = new Set(group?.member_route_ids ?? []);
     const points = sourceRoutes.filter((route) => members.has(route.id)).flatMap((route) => route.points);
     if (selectedId && !members.has(selectedId)) state.deselectRoute();
+    cameraToken.current += 1;
     updateView((current) => ({ ...current, mapMode: "grouped", showAllCorridorRoutes: false,
       focusGroupId: groupId,
       focusMemberIds: [...members],
-      cameraCommand: { kind: "focus", points } }));
+      cameraCommand: { kind: "focus", points, token: cameraToken.current } }));
     state.setParetoPage(0);
   }
   function overviewCorridors() {
+    cameraToken.current += 1;
     updateView((current) => ({ ...current, focusGroupId: null, focusMemberIds: [], mapMode: "grouped", showAllCorridorRoutes: false,
-      cameraCommand: { kind: "overview" } }));
+      cameraCommand: { kind: "overview", token: cameraToken.current } }));
   }
   // Group IDs can change after a geometry edit; keep the current view and only retarget the focus id.
   useEffect(() => {
