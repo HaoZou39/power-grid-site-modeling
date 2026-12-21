@@ -18,6 +18,7 @@ from backend.app import software_update
 from backend.app.software_update import UpdateRejected, begin_update, read_status, reset_for_tests
 
 ROOT = Path(__file__).resolve().parents[1]
+POWERSHELL = shutil.which("powershell") or shutil.which("pwsh")
 
 
 @pytest.fixture(autouse=True)
@@ -79,12 +80,12 @@ def test_missing_password_config_does_not_spawn(tmp_path: Path, monkeypatch: pyt
     assert caught.value.status == 503
 
 
-def test_page_update_is_explicitly_unsupported_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_windows_page_update_spawns_like_linux(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _repo(tmp_path, upstream=True)
     monkeypatch.setattr(software_update.os, "name", "nt")
-    with pytest.raises(UpdateRejected) as caught:
-        begin_update("s3cret", spawn=lambda _root, _update_id: None)
-    assert caught.value.status == 501
-    assert caught.value.code == "update_unsupported"
+    seen: list[str] = []
+    accepted = begin_update("s3cret", root=repo, spawn=lambda _root, update_id: seen.append(update_id))
+    assert seen == [accepted["id"]]
 
 
 def test_wrong_password_does_not_spawn(tmp_path: Path) -> None:
@@ -240,20 +241,93 @@ def test_no_pull_restarts_the_current_commit_without_update_status(tmp_path: Pat
 
 
 def test_windows_restart_script_is_utf8_with_bom() -> None:
-    assert (ROOT / "restart.ps1").read_bytes().startswith(codecs.BOM_UTF8)
+    raw = (ROOT / "restart.ps1").read_bytes()
+    assert raw.startswith(codecs.BOM_UTF8) and not raw[3:].startswith(codecs.BOM_UTF8)
 
 
-@pytest.mark.skipif(not (shutil.which("powershell") or shutil.which("pwsh")), reason="PowerShell is not installed")
+@pytest.mark.skipif(not POWERSHELL, reason="PowerShell is not installed")
 def test_windows_restart_script_parses() -> None:
     command = (
         "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile("
         f"'{ROOT / 'restart.ps1'}', [ref]$null, [ref]$e); $e.Count"
     )
     errors = subprocess.run(
-        [shutil.which("powershell") or shutil.which("pwsh"), "-NoProfile", "-Command", command],
+        [POWERSHELL, "-NoProfile", "-Command", command],
         check=True, capture_output=True, text=True,
     ).stdout.strip()
     assert errors == "0"
+
+
+def _run_with_restart_ps1(tmp_path: Path, body: str, **popen) -> subprocess.CompletedProcess[str] | subprocess.Popen[str]:
+    """Dot-source restart.ps1 so its functions run without Main; body may replace system commands."""
+    script = tmp_path / "check.ps1"
+    # Windows PowerShell 5.1 needs the BOM to read the Chinese text as UTF-8.
+    script.write_text(f". '{ROOT / 'restart.ps1'}'\n" + textwrap.dedent(body), encoding="utf-8-sig")
+    command = [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)]
+    if popen:
+        return subprocess.Popen(command, text=True, **popen)
+    return subprocess.run(command, check=True, capture_output=True, text=True)
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="PowerShell is not installed")
+def test_windows_restart_stops_its_servers_but_not_itself_or_reused_pids(tmp_path: Path) -> None:
+    result = _run_with_restart_ps1(tmp_path, r"""
+        $ApiLog = 'E:\psm\outputs\dev-servers\api.log'
+        $WebLog = 'E:\psm\outputs\dev-servers\web.log'
+        $Self = 'E:\psm\restart.ps1'
+        $start = Get-Date '2026-12-21T08:00:00'
+        function P($id, $parent, $minutes, $name, $command) {
+            [pscustomobject]@{ ProcessId = $id; ParentProcessId = $parent; CreationDate = $start.AddMinutes($minutes); Name = $name; CommandLine = $command }
+        }
+        function Get-CimInstance {
+            P 10 1 0 'cmd.exe' 'cmd.exe /c ""C:\conda\python.exe" -m uvicorn backend.app.main:app > "E:\PSM\outputs\dev-servers\api.log" 2>&1"'
+            P 11 10 1 'python.exe' 'python.exe -m uvicorn backend.app.main:app'
+            P 12 11 60 'powershell.exe' 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File E:\psm\restart.ps1 -Pull'
+            P 13 12 61 'powershell.exe' 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File E:\psm\restart.ps1 -Pull'
+            P 14 13 62 'cmd.exe' 'cmd.exe /c "npm install 2>&1"'
+            P 20 999 0 'cmd.exe' 'cmd.exe /c "npm run preview -- --port 5176 --strictPort >> "E:\psm\outputs\dev-servers\web.log" 2>&1"'
+            P 21 20 1 'node.exe' 'node.exe vite preview'
+            P 30 11 -30 'notepad.exe' 'notepad.exe'
+            P 40 5 0 'cmd.exe' 'cmd.exe /c dir'
+        }
+        (@(Get-OwnProcesses) | Sort-Object) -join ','
+    """)
+    assert result.stdout.strip() == "10,11,20,21"
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="PowerShell is not installed")
+def test_windows_update_status_is_read_by_the_api(tmp_path: Path) -> None:
+    message = 'pid 1 "python" a\\b 已退回'
+    log_dir = tmp_path / "outputs" / "dev-servers"
+    _run_with_restart_ps1(tmp_path, f"""
+        $LogDir = '{log_dir}'
+        $StatusFile = Join-Path $LogDir 'update-status.json'
+        $UpdateId = 'run-3'
+        $UpdateBefore = 'abc'
+        function Get-Git {{ 'def' }}
+        Write-Status rolled_back '{message}'
+    """)
+    assert not (log_dir / "update-status.json").read_bytes().startswith(codecs.BOM_UTF8)
+    status = read_status(tmp_path)
+    assert (status["id"], status["result"], status["message"]) == ("run-3", "rolled_back", message)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows file-sharing lock")
+def test_windows_update_lock_is_seen_while_restart_holds_it(tmp_path: Path) -> None:
+    log_dir = tmp_path / "outputs" / "dev-servers"
+    holder = _run_with_restart_ps1(tmp_path, f"""
+        $LogDir = '{log_dir}'
+        Lock-Update
+        'ready'
+        Start-Sleep -Seconds 30
+    """, stdout=subprocess.PIPE)
+    try:
+        assert holder.stdout.readline().strip() == "ready"
+        assert software_update.update_in_progress(tmp_path)
+    finally:
+        holder.kill()
+        holder.wait(timeout=5)
+    assert not software_update.update_in_progress(tmp_path)
 
 
 def test_started_servers_do_not_keep_the_update_lock(tmp_path: Path) -> None:

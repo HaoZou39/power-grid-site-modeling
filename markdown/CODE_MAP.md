@@ -82,7 +82,7 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 - `environment.yml`：研究环境及 CUDA/PyTorch 依赖。pip 包名单在 `requirements.txt`。环境变量 `PYTHONUTF8=1` 让默认文本编码在中文 Windows 上也是 UTF-8。
 - `requirements.txt`：本机 `torch311` 的 pip 依赖，含 `requests`、`mercantile`、`transformers`。CUDA 版 PyTorch 仍只写在 `environment.yml`。
 - `restart.sh`：先快进拉取当前分支，再停掉本仓库占用 8010 和 5176 的进程并重新启动。工作区不干净、不能快进或依赖安装失败时不停止正在运行的进程。停进程时跳过脚本自己。新进程没有就绪时退回拉取前的提交再启动。页面上的「软件更新」走同一脚本，密码是 `UPDATE_PASSWORD`。`--no-pull` 只重启当前代码：不拉取、失败不回滚、不改写页面读取的更新状态，Windows WSL2 部署的开机任务用它。
-- `restart.ps1`：Windows 原生部署的重启脚本，对应 `./restart.sh --no-pull`。按启动命令行里的日志路径认出本仓库启动的进程并停掉；端口被别的程序占着就拒绝。构建前端，后台无窗口启动 API 和决策地图，做同样的健康检查。文件须为带 BOM 的 UTF-8。
+- `restart.ps1`：Windows 原生部署的重启脚本。不带参数对应 `./restart.sh --no-pull`，`-Pull` 对应 `./restart.sh`，Windows 上页面「软件更新」调用后者。按启动命令行里的日志路径认出本仓库启动的进程并停掉，跳过运行本脚本的进程及其子进程；端口被别的程序占着就拒绝。构建前端，后台无窗口启动 API 和决策地图，做同样的健康检查。文件须为带 BOM 的 UTF-8。
 - `.gitattributes`：shell 脚本和 `.githooks/` 固定 LF。本机 `core.autocrlf=true`，拉取后若成了 CRLF，bash 跑不了 `restart.sh`。
 - `config/default_config.json`：建模与算法参数唯一的取值处，不放算法实现。插件表单默认值、助手说明和测试都经 `load_default_config()` 读取它；变电站占地 `rect_w_m`、`rect_h_m` 也在这里，决策界面和接口都可以改。前端地图的初始尺寸仍单独写在 `frontend/src/map/`。
 - `config/project_config.py`：各配置段的 dataclass，只定义字段和类型，不写数值默认值；`load_project_config` 对缺字段或多字段直接报错，`load_default_config` 缓存读取上面的 JSON。
@@ -181,7 +181,7 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 
 - `main.py`：FastAPI application factory，组装 service、queue、repository 和 experiment catalog。
 - `api/routes.py`：HTTP 请求/响应模型和路由；不写算法实现。方案重算接口只转调 `experiments.launch_site_run.evaluate_form_poses`；建设可行性接口只转调场景层的只读 hard mask PNG 渲染。`POST /landuse-edits/batch` 用客户端给出的完整图斑列表一次性替换并发布；版本不符返回 409。列表可混用普通 `class_id` 覆盖、`operation: class_to_other` 和旧的 `operation: water_to_other`；旧 JSON 无 operation 时仍按覆盖处理。单项图斑接口仍是一次编辑一次发布，且只接受普通 `class_id`。`/software-update` 只校验密码和是否允许快进，真正的拉取和重启在 `restart.sh`。
-- `software_update.py`：核对 `UPDATE_PASSWORD`、拒绝脏工作区，并在新会话里启动 `restart.sh`（脚本停 API 时跳过自己）。密码不进入命令行。
+- `software_update.py`：核对 `UPDATE_PASSWORD`、拒绝脏工作区，并在新会话里启动 `restart.sh`，Windows 上启动无窗口的 `restart.ps1 -Pull`（脚本停 API 时跳过自己）。密码不进入命令行。
 - `api/agent_routes.py`：agent 对话、操作 schema、记忆读写和偏好（默认重要程度、选择记录）接口。对话只组装配置、记忆、工具上下文和 `run_turn`，并把正文增量按行转给页面。
 - `application/agent_gateway.py`：把场景、实验目录、插件、单点报告和选择记录装进 agent 的 `ToolContext`。
 - `domain/plugins.py`、`domain/jobs.py`、`domain/experiments.py`：领域协议和不可变记录。

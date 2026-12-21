@@ -12,6 +12,7 @@ import hmac
 import json
 import os
 import subprocess
+import sys
 import time
 import uuid
 from collections.abc import Callable
@@ -48,27 +49,46 @@ def update_configured() -> bool:
 
 
 def spawn_detached(root: Path, update_id: str) -> None:
-    script = root / "restart.sh"
-    if not os.access(script, os.X_OK):
-        raise UpdateRejected(500, "update_script_missing", "找不到可执行的 restart.sh。")
+    env = {**os.environ, "UPDATE_ID": update_id, "SOFTWARE_UPDATE_FROM_API": "1"}
+    if os.name == "nt":
+        script = root / "restart.ps1"
+        if not script.is_file():
+            raise UpdateRejected(500, "update_script_missing", "找不到 restart.ps1。")
+        command = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), "-Pull"]
+        # 脚本不激活 conda，沿用 API 自己的解释器。
+        env["PYTHON"] = sys.executable
+        detach = {"creationflags": subprocess.CREATE_NO_WINDOW}
+    else:
+        script = root / "restart.sh"
+        if not os.access(script, os.X_OK):
+            raise UpdateRejected(500, "update_script_missing", "找不到可执行的 restart.sh。")
+        command = [str(script)]
+        detach = {"start_new_session": True}
     log_dir = root / "outputs" / "dev-servers"
     log_dir.mkdir(parents=True, exist_ok=True)
     with open(log_dir / "update.log", "ab") as log:
         subprocess.Popen(
-            [str(script)],
+            command,
             cwd=root,
-            start_new_session=True,
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=subprocess.STDOUT,
-            env={**os.environ, "UPDATE_ID": update_id, "SOFTWARE_UPDATE_FROM_API": "1"},
+            env=env,
+            **detach,
         )
 
 
 def update_in_progress(root: Path) -> bool:
     lock = root / "outputs" / "dev-servers" / "update.lock"
-    if os.name == "nt" or not lock.exists():
+    if not lock.exists():
         return False
+    if os.name == "nt":
+        # restart.ps1 独占打开锁文件，占用期间 Windows 拒绝再打开。
+        try:
+            with open(lock, "rb"):
+                return False
+        except PermissionError:
+            return True
     import fcntl
 
     fd = os.open(lock, os.O_RDWR)
@@ -115,12 +135,6 @@ def begin_update(
     now: float | None = None,
 ) -> dict[str, str]:
     verify_admin_password(password, purpose="update", now=now)
-    if os.name == "nt":
-        raise UpdateRejected(
-            501,
-            "update_unsupported",
-            "Windows 本地环境暂不支持页面内自动更新，请手动拉取代码并重启服务。",
-        )
     root = root or repo_root()
     if update_in_progress(root):
         raise UpdateRejected(409, "update_busy", "已有更新在进行。")

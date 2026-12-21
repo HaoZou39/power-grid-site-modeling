@@ -279,7 +279,7 @@ not submit this batch plugin.
 
 The map assistant reads `AGENT_BASE_URL`, `AGENT_MODEL`, and `AGENT_API_KEY` from the repo-root `.env` on every new chat. A process environment value that differs from `.env` wins for that key, and the settings page refuses to pretend a save changed it. Names and the confirm flow are in `markdown/AGENT_MODULE.md`. A missing value makes the assistant return 503. Do not commit `.env`. The assistant memory is `memory/MEMORY.md` under the repo root, or `AGENT_MEMORY_PATH`. The API creates it on first use; it stays on this machine and out of git.
 
-The in-app fast-forward update uses the POSIX `restart.sh` workflow and is not available when the API runs as a native Windows process. On Windows, fetch/pull the desired branch in Git and run `.\restart.ps1`. A deployment inside WSL2 runs `restart.sh` as on Linux; see "Deploy on a Windows GPU machine".
+On a native Windows deployment the in-app update runs `.\restart.ps1 -Pull` instead of `restart.sh`, with the same checks, rollback and status; see "Natively without administrator rights". A deployment inside WSL2 runs `restart.sh` as on Linux.
 
 ### Checks before changing search code
 
@@ -488,7 +488,17 @@ python -m pytest -q tests/test_routing_water_setback.py tests/test_routing_line_
 python -m pytest -q
 ```
 
-The first command runs the Triton kernels on one and two GPUs. `restart.ps1` stops the API and decision map that it started from this checkout, builds the frontend, starts both in the background without a window and waits for the same health checks as `restart.sh`. Logs are `outputs\dev-servers\api.log` and `web.log`. It refuses to stop anything when another program holds port 8010 or 5176. It runs `-Python` or `PYTHON`, otherwise the `torch311` interpreter under `conda info --base`, and sets `PYTHONUTF8=1` itself because it does not activate the environment. To update, run `git pull` and then `.\restart.ps1`. Open `http://<Windows LAN address>:5176` from another computer and run one routing job on CUDA in a scene with water or power lines.
+The first command runs the Triton kernels on one and two GPUs. `restart.ps1` stops the API and decision map that it started from this checkout, builds the frontend, starts both in the background without a window and waits for the same health checks as `restart.sh`. Logs are `outputs\dev-servers\api.log` and `web.log`. It refuses to stop anything when another program holds port 8010 or 5176. It runs `-Python` or `PYTHON`, otherwise the `torch311` interpreter under `conda info --base`, and sets `PYTHONUTF8=1` itself because it does not activate the environment. Open `http://<Windows LAN address>:5176` from another computer and run one routing job on CUDA in a scene with water or power lines.
+
+#### Update
+
+```powershell
+.\restart.ps1 -Pull
+```
+
+`-Pull` updates the way `./restart.sh` does. It fast-forwards the current branch, runs `npm install` when the pull changed the frontend dependencies, restarts, and returns to the pre-pull commit when the new processes fail the health checks. A dirty worktree, a missing upstream or an update already in progress is rejected, and the running services stay up. Python environment changes are not installed. The Settings tab button "软件更新" starts the same command after checking `UPDATE_PASSWORD` from `.env`, and passes the API's own interpreter as `PYTHON`. Its output is in `outputs\dev-servers\update.log`. When the script stops the old API, it skips its own process and the processes it started, so an update started from the page survives the restart. A restart or update holds `outputs\dev-servers\update.lock` open exclusively, and the services it starts do not inherit the handle.
+
+Git and npm must be on the user `PATH` without activating Conda, because the services started at sign-in run outside Conda. Check with `powershell -NoProfile -Command "Get-Command git, npm"`. The pull never asks for credentials, because an update started from the page has no window to show a sign-in dialog. If the remote needs a sign-in, run `git pull` once in a terminal so that Git Credential Manager stores it.
 
 #### Start at sign-in
 
