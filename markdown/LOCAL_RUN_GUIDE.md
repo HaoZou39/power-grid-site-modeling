@@ -302,20 +302,21 @@ The deployment clones `master` from GitHub. It copies only the selected prepared
 
 - Windows 11 22H2 or later, which mirrored networking needs.
 - An NVIDIA Windows driver for CUDA 12.8 (R570 or newer). WSL uses this driver; do not install an NVIDIA driver inside Ubuntu.
-- About 100 GB free on the system drive for the distribution, the environment and the scenes.
+- A solid-state drive with at least 100 GB free for the distribution. Its virtual disk holds the checkout, the environment, the scenes and every later result, and it only grows. The default location is on the system drive.
 
-In an administrator PowerShell, install Ubuntu, restart Windows when asked, then open Ubuntu once and create the Linux user:
+In an administrator PowerShell, install WSL and restart Windows if asked. Then install Ubuntu into a folder on that drive (`E:` below), and create the Linux user when Ubuntu opens. `--location` needs the Store version of WSL, which `wsl --update` installs.
 
 ```powershell
-wsl --install -d Ubuntu-22.04
+wsl --install --no-distribution
+wsl --update
+wsl --install -d Ubuntu-22.04 --location E:\WSL\Ubuntu-22.04
 ```
 
-Create `%UserProfile%\.wslconfig`. WSL otherwise gets half of the physical memory; the value below is for a 64 GB machine and leaves about 8 GB to Windows.
+Create `%UserProfile%\.wslconfig`. WSL gets half of the physical memory by default; on a smaller machine add `memory=<physical memory minus about 8 GB>` under `[wsl2]`.
 
 ```ini
 [wsl2]
 networkingMode=mirrored
-memory=56GB
 ```
 
 Apply it and open only the decision map port. Port 8010 stays local because the page forwards `/api`.
