@@ -10,6 +10,7 @@ type DraggablePanelOptions = {
   minSize: PanelSize;
   initialPosition: (bounds: PanelSize, size: PanelSize) => PanelPosition;
   manageSize?: boolean;
+  preserveDesiredSize?: boolean;
   resetKey?: string;
   positionKey?: string;
   margin?: number;
@@ -84,6 +85,7 @@ export function useDraggablePanel<T extends HTMLElement>(
     minSize,
     initialPosition,
     manageSize = true,
+    preserveDesiredSize = false,
     resetKey = "",
     positionKey = "",
     margin = DEFAULT_MARGIN,
@@ -100,6 +102,7 @@ export function useDraggablePanel<T extends HTMLElement>(
   const [dragging, setDragging] = useState(false);
   const [resizing, setResizing] = useState(false);
   const frameRef = useRef(frame);
+  const desiredRef = useRef<PanelFrame | null>(null);
   const initialPositionRef = useRef(initialPosition);
   initialPositionRef.current = initialPosition;
   const manuallyPositioned = useRef(false);
@@ -113,7 +116,7 @@ export function useDraggablePanel<T extends HTMLElement>(
     frame: PanelFrame;
   } | null>(null);
 
-  const setFrame = useCallback((next: PanelFrame) => {
+  const commitDisplayed = useCallback((next: PanelFrame) => {
     const current = frameRef.current;
     if (
       current
@@ -125,8 +128,6 @@ export function useDraggablePanel<T extends HTMLElement>(
     frameRef.current = next;
     setFrameState(next);
   }, []);
-  const getFrame = useCallback(() => frameRef.current, []);
-
   const boundsFor = useCallback((node: HTMLElement): PanelSize => {
     const parent = node.offsetParent;
     if (parent instanceof HTMLElement) {
@@ -137,6 +138,28 @@ export function useDraggablePanel<T extends HTMLElement>(
     }
     return { width: window.innerWidth, height: window.innerHeight };
   }, []);
+  const displayDesired = useCallback((desired: PanelFrame, node: HTMLElement) => {
+    const bounds = boundsFor(node);
+    const next = clampPanelFrame(desired, bounds, minSize, topInset, margin);
+    if (pinToRight && !manuallyPositioned.current) {
+      next.x = Math.max(margin, bounds.width - next.width - margin);
+    }
+    commitDisplayed(next);
+  }, [boundsFor, commitDisplayed, margin, minSize.height, minSize.width, pinToRight, topInset]);
+  const setFrame = useCallback((next: PanelFrame) => {
+    if (!preserveDesiredSize) {
+      commitDisplayed(next);
+      return;
+    }
+    desiredRef.current = next;
+    const node = panelRef.current;
+    if (node && node.getClientRects().length > 0) displayDesired(next, node);
+    else commitDisplayed(next);
+  }, [commitDisplayed, displayDesired, panelRef, preserveDesiredSize]);
+  const getFrame = useCallback(() => frameRef.current, []);
+  const getDesiredFrame = useCallback(() => (
+    preserveDesiredSize ? desiredRef.current ?? frameRef.current : frameRef.current
+  ), [preserveDesiredSize]);
 
   const defaultFrame = useCallback((node: HTMLElement, size?: PanelSize): PanelFrame => {
     const bounds = boundsFor(node);
@@ -181,15 +204,17 @@ export function useDraggablePanel<T extends HTMLElement>(
       topInset,
       margin,
     );
-    setFrame(next);
+    if (preserveDesiredSize) desiredRef.current = next;
+    commitDisplayed(next);
     return next;
   }, [
     boundsFor,
+    commitDisplayed,
     margin,
     minSize.height,
     minSize.width,
     panelRef,
-    setFrame,
+    preserveDesiredSize,
     topInset,
   ]);
 
@@ -197,6 +222,13 @@ export function useDraggablePanel<T extends HTMLElement>(
     const node = panelRef.current;
     // display:none reports an empty box; measuring it would collapse a closed panel.
     if (!node || !desktop || node.getClientRects().length === 0) return;
+    if (preserveDesiredSize) {
+      const desired = desiredRef.current ?? frameRef.current ?? captureFrame();
+      if (!desired) return;
+      desiredRef.current = desired;
+      displayDesired(desired, node);
+      return;
+    }
     const current = frameRef.current ?? captureFrame();
     if (!current) return;
     const rect = node.getBoundingClientRect();
@@ -208,18 +240,20 @@ export function useDraggablePanel<T extends HTMLElement>(
     if (pinToRight && !manuallyPositioned.current) {
       next.x = Math.max(margin, bounds.width - next.width - margin);
     }
-    setFrame(next);
+    commitDisplayed(next);
   }, [
     boundsFor,
     captureFrame,
+    commitDisplayed,
     desktop,
+    displayDesired,
     margin,
     manageSize,
     minSize.height,
     minSize.width,
     panelRef,
     pinToRight,
-    setFrame,
+    preserveDesiredSize,
     topInset,
   ]);
 
@@ -241,21 +275,24 @@ export function useDraggablePanel<T extends HTMLElement>(
     const reposition = positionChanged && !manuallyPositioned.current;
     if (reset) {
       manuallyPositioned.current = false;
-      setFrame(defaultFrame(node));
+      const created = defaultFrame(node);
+      if (preserveDesiredSize) desiredRef.current = { ...created, width: defaultSize.width, height: defaultSize.height };
+      setFrame(preserveDesiredSize ? desiredRef.current! : created);
     } else if (reposition) {
-      const current = frameRef.current;
+      const current = preserveDesiredSize ? desiredRef.current ?? frameRef.current : frameRef.current;
       if (current) {
-        setFrame(defaultFrame(
+        const placed = defaultFrame(
           node,
-          manageSize ? { width: current.width, height: current.height } : undefined,
-        ));
+          manageSize || preserveDesiredSize ? { width: current.width, height: current.height } : undefined,
+        );
+        setFrame(preserveDesiredSize ? { ...placed, width: current.width, height: current.height } : placed);
       }
     } else {
       keepInBounds();
     }
     lastResetKey.current = resetKey;
     lastPositionKey.current = positionKey;
-  }, [defaultFrame, desktop, keepInBounds, manageSize, panelRef, pinToRight, positionKey, resetKey, setFrame]);
+  }, [defaultFrame, defaultSize.height, defaultSize.width, desktop, keepInBounds, manageSize, panelRef, pinToRight, positionKey, preserveDesiredSize, resetKey, setFrame]);
 
   useLayoutEffect(() => {
     const node = panelRef.current;
@@ -311,13 +348,14 @@ export function useDraggablePanel<T extends HTMLElement>(
     const dy = event.clientY - active.clientY;
     const bounds = boundsFor(node);
     if (active.kind === "move") {
-      setFrame(clampPanelFrame(
-        { ...active.frame, x: active.frame.x + dx, y: active.frame.y + dy },
-        bounds,
-        minSize,
-        topInset,
-        margin,
-      ));
+      const desired = preserveDesiredSize ? desiredRef.current ?? active.frame : active.frame;
+      const moved = { ...desired, x: active.frame.x + dx, y: active.frame.y + dy };
+      if (preserveDesiredSize) {
+        const visible = clampPanelSize(desired, bounds, minSize, topInset, margin);
+        setFrame({ ...clampPanelPosition(moved, visible, bounds, topInset, margin), width: desired.width, height: desired.height });
+        return;
+      }
+      setFrame(clampPanelFrame(moved, bounds, minSize, topInset, margin));
       return;
     }
     if (resizeAnchor === "left") {
@@ -378,6 +416,7 @@ export function useDraggablePanel<T extends HTMLElement>(
   return {
     frame,
     getFrame,
+    getDesiredFrame,
     setFrame,
     desktop,
     style,

@@ -73,5 +73,14 @@ assert.deepEqual(
   ),
   { x: 392, y: 148, width: 360, height: 364 },
 );
+const desired = { x: 40, y: 40, width: 560, height: 600 };
+assert.deepEqual(
+  clampPanelFrame(desired, { width: 480, height: 420 }, { width: 320, height: 160 }),
+  { x: 8, y: 8, width: 464, height: 404 },
+);
+assert.deepEqual(
+  clampPanelFrame(desired, { width: 1200, height: 900 }, { width: 320, height: 160 }),
+  desired,
+);
 
 console.log("use_draggable_panel tests passed");

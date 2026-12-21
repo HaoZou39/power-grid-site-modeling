@@ -93,8 +93,8 @@ async function run() {
   check(document.querySelector(".corridor-count-toggle")!.textContent?.includes("筛选后 3 条"), "overview title sums independent corridor filters");
   const overviewRect = document.querySelector(".routing-results")!.getBoundingClientRect();
   const cardsRect = document.querySelector(".corridor-groups")!.getBoundingClientRect();
-  check(overviewRect.right - cardsRect.right < 80, "overview has no oversized blank area beside cards");
-  check(overviewRect.width <= 560 && Math.abs(overviewRect.right - window.innerWidth) < 2, `imported case overview stays compact and right aligned: ${JSON.stringify(overviewRect.toJSON())} viewport=${window.innerWidth}`);
+  check(overviewRect.right - cardsRect.right < 48 && cardsRect.width > overviewRect.width - 48, "overview cards fill the panel width");
+  check(Math.abs(overviewRect.width - Math.min(560, window.innerWidth)) < 2 && Math.abs(overviewRect.right - window.innerWidth) < 2, `imported case overview stays 560px and right aligned: ${JSON.stringify(overviewRect.toJSON())} viewport=${window.innerWidth}`);
   check(overviewRect.bottom <= window.innerHeight && overviewRect.bottom > window.innerHeight - 24, "switching views docks the full overview above the bottom edge");
   await openCorridor(2);
   await click('thead th:nth-child(4) button');

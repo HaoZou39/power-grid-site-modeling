@@ -40,7 +40,7 @@ const routes: RoutingSolution[] = Array.from({ length: 60 }, (_, index) => ({
   ...(crossingFixture ? { existing_line_crossing_count: (index + 2) % 3 } : {}),
   points: [{ x: 0, y: 0, z: 0, role: "start" }, { x: 7, y: groupedFixture ? Math.floor(index / 10) * 140 + 1 : 1, z: 0, role: "tower" }, { x: 14, y: 0, z: 0, role: "end" }],
   min_building_clearance_m: index === 59 ? null : index === 0 ? 20.24999 : index + .25,
-  spans: [], turns_deg: [], tower_slopes_deg: [], tortuosity_k: 1 + index / 10, tortuosity_status: "ok",
+  spans: [], turns_deg: [], tower_slopes_deg: [], tortuosity_k: (layoutFixture ? 1.2 : 1) + index / 10, tortuosity_status: "ok",
 }));
 const siteGrid: SceneFrameInfo = { crs: "EPSG:32651", transform: [1, 0, 253000, 0, -1, 3100000], width: 8000, height: 8000, frame_id: "captured-grid" };
 const noop = () => {};
@@ -76,6 +76,7 @@ let setPanelActive = (_active: boolean) => {};
 let setCompareFrozen = (_frozen: boolean) => {};
 function Fixture() {
   const [active, setActive] = useState(true);
+  const [resultsOpen, setResultsOpen] = useState(true);
   const [compareFrozen, setFreeze] = useState(false);
   const [comparisonRevised, setComparisonRevised] = useState(false);
   setCompareFrozen = value => { if (value) setComparisonRevised(true); setFreeze(value); };
@@ -122,8 +123,9 @@ function Fixture() {
     {site ? <SiteResults active={active} key={snapshot ? "restored" : "original"} poses={poses} sourceKey="fixture" selectedId="route-60" hasOrigin={false} includeDemand={false}
     freshness={() => "current"} comparisonFrozen={compareFrozen} comparedIds={["route-59"]} onToggleCompare={noop} onSelect={noop} onRetainedChange={publish} onFilterSourceChange={setSource}
     restoredSnapshot={snapshot} caseContext={{ problem_type: "site", scene_name: "fixture", source_experiment_id: "source", scene_version: {}, scope: {}, context: { frame: siteGrid, widthM: 10, heightM: 20 } }} />
-    : <RoutingResults active={active} key={resultLoad} sceneName="测试" frame={caseFrame} state={{ ...state, resultLoad, portfolio, displayMode, setDisplayMode, filterSnapshot: snapshot, paretoPage: page, setParetoPage: setPage }}
-      onDisplayedRoutesChange={publish} onCorridorViewChange={publishCorridor} onFilterSourceChange={setSource} />}</>;
+    : <RoutingResults active={active} open={resultsOpen} onClose={() => setResultsOpen(false)} key={resultLoad} sceneName="测试" frame={caseFrame} state={{ ...state, resultLoad, portfolio, displayMode, setDisplayMode, filterSnapshot: snapshot, paretoPage: page, setParetoPage: setPage }}
+      onDisplayedRoutesChange={publish} onCorridorViewChange={publishCorridor} onFilterSourceChange={setSource} />}
+    {layoutFixture && !resultsOpen && <button type="button" aria-label="重新打开选线结果" onClick={() => setResultsOpen(true)}>打开结果</button>}</>;
 }
 createRoot(root).render(<Fixture />);
 const style = document.createElement("style");
@@ -369,7 +371,55 @@ async function run() {
       event("pointerup", start.clientX + dx); await settle(); atRight();
     };
     atRight();
+    check(Math.abs(rect().width - 560) < 2 && Math.abs(rect().height - 600) < 2,
+      `Overview must open at 560 by 600: ${rect().width}x${rect().height}`);
+    const cards = [...panel.querySelectorAll<HTMLElement>(".corridor-group-card")];
+    check(cards.length >= 2 && cards.every((card) => Math.abs(card.getBoundingClientRect().width - cards[0].getBoundingClientRect().width) < 2),
+      "Corridor cards must share one width");
+    const stable = rect();
+    const sameBox = (label: string) => {
+      const now = rect();
+      check(Math.abs(now.width - stable.width) < 2 && Math.abs(now.height - stable.height) < 2
+        && Math.abs(now.left - stable.left) < 2 && Math.abs(now.top - stable.top) < 2,
+        `${label} changed the result window: ${JSON.stringify(now.toJSON())}`);
+    };
+    const kInput = panel.querySelector<HTMLInputElement>('input[aria-label="全局曲折系数上限"]')!;
+    const setK = async (value: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(kInput, value);
+      kInput.dispatchEvent(new Event("input", { bubbles: true }));
+      kInput.dispatchEvent(new Event("change", { bubbles: true }));
+      await settle();
+    };
+    await setK("2");
+    sameBox("Partial K filter");
+    const slider = panel.querySelector<HTMLInputElement>('input[aria-label="全局曲折系数滑条"]')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(slider, "1500");
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
+    slider.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    sameBox("Dragging the K slider");
+    await setK("1");
+    check(panel.textContent?.includes("没有保留线路") && panel.textContent?.includes("取消曲折系数限制"),
+      "Zero retained routes must keep the empty K notice");
+    const empty = panel.querySelector<HTMLElement>(".routing-k-empty")!;
+    check(empty.getBoundingClientRect().width <= rect().width + 1, "Empty K notice overflowed the result window");
+    sameBox("Zero retained K filter");
+    panel.querySelector<HTMLButtonElement>(".routing-k-empty button")!.click();
+    await settle();
+    sameBox("Cancelling the K limit");
+    await setK("1.5");
+    sameBox("Typed K after restore");
+    panel.querySelector<HTMLButtonElement>(".routing-k-limit button")!.click();
+    await settle();
+    sameBox("Resetting the K limit");
     await resize(-35);
+    const resized = rect();
+    await setK("2");
+    check(Math.abs(rect().width - resized.width) < 2 && Math.abs(rect().height - resized.height) < 2
+      && Math.abs(rect().left - resized.left) < 2 && Math.abs(rect().top - resized.top) < 2,
+      "Filtering after a manual resize changed the result window");
+    panel.querySelector<HTMLButtonElement>(".routing-k-limit button")!.click();
+    await settle();
     const overviewWidth = rect().width;
     await enter();
     check(Math.abs(rect().width - 400) < 2, "First corridor detail must open at 400 CSS pixels");
@@ -386,10 +436,39 @@ async function run() {
     check(Math.abs(rect().width - overviewWidth) < 2, "Overview size was replaced by detail size");
     await enter();
     check(Math.abs(rect().width - detailWidth) < 2, "Detail size was not restored");
+    await back();
+    const beforeClose = rect();
+    panel.querySelector<HTMLButtonElement>('[aria-label="关闭选线结果"]')!.click();
+    await settle();
+    check(getComputedStyle(panel).display === "none", "Closing the result window must hide it");
+    document.querySelector<HTMLButtonElement>('[aria-label="重新打开选线结果"]')!.click();
+    await settle();
+    check(Math.abs(rect().width - beforeClose.width) < 2 && Math.abs(rect().height - beforeClose.height) < 2
+      && Math.abs(rect().left - beforeClose.left) < 2 && Math.abs(rect().top - beforeClose.top) < 2,
+      "Reopening the result window lost the previous size or position");
+    const desired = rect();
+    root.style.width = "480px";
+    root.style.height = "420px";
+    window.dispatchEvent(new Event("resize"));
+    await settle();
+    check(rect().width <= 480 + 1 && rect().height <= 420 + 1, "A smaller workspace must clamp the displayed result window");
+    root.style.width = "100vw";
+    root.style.height = "100vh";
+    window.dispatchEvent(new Event("resize"));
+    await settle();
+    check(Math.abs(rect().width - desired.width) < 2 && Math.abs(rect().height - desired.height) < 2,
+      "Restoring the workspace must recover the user result-window size");
+    window.dispatchEvent(new Event("blur"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    check(Math.abs(rect().width - desired.width) < 2 && Math.abs(rect().height - desired.height) < 2
+      && Math.abs(rect().left - desired.left) < 2 && Math.abs(rect().top - desired.top) < 2,
+      "Tab blur or focus changed the result window");
     root.style.width = "1200px";
     window.dispatchEvent(new Event("resize"));
     await settle(); atRight();
-    await back(); await enter();
+    await enter(); await back();
     document.body.dataset.result = "PASS";
     return;
   }

@@ -3,7 +3,7 @@ import { RelaxationNotice, RoutingReferences } from "./routing_references";
 import { TortuosityLimit } from "./tortuosity_limit.js";
 import { applyGlobalLimit, captureRoutingWorkspace, withinGlobalLimit } from "./routing_filter_snapshot.js";
 import type { RankingStage } from "../results/ranking_pipeline.js";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from "react";
 import { useDraggablePanel } from "../map/use_draggable_panel";
 import { ROUTING_DISPLAY_FIELDS, investmentText, buildingClearanceText, lineCrossingText, showLineCrossings, finiteEntries, routeRankingValue, protectDisplayedRoutes, routeMetricsPending, routingMetricValue, routingViewScope, maxTurnText, formatFinite, routingOutcomeNotice, routingFlowMatchingNotice, visibleSpanColumns } from "./routing_result";
 import type { RoutingSolution, RoutingSortKey } from "./routing_result";
@@ -264,17 +264,16 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
   const panelRef = useRef<HTMLElement>(null);
   // A restored case may start in detail view; never record that first frame as overview.
   const panelSizes = useRef<{ focused: boolean; overview: { width: number; height: number } | null; detail: { width: number; height: number } | null }>({ focused: activeFocusGroupId !== null, overview: null, detail: null });
-  const [fixedHeights, setFixedHeights] = useState({ overview: false, detail: false });
-  const panelView = activeFocusGroupId ? "detail" : "overview";
+  const panelView = activeFocusGroupId || groups.length === 0 ? "detail" : "overview";
   const panel = useDraggablePanel(panelRef, {
-    defaultSize: { width: DEFAULT_DETAIL_WIDTH, height: 600 },
+    defaultSize: { width: panelView === "overview" ? DEFAULT_OVERVIEW_WIDTH : DEFAULT_DETAIL_WIDTH, height: 600 },
     minSize: { width: 320, height: 160 },
-    manageSize: false,
+    manageSize: true,
+    preserveDesiredSize: true,
     topInset,
     margin: 0,
     resizeAnchor: "left",
     pinToRight: true,
-    dockBottom: fixedHeights[panelView] ? undefined : 18,
     positionKey: panelView,
     initialPosition: (bounds, size) => ({
       x: Math.max(0, bounds.width - size.width),
@@ -282,28 +281,33 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
     }),
   });
   useLayoutEffect(() => {
-    const frame = panel.frame;
+    const frame = panel.getDesiredFrame() ?? panel.frame;
     const focused = activeFocusGroupId !== null;
     const sizes = panelSizes.current;
     if (!frame || sizes.focused === focused) return;
     const outgoing = focused ? "overview" : "detail";
     const target = focused ? "detail" : "overview";
     sizes[outgoing] = { width: frame.width, height: frame.height };
-    const requestedWidth = focused
-      ? (sizes.detail?.width ?? DEFAULT_DETAIL_WIDTH)
-      : (sizes.overview?.width ?? DEFAULT_OVERVIEW_WIDTH);
+    const requested = sizes[target] ?? {
+      width: target === "overview" ? DEFAULT_OVERVIEW_WIDTH : DEFAULT_DETAIL_WIDTH,
+      height: 600,
+    };
     const parent = panelRef.current?.offsetParent;
     const boundsWidth = parent instanceof HTMLElement ? parent.clientWidth : window.innerWidth;
-    const nextWidth = Math.min(requestedWidth, Math.max(320, boundsWidth));
-    const nextHeight = fixedHeights[target] ? (sizes[target]?.height ?? frame.height) : frame.height;
     sizes.focused = focused;
-    panel.setFrame({ ...frame, x: Math.max(0, boundsWidth - nextWidth), width: nextWidth, height: nextHeight });
-  }, [activeFocusGroupId, fixedHeights, panel.frame, panel.setFrame]);
+    panel.setFrame({
+      ...frame,
+      x: Math.max(0, boundsWidth - requested.width),
+      width: requested.width,
+      height: requested.height,
+    });
+  }, [activeFocusGroupId, panel.frame, panel.getDesiredFrame, panel.setFrame]);
   useEffect(() => {
-    if (!panel.resizing || !panel.frame) return;
-    const view = activeFocusGroupId ? "detail" : "overview";
-    panelSizes.current[view] = { width: panel.frame.width, height: panel.frame.height };
-  }, [activeFocusGroupId, panel.frame, panel.resizing]);
+    if (!panel.resizing) return;
+    const desired = panel.getDesiredFrame();
+    if (!desired) return;
+    panelSizes.current[panelView] = { width: desired.width, height: desired.height };
+  }, [panel.resizing, panel.frame, panel.getDesiredFrame, panelView]);
   useEffect(() => { onDisplayedRoutesChange(visibleRouteIds); }, [visibleRouteKey, onDisplayedRoutesChange]);
   useLayoutEffect(() => { onOutsideFilterChange?.(filteredSelection); }, [filteredSelection, onOutsideFilterChange]);
   useLayoutEffect(() => () => onOutsideFilterChange?.(null), [onOutsideFilterChange]);
@@ -317,7 +321,7 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
     updateView((current) => ({ ...current, mapMode: "grouped", showAllCorridorRoutes: !current.showAllCorridorRoutes, manualRouteIds: null }));
   }
   return <section ref={panelRef} className={["routing-results", panel.dragging ? "panel-dragging" : ""].filter(Boolean).join(" ")}
-    style={{ ...panel.style, "--routing-panel-width": `${panel.frame?.width ?? DEFAULT_DETAIL_WIDTH}px`, width: hasReferences && !fixedHeights.overview ? DEFAULT_DETAIL_WIDTH : !activeFocusGroupId && !fixedHeights.overview ? "max-content" : panel.frame?.width ?? DEFAULT_DETAIL_WIDTH, ...(panel.frame && fixedHeights[panelView] ? { height: panel.frame.height } : {}), display: active && open ? undefined : "none" } as CSSProperties} aria-label="选线结果">
+    style={{ ...panel.style, "--routing-panel-width": `${panel.frame?.width ?? (panelView === "overview" ? DEFAULT_OVERVIEW_WIDTH : DEFAULT_DETAIL_WIDTH)}px`, display: active && open ? undefined : "none" } as CSSProperties} aria-label="选线结果">
       <div className="routing-results-head panel-drag-handle" title="拖动选线结果" {...panel.dragHandleProps}>
         {activeFocusGroupId && <button type="button" className="corridor-back-icon" aria-label="返回走廊列表" title="返回走廊列表" onClick={overviewCorridors}>←</button>}
         <h2>{hasReferences ? "选线参考 · 未找到可行线" : groups.length ? "选线方案" : `选线方案 · ${portfolio ? modeCount(portfolio, state.displayMode) : `${front.length} 条线路}`}`}
@@ -459,11 +463,7 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
         {slopes.length > 0 && <p>塔基最大坡度（°）：{slopes.map((item) => `${item.index}：${item.text}`).join("、")}</p>}
       </details>}
       </div>}
-      <button type="button" className="panel-resize" aria-label="调整选线结果面板大小" title="拖动调整大小" {...panel.resizeHandleProps}
-        onPointerDown={(event) => {
-          setFixedHeights((current) => ({ ...current, [panelView]: true }));
-          panel.resizeHandleProps.onPointerDown(event);
-        }} />
+      <button type="button" className="panel-resize" aria-label="调整选线结果面板大小" title="拖动调整大小" {...panel.resizeHandleProps} />
     </section>;
 }
 

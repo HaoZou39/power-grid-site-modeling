@@ -30,7 +30,9 @@ export function TortuosityLimit({ routes, value, remaining, onChange }: {
         }} onBlur={() => setDraft(null)} />
       <button type="button" onClick={reset} disabled={value === null}>重置</button>
     </div>
-    {!remaining && <p role="status">共 {routes.length} 条候选，当前条件下没有保留线路。最小 K 为 {min.toFixed(3)}。
-      {value !== null && <button type="button" onClick={reset}>取消曲折系数限制</button>}</p>}
+    {!remaining && <p className="routing-k-empty" role="status">
+      <span>共 {routes.length} 条候选，当前条件下没有保留线路。最小 K 为 {min.toFixed(3)}。</span>
+      {value !== null && <button type="button" onClick={reset}>取消曲折系数限制</button>}
+    </p>}
   </>;
 }
