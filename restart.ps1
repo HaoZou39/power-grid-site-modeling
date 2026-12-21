@@ -270,4 +270,7 @@ function Main {
 }
 
 # 点号加载时只定义函数，供测试替换系统命令后调用。
-if ($MyInvocation.InvocationName -ne ".") { Main }
+# 在已打开的窗口里运行时脚本和窗口同一进程，要在这里放锁，否则锁留到窗口关闭；exit 也会经过 finally。
+if ($MyInvocation.InvocationName -ne ".") {
+    try { Main } finally { if ($script:UpdateLock) { $script:UpdateLock.Dispose() } }
+}

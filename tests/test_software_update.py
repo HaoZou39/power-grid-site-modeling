@@ -312,6 +312,21 @@ def test_windows_update_status_is_read_by_the_api(tmp_path: Path) -> None:
     assert (status["id"], status["result"], status["message"]) == ("run-3", "rolled_back", message)
 
 
+@pytest.mark.skipif(not POWERSHELL, reason="PowerShell is not installed")
+def test_windows_restart_releases_the_lock_when_run_inside_an_open_window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    shutil.copy(ROOT / "restart.ps1", tmp_path)
+    monkeypatch.delenv("UPDATE_ID", raising=False)
+    lock = tmp_path / "outputs" / "dev-servers" / "update.lock"
+    result = _run_with_restart_ps1(tmp_path, f"""
+        & '{tmp_path / 'restart.ps1'}' -Python '{tmp_path / 'missing.exe'}'
+        $code = $LASTEXITCODE
+        $stream = [IO.File]::Open('{lock}', 'Open', 'ReadWrite', 'None')
+        $stream.Dispose()
+        "exit $code"
+    """)
+    assert result.stdout.splitlines()[-1] == "exit 1"
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows file-sharing lock")
 def test_windows_update_lock_is_seen_while_restart_holds_it(tmp_path: Path) -> None:
     log_dir = tmp_path / "outputs" / "dev-servers"
