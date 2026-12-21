@@ -1,6 +1,9 @@
 name: torch311
 channels:
   - defaults
+# 仓库按 UTF-8 读写文本；中文 Windows 上的 Python 3.11 默认用 GBK。
+variables:
+  PYTHONUTF8: "1"
 dependencies:
   - python=3.11
   - pip

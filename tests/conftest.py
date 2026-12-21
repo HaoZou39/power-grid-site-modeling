@@ -1,9 +1,19 @@
 from __future__ import annotations
 
+import codecs
+import locale
+
 import pytest
 import torch
 
 from config.project_config import validate_cuda_device
+
+
+def pytest_configure(config):
+    # 仓库按默认编码读写 UTF-8 文本；中文 Windows 默认 GBK，会在各处测试里报解码错误。
+    # 这时终端也未必能显示中文，所以提示用英文。
+    if codecs.lookup(locale.getpreferredencoding(False)).name != "utf-8":
+        raise pytest.UsageError("Python's default text encoding is not UTF-8. Set PYTHONUTF8=1 and reactivate the environment; see markdown/LOCAL_RUN_GUIDE.md.")
 
 
 @pytest.fixture(autouse=True)

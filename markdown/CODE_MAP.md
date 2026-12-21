@@ -79,7 +79,7 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 ### 根目录和配置
 
 - `pyproject.toml`：Python 工具链和项目元数据。
-- `environment.yml`：研究环境及 CUDA/PyTorch 依赖。pip 包名单在 `requirements.txt`。
+- `environment.yml`：研究环境及 CUDA/PyTorch 依赖。pip 包名单在 `requirements.txt`。环境变量 `PYTHONUTF8=1` 让默认文本编码在中文 Windows 上也是 UTF-8。
 - `requirements.txt`：本机 `torch311` 的 pip 依赖，含 `requests`、`mercantile`、`transformers`。CUDA 版 PyTorch 仍只写在 `environment.yml`。
 - `restart.sh`：先快进拉取当前分支，再停掉本仓库占用 8010 和 5176 的进程并重新启动。工作区不干净、不能快进或依赖安装失败时不停止正在运行的进程。停进程时跳过脚本自己。新进程没有就绪时退回拉取前的提交再启动。页面上的「软件更新」走同一脚本，密码是 `UPDATE_PASSWORD`。`--no-pull` 只重启当前代码：不拉取、失败不回滚、不改写页面读取的更新状态，Windows WSL2 部署的开机任务用它。
 - `restart.ps1`：Windows 原生部署的重启脚本，对应 `./restart.sh --no-pull`。按启动命令行里的日志路径认出本仓库启动的进程并停掉；端口被别的程序占着就拒绝。构建前端，后台无窗口启动 API 和决策地图，做同样的健康检查。文件须为带 BOM 的 UTF-8。
@@ -234,7 +234,7 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 
 测试文件按被保护的职责命名，不按实现细节命名：
 
-- `conftest.py`：CUDA 测试夹具，以及场景、输出和收藏状态的临时目录隔离。
+- `conftest.py`：CUDA 测试夹具，以及场景、输出和收藏状态的临时目录隔离。默认文本编码不是 UTF-8 时在启动阶段报错。
 - `fixtures/`：landuse 类别样例，供映射测试读取。
 - `test_landuse_mapping.py`：landuse 类别到 obstacle mask 的映射。
 - `test_landuse_prompt.py`、`test_landuse_patch.py`：分割占位接口和点选同类区域。

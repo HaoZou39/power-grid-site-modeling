@@ -5,6 +5,8 @@
 param([string]$Python = $env:PYTHON)
 
 $ErrorActionPreference = "Stop"
+# 直接运行 python.exe 不经过 conda 激活，环境里的 PYTHONUTF8 不会生效；日志因此也是 UTF-8。
+$env:PYTHONUTF8 = "1"
 $ApiPort = 8010
 $WebPort = 5176
 $Frontend = Join-Path $PSScriptRoot "frontend"
@@ -83,7 +85,7 @@ if (@(Get-Listeners).Count -gt 0) { Refuse "端口 $ApiPort 或 $WebPort 在 10 
 New-Item -ItemType Directory -Force $LogDir | Out-Null
 $build = Start-Hidden "npm run build > `"$WebLog`" 2>&1" $Frontend -Wait
 if ($build.ExitCode -ne 0) {
-    Get-Content $WebLog -Tail 40
+    Get-Content $WebLog -Tail 40 -Encoding UTF8
     Refuse "前端构建失败。"
 }
 Start-Hidden "`"$Python`" -m uvicorn backend.app.main:app --host 0.0.0.0 --port $ApiPort > `"$ApiLog`" 2>&1" $PSScriptRoot | Out-Null
@@ -95,7 +97,7 @@ $ready = (Wait-Http "http://127.0.0.1:$ApiPort/api/v1/health") -and
 if (-not $ready) {
     foreach ($log in $ApiLog, $WebLog) {
         Write-Host "== $log"
-        Get-Content $log -Tail 40 -ErrorAction SilentlyContinue
+        Get-Content $log -Tail 40 -Encoding UTF8 -ErrorAction SilentlyContinue
     }
     Refuse "服务没有在 90 秒内就绪。日志在 outputs\dev-servers\。"
 }

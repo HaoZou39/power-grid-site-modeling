@@ -10,6 +10,8 @@ The only project interpreter is the Conda environment named `torch311`. `environ
 conda run -n torch311 python -m pytest -q
 ```
 
+The code reads and writes text files with Python's default encoding and expects it to be UTF-8, so `environment.yml` sets `PYTHONUTF8=1` in the environment. Pytest stops at startup when the default encoding is something else, such as GBK on a Chinese-locale Windows machine.
+
 Do not run those commands with the base Conda interpreter (`python` or `python3` while the base environment is active). That interpreter does not have this repository's packages. `ModuleNotFoundError: No module named 'shapely'` means the command used the base interpreter. Activate `torch311`, or keep the `conda run -n torch311` prefix. Node.js commands for the decision map stay outside this environment.
 
 ## Continuous tower placement
@@ -461,11 +463,11 @@ git config core.hooksPath .githooks
 conda env create -f environment.yml
 conda activate torch311
 python -m pip install "triton-windows<3.7"
-python -c "import torch, triton; print(torch.__version__, triton.__version__, torch.cuda.device_count(), torch.cuda.get_device_name(0))"
+python -c "import sys, torch, triton; print(torch.__version__, triton.__version__, torch.cuda.device_count(), torch.cuda.get_device_name(0), sys.flags.utf8_mode)"
 npm install --prefix frontend
 ```
 
-PyTorch 2.11 pairs with Triton 3.6. `triton-windows` 3.6 bundles the CUDA 12.8 toolchain and a C compiler. `ImportError: DLL load failed while importing libtriton` means the Visual C++ runtime is too old; `conda install -n torch311 -c conda-forge vc14_runtime` adds one to the environment. If `conda env create` reports unaccepted Terms of Service, run the two `conda tos accept` commands from "Ubuntu tools".
+The last value printed must be `1`. An environment created before `environment.yml` set `PYTHONUTF8` prints `0`; run `conda env config vars set -n torch311 PYTHONUTF8=1`, then `conda activate torch311` again. PyTorch 2.11 pairs with Triton 3.6. `triton-windows` 3.6 bundles the CUDA 12.8 toolchain and a C compiler. `ImportError: DLL load failed while importing libtriton` means the Visual C++ runtime is too old; `conda install -n torch311 -c conda-forge vc14_runtime` adds one to the environment. If `conda env create` reports unaccepted Terms of Service, run the two `conda tos accept` commands from "Ubuntu tools".
 
 #### Scenes and user state
 
@@ -486,7 +488,7 @@ python -m pytest -q tests/test_routing_water_setback.py tests/test_routing_line_
 python -m pytest -q
 ```
 
-The first command runs the Triton kernels on one and two GPUs. `restart.ps1` stops the API and decision map that it started from this checkout, builds the frontend, starts both in the background without a window and waits for the same health checks as `restart.sh`. Logs are `outputs\dev-servers\api.log` and `web.log`. It refuses to stop anything when another program holds port 8010 or 5176. It runs `-Python` or `PYTHON`, otherwise the `torch311` interpreter under `conda info --base`. To update, run `git pull` and then `.\restart.ps1`. Open `http://127.0.0.1:5176` and run one routing job on CUDA in a scene with water or power lines.
+The first command runs the Triton kernels on one and two GPUs. `restart.ps1` stops the API and decision map that it started from this checkout, builds the frontend, starts both in the background without a window and waits for the same health checks as `restart.sh`. Logs are `outputs\dev-servers\api.log` and `web.log`. It refuses to stop anything when another program holds port 8010 or 5176. It runs `-Python` or `PYTHON`, otherwise the `torch311` interpreter under `conda info --base`, and sets `PYTHONUTF8=1` itself because it does not activate the environment. To update, run `git pull` and then `.\restart.ps1`. Open `http://127.0.0.1:5176` and run one routing job on CUDA in a scene with water or power lines.
 
 #### Start at sign-in
 
