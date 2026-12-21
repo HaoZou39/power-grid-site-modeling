@@ -209,6 +209,34 @@ def test_shared_map_build_and_start(tmp_path: Path, build_exit: int) -> None:
     assert (tmp_path / "commands").read_text().splitlines() == expected
 
 
+@pytest.mark.parametrize("healthy_exit", [0, 1])
+def test_no_pull_restarts_the_current_commit_without_update_status(tmp_path: Path, healthy_exit: int) -> None:
+    repo = _repo(tmp_path, upstream=False)
+    (repo / "README").write_text("uncommitted\n", encoding="utf-8")
+    script = """
+        source "$1"
+        ROOT="$2"
+        LOG_DIR="$ROOT/outputs/dev-servers"
+        STATUS_FILE="$LOG_DIR/update-status.json"
+        healthy_exit="$3"
+        resolve_python() { :; }
+        ensure_npm() { :; }
+        stop_listeners() { echo stop >> "$ROOT/commands"; }
+        start_servers() { echo start >> "$ROOT/commands"; }
+        healthy() { return "$healthy_exit"; }
+        show_log() { :; }
+        main --no-pull
+    """
+    result = subprocess.run(
+        ["bash", "-c", script, "bash", str(ROOT / "restart.sh"), str(repo), str(healthy_exit)],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == healthy_exit, result.stderr
+    assert (repo / "commands").read_text().splitlines() == ["stop", "start"]
+    assert not (repo / "outputs" / "dev-servers" / "update-status.json").exists()
+    assert (repo / "README").read_text(encoding="utf-8") == "uncommitted\n"
+
+
 def test_started_servers_do_not_keep_the_update_lock(tmp_path: Path) -> None:
     repo = _repo(tmp_path, upstream=False)
     log_dir = repo / "outputs" / "dev-servers"

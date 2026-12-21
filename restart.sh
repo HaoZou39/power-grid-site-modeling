@@ -2,6 +2,7 @@
 # 先快进拉取当前分支的远端，再停掉本仓库的 API 和决策地图并重新启动。
 # 拉取失败、工作区不干净、没有上游或 npm install 失败时，不停进程。只能快进。
 # 拉完会重新执行本脚本：git 可能刚改写了这个文件，后半段必须跑新副本。
+# --no-pull 只重启当前代码，供开机任务和手动修复使用。
 # 停进程时跳过本脚本和它的子进程，所以 API 拉起的这次更新不会把自己杀掉。
 # 新进程没有就绪时，退回拉取前的提交再启动。API 不使用 --reload。
 # 内存里的任务不落盘，重启后清空。environment.yml 的变化这里不安装。
@@ -25,6 +26,8 @@ refuse() {
 
 write_status() {
   local phase=$1 message=$2 commit
+  # 没有更新编号就不是一次更新，保留上次更新的结果给页面。
+  [[ -n "${UPDATE_ID:-}" ]] || return 0
   message=${message//\\/\\\\}
   message=${message//\"/\\\"}
   commit="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || true)"
@@ -305,8 +308,27 @@ restart_listeners() {
   finish_summary
 }
 
+# 没有拉取前的提交可退，启动失败就报错退出，不动工作区。
+restart_current() {
+  hold_lock
+  resolve_python
+  ensure_npm
+  stop_listeners || refuse "${REFUSE_REASON:-端口 $API_PORT 或 $WEB_PORT 没有释放，没有启动。}"
+  if ! start_servers || ! healthy; then
+    show_log "API" "$LOG_DIR/api.log"
+    show_log "决策地图" "$LOG_DIR/web.log"
+    refuse "服务没有就绪。日志在 outputs/dev-servers/。"
+  fi
+  echo "已重启当前代码。内存中的任务已清空。"
+  finish_summary
+}
+
 main() {
   mkdir -p "$LOG_DIR"
+  if [[ "${1:-}" == --no-pull ]]; then
+    restart_current
+    return
+  fi
   if [[ "${RESTART_PULLED:-}" != 1 ]]; then
     hold_lock
     export UPDATE_ID="${UPDATE_ID:-$(date +%s)-$$}"
@@ -322,5 +344,5 @@ main() {
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-  main
+  main "$@"
 fi
