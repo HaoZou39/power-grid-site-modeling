@@ -437,7 +437,7 @@ Register-ScheduledTask -TaskName "PowerGridDecisionMap" -Action $action -Trigger
 
 ### Natively without administrator rights
 
-Everything here runs as the signed-in user. The page is used on the machine itself at `http://127.0.0.1:5176`; LAN access needs an administrator to allow port 5176 in the firewall. The services start when that user signs in, not at boot. A Windows Defender Firewall prompt for Python or Node.js on the first start can be dismissed.
+Everything here runs as the signed-in user. The services start when that user signs in, not at boot. Colleagues open `http://<Windows LAN address>:5176`; `Get-NetIPAddress -AddressFamily IPv4` shows the address. This works when Windows Defender Firewall is off for the active network profile or allows inbound TCP 5176. `Get-NetFirewallProfile` shows the state, and adding an allow rule needs an administrator. Where the firewall is on, the first start shows a prompt for Python or Node.js; dismissing it keeps the page reachable only at `http://127.0.0.1:5176` on the machine itself.
 
 #### Prerequisites
 
@@ -488,7 +488,7 @@ python -m pytest -q tests/test_routing_water_setback.py tests/test_routing_line_
 python -m pytest -q
 ```
 
-The first command runs the Triton kernels on one and two GPUs. `restart.ps1` stops the API and decision map that it started from this checkout, builds the frontend, starts both in the background without a window and waits for the same health checks as `restart.sh`. Logs are `outputs\dev-servers\api.log` and `web.log`. It refuses to stop anything when another program holds port 8010 or 5176. It runs `-Python` or `PYTHON`, otherwise the `torch311` interpreter under `conda info --base`, and sets `PYTHONUTF8=1` itself because it does not activate the environment. To update, run `git pull` and then `.\restart.ps1`. Open `http://127.0.0.1:5176` and run one routing job on CUDA in a scene with water or power lines.
+The first command runs the Triton kernels on one and two GPUs. `restart.ps1` stops the API and decision map that it started from this checkout, builds the frontend, starts both in the background without a window and waits for the same health checks as `restart.sh`. Logs are `outputs\dev-servers\api.log` and `web.log`. It refuses to stop anything when another program holds port 8010 or 5176. It runs `-Python` or `PYTHON`, otherwise the `torch311` interpreter under `conda info --base`, and sets `PYTHONUTF8=1` itself because it does not activate the environment. To update, run `git pull` and then `.\restart.ps1`. Open `http://<Windows LAN address>:5176` from another computer and run one routing job on CUDA in a scene with water or power lines.
 
 #### Start at sign-in
 
