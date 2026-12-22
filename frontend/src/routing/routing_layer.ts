@@ -47,6 +47,8 @@ export type RoutingMapState = {
   inspectedCluster?: string;
   onCluster?: (id: string) => void;
   existingLines?: readonly ExistingPowerLine[];
+  /** 未作为既有线路的收藏，只画虚线参考，不参与约束。 */
+  referenceFavorites?: readonly ExistingPowerLine[];
   cursor?: LocalPoint | null;
   draft: LocalPoint[];
   routes: RoutingSolution[];
@@ -58,7 +60,6 @@ export type RoutingMapState = {
   addingTowerRouteId?: string | null;
   deletingTowerRouteId?: string | null;
   corridorView?: RoutingCorridorView | null;
-  resultStale?: boolean;
   towerRadius: number;
   onPick: (point: LocalPoint) => void;
   onCursor?: (point: LocalPoint) => void;
@@ -192,6 +193,10 @@ export function routingFeatures(frame: SiteFrame, state: RoutingMapState | null)
     if (line.points.length < 2) continue;
     add({ type: "LineString", coordinates: line.points.map(xy) }, { kind: "existing-line", line_id: line.id, color: EXISTING_LINE_COLOR, width: 3 });
   }
+  for (const line of state.referenceFavorites ?? []) {
+    if (line.points.length < 2) continue;
+    add({ type: "LineString", coordinates: line.points.map(xy) }, { kind: "existing-line", line_id: line.id, color: EXISTING_LINE_COLOR, width: 3, dashed: true });
+  }
   const drawingLine = state.mode === "existing_line";
   const preview = drawingLine && state.cursor && state.draft.length ? [...state.draft, state.cursor] : state.draft;
   if (preview.length > 1) add({ type: "LineString", coordinates: preview.map(xy) },
@@ -270,6 +275,7 @@ function sameGeometry(a: RoutingMapState | null, b: RoutingMapState | null): boo
   if (a.reference !== b.reference || a.clusters !== b.clusters || a.inspectedCluster !== b.inspectedCluster) return false;
   if (!sameItems(a.regions, b.regions, (left, right) => left.id === right.id && left.index === right.index && left.kind === right.kind && left.points === right.points)) return false;
   if (!sameItems(a.existingLines ?? [], b.existingLines ?? [], (left, right) => left.id === right.id && left.points === right.points)) return false;
+  if (!sameItems(a.referenceFavorites ?? [], b.referenceFavorites ?? [], (left, right) => left.id === right.id && left.points === right.points)) return false;
   const drawLine = a.mode === "existing_line";
   if (drawLine !== (b.mode === "existing_line") || (drawLine && a.draft.length > 0 && !samePoint(a.cursor, b.cursor))) return false;
   if (!sameItems(a.draft, b.draft, samePoint) || (a.draft.length > 1 && routingRegionKind(a.mode) !== routingRegionKind(b.mode))) return false;
@@ -339,7 +345,9 @@ export function syncRoutingLayer(map: Map, frame: SiteFrame, state: RoutingMapSt
       paint: { "fill-color": ["get", "color"], "fill-opacity": ["coalesce", ["get", "fill_opacity"], .18] } });
     map.addLayer({ id: "routing-boundaries", source: "routing", type: "line", filter: BOUNDARY_FILTER,
       paint: { "line-color": ["get", "color"], "line-width": ["coalesce", ["get", "boundary_width"], ["case", ["==", ["get", "kind"], "existing-line"], 3, 1.5]],
-        "line-opacity": ["coalesce", ["get", "boundary_opacity"], 1] } });
+        "line-opacity": ["coalesce", ["get", "boundary_opacity"], 1],
+        // 虚线收藏与其他边界共用一层，点选和橡皮擦命中不变；[1, 0] 即实线。
+        "line-dasharray": ["case", ["==", ["get", "dashed"], true], ["literal", [2, 1.5]], ["literal", [1, 0]]] } });
     map.addLayer({ id: "routing-trial-move", source: "routing", type: "line", filter: ["==", ["get", "kind"], "trial-displacement"],
       paint: { "line-color": "#fff", "line-width": 2.5, "line-dasharray": [2, 2] } });
     map.addLayer({ id: "routing-zone-highlight", source: "routing", type: "line", filter: ["==", ["get", "region_id"], ""],

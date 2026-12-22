@@ -117,6 +117,12 @@ class RouteFavoriteInfo(BaseModel):
     experiment_id: str | None
     route_id: str | None
     geometry_hash: str | None
+    as_existing_line: bool
+
+
+class RouteFavoriteUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    as_existing_line: StrictBool
 
 
 class RouteFavoriteDetail(RouteFavoriteInfo):
@@ -174,6 +180,15 @@ def create_favorite(scene_id: str, payload: RouteFavoriteCreate, request: Reques
             raise HTTPException(422, detail={"code": "invalid_route", "message": str(exc)}) from exc
         return request.app.state.route_favorite_repository.create(
             scene_id, points, experiment_id=payload.experiment_id, route_id=payload.route_id, geometry_hash=digest, snapshot=snapshot)
+
+
+@router.patch("/{favorite_id}", response_model=RouteFavoriteInfo)
+def update_favorite(scene_id: str, favorite_id: str, payload: RouteFavoriteUpdate, request: Request):
+    with _writable_scene(scene_id):
+        record = request.app.state.route_favorite_repository.set_existing_line(scene_id, favorite_id, payload.as_existing_line)
+    if record is None:
+        raise HTTPException(404, detail={"code": "favorite_not_found", "message": "收藏线路不存在"})
+    return record
 
 
 @router.delete("/{favorite_id}", status_code=204)

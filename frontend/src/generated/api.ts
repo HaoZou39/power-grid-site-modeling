@@ -1282,7 +1282,8 @@ export interface paths {
         delete: operations["delete_favorite_api_v1_scenes__scene_id__route_favorites__favorite_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Update Favorite */
+        patch: operations["update_favorite_api_v1_scenes__scene_id__route_favorites__favorite_id__patch"];
         trace?: never;
     };
 }
@@ -1810,7 +1811,7 @@ export interface components {
             report: components["schemas"]["FavoriteRouteReport"];
             /** Parameters */
             parameters?: {
-                [key: string]: number | string | components["schemas"]["CheckpointSpan"] | components["schemas"]["TerrainOptions"] | {
+                [key: string]: number | string | components["schemas"]["CheckpointSpan"] | components["schemas"]["TerrainOptions"] | components["schemas"]["RoutingRelaxation"] | {
                     [key: string]: number[];
                 } | {
                     [key: string]: {
@@ -2938,6 +2939,8 @@ export interface components {
             route_id: string | null;
             /** Geometry Hash */
             geometry_hash: string | null;
+            /** As Existing Line */
+            as_existing_line: boolean;
             snapshot: components["schemas"]["FavoriteSnapshot"] | null;
         };
         /** RouteFavoriteInfo */
@@ -2958,6 +2961,13 @@ export interface components {
             route_id: string | null;
             /** Geometry Hash */
             geometry_hash: string | null;
+            /** As Existing Line */
+            as_existing_line: boolean;
+        };
+        /** RouteFavoriteUpdate */
+        RouteFavoriteUpdate: {
+            /** As Existing Line */
+            as_existing_line: boolean;
         };
         /** RoutingEditDeleteRequest */
         RoutingEditDeleteRequest: {
@@ -3259,6 +3269,20 @@ export interface components {
              *     }
              */
             flow_matching?: components["schemas"]["RoutingFlowMatchingConfig"];
+        };
+        /**
+         * RoutingRelaxation
+         * @description Search the largest common cap on highrise and road setbacks at which a quick probe connects.
+         *
+         *     The worker records the source task's values here and writes the cap it used into the two setback fields.
+         */
+        RoutingRelaxation: {
+            /** Source Experiment Id */
+            source_experiment_id: string;
+            /** Original Highrise Clearance M */
+            original_highrise_clearance_m?: number | null;
+            /** Original Road Setback M */
+            original_road_setback_m?: number | null;
         };
         /** RoutingSearchState */
         RoutingSearchState: {
@@ -6779,6 +6803,42 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_favorite_api_v1_scenes__scene_id__route_favorites__favorite_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scene_id: string;
+                favorite_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RouteFavoriteUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RouteFavoriteInfo"];
+                };
             };
             /** @description Validation Error */
             422: {

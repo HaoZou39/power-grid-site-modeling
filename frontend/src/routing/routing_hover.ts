@@ -101,10 +101,9 @@ export function nearestRoutingSpan(route: RoutingSolution, cursor: ScreenPoint, 
 export function routingHoverText(properties: Record<string, unknown>, state: RoutingMapState, frame: SiteFrame, spanIndex: number | null = null): string | null {
   const route = state.routes.find((item) => item.id === properties.route_id);
   const label = route && state.routeNumbers?.[route.id] ? `线路 ${state.routeNumbers[route.id]}` : "线路";
-  const stale = state.resultStale ? "\n线路指标属于修改前的配置" : "";
   if (properties.kind === "route" && route && routeMetricsPending(route)) {
     const k = formatFinite(routingMetricValue(route, "tortuosity_k"), 3) || "不可用";
-    return `${label}\n线路曲折系数 K ${k} · 投资预算待评价\n工程指标待重新评价${stale}`;
+    return `${label}\n线路曲折系数 K ${k} · 投资预算待评价\n工程指标待重新评价`;
   }
   if (properties.kind === "route" && route) {
     const o = route.objectives;
@@ -124,7 +123,7 @@ export function routingHoverText(properties: Record<string, unknown>, state: Rou
       ? [metric("既有线路影响带", existingLength, " m"), existingCount == null ? `既有线路平面交叉 ${lineCrossingText(route)}` : `既有线路平面交叉 ${existingCount} 次`]
         .filter(Boolean).join(" · ")
       : "";
-    return `${label}${route.is_feasible ? "" : " · 不可行"}\n${objectives[0]} · ${objectives[1]}\n${objectives.slice(2).filter(Boolean).join(" · ")}${existing ? `\n${existing}` : ""}${detail}${stale}`;
+    return `${label}${route.is_feasible ? "" : " · 不可行"}\n${objectives[0]} · ${objectives[1]}\n${objectives.slice(2).filter(Boolean).join(" · ")}${existing ? `\n${existing}` : ""}${detail}`;
   }
   if (properties.kind === "endpoint" && (properties.endpoint === "start" || properties.endpoint === "end")) {
     const point = state[properties.endpoint];
@@ -152,5 +151,5 @@ export function routingHoverText(properties: Record<string, unknown>, state: Rou
   const pending = routeMetricsPending(route);
   const detail = `${label} · ${tower.name}\n${pointText(tower, pending)}${fixedNote}`;
   if (pending) return `${detail}\n工程指标待重新评价`;
-  return `${detail}\n塔基高差 ${tower.relief ?? "—"} · 最大坡度 ${tower.slope ?? "—"}${stale}`;
+  return `${detail}\n塔基高差 ${tower.relief ?? "—"} · 最大坡度 ${tower.slope ?? "—"}`;
 }

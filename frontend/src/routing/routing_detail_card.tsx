@@ -67,7 +67,7 @@ export function RoutingDetailCard({ adjustmentPanel, positionRef, obstacles, pro
     </div>
     <div className="scheme-card-content" ref={contentRef}>
       {infeasible && <section className="hud-evaluation error routing-infeasibility" aria-label="线路不可行原因">
-        <strong>{state.resultStale ? "上次评价判定线路不可行" : "线路不可行"}</strong>
+        <strong>线路不可行</strong>
         {violationLines.length > 0
           ? <ul>{violationLines.map((line, index) => <li key={index}>{line}</li>)}</ul>
           : <p>这份评价报告没有记录具体原因。</p>}
@@ -93,7 +93,6 @@ export function RoutingDetailCard({ adjustmentPanel, positionRef, obstacles, pro
         </p>}
         <p className="tower-coordinates"><span>经度 {tower.longitude}</span><span>纬度 {tower.latitude}</span></p>
         {!pending && (!tower.elevation || !tower.relief || !tower.slope) && <p className="hud-note">— 表示暂无地形数据。</p>}
-        {state.resultStale && !pending && <p className="hud-evaluation">当前显示上次配置的结果。</p>}
         <details key={`${route.id}-${tower.number}`}><summary>更多指标</summary>
           {towerEngineeringDetails(route, tower.number - 1).map(line => <p key={line}>{line}</p>)}
           {routeMetrics}

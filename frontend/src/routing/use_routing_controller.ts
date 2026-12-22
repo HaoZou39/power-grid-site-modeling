@@ -148,8 +148,9 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   const liveEvaluation = useMemo(() => routingEvaluation(liveTask, sceneVersion), [liveTask, sceneVersion?.scene_revision, sceneVersion?.frame_id]);
   const liveEvaluationRef = useRef(liveEvaluation);
   liveEvaluationRef.current = liveEvaluation;
+  // 与服务端一致：只有已作为既有线路的收藏才会在评价自己的线路时被排除。
   const ownFavorites = useMemo(() => new Map(routeFavorites.favorites.flatMap(item =>
-    loadedExperimentId && item.experiment_id === loadedExperimentId && item.route_id ? [[item.route_id, FAVORITE_ROUTE_PREFIX + item.id] as const] : [])),
+    loadedExperimentId && item.as_existing_line && item.experiment_id === loadedExperimentId && item.route_id ? [[item.route_id, FAVORITE_ROUTE_PREFIX + item.id] as const] : [])),
     [routeFavorites.favorites, loadedExperimentId]);
   const defaults = useRef<Parameters<RoutingEdit["defaults"]>[0] | null>(null);
   const generation = useRef(new SolutionGeneration());
@@ -508,7 +509,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     start: edit.localPoint("start", frame), end: edit.localPoint("end", frame),
     checkpoint: edit.checkpoint ? { entry: edit.checkpointLocalPoint("entry", frame), exit: edit.checkpointLocalPoint("exit", frame) } : null,
     regions: manualRouting.map((region, index) => ({ ...region, index })).filter((region) => regionVisibility[region.kind]),
-    existingLines: edit.existingLines, cursor, draft,
+    existingLines: edit.existingLines, referenceFavorites: routeFavorites.references, cursor, draft,
     onSelectFavorite: (id: string) => {
       const favoriteId = id.slice(FAVORITE_ROUTE_PREFIX.length);
       const route = catalog.find((item) => routeFavorites.findFavorite(item)?.id === favoriteId);
@@ -522,7 +523,6 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     routeNumbers,
     towerRouteIds: undefined,
     towerEditRouteId, addingTowerRouteId, deletingTowerRouteId,
-    resultStale,
     towerRadius: Number(resultTask?.tower_radius_m ?? edit.values.tower_radius_m) || 0,
     onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onMoveTower, onAddTower, onDeleteTower, onEraseRoute: eraseRoute,
     onEraseRegion: removeRegion, onEraseExistingLine: removeExistingLine,
@@ -533,7 +533,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
       void favorites.remove(id);
     },
     onSelect: selectRoute, onDeselect: deselectRoute }) : null,
-  [frame, active, reference, pick, edit, manualRouting, catalog, regionVisibility, clusters.overlay, focus, sceneRegions, clusters.inspected, clusters.preview, clusters.work, clusters.toggle, busy, landuseBlocked, cursor, draft, front, routeNumbers, selectedId, compared, activePortfolio, resultTask, resultStale, towerEditRouteId, addingTowerRouteId, deletingTowerRouteId, onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onMoveTower, onAddTower, onDeleteTower, eraseRoute, removeRegion, removeExistingLine, selectRoute, deselectRoute]);
+  [frame, active, reference, pick, edit, routeFavorites.references, manualRouting, catalog, regionVisibility, clusters.overlay, focus, sceneRegions, clusters.inspected, clusters.preview, clusters.work, clusters.toggle, busy, landuseBlocked, cursor, draft, front, routeNumbers, selectedId, compared, activePortfolio, resultTask, towerEditRouteId, addingTowerRouteId, deletingTowerRouteId, onPick, onCursor, onPreviewStroke, onFinishStroke, onBoxClick, onBoxMove, onMoveEndpoint, onMoveTower, onAddTower, onDeleteTower, eraseRoute, removeRegion, removeExistingLine, selectRoute, deselectRoute]);
 
   const loadExperiment = useCallback(async (record: ExperimentRecord) => {
     if (!scene) throw new Error("当前场景没有有效网格。");

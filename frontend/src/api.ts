@@ -39,6 +39,9 @@ export function getRouteFavorite(sceneId: string, id: string, signal?: AbortSign
 export function createRouteFavorite(sceneId: string, points: LngLat[], snapshot: FavoriteSnapshot, source?: { experiment_id: string; route_id: string; geometry_hash?: string }): Promise<RouteFavorite> {
   return request(`/api/v1/scenes/${encodeURIComponent(sceneId)}/route-favorites`, { method: "POST", body: JSON.stringify({ points, snapshot, ...source }) });
 }
+export function setRouteFavoriteExistingLine(sceneId: string, id: string, asExistingLine: boolean): Promise<RouteFavorite> {
+  return request(`/api/v1/scenes/${encodeURIComponent(sceneId)}/route-favorites/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ as_existing_line: asExistingLine }) });
+}
 export function deleteRouteFavorite(sceneId: string, id: string): Promise<void> {
   return request(`/api/v1/scenes/${encodeURIComponent(sceneId)}/route-favorites/${encodeURIComponent(id)}`, { method: "DELETE" });
 }

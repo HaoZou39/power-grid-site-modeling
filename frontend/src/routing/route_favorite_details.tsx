@@ -67,7 +67,7 @@ function RouteFavoriteDetails({item}: {item: RouteFavorite}) {
       .then(result => { if (!abort.signal.aborted) setDetail(result); })
       .catch(reason => { if (!abort.signal.aborted) setError(reason instanceof Error ? reason.message : String(reason)); });
     return () => abort.abort();
-  }, [item, attempt]);
+  }, [item.scene_id, item.id, item.points, item.geometry_hash, attempt]);
   return <>
     {error ? <p role="alert">{error} <button type="button" onClick={() => setAttempt(attempt + 1)}>重新读取属性</button></p>
       : !detail ? <p role="status">正在读取工程属性…</p>
@@ -94,7 +94,12 @@ export function RouteFavoritesList({favorites, readOnly}: {favorites: ReturnType
           收藏线路 {index + 1}{outside ? "（当前范围外）" : ""}
         </button>
         {open && <>
-          <p className="hud-note">已永久保存 · 作为既有输电线路参与后续计算</p>
+          <p className="hud-note">已永久保存 · {item.as_existing_line ? "作为既有输电线路参与后续计算" : "地图上画虚线，不参与约束"}</p>
+          <label className="hud-check">
+            <input type="checkbox" checked={item.as_existing_line} disabled={locked}
+              onChange={event => void favorites.setExistingLine(item.id, event.target.checked)} />
+            作为既有输电线路参与选线和重评
+          </label>
           <RouteFavoriteDetails item={item} />
           <div className="hud-actions">
             <button type="button" disabled={locked} onClick={() => favorites.confirmDelete

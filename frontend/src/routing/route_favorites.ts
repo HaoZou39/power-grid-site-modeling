@@ -6,7 +6,7 @@ import { isIcingMultipliers, type IcingMultipliers } from "./icing_pricing.js";
 import { isIcingThresholds, isTerrainOptions, type TerrainOptions, type IcingThresholds } from "./routing_engineering.js";
 
 export const FAVORITE_ROUTE_PREFIX = "favorite-route:";
-export type RouteFavorite = { id: string; scene_id: string; points: LngLat[]; created_at: string; experiment_id?: string | null; route_id?: string | null; geometry_hash?: string | null; updated_at?: string | null };
+export type RouteFavorite = { id: string; scene_id: string; points: LngLat[]; created_at: string; experiment_id?: string | null; route_id?: string | null; geometry_hash?: string | null; updated_at?: string | null; as_existing_line: boolean };
 type Checkpoint = {entry: LngLat; exit: LngLat};
 // Setbacks the source task used before the worker capped them.
 export type RelaxationRecord = {source_experiment_id: string; original_highrise_clearance_m: number; original_road_setback_m: number};
@@ -56,5 +56,5 @@ export function sameFavoriteGeometry(a: readonly LngLat[], b: readonly LngLat[])
 }
 export function localFavorite(favorite: RouteFavorite, frame: SiteFrame) {
   const points = favorite.points.map((point) => frame.lngLatToLocal(point));
-  return { id: FAVORITE_ROUTE_PREFIX + favorite.id, points, outside: points.some((point) => !frame.inside(point)) };
+  return { id: FAVORITE_ROUTE_PREFIX + favorite.id, points, outside: points.some((point) => !frame.inside(point)), asExistingLine: favorite.as_existing_line };
 }

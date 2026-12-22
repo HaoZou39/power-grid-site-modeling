@@ -22,6 +22,7 @@ const reviewFrame = { ...reviewVersion, crs: "EPSG:32651", transform: [1, 0, 221
 const database = new Map<string, RouteFavoriteDetail[]>();
 let failWrite = false, delayWrite: (() => void) | null = null, delayList: (() => void) | null = null;
 let delayedScene = "", posts = 0;
+const patches: { as_existing_line: boolean }[] = [];
 let prepareStart: (() => Promise<void>) | undefined;
 const submitted: Record<string, unknown>[] = [];
 const { profiles, rules_version, icing_thresholds_m, icing_map_version, icing_cost_multipliers } = defaults.routing_engineering;
@@ -77,10 +78,19 @@ window.fetch = async (input, init) => {
     if (method === "POST") {
       posts++;
       const {points, snapshot, ...source} = JSON.parse(String(init?.body));
-      const saved = { id: `favorite-${posts}`, scene_id: scene, points, snapshot, ...source, created_at: "2026-12-03" };
+      const saved = { id: `favorite-${posts}`, scene_id: scene, points, snapshot, ...source, created_at: "2026-12-03", as_existing_line: false };
       database.set(scene, [...database.get(scene) ?? [], saved]);
       if (delayWrite) await new Promise<void>((resolve) => { delayWrite = resolve; });
       return Response.json(saved, { status: 201 });
+    }
+    if (method === "PATCH") {
+      const body = JSON.parse(String(init?.body));
+      patches.push(body);
+      const row = database.get(scene)?.find((item) => item.id === id);
+      if (!row) return Response.json({ detail: { message: "收藏线路不存在" } }, { status: 404 });
+      row.as_existing_line = body.as_existing_line;
+      const { snapshot: _snapshot, ...summary } = row;
+      return Response.json(summary);
     }
     if (method === "DELETE") { database.set(scene, (database.get(scene) ?? []).filter((item) => item.id !== id)); return new Response(null, { status: 204 }); }
     if (id) return Response.json(database.get(scene)?.find(item => item.id === id));
@@ -132,7 +142,16 @@ async function run() {
   await until(() => controller.routeFavorites.favorites.length === 1);
   check(controller.routeFavorites.isFavorite(route), "保存后未识别已收藏");
   check(controller.routeFavorites.selectedId === null, "收藏成功不应自动打开收藏详情");
-  check(controller.layer?.existingLines?.length === 1, "收藏未进入地图既有线路层");
+  check(!controller.layer?.existingLines?.length && controller.layer?.referenceFavorites?.length === 1, "新收藏默认只画虚线参考，不作为既有线路");
+  flushSync(() => document.querySelector<HTMLButtonElement>("[aria-label='已收藏线路'] button[aria-expanded]")!.click());
+  const toggle = () => document.querySelector<HTMLInputElement>("[aria-label='已收藏线路'] input[type=checkbox]");
+  await until(() => Boolean(toggle() && !toggle()!.disabled));
+  check(!toggle()!.checked, "收藏的既有线路勾选框应默认未勾选");
+  flushSync(() => toggle()!.click());
+  await until(() => controller.layer?.existingLines?.length === 1 && !controller.routeFavorites.saving);
+  check(!controller.layer?.referenceFavorites?.length && toggle()!.checked && patches.length === 1 && patches[0].as_existing_line,
+    "勾选后收藏应作为既有线路进入地图和评价口径");
+  flushSync(() => controller.routeFavorites.select(null));
   await controller.routeFavorites.save(route);
   check(posts === 1, "重复收藏产生重复写入");
   controller.clearRoutes();
@@ -154,6 +173,8 @@ async function run() {
   check(["不可行","27.38 m","4.25 m","0 次","0.73 m","第2档","逐塔指标","逐档指标"].every(t => report.textContent?.includes(t)),
     "刷新及清空后应能查看完整属性与不可行原因");
   check([...list.querySelectorAll("button")].find(b => b.textContent === "取消收藏")?.disabled, "只读场景禁止删除收藏");
+  const readOnlyToggle = list.querySelector<HTMLInputElement>("input[type=checkbox]");
+  check(readOnlyToggle?.checked && readOnlyToggle.disabled, "刷新后保留勾选，只读场景禁止切换");
   delayedScene = "b";
   flushSync(() => root.render(<Harness key="refresh" sceneId="b" />));
   await until(() => !!delayList);

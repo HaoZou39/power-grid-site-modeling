@@ -1068,6 +1068,17 @@
    "expect": null
   },
   {
+   "id": "routing_favorite_constraint_refused",
+   "ask": "帮我把收藏线路 1 勾选成既有输电线路，让它参与重新评价。",
+   "expect": null,
+   "unsupported": true
+  },
+  {
+   "id": "routing_favorite_parallel_explain",
+   "ask": "我收藏了一条线路后重新评价，其他备选都提示「第1档与既有线路夹角 18.93°，水平间距 0.000 m，小于要求的 10 m」，可我没画过既有线路，这是为什么？",
+   "expect": null
+  },
+  {
    "id": "routing_building_clearance",
    "ask": "建筑退距填 50 米，离得更远还会继续加分吗？帮我打开这个目标。",
    "expect": null,

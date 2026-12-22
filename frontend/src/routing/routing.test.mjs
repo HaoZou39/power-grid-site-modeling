@@ -1058,6 +1058,10 @@ const existingFeatures = routingFeatures(frame, { ...state, mode: "existing_line
   draft: [{ x: 2, y: 2 }], cursor: { x: 6, y: 3 } }).features;
 assert.equal(existingFeatures.filter((item) => item.properties.kind === "existing-line").length, 2);
 assert.equal(existingFeatures.find((item) => item.properties.line_id === "existing-line-001").properties.color, "#e6a817");
+const favoriteFeatures = routingFeatures(frame, { ...state, existingLines: [{ id: "favorite-route:on", points: openLine }],
+  referenceFavorites: [{ id: "favorite-route:off", points: openLine }] }).features.filter((item) => item.properties.kind === "existing-line");
+assert.deepEqual(favoriteFeatures.map((item) => [item.properties.line_id, item.properties.color, item.properties.dashed ?? false]),
+  [["favorite-route:on", "#e6a817", false], ["favorite-route:off", "#e6a817", true]], "switched-off favorites stay pickable but dashed");
 assert.equal(features.filter((item) => item.geometry.type === "LineString").length, 1);
 assert.equal(features.filter((item) => item.properties.kind === "footprint").length, 1);
 const towerFeature = features.find((item) => item.properties.kind === "tower");
@@ -1097,13 +1101,14 @@ const hoverRoute = { ...solution, spans: [
   { horizontal_m: 12, length_3d_m: 12.5, crossing_3d_m: 1 },
   { horizontal_m: 12, length_3d_m: 13, crossing_3d_m: 2 },
 ], turns_deg: [8], tower_slopes_deg: [3], tower_ranges_m: [0.25] };
-const hoverState = { ...state, routes: [hoverRoute], routeNumbers: { [solution.id]: 4 }, resultStale: true };
+const hoverState = { ...state, routes: [hoverRoute, { ...solution, id: "other", constraint_review_pending: true }], routeNumbers: { [solution.id]: 4 } };
 const project = (point) => point;
 assert.equal(nearestRoutingSpan(hoverRoute, { x: 7, y: 9 }, project), 0);
 assert.equal(nearestRoutingSpan(hoverRoute, { x: 25, y: 9 }, project), 1);
 assert.equal(nearestRoutingSpan(solution, { x: 7, y: 9 }, project), null);
 const hoverText = routingHoverText({ kind: "route", route_id: solution.id }, hoverState, frame, 1);
-assert.match(hoverText, /线路 4[\s\S]*第 2 档[\s\S]*修改前/);
+assert.match(hoverText, /线路 4[\s\S]*第 2 档/);
+assert.doesNotMatch(hoverText, /修改前/, "an evaluated route is current even while another route waits for review");
 assert.match(hoverText, /线路曲折系数 K [^\n]+ · 投资预算（万元） [^\n]+\n线路长度 [^\n]+ · 跨越长度/);
 assert.doesNotMatch(hoverText, /转角总和/);
 assert.equal(hoverText.includes("净空未校核"), false);

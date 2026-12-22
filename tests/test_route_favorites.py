@@ -32,6 +32,7 @@ def test_api_persistence_duplicate_validation_and_isolation(tmp_path, monkeypatc
     created = client.post(url, json=body)
     assert created.status_code == 201, created.text
     saved = created.json()
+    assert saved["as_existing_line"] is False
     assert client.post(url, json=body).json() == saved
     reopened = TestClient(create_app(favorite_db_path=database, redis_url=""))
     assert reopened.get(url).json() == [saved]
@@ -42,8 +43,14 @@ def test_api_persistence_duplicate_validation_and_isolation(tmp_path, monkeypatc
     assert reopened.delete(url + "/missing").status_code == 404
     (scene / "scene.json").write_text(json.dumps({"read_only": True}))
     assert reopened.delete(url + "/" + saved["id"]).status_code == 409
+    assert reopened.patch(url + "/" + saved["id"], json={"as_existing_line": True}).status_code == 409
     assert reopened.get(url).json() == [saved]
     (scene / "scene.json").unlink()
+    assert reopened.patch(url + "/missing", json={"as_existing_line": True}).status_code == 404
+    assert reopened.patch(url + "/" + saved["id"], json={"as_existing_line": "yes"}).status_code == 422
+    switched = reopened.patch(url + "/" + saved["id"], json={"as_existing_line": True})
+    assert switched.status_code == 200 and switched.json() == {**saved, "as_existing_line": True}
+    assert client.post(url, json=body).json()["as_existing_line"] is True
     assert reopened.delete(url + "/" + saved["id"]).status_code == 204
     assert client.get(url).json() == []
 
@@ -56,6 +63,8 @@ def test_snapshot_replaces_deleted_favorites_and_matches_manual_calculation(tmp_
     saved = repository.create(task.scene_name, points_for(base.frame, geometry))
     manual = {"id": "manual", "points": [[3, 4], [28, 4]]}
     config = {**task.model_dump(mode="json"), "existing_power_lines": [manual]}
+    assert with_route_favorites(config, repository)["existing_power_lines"] == [manual]
+    repository.set_existing_line(task.scene_name, saved["id"], True)
     snapshot = with_route_favorites(config, repository)
     assert snapshot["existing_power_lines"][0] == manual
     favorite_line = snapshot["existing_power_lines"][1]
@@ -74,6 +83,9 @@ def test_snapshot_replaces_deleted_favorites_and_matches_manual_calculation(tmp_
     assert report_a["existing_line_crossing_count"] == report_b["existing_line_crossing_count"]
     assert report_a["existing_line_crossing_length_m"] == pytest.approx(report_b["existing_line_crossing_length_m"])
     assert len(with_route_favorites(snapshot, repository)["existing_power_lines"]) == 2
+    repository.set_existing_line(task.scene_name, saved["id"], False)
+    assert with_route_favorites(snapshot, repository)["existing_power_lines"] == [manual]
+    repository.set_existing_line(task.scene_name, saved["id"], True)
     repository.delete(task.scene_name, saved["id"])
     assert with_route_favorites(snapshot, repository)["existing_power_lines"] == [manual]
     assert len(snapshot["existing_power_lines"]) == 2
@@ -82,8 +94,10 @@ def test_snapshot_replaces_deleted_favorites_and_matches_manual_calculation(tmp_
 def test_outside_favorite_is_retained_and_rejects_submission(tmp_path, monkeypatch):
     task, _ = routing_task(tmp_path, monkeypatch)
     repository = RouteFavoriteRepository(tmp_path / "favorites.sqlite3")
-    repository.create(task.scene_name, [{"lng": 0, "lat": 0}, {"lng": 1, "lat": 1}])
-    with pytest.raises(ValueError, match="收藏线路超出"):
+    outside = repository.create(task.scene_name, [{"lng": 0, "lat": 0}, {"lng": 1, "lat": 1}])
+    assert with_route_favorites(task.model_dump(mode="json"), repository)["existing_power_lines"] == []
+    repository.set_existing_line(task.scene_name, outside["id"], True)
+    with pytest.raises(ValueError, match="收藏超出当前场景范围"):
         with_route_favorites(task.model_dump(mode="json"), repository)
     assert len(repository.list_for_scene(task.scene_name)) == 1
 
@@ -95,6 +109,7 @@ def test_jobs_and_save_api_capture_server_favorites(tmp_path, monkeypatch):
     app = create_app(experiment_root=runs, favorite_db_path=tmp_path / "favorites.sqlite3", redis_url="")
     favorite = app.state.route_favorite_repository.create(task.scene_name,
         points_for(make_problem().frame, [[2, 16], [30, 16]]), experiment_id="source", route_id="route")
+    app.state.route_favorite_repository.set_existing_line(task.scene_name, favorite["id"], True)
     client = TestClient(app)
     created = client.post("/api/v1/jobs", json={"plugin_id": "routing.nsga2", "config": {**task.model_dump(mode="json"), "voltage_kv": 110, "icing_return_period_years": 30}})
     assert created.status_code == 202, created.text
@@ -120,6 +135,13 @@ def test_jobs_and_save_api_capture_server_favorites(tmp_path, monkeypatch):
     assert review.status_code == 202, review.text
     assert review.json()["config"]["existing_power_lines"] == frozen["existing_power_lines"]
     assert review.json()["config"]["expected_revision"] == version["scene_revision"]
+    from plugins.routing_reevaluation_plugin import ReevaluateRoutesConfig
+    repository = app.state.route_favorite_repository
+    repository.set_existing_line(task.scene_name, favorite["id"], False)
+    # A switched-off favorite leaves the constraint snapshot but still follows its own route's edits.
+    off = with_route_favorites(review.json()["config"], repository, ReevaluateRoutesConfig)
+    assert not any(line["id"].startswith(PREFIX) for line in off["existing_power_lines"])
+    assert off["favorite_line_by_route"] == {"route": PREFIX + favorite["id"]}
     app.state.route_favorite_repository.delete(task.scene_name, favorite["id"])
     reviewed = app.state.job_service.get_job(review.json()["job_id"]).config
     assert reviewed["favorite_line_by_route"] == {"route": PREFIX + favorite["id"]}
@@ -224,7 +246,7 @@ def test_legacy_database_recovers_only_matching_source_and_variant(tmp_path, mon
             conn.execute("INSERT INTO route_favorites VALUES (?,?,?,?,?,?)", (key, scene.name, json.dumps(points), "old", exp, original["id"] if exp else None))
     url = f"/api/v1/scenes/{scene.name}/route-favorites"
     client = TestClient(create_app(experiment_root=root, favorite_db_path=db))
-    assert len(client.get(url).json()) == 5
+    assert [row["as_existing_line"] for row in client.get(url).json()] == [False] * 5
     for key in ["wrong", "missing", "unbound"]:
         assert client.get(url + "/" + key).json()["snapshot"] is None
     recovered = client.get(url + "/match").json()["snapshot"]
