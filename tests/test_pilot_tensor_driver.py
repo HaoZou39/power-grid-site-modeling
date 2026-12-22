@@ -89,6 +89,36 @@ def test_tensor_initialization_caps_cpu_seeds_and_expands_on_device(device):
     assert stats["initial_unique_population"] + stats["initial_reused_slots"] == config.popsize
 
 
+def test_new_survivors_count_distinct_routes_not_filler_slots(monkeypatch):
+    from algorithms.routing.pilot_reference import tensor_driver
+    from modeling.routing.tensor_types import TowerBatch
+    from modeling.routing.types import Route
+
+    initial = Route([[15., 12.]])
+    child = Route([[15., 8.]])
+    fresh = Route([[10., 8.], [19., 8.]])
+
+    def start(population, bounds, state, window, select, generate):
+        return state.score(TowerBatch.from_routes([initial] * 4, state.device), window)
+
+    def generate(first, second, bounds, state, window, **kwargs):
+        route = child if len(first) == 4 else fresh
+        return state.score(TowerBatch.from_routes([route] * len(first), state.device), window)
+
+    def build(host, bounds, window, count, **kwargs):
+        return [host.score(fresh, window) for _ in range(count)]
+
+    monkeypatch.setattr(tensor_driver, "_expand_initial_population", start)
+    monkeypatch.setattr(tensor_driver, "offspring", generate)
+    monkeypatch.setattr(tensor_driver, "build_population", build)
+    config = full_config(["cpu"], generations=1)
+    result = routing_search(routed_problem(), config)
+    stats = result.execution["pilot_initialization"]
+    assert stats["population_dedup_fills"] == 2
+    assert sum(stats["final_population_sources"].values()) == 4
+    assert (stats["global_new_survivors"], sum(stats["new_survivor_sources"].values())) == (1, 2)
+
+
 def test_processed_seed_modes_do_not_run_hybrid_expansion(monkeypatch):
     from algorithms.routing.pilot_reference import tensor_driver
 

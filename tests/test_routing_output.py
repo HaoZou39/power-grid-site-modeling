@@ -145,6 +145,36 @@ def test_similar_front_does_not_hide_any_objective_extreme():
     np.testing.assert_array_equal(values[kept].min(0), values.min(0))
 
 
+def test_recovered_route_counts_once_and_does_not_inflate_main_search_speed(tmp_path, monkeypatch):
+    from algorithms.routing import reference_search, search
+    from algorithms.routing.types import RoutingResult
+
+    def no_solution(*args, **kwargs):
+        return RoutingResult([], [], [], 20, 1, 2, 2, [], "generation_limit", 2, 4,
+                             execution={"phase_evaluations": {"initialization": 4, "offspring": 16}})
+
+    def proposals(engine, limits, seed, check):
+        p = engine.problem
+        return [np.vstack((p.start, [15., 7.], p.end))], []
+
+    monkeypatch.setattr(search, "routing_search", no_solution)
+    monkeypatch.setattr(reference_search, "proposals", proposals)
+    task, scene = routing_task(tmp_path, monkeypatch, max_span_m=15., building_clearance_filter_m=2.)
+    land = np.zeros((32, 32), dtype=np.int32)
+    land[10, 15] = 2
+    np.save(scene / "landuse_1m.npy", land)
+    output = launch_routing_run(task, lambda *_: None, output_root=tmp_path / "runs")
+    summary = json.loads((output / "run_summary.json").read_text(encoding="utf-8"))
+    details = summary["execution_details"]
+    assert summary["stop_reason"] == "reference_recovered"
+    assert details["reference_search"]["evaluated"] == 2
+    assert summary["three_mode_counts"]["filtered"] == 1
+    assert sum(details["phase_evaluations"].values()) == summary["evaluation_count"] == 21
+    assert details["phase_evaluations"]["reference_recovered"] == 1
+    timings = summary["timings"]
+    assert timings["evaluations_per_search_second"] * timings["search_and_validation_s"] == pytest.approx(20)
+
+
 def test_plugin_publishes_certified_empty_routing_result(tmp_path, monkeypatch):
     from plugins.routing_plugin import RoutingPlugin
 

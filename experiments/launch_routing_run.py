@@ -320,6 +320,7 @@ def _launch_routing_run(task, reporter, output_root, routing_search, thread_repo
                 lambda progress, stage, message: reporter(.2 + .7 * progress, stage, message), **flow_inputs)
         result.execution.update(requested_cpu_threads=task.algorithm.cpu_threads, **thread_report())
         search_s = time.perf_counter() - search_started
+        search_evaluations = result.evaluation_count
         if relaxation is None:
             from algorithms.routing.reference_search import search_references
             from config.project_config import load_default_config
@@ -334,7 +335,7 @@ def _launch_routing_run(task, reporter, output_root, routing_search, thread_repo
             timings={"snapshot_s": snapshot_s, "context_s": context_s, "search_and_validation_s": search_s,
                      "reference_search_s": result.execution.get("reference_search", {}).get("elapsed_s", 0.),
                      "relaxation_s": sum(level["elapsed_s"] for level in relaxation["levels"]) if relaxation else 0.,
-                     "evaluations_per_search_second": result.evaluation_count / search_s}, reporter=reporter,
+                     "evaluations_per_search_second": search_evaluations / search_s}, reporter=reporter,
             relaxation=relaxation)
         if relaxation is not None:
             reporter(.98, "report", "正在按原退距复核每条线路")

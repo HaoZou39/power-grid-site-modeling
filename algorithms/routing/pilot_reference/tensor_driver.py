@@ -65,8 +65,9 @@ def _host_candidates(population, state):
             for index in population.ids.cpu().tolist()]
 
 
-def _unique_population_size(population, state):
-    return len({state.budget.records[index][0].towers.tobytes() for index in population.ids.cpu().tolist()})
+def _route_keys(ids, state):
+    # Repeated evaluations of the same tower sequence can have different IDs.
+    return dict.fromkeys(state.budget.records[index][0].towers.tobytes() for index in ids.cpu().tolist())
 
 
 def _expand_initial_population(population, bounds, state, window, select, generate):
@@ -88,7 +89,7 @@ def _expand_initial_population(population, bounds, state, window, select, genera
     expanded = select(TensorPopulation.concatenate([population, children]))
     evaluations = len(state.budget.records) - before
     state.count("initial_gpu_expansion_evaluations", evaluations)
-    unique = _unique_population_size(expanded, state)
+    unique = len(_route_keys(expanded.ids, state))
     state.diagnostics.update(
         initial_gpu_expansion_requested=requested,
         initial_gpu_expansion_reuses=int(state.diagnostics.get("evaluated_offspring_reuses", 0)) - before_reuses,
@@ -154,7 +155,7 @@ def _inject(population, bounds, state, select, old_routes, old_survival, fresh_b
     state.host.adapter.global_rrt["select_s"] += time.perf_counter() - started
     known = inherited_survival(population.routes, torch.ones(len(population), device=state.device, dtype=torch.long),
                                result.routes, state.config.gpu_memory_budget_mib)
-    state.count("global_new_survivors", (known == 0).sum())
+    state.count("global_new_survivors", len(_route_keys(result.ids[known == 0], state)))
     state.count("global_evaluations", window.used)
     return result
 
@@ -287,8 +288,8 @@ def evolve(evaluator, config, initial, budget, rng, report, *, fresh_builder=Non
             inherited = inherited_survival(old_routes, old_survival, population.routes, config.gpu_memory_budget_mib)
             survival = inherited + 1
             totals = state.diagnostics.setdefault("new_survivor_sources", {})
-            for candidate in _host_candidates(population.take(inherited == 0), state):
-                origin = state.host.origins[candidate.key]
+            for key in _route_keys(population.ids[inherited == 0], state):
+                origin = state.host.origins[key]
                 totals[origin] = totals.get(origin, 0)+1
             budget.completed_generations = generation
             report("evolution", f"PILOT 张量 {engine.device} 第 {generation}/{config.max_generations} 代，已评价 {len(budget.records)} 次")

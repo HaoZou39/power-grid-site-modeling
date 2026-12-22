@@ -4,6 +4,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from algorithms.routing.clearance_screen import clearance_front
 from algorithms.routing.reference_search import search_references
 from algorithms.routing.types import RoutingResult
 from config.project_config import load_default_config
@@ -76,7 +77,19 @@ def test_barrier_can_only_return_diagnostic_contacts_and_verified_new_endpoint_c
 def test_actual_solution_discovered_in_references_goes_to_official_results():
     result = run(make_problem())
     assert result.published_indices and result.evaluations[result.published_indices[0]].is_feasible
+    assert result.execution["phase_evaluations"] == {"reference_recovered": 1}
     assert not result.references
+
+
+def test_checkpoint_recovery_counts_the_full_search_before_promotion():
+    p = replace(make_problem(), checkpoint=(np.array([11., 8.]), np.array([22., 8.])))
+    result = empty()
+    result.evaluation_count = 12
+    result.execution["checkpoint"] = {"no_route_message": "no combination"}
+    run(p, result)
+    assert result.execution["phase_evaluations"] == {"checkpoint_search": 12, "reference_recovered": 1}
+    assert result.evaluation_count == 13
+    assert "no_route_message" not in result.execution["checkpoint"]
 
 
 def test_only_failing_a_presentation_threshold_does_not_start_reference_search():
@@ -111,4 +124,72 @@ def test_checkpoint_pair_is_preserved_and_its_special_span_never_blames_the_user
         i = next(i for i, tower in enumerate(route.towers) if np.array_equal(tower, cp[0]))
         np.testing.assert_array_equal(route.towers[i+1], cp[1])
         assert item.evaluation.spans[i+1]["checkpoint_exempt"]
+
+
+def recovery_problem(clearance):
+    land = np.zeros((32, 32), dtype=int)
+    land[10, 15] = 2
+    return replace(make_problem(landuse=land, constraints=RoutingConstraints(15, .4, 90, 0, 0)),
+                   building_clearance_filter_m=clearance)
+
+
+def test_recovery_continues_until_a_line_also_passes_clearance():
+    p = recovery_problem(2.)
+    result = run(p, sampling_rounds=2, graph_nodes=120)
+    front, _, passing = clearance_front(result, RouteEvaluator(p), 8)
+    assert passing == 1 and list(front) == result.published_indices == [0]
+    assert not result.references and result.execution["reference_search"]["sampling_rounds"] == 1
+
+
+def test_recovery_keeps_a_hard_feasible_route_even_if_the_display_filter_is_stricter():
+    p = recovery_problem(50.)
+    result = run(p, sampling_rounds=1)
+    assert result.execution["reference_search"]["sampling_rounds"] == 1
+    np.testing.assert_array_equal(result.routes[0].towers, [[15., 8.]])
+    assert not result.references
+    assert result.published_indices and result.evaluations[result.published_indices[0]].is_feasible
+    front, _, passing = clearance_front(result, RouteEvaluator(p), 8)
+    assert len(front) == 0 and passing == 0
+
+
+def test_recovery_keeps_first_hard_feasible_line_on_timeout(monkeypatch):
+    from algorithms.routing import reference_search
+
+    now = 0.
+
+    def expire(engine, limits, seed, check):
+        nonlocal now
+        now += limits.max_seconds
+        check()
+        pytest.fail("the original deadline must still apply")
+
+    monkeypatch.setattr(reference_search, "perf_counter", lambda: now)
+    monkeypatch.setattr(reference_search, "proposals", expire)
+    p = recovery_problem(2.)
+    result = run(p)
+    stats = result.execution["reference_search"]
+    assert stats["timed_out"] and stats["recovered"]
+    assert result.published_indices == [0] and not result.references
+    np.testing.assert_array_equal(result.routes[0].towers, [[15., 8.]])
+    assert clearance_front(result, RouteEvaluator(p), 8)[2] == 0
+
+
+def test_highrise_clearance_shortfall_wins_over_direct_contact():
+    wall = [[[12, 0], [18, 0], [18, 28], [12, 28]]]
+    p = make_problem(no_cross_zones=wall)
+    p = replace(p, building_cluster_zones=p.no_cross_zones, building_cluster_ids=("building",),
+                engineering_rules_version=1, highrise_clearance_m=5.)
+    result = run(p, sampling_rounds=1, graph_nodes=240)
+    near = [ref.profile for ref in result.references if not ref.endpoint]
+    assert near and all(profile.severe_count == 0 for profile in near)
+    assert any(d["kind"] == "highrise_clearance" and d["gap_m"] > 0 for d in near[0].details)
+
+
+def test_heading_repair_finds_the_non_turning_detour():
+    from scipy.sparse import csr_matrix
+    from algorithms.routing.reference_graph import _directed_path
+    xy = np.array([[0., 0.], [8., 1.], [4., 5.], [2., 10.]])
+    # The cheap connection via point 1 doubles back. Only point 2 meets a 70° limit.
+    graph = csr_matrix([[0., 1., 2., 0.], [1., 0., 0., 1.], [2., 0., 0., 2.], [0., 1., 2., 0.]])
+    assert _directed_path(graph, xy, 0, 3, RoutingConstraints(15, .4, 70, 0, 0)) == [0, 2, 3]
 

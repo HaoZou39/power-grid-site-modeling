@@ -64,8 +64,9 @@ def _key(item):
 
 def _diverse(lines, limit):
     chosen = {}
-    for item in sorted(lines, key=_key):
-        if chosen and item.profile.severe_count and not next(iter(chosen.values())).profile.severe_count:
+    ordered = sorted(lines, key=_key)
+    for item in ordered:
+        if item.profile.severe_count and not ordered[0].profile.severe_count:
             break
         chosen.setdefault(item.profile.kinds, item)
         if len(chosen) == limit:
@@ -80,14 +81,17 @@ def _promote(result, item, elapsed):
     result.evaluations.append(item.evaluation)
     result.pareto_indices = [idx]
     result.published_indices = [idx]
+    if "checkpoint" in result.execution:
+        # Per-segment phases do not cover the full combined search.
+        result.execution["phase_evaluations"] = {"checkpoint_search": result.evaluation_count}
+        result.execution["checkpoint"].pop("no_route_message", None)
+    result.execution.setdefault("phase_evaluations", {})["reference_recovered"] = 1
     result.evaluation_count += 1
     result.evaluation_indices = np.append(result.evaluation_indices, result.evaluation_count)
     result.evaluation_times_s = np.append(result.evaluation_times_s, elapsed)
     result.stop_reason = "reference_recovered"
     result.unreachable_endpoints = ()
     result.execution["validated_routes"] = 1
-    if "checkpoint" in result.execution:
-        result.execution["checkpoint"].pop("no_route_message", None)
 
 
 def search_references(problem, result, limits, *, seed, checkpoint_min_distance=0., reporter=None, search_elapsed=0.):
@@ -101,6 +105,7 @@ def search_references(problem, result, limits, *, seed, checkpoint_min_distance=
     evaluator = RouteEvaluator(problem)
     candidates = {}
     trials = {}
+    fallback = None
     recovered = None
 
     def check():
@@ -113,7 +118,7 @@ def search_references(problem, result, limits, *, seed, checkpoint_min_distance=
             raise _Deadline
 
     def consider(xy, endpoint=None):
-        nonlocal recovered
+        nonlocal fallback, recovered
         check()
         key = xy.tobytes()
         if key in candidates or len(xy) < 2 or not np.isfinite(xy).all():
@@ -123,7 +128,11 @@ def search_references(problem, result, limits, *, seed, checkpoint_min_distance=
         route = Route(xy[1:-1])
         p, engine = problem, evaluator
         if endpoint:
-            point = xy[0 if endpoint == "start" else -1]
+            moved_index, fixed_index = (0, -1) if endpoint == "start" else (-1, 0)
+            other = p.end if endpoint == "start" else p.start
+            point = xy[moved_index]
+            if not np.array_equal(xy[fixed_index], other) or np.array_equal(point, other):
+                return
             distance = np.linalg.norm(point - getattr(p, endpoint))
             if not 0 < distance <= p.constraints.max_span_m or distance >= trials.get(endpoint, (np.inf,))[0]:
                 return
@@ -137,12 +146,13 @@ def search_references(problem, result, limits, *, seed, checkpoint_min_distance=
         stats["evaluated"] += 1
         ev = engine.evaluate(route, report=True)
         if ev.is_feasible:
-            if not meets_clearance(p, [route])[0]:
-                return
-            if endpoint:
-                trials[endpoint] = distance, ReferenceLine(p, route, ev, endpoint=endpoint)
-            else:
-                recovered = ReferenceLine(p, route, ev)
+            if meets_clearance(p, [route])[0]:
+                if endpoint:
+                    trials[endpoint] = distance, ReferenceLine(p, route, ev, endpoint=endpoint)
+                else:
+                    recovered = ReferenceLine(p, route, ev)
+            elif not endpoint and fallback is None:
+                fallback = ReferenceLine(p, route, ev)
         elif not endpoint:
             profile = violation_profile(engine, route, ev)
             if profile:
@@ -167,8 +177,9 @@ def search_references(problem, result, limits, *, seed, checkpoint_min_distance=
                 consider(xy)
                 if recovered:
                     return
-            for which, xy in shifts:
-                consider(xy, which)
+            if fallback is None:
+                for which, xy in shifts:
+                    consider(xy, which)
             for step in limits.refine_steps_m:
                 for line in _diverse(candidates.values(), limits.max_routes):
                     for xy in _neighbors(line, step):
@@ -181,6 +192,7 @@ def search_references(problem, result, limits, *, seed, checkpoint_min_distance=
     except _Deadline:
         stats["timed_out"] = True
     stats["elapsed_s"] = perf_counter() - started
+    recovered = recovered or fallback
     stats["recovered"] = recovered is not None
     if recovered:
         _promote(result, recovered, search_elapsed + stats["elapsed_s"])
