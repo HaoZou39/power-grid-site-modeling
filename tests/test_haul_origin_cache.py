@@ -329,7 +329,7 @@ def test_incompatible_gate_validity_cache_is_rebuilt(tmp_path, damage):
         import json
         path = path.with_name('manifest.json')
         manifest = json.loads(path.read_text())
-        manifest['version'] = 'haul-field-elevation-dijkstra-v4-road-kinds'
+        manifest['version'] = 'haul-field-elevation-dijkstra-v6-zones-walkable'
         path.write_text(json.dumps(manifest))
     repaired = _cached(tmp_path, dem, walkable, segments, (2.125, 1.7))
     assert repaired.status == 'built'

@@ -1,6 +1,7 @@
 """Distance-field lookup against TerrainHaulCost. No scene and no search."""
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -111,6 +112,78 @@ def test_blocked_row_is_not_a_feasible_objective() -> None:
     values, blocked = query_exact(field, np.array([site], dtype=np.float64))
     assert blocked[0] == 1.0
     assert np.all(values[0] == 0.0)
+
+
+@pytest.mark.parametrize("extra_gate", [False, True])
+def test_short_connector_cannot_skip_a_blocked_sliver(extra_gate):
+    # The only eastern gate crosses a 4.9 cm sliver between the old samples.
+    dem = np.zeros((28, 28))
+    walkable = np.zeros_like(dem, dtype=bool)
+    walkable[11:24, 4:13] = walkable[17, 13:18] = walkable[18, 18] = True
+    barriers = np.zeros_like(walkable)
+    barriers[18, 17] = barriers[17, 18] = True
+    roads = [[18.06, 18.10, 18.30, 18.34], [18.75, 17.50, 18.95, 17.50]]
+    if extra_gate:
+        roads.append([8.4, .5, 8.6, .5])
+        walkable[:11, 8] = True
+    field = build_haul_field(dem, walkable, np.array(roads), diagonal=True, connector_blocked=barriers)
+    site = (8.5, 17.5)
+    values, blocked = query_exact(field, np.array([site]))
+    assert field.gate_valid.tolist() == ([True, False] if extra_gate else [False])
+    if extra_gate:
+        assert blocked[0] == 0 and values[0, 0] == 17.
+        assert query_route(field, site)["road_contact"] == (8.5, .5)
+    else:
+        assert blocked[0] == 1 and not values.any()
+        with pytest.raises(ValueError, match="no buildable path"):
+            query_route(field, site)
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_direct_road_connector_checks_intermediate_cells_and_contact(explicit):
+    dem = np.zeros((24, 24))
+    roads = np.array([[17.01, 17.01, 17.03, 17.03], [18.06, 18.10, 18.30, 18.34]])
+    site = (17.99, 17.90)
+    mask = np.zeros_like(dem, dtype=bool)
+    mask[17, 18] = True
+
+    def build():
+        return build_haul_field(dem, ~mask, roads, connector_blocked=mask if explicit else None)
+
+    field = build()
+    assert field.road_cells[17, 17]
+    if not explicit:
+        # A field without a dedicated barrier array still has a walkability mask.
+        assert query_exact(replace(field, connector_blocked=None), np.array([site]))[1][0] == 1
+    assert query_exact(field, np.array([site]))[1][0] == 1
+    with pytest.raises(ValueError, match="connector.*blocked"):
+        query_route(field, site)
+    mask[17, 18] = False
+    mask[18, 18] = True
+    field = build()
+    assert query_exact(field, np.array([site]))[1][0] == int(explicit)
+    if not explicit:
+        assert query_route(field, site)["road_contact"] == (18.06, 18.10)
+
+
+def test_grid_line_connector_uses_floor_at_edges_and_checks_both_sides_of_a_diagonal():
+    from modeling.haul_field import _connector_crosses
+
+    mask = np.zeros((4, 4), dtype=bool)
+    mask[1, 2] = True
+
+    def crosses(a, b):
+        return _connector_crosses(a, b, mask)
+
+    for start, end in [((1.5, 1.5), (2.5, 2.5)), ((2., 1.), (2., 3.)), ((1., 1.), (2., 1.))]:
+        assert crosses(start, end) and crosses(end, start)
+    assert not crosses((1., 2.), (3., 2.))
+    assert not crosses((1.5, 1.5), (2., 2.))
+    assert not crosses((2., 2.), (1.5, 1.5))
+    assert crosses((2., 1.), (2., 1.))
+    assert not crosses((1., 1.), (1., 1.))
+    assert crosses((2.5, 1.5), (4.1, 1.5))
+    assert not crosses((-0.1, 1.5), (1.9, 1.5))
 
 
 def test_road_contact_just_outside_the_grid_still_builds() -> None:

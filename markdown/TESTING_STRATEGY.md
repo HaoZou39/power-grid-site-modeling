@@ -26,10 +26,13 @@ For a full regression, run `pytest -q tests` and `pytest -q masking_pipeline/tes
     and pending assistant snapshots omit stale objectives and feasibility.
 12. Access barriers: ordinary-road cells shared with surface highways or ramps
     must use the same connector blocking check as gates. Cover origins present
-    and absent, protected farmland, and passable surface above tunnels. Cache
-    reuse preserves intrinsic gate validity separately from network reachability,
-    including after disk reload and origin changes; values and routes must match
-    a fresh field exactly. Missing or incompatible gate-validity arrays rebuild.
+    and absent, protected farmland, and passable surface above tunnels.
+    Exercise short crossings between samples, corner and grid-line cases,
+    ordinary land-use restrictions before the contact cell, and rerouting when
+    a second gate remains available. Cache reuse preserves intrinsic gate
+    validity separately from network reachability, including after disk reload
+    and origin changes. Values and routes must match a fresh field exactly.
+    Missing or incompatible gate-validity arrays rebuild.
 
 Tests do not rebuild real scenes or read raw DEM files. Prepared Cangnan regression tests may read existing standard arrays and the fixed 40-pose CSV fixture; they skip when that scene is absent. Historical pose metrics are not treated as the current path-selection optimum. Job-output tests write only to pytest temporary directories. Formal experiment outputs remain outside pytest.
 

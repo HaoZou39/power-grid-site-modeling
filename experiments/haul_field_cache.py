@@ -26,14 +26,14 @@ from modeling.logistics_cost import RoadNetwork, RoadOriginRoutes
 
 
 _LOGGER = logging.getLogger("uvicorn.error")
-_CACHE_VERSION = "haul-field-elevation-dijkstra-v6-zones-walkable"
+_CACHE_VERSION = "haul-field-elevation-dijkstra-v7-grid-connectors"
 _CACHE_DIRECTORY = ".haul_field_cache"
 _MAX_ENTRIES = 4
 _MAX_BYTES = 1024 * 1024 * 1024
 # Another process may be building the same key; wait for it and read its result.
 _BUILD_WAIT_SECONDS = 3 * 3600.0
 # One validated field. The identity is files, constraints, origin and path settings, not a second copy.
-_REUSE_VERSION = "haul-memory-reuse-v2-zones-walkable"
+_REUSE_VERSION = "haul-memory-reuse-v3-grid-connectors"
 _REUSE_MAX = 1
 _reuse_lock = threading.Lock()
 _reused_fields: OrderedDict[tuple, HaulField] = OrderedDict()

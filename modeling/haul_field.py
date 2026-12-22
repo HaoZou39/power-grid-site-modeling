@@ -30,26 +30,39 @@ HAUL_COLUMNS_WITH_ORIGIN = ("road_haul_m",) + HAUL_COLUMNS_WITHOUT_ORIGIN
 def _connector_crosses(
     start: tuple[float, float],
     end: tuple[float, float],
-    blocked: np.ndarray,
+    blocked: np.ndarray | None,
+    walkable: np.ndarray | None = None,
 ) -> bool:
-    """True when a new access connector enters a blocked 1 m cell.
-
-    Samples every 0.25 m, the same spacing used to rasterize OSM centreline cells,
-    so a diagonal link cannot skip a forbidden cell between its endpoints.
-    """
-
+    """Walk grid crossings from the site or gate to the road contact."""
     x0, y0 = start
     x1, y1 = end
-    length = math.hypot(x1 - x0, y1 - y0)
-    steps = max(1, int(math.ceil(length / 0.25)))
-    height, width = blocked.shape
-    for index in range(steps + 1):
-        weight = index / steps
-        col = int(math.floor(x0 + (x1 - x0) * weight))
-        row = int(math.floor(y0 + (y1 - y0) * weight))
-        if 0 <= row < height and 0 <= col < width and blocked[row, col]:
+    dx, dy = x1 - x0, y1 - y0
+    col, row = math.floor(x0), math.floor(y0)
+    end_col, end_row = math.floor(x1), math.floor(y1)
+    sx, sy = (1 if dx > 0 else -1), (1 if dy > 0 else -1)
+    height, width = (walkable if walkable is not None else blocked).shape
+
+    def forbidden(r, c):
+        if not (0 <= r < height and 0 <= c < width):
+            return False
+        # Only the existing road's contact cell can override ordinary land use.
+        if blocked is not None and blocked[r, c]:
             return True
-    return False
+        return walkable is not None and (r, c) != (end_row, end_col) and not walkable[r, c]
+
+    while (row, col) != (end_row, end_col):
+        if forbidden(row, col):
+            return True
+        tx = (col + (sx > 0) - x0) / dx if col != end_col else math.inf
+        ty = (row + (sy > 0) - y0) / dy if row != end_row else math.inf
+        # At an interior grid vertex, apply the same no-corner-cut rule as Dijkstra.
+        if tx == ty and 0 < tx < 1 and (forbidden(row, col + sx) or forbidden(row + sy, col)):
+            return True
+        if tx <= ty:
+            col += sx
+        if ty <= tx:
+            row += sy
+    return forbidden(end_row, end_col)
 
 
 def access_barrier_mask(
@@ -182,6 +195,7 @@ def build_haul_field(
             (float(center[0]), float(center[1])),
             contact_point,
             connector_blocked,
+            buildable,
         ):
             continue
         gate_valid[gate_index] = True
@@ -718,6 +732,6 @@ def _access_contact(field: HaulField, site: tuple[float, float]) -> tuple[tuple[
     ids = _access_ids(field)
     contacts, edges = _nearest_on_segments(np.asarray([site], dtype=np.float64), field.segments[ids])
     contact = (float(contacts[0, 0]), float(contacts[0, 1]))
-    if field.connector_blocked is not None and _connector_crosses(site, contact, field.connector_blocked):
+    if _connector_crosses(site, contact, field.connector_blocked, field.buildable):
         raise UnreachableAccess("new access connector crosses blocked cells")
     return contact, int(ids[edges[0]])
