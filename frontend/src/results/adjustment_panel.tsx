@@ -16,7 +16,7 @@ function detail(change: Change) {
 
 const metricLabels: Record<string, string> = { dem_soft: "地形平整度", road_distance: "道路距离（m）", offroad_haul_m: "进站长度（m）",
   road_haul_m: "沿路运输（m）", haul_rise_m: "累计高差（m）", obstacle_hard_count: "禁建覆盖格数", demand_distance: "需求距离（m）",
-  tower_count: "塔数", tower_investment_wan: "投资预算（万元）", length_3d_m: "线路长度（m）", max_turn_deg: "最大转角（°）",
+  tower_count: "塔数", tower_investment_wan: "杆塔造价估算（万元）", length_3d_m: "线路长度（m）", max_turn_deg: "最大转角（°）",
   bend_sum_rad: "累计转角（rad）", min_building_clearance_m: "最小建筑净距（m）", building_clearance_deficit_m: "建筑退距缺口（m）",
   tortuosity_k: "曲折系数", existing_line_crossing_count: "跨线次数", crossing_3d_m: "跨越长度（m）" };
 

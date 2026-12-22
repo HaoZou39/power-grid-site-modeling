@@ -123,7 +123,7 @@ function Harness({ sceneId, blockStart, readOnly = false }: { sceneId: string; b
 }
 const route: RoutingSolution = { id: "candidate", is_feasible:false, is_pareto:false, violations:{forbidden_crossing_count:1},
   points: [{x:2,y:8,z:1,role:"start"}, {x:16,y:12,z:2,role:"tower"}, {x:28,y:8,z:3,role:"end"}],
-  objectives:{tower_count:1,length_3d_m:27.375,crossing_3d_m:4.25}, existing_line_crossing_count:0,
+  objectives:{tower_investment_wan:65,length_3d_m:27.375,crossing_3d_m:4.25}, existing_line_crossing_count:0,
   violation_details:[{kind:"forbidden_crossing",span:2}], tower_ranges_m:[0.73], tower_slopes_deg:[4], turns_deg:[9],
   spans:[{horizontal_m:14.56,length_3d_m:14.6,crossing_3d_m:2},{horizontal_m:12.65,length_3d_m:12.775,crossing_3d_m:2.25}] };
 const reviewArtifacts: Record<string, unknown> = {};
@@ -172,6 +172,8 @@ async function run() {
   const report = document.querySelector("[aria-label='收藏线路工程属性']")!;
   check(["不可行","27.38 m","4.25 m","0 次","0.73 m","第2档","逐塔指标","逐档指标"].every(t => report.textContent?.includes(t)),
     "刷新及清空后应能查看完整属性与不可行原因");
+  check(report.textContent!.includes("杆塔造价估算（万元）65") && report.textContent!.includes("不含导线地线、两端接入点的终端塔或构架"),
+    "收藏详情应标明杆塔造价估算及其不含项");
   check([...list.querySelectorAll("button")].find(b => b.textContent === "取消收藏")?.disabled, "只读场景禁止删除收藏");
   const readOnlyToggle = list.querySelector<HTMLInputElement>("input[type=checkbox]");
   check(readOnlyToggle?.checked && readOnlyToggle.disabled, "刷新后保留勾选，只读场景禁止切换");

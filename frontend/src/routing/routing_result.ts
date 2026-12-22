@@ -30,6 +30,8 @@ export function towerName(cost: TowerCost): string {
   return name + (cost.iced ? " · 覆冰" : "");
 }
 
+export const TOWER_COST_SCOPE = "杆塔造价估算只计新增杆塔综合塔价，不含导线地线、两端接入点的终端塔或构架、跨越措施、征地拆迁、施工运输及其他费用；线路长度单列，不折算费用。";
+
 export function provisionalBudgetNote(route: RoutingSolution): string {
   if (routeMetricsPending(route)) return "";
   const count = route.tower_costs?.filter(tower => tower.icing_cost_provisional === true).length ?? 0;
@@ -132,7 +134,7 @@ export type RoutingSort = { objective: RoutingSortKey; direction: "ascending" | 
 // Display order is shared by the table and comparison; optimizer objectives stay unchanged.
 export const ROUTING_DISPLAY_FIELDS: readonly { key: Exclude<RoutingSortKey, "bend_sum_rad">; label: string }[] = [
   { key: "tortuosity_k", label: "线路曲折系数 K" },
-  { key: "tower_investment_wan", label: "投资预算（万元）" },
+  { key: "tower_investment_wan", label: "杆塔造价估算（万元）" },
   { key: "length_3d_m", label: "线路长度 m" },
   { key: "crossing_3d_m", label: "跨越长度 m" },
 ];

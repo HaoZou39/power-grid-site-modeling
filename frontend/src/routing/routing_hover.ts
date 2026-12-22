@@ -103,7 +103,7 @@ export function routingHoverText(properties: Record<string, unknown>, state: Rou
   const label = route && state.routeNumbers?.[route.id] ? `线路 ${state.routeNumbers[route.id]}` : "线路";
   if (properties.kind === "route" && route && routeMetricsPending(route)) {
     const k = formatFinite(routingMetricValue(route, "tortuosity_k"), 3) || "不可用";
-    return `${label}\n线路曲折系数 K ${k} · 投资预算待评价\n工程指标待重新评价`;
+    return `${label}\n线路曲折系数 K ${k} · 杆塔造价待评价\n工程指标待重新评价`;
   }
   if (properties.kind === "route" && route) {
     const o = route.objectives;
@@ -113,7 +113,7 @@ export function routingHoverText(properties: Record<string, unknown>, state: Rou
     const tortuosity = routeTortuosity(route);
     const objectives = [
       `线路曲折系数 K ${tortuosity.status === "ok" && tortuosity.k !== null ? formatFinite(tortuosity.k, 3) : "不可用"}`,
-      `投资预算（万元） ${investmentText(route)}${provisionalBudgetNote(route)}`,
+      `杆塔造价估算（万元） ${investmentText(route)}${provisionalBudgetNote(route)}`,
       metric("线路长度", o.length_3d_m, " m") || "线路长度不可用",
       metric("跨越长度", o.crossing_3d_m, " m") || "跨越长度不可用",
       ...(o.building_clearance_deficit_m === undefined ? [] : [metric("建筑退距缺口", o.building_clearance_deficit_m, " m")]),

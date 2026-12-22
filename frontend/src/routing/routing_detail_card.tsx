@@ -9,7 +9,7 @@ import type { SiteFrame } from "../map/site_frame";
 import { useSchemePanel } from "../map/use_scheme_panel";
 import { routingHoverText, towerEngineeringDetails, towerReadings, worstTowerRelief } from "./routing_hover";
 import type { RoutingInspection, RoutingMapState } from "./routing_layer";
-import { formatFinite, maxTurnText, provisionalBudgetNote, routeMetricsPending, routingViolationLines, visibleSpanColumns } from "./routing_result";
+import { TOWER_COST_SCOPE, formatFinite, maxTurnText, provisionalBudgetNote, routeMetricsPending, routingViolationLines, visibleSpanColumns } from "./routing_result";
 import type { RoutingSolution, TowerType } from "./routing_result";
 import { RoutingSpanTable } from "./routing_span_table";
 import { RoutingFavoriteAction } from "./routing_favorite_action";
@@ -84,8 +84,8 @@ export function RoutingDetailCard({ adjustmentPanel, positionRef, obstacles, pro
           <div><dt title="塔基范围内最高与最低地面的高差，越小越平坦">塔基高差</dt><dd>{tower.relief ?? "—"}</dd></div>
           <div><dt title="塔基范围内最陡处的地形坡度">最大坡度</dt><dd>{tower.slope ?? "—"}</dd></div>
         </dl>
-        {tower.cost && <p>水平转角 {formatFinite(tower.cost.turn_deg, 2)}° · 基础单价 {tower.cost.base_wan ?? "—"} 万元/基{typeof tower.cost.icing_cost_multiplier === "number" && ` × ${tower.cost.icing_cost_multiplier}`} · 计入预算 {tower.cost.investment_wan ?? "—"} 万元{tower.cost.icing_cost_provisional && "（暂估）"}</p>}
-        {tower.cost && <p>整线投资预算 {route.objectives.tower_investment_wan ?? "—"} 万元{provisionalBudgetNote(route)}</p>}
+        {tower.cost && <p>水平转角 {formatFinite(tower.cost.turn_deg, 2)}° · 基础单价 {tower.cost.base_wan ?? "—"} 万元/基{typeof tower.cost.icing_cost_multiplier === "number" && ` × ${tower.cost.icing_cost_multiplier}`} · 计入造价 {tower.cost.investment_wan ?? "—"} 万元{tower.cost.icing_cost_provisional && "（暂估）"}</p>}
+        {tower.cost && <><p>整线杆塔造价 {route.objectives.tower_investment_wan ?? "—"} 万元{provisionalBudgetNote(route)}</p><p className="hud-note">{TOWER_COST_SCOPE}</p></>}
         <p className="hud-note">塔基高差取{footprint}最高点与最低点的高度差。</p>
         {tower.generation && <p className="hud-note" aria-label="生成时塔位微调">
           生成时塔基高差 {formatFinite(tower.generation.before, 2)} → {formatFinite(tower.generation.after, 2)} m
@@ -101,6 +101,7 @@ export function RoutingDetailCard({ adjustmentPanel, positionRef, obstacles, pro
       </> : <>
         <p className="hud-kicker">{target.kind === "endpoint" ? "接入点信息" : "线路信息"}</p>
         {detail && <p className="routing-inspection-text">{detail}</p>}
+        {target.kind === "route" && "tower_investment_wan" in route.objectives && <p className="hud-note">{TOWER_COST_SCOPE}</p>}
         {!pending && (route.existing_line_crossing_count ?? 0) > 0 && <p className="hud-note">与既有线路的平面交叉处仍需校核垂直净空。</p>}
         {target.kind === "route" && !pending && route.points.length > 2 && (worst
           ? <div className="hud-actions" aria-label="线路塔基高差"><span>{worst.partial ? "已评价塔位中最大高差" : "最大塔基高差"} {formatFinite(worst.rangeM, 2)} m</span>

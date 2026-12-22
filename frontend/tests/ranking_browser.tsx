@@ -46,7 +46,7 @@ const siteGrid: SceneFrameInfo = { crs: "EPSG:32651", transform: [1, 0, 253000, 
 const noop = () => {};
 const site = new URLSearchParams(location.search).has("site");
 const metric = site ? "地形平整度" : "线路长度 m";
-const secondMetric = site ? "进站长度 m" : "投资预算（万元）";
+const secondMetric = site ? "进站长度 m" : "杆塔造价估算（万元）";
 const poses = routes.map((route, index) => ({ ...manualChoice(route.id, { x: index, y: index }, 0),
   feasible: index === 57 ? "不可行" : "可行",
   rawMetrics: { demSoft: index + 1, offroadHaul: index + 1, haulRise: index + 1 }, demSoft: String(index + 1), offroadHaul: String(index + 1), haulRise: String(index + 1) }));

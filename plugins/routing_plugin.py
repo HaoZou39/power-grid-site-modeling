@@ -28,7 +28,7 @@ class RoutingPlugin:
         algorithm["x-quick-generations"] = load_default_config().routing_quick_generations
         schema["x-checkpoint-min-line-distance-m"] = load_default_config().routing_constraints.checkpoint_min_line_distance_m
         return PluginSpec(self.id, self.version, "algorithm", "杆塔多目标选线",
-            "固定接入点，优化逐塔投资预算（万元）、DEM三维长度与等权跨越长度，可增加建筑退距缺口目标或在搜索后按逐塔净距筛选。手绘或导入架空线路时，同时最小化平面交叉次数。逐塔限制水平转角，净空未校核。", schema)
+            "固定接入点，优化新增杆塔造价估算（万元）、DEM三维长度与等权跨越长度，可增加建筑退距缺口目标或在搜索后按逐塔净距筛选。手绘或导入架空线路时，同时最小化平面交叉次数。逐塔限制水平转角，净空未校核。", schema)
 
     def validate_config(self, config: dict) -> None:
         RoutingRunConfig.model_validate(config)

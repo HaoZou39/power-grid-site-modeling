@@ -1079,6 +1079,16 @@
    "expect": null
   },
   {
+   "id": "routing_tower_cost_scope",
+   "ask": "选线结果里的杆塔造价估算包含导线和征地费用吗？为什么同一组起终点，1400 多米的线反而比 700 多米的线便宜？",
+   "expect": null
+  },
+  {
+   "id": "routing_mountain_price_lower",
+   "ask": "为什么 110 kV 山地直线塔 45 万元，比平地直线塔 65 万元还便宜？是不是山地判错了？",
+   "expect": null
+  },
+  {
    "id": "routing_building_clearance",
    "ask": "建筑退距填 50 米，离得更远还会继续加分吗？帮我打开这个目标。",
    "expect": null,

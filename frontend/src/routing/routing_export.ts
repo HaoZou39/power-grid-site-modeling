@@ -72,7 +72,7 @@ export function routingCsv(bundle: RoutingBundle, task?: Record<string, unknown>
   const crossings = showLineCrossings(bundle.routes, task?.existing_power_lines, bundle.objective_names);
   const deficit = bundle.routes.some((route) => route.objectives && "building_clearance_deficit_m" in route.objectives);
   const engineering = task?.engineering_rules_version === 1;
-  const rows: unknown[][] = [["线路编号", ...(engineering ? ["工程规则版本", "电压等级(kV)", "楼群退距(m)", "并行退距(m)", "覆冰重现期(年)", "边导线净距", "逐档楼群净距(JSON)"] : []), "可行性", "投资预算（万元）", "线路三维长度(m)", "线路曲折系数 K", "最大水平转角(°)", "跨越长度(m)", "最小建筑净距(m)", ...(deficit ? ["建筑退距缺口(m)"] : []), ...(crossings ? ["既有线路交叉次数"] : []), "不可行原因", "线路点(CGCS2000经纬度JSON)"]];
+  const rows: unknown[][] = [["线路编号", ...(engineering ? ["工程规则版本", "电压等级(kV)", "楼群退距(m)", "并行退距(m)", "覆冰重现期(年)", "边导线净距", "逐档楼群净距(JSON)"] : []), "可行性", "杆塔造价估算（万元，仅新增杆塔，不含导线、终端塔、跨越、征地及其他费用）", "线路三维长度(m)", "线路曲折系数 K", "最大水平转角(°)", "跨越长度(m)", "最小建筑净距(m)", ...(deficit ? ["建筑退距缺口(m)"] : []), ...(crossings ? ["既有线路交叉次数"] : []), "不可行原因", "线路点(CGCS2000经纬度JSON)"]];
   const numbers = routingRouteNumbers(bundle.routes);
   for (const route of bundle.routes) {
     const pending = routeMetricsPending(route);
@@ -92,7 +92,7 @@ export function routingCsv(bundle: RoutingBundle, task?: Record<string, unknown>
         const cost = !pending && point.role === "tower" ? route.tower_costs?.[i - 1] : null;
         return { ...csvGeographicPoint(frame, point), ...(cost ? {
           塔号: cost.tower_number, 塔型: towerName(cost), ...(typeof cost.icing_cost_multiplier === "number" ? {覆冰计价系数: cost.icing_cost_multiplier, 冰厚待核暂估: Boolean(cost.icing_cost_provisional)} : {}), 判型方式: point.tower_type_override ? "人工指定" : "自动判定", ...(engineering ? { 规划冰区: cost.icing_region ?? null, 分区状态: cost.icing_region_status ?? null, "冰厚档(mm)": cost.icing_thickness_mm ?? null, 重现期: cost.icing_return_period_years ?? null, 图版: cost.icing_map_version ?? null } : { 覆冰: cost.iced }), "水平转角（°）": cost.turn_deg,
-          "最大坡度（°）": cost.max_slope_deg, "地面海拔（m）": cost.elevation_m, "基础单价（万元/基）": cost.base_wan, "计入预算（万元）": cost.investment_wan,
+          "最大坡度（°）": cost.max_slope_deg, "地面海拔（m）": cost.elevation_m, "基础单价（万元/基）": cost.base_wan, "计入造价（万元）": cost.investment_wan,
         } : {}) };
       })),
     ]);

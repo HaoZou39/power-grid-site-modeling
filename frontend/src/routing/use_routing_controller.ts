@@ -1003,7 +1003,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     const after = routesRef.current.find(item => item.id === route.id)?.objectives.tower_investment_wan;
     if (after != null && before != null) {
       const delta = Number((after - before).toFixed(8));
-      setNotice(`第 ${index} 基塔已重评，整线投资预算 ${after} 万元（变化 ${delta > 0 ? "+" : ""}${delta} 万元）。`);
+      setNotice(`第 ${index} 基塔已重评，整线杆塔造价 ${after} 万元（变化 ${delta > 0 ? "+" : ""}${delta} 万元）。`);
     }
   }
 

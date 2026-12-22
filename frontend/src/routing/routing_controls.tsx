@@ -4,6 +4,7 @@ import { formatElapsedTime, jobElapsedSeconds, JOB_STATUS_LABEL } from "../run_s
 import { PRICING_LABELS, ROUTING_FIELD_LABELS } from "./routing_edit";
 import { powerLayerLabel } from "../map/power_lines";
 import { RouteFavoritesList } from "./route_favorite_details";
+import { TOWER_COST_SCOPE } from "./routing_result";
 import { BuildingClusterPanel } from "./building_cluster_panel";
 import { RoutingAlgorithmControls } from "./routing_algorithm_controls";
 import type { RoutingEdit, RoutingFields } from "./routing_edit";
@@ -134,9 +135,10 @@ export function RoutingControls({ open, onClose, state, scene, landuseBlocked, r
           <p className="hud-note">该距离控制中心线两侧计入跨越长度的范围。绘有既有线路时，搜索也尽量减少与中心线的平面交叉次数，影响距离为 0 m 时仍计次。</p>
         </section>
         {terrainControl}
-        <details className="routing-constraints"><summary>逐塔投资预算</summary>
+        <details className="routing-constraints"><summary>杆塔造价估算</summary>
           <div className="routing-pair">{parameterInputs(true)}</div>
-          <p className="hud-note">{state.historicalRules && !edit.voltage ? "历史评价按覆冰海拔阈值计价。" : (state.resultTask?.engineering_rules_version === 1 && !state.resultTask.icing_cost_multipliers && !state.engineering.voltage) ? "该历史案例记录推定冰厚，按原塔价计价。" : "逐塔预算为本场景塔型基价乘以覆冰系数。系数在「设置 → 默认参数」中维护。"} </p>
+          <p className="hud-note">{TOWER_COST_SCOPE}</p>
+          <p className="hud-note">{state.historicalRules && !edit.voltage ? "历史评价按覆冰海拔阈值计价。" : (state.resultTask?.engineering_rules_version === 1 && !state.resultTask.icing_cost_multipliers && !state.engineering.voltage) ? "该历史案例记录推定冰厚，按原塔价计价。" : "逐塔造价为本场景塔型基价乘以覆冰系数。系数在「设置 → 默认参数」中维护。"} </p>
         </details>
         <div className="routing-adjust">
           <div className="hud-actions"><button type="button" disabled={endpointsLocked} aria-pressed={pick === "adjust-endpoints"} onClick={() => beginPick("adjust-endpoints")}>调整起终点</button></div>

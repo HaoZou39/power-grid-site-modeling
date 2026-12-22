@@ -3,7 +3,7 @@ import type { RoutingObjectives } from "../routing/routing_result.js";
 export type RoutingPreference = Record<keyof RoutingObjectives, number> & { building_clearance_deficit_m?: number; existing_line_crossing_count?: number };
 export const ROUTING_PREFERENCE_KEY = "power-grid.routing-preference.v2";
 export const ROUTING_PREFERENCE_OBJECTIVES: readonly { key: keyof RoutingObjectives; label: string }[] = [
-  { key: "tower_investment_wan", label: "投资预算" },
+  { key: "tower_investment_wan", label: "杆塔造价" },
   { key: "length_3d_m", label: "三维长度" },
   { key: "crossing_3d_m", label: "跨越长度" },
 ];

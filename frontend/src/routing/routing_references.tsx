@@ -66,7 +66,7 @@ function ReferenceDetails({ item, state }: { item: RoutingReference; state: Stat
       <p>黄色为参考线，红色标出冲突。请核对对应位置的边界和塔位，调整后重新选线。</p>
     </>}
     <div className="reference-metrics">
-      <span>估算塔价 <b>{measure(objectives.tower_investment_wan)} 万元</b></span>
+      <span>杆塔造价估算 <b>{measure(objectives.tower_investment_wan)} 万元</b></span>
       <span>线长 <b>{(objectives.length_3d_m / 1000).toFixed(2)} 公里</b></span>
       <span><b>{points.length - 2}</b> 基塔</span>
     </div>

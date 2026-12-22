@@ -365,11 +365,11 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
           return <div key={group.id} className="corridor-group-card" style={{ "--corridor-color": color } as CSSProperties}>
             <DisplayCheck label={`显示走廊 ${index + 1}`} title="勾选后显示该走廊的线路" scope={selectable(group.member_route_ids)} shown={shownIds} onToggle={toggleDisplayed} />
             <button type="button" className="corridor-group-button"
-              title={`均值按当前保留方案计算：三维长度、投资预算，以及每条线路最大跨越档距的组内平均值。待评价线路不计入长度和跨越平均。成员到代表最大走向差 ${group.max_member_distance_m.toFixed(1)} m`}
+              title={`均值按当前保留方案计算：三维长度、杆塔造价，以及每条线路最大跨越档距的组内平均值。待评价线路不计入长度和跨越平均。成员到代表最大走向差 ${group.max_member_distance_m.toFixed(1)} m`}
               aria-pressed={activeFocusGroupId === group.id} onClick={() => focusCorridor(group.id)}>
               <span className="corridor-group-label">走廊 {index + 1} · 代表线路 {representative ? state.routeNumbers[representative.id] : "—"}</span>
               <span>方案 {group.member_route_ids.length} 条 · 当前保留 {retained} 条</span>
-              <span>代表线路曲折系数 K {representative ? tortuosityText(representative) : "—"} · 平均投资预算 {formatFinite(metrics.budget, 2) || "—"} 万元</span>
+              <span>代表线路曲折系数 K {representative ? tortuosityText(representative) : "—"} · 平均杆塔造价 {formatFinite(metrics.budget, 2) || "—"} 万元</span>
               <span>平均线路长度 {formatFinite(metrics.length) || "—"} m · 平均单线最大跨越长度 {formatFinite(metrics.maxCrossing) || "—"} m</span>
               <span>成员到代表最大偏差 {formatFinite(group.max_member_distance_m)} m</span>
               {group.max_member_distance_m > corridorResult.snapshot!.config.corridor_similarity_m && <span title="组数上限导致此组包含较宽的线路走向">跨度较大</span>}
