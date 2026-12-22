@@ -11,6 +11,8 @@
 
 2026-12-22 的[软件问题审查](SOFTWARE_REVIEW_20261222.md)列出已复现的问题、影响范围、回归入口和待讨论项。
 
+同日的[选址与选线算法核查](ALGORITHM_REVIEW_20261222.md)区分可行性误判、搜索漏解和模型适用范围。
+
 `frontend/src/map/solution_context.ts` 维护方案集合的坐标归属与历史元数据校验，`frontend/src/map/use_site_reevaluation.ts` 管理重评提交、按任务恢复、终态处理与恢复记录的清理，`frontend/src/map/reevaluation_recovery.ts` 组装请求、校验归属并重建工作区；`frontend/src/map/decision_run.ts` 为自动载入和重试共用任务方案读取及坐标校验；重评恢复模块校验重评终态并一次生成更新后的保留和显示方案。`experiments/experiment_identity.py` 供案例目录和评价写入共用，负责实验目录校验与选址案例的场景归属。`backend/app/domain/site_pose.py` 定义即时评价与后台重评共用的位姿字段。完整口径见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md` 5.7。
 
 场景区域清单与擦除、撤销接口在 `backend/app/api/scene_regions.py`。四类手绘区域的持久化与任务绑定在 `backend/app/infrastructure/scene_regions.py`，楼群选择与任务绑定由 `experiments/building_cluster_zones.py` 维护。手绘区域与收藏共用 `user_state_database.py` 的 SQLite 连接管理。前端 `frontend/src/map/scene_regions.ts` 按场景读取和提交区域，`scene_region_controls.tsx` 负责删除确认和失败重试。选址与选线工作区都从这份列表生成计算请求。
