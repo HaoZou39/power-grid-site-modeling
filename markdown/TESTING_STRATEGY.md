@@ -109,7 +109,7 @@ Switching between site and routing hides the inactive distribution portal and
 preserves range values, rounds and map settings. Grid identity tests accept changed
 revision metadata and JSON key order, while rejecting changed CRS, transform or dimensions.
 It also checks the visible expanded histogram, dark-theme button contrast, stable slider position,
-load order with active filters, and the site recorder’s edit, remove, reorder, undo and clear controls. Routing has undo and clear controls above the table. The two panel widths cover independent corridor filters, stable route numbers and restoration of the active view. With Vite running, use
+load order with active filters, and the site recorder’s edit, remove, reorder, undo and clear controls. Routing has undo and clear controls above the table. The two panel widths cover independent corridor filters, stable route numbers and restoration of the active view. Corridor detail keeps the title count as plain text, and the table "select all" and "top ten" map modes stay exclusive even when fewer than ten routes remain. With Vite running, use
 `node tests/ranking_browser.mjs "<Chromium executable>" http://127.0.0.1:5176`
 from `frontend/`. Each run uses and removes its own temporary browser profile.
 

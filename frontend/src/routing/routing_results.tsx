@@ -92,12 +92,12 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
   const savedLimit = state.filterSnapshot?.scope.max_tortuosity;
   const [{ limit }, changeLimit] = useScopedState<{ limit: number | null }>(resultKey, "global-k",
     { limit: typeof savedLimit === "number" ? savedLimit : null });
-  const [{ mapMode, focusGroupId, focusMemberIds, cameraCommand, showAllCorridorRoutes, manualRouteIds }, updateView] = useScopedState<{
+  const [{ mapMode, focusGroupId, focusMemberIds, cameraCommand, manualRouteIds }, updateView] = useScopedState<{
     mapMode: RankingMapMode; focusGroupId: string | null; focusMemberIds: string[];
-    cameraCommand: RoutingCorridorView["cameraCommand"]; showAllCorridorRoutes: boolean; manualRouteIds: string[] | null;
+    cameraCommand: RoutingCorridorView["cameraCommand"]; manualRouteIds: string[] | null;
   }>(resultKey, state.displayMode, { mapMode: groups.length ? "grouped" : "retained",
     focusGroupId: typeof state.filterSnapshot?.scope.corridor_id === "string" ? state.filterSnapshot.scope.corridor_id : null,
-    focusMemberIds: [], cameraCommand: undefined, showAllCorridorRoutes: false, manualRouteIds: null });
+    focusMemberIds: [], cameraCommand: undefined, manualRouteIds: null });
   const restoredRanking = state.filterSnapshot?.ranking_scopes?.[focusGroupId ?? "all"];
   const restoredStages = restoredRanking?.stages ?? (state.filterSnapshot?.ranking_scopes ? [] : state.filterSnapshot?.stages);
   const restoredSort = restoredRanking ? restoredRanking.display_sort : state.filterSnapshot?.ranking_scopes ? undefined : state.filterSnapshot?.display_sort;
@@ -155,7 +155,8 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
   const localRows = workspaceScopes.flatMap(scope => rankThroughThresholds(scope.routes, scope.stages, routeRankingValue).rows);
   const workspaceRows = applyGlobalLimit(localRows, limit);
   const excludedByLimit = new Set(sourceRoutes.filter(route => !withinGlobalLimit(route, limit)).map(routeId));
-  const selectable = (ids: readonly string[]) => showAllCorridorRoutes ? ids : ids.filter(id => !excludedByLimit.has(id));
+  const selectable = (ids: readonly string[]) => ids.filter(id => !excludedByLimit.has(id));
+  const retainedMapMode: RankingMapMode = groups.length ? "grouped" : "retained";
   const workspaceRetainedIds = workspaceRows.filter(row => row.state === "active").map(row => row.item.id);
   const filteredSelection = workspaceRows.some(row => row.item.id === selectedId && row.state === "filtered") ? selectedId : null;
   useFilterCaseSource(String(resultKey), captureFilter ? { total: sourceRoutes.length, retained: workspaceRetainedIds.length,
@@ -190,7 +191,7 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
     const points = sourceRoutes.filter((route) => members.has(route.id)).flatMap((route) => route.points);
     if (selectedId && !members.has(selectedId)) state.deselectRoute();
     cameraToken.current += 1;
-    updateView((current) => ({ ...current, mapMode: "grouped", showAllCorridorRoutes: false,
+    updateView((current) => ({ ...current, mapMode: "grouped",
       focusGroupId: groupId,
       focusMemberIds: [...members],
       cameraCommand: { kind: "focus", points, token: cameraToken.current } }));
@@ -198,7 +199,7 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
   }
   function overviewCorridors() {
     cameraToken.current += 1;
-    updateView((current) => ({ ...current, focusGroupId: null, focusMemberIds: [], mapMode: "grouped", showAllCorridorRoutes: false,
+    updateView((current) => ({ ...current, focusGroupId: null, focusMemberIds: [], mapMode: "grouped",
       cameraCommand: { kind: "overview", token: cameraToken.current } }));
   }
   // Group IDs can change after a geometry edit; keep the current view and only retarget the focus id.
@@ -213,18 +214,18 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
   const rows = tableRows.slice(page * ROUTING_PAGE_SIZE, (page + 1) * ROUTING_PAGE_SIZE);
   const activeIds = activeFocusGroupId || !groups.length ? rankingMapIds(displayRows, routeId, "retained") : workspaceRetainedIds;
   const pendingRouteIds = rankingRoutes.filter((route) => routeMetricsPending(route)).map(routeId);
-  const effectiveMapMode = groups.length > 0 && (activeFocusGroupId === null || showAllCorridorRoutes) ? "grouped" : mapMode;
+  const effectiveMapMode = groups.length > 0 && activeFocusGroupId === null ? "grouped" : mapMode;
   const allCorridorRouteIds = rankingRoutes.map(routeId);
   const sourceIdSet = new Set(sourceRoutes.map(routeId));
   const corridorIds = new Set(allCorridorRouteIds);
   const manualShownIds = manualRouteIds?.filter((id) => sourceIdSet.has(id));
-  const autoRankedIds = groups.length && showAllCorridorRoutes ? allCorridorRouteIds
-    : effectiveMapMode === "grouped" && groups.length
-      ? groupedMemberRouteIds(groups, activeIds, compared, activeFocusGroupId)
-      : rankingMapIds(displayRows, routeId, effectiveMapMode);
+  const listMapMode = mapMode === "top-ten" || mapMode === "all" ? mapMode : "retained";
+  const autoRankedIds = !activeFocusGroupId && groups.length
+    ? groupedMemberRouteIds(groups, activeIds, compared, activeFocusGroupId)
+    : rankingMapIds(displayRows, routeId, listMapMode);
   const rankedVisibleRouteIds = (manualShownIds?.filter((id) => corridorIds.has(id)) ?? autoRankedIds)
-    .filter(id => showAllCorridorRoutes || !excludedByLimit.has(id));
-  const computedVisibleIds = effectiveMapMode === "grouped" && manualRouteIds === null
+    .filter(id => !excludedByLimit.has(id));
+  const computedVisibleIds = (effectiveMapMode === "grouped" || (activeFocusGroupId !== null && mapMode !== "top-ten")) && manualRouteIds === null
     ? [...new Set([...rankedVisibleRouteIds, ...pendingRouteIds])]
     : rankedVisibleRouteIds;
   if (holding && frozenVisibleIds.current == null) frozenVisibleIds.current = computedVisibleIds;
@@ -236,8 +237,8 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
   const retainedSet = new Set(activeIds);
   const shownIds = new Set(rankedVisibleRouteIds);
   function commitShown(next: Set<string>) {
-    updateView((current) => ({ ...current, manualRouteIds: [...next], showAllCorridorRoutes: false,
-      mapMode: current.mapMode === "top-ten" ? (groups.length ? "grouped" : "retained") : current.mapMode }));
+    updateView((current) => ({ ...current, manualRouteIds: [...next],
+      mapMode: current.mapMode === "top-ten" ? retainedMapMode : current.mapMode }));
   }
   function toggleDisplayed(scope: readonly string[]) {
     const otherCorridors = focusedGroup && !manualShownIds
@@ -320,17 +321,15 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
   const countText = focusedGroup
     ? `走廊 ${groups.findIndex((group) => group.id === activeFocusGroupId) + 1} · ${rankingRoutes.length} 条 · 筛选后 ${activeIds.length} 条`
     : `${sourceRoutes.length} 条 · 筛选后 ${workspaceRetainedIds.length} 条`;
-  function toggleCorridorRoutes() {
-    updateView((current) => ({ ...current, mapMode: "grouped", showAllCorridorRoutes: !current.showAllCorridorRoutes, manualRouteIds: null }));
-  }
+  const selectAllScope = selectable(rankingRoutes.map(routeId));
+  const selectAllCount = selectAllScope.reduce((sum, id) => sum + (shownIds.has(id) ? 1 : 0), 0);
+  const selectAllOn = mapMode !== "top-ten" && selectAllScope.length > 0 && selectAllCount === selectAllScope.length;
   return <section ref={panelRef} className={["routing-results", panel.dragging ? "panel-dragging" : ""].filter(Boolean).join(" ")}
     style={{ ...panel.style, "--routing-panel-width": `${panel.frame?.width ?? (panelView === "overview" ? DEFAULT_OVERVIEW_WIDTH : DEFAULT_DETAIL_WIDTH)}px`, display: active && open ? undefined : "none" } as CSSProperties} aria-label="选线结果">
       <div className="routing-results-head panel-drag-handle" title="拖动选线结果" {...panel.dragHandleProps}>
         {activeFocusGroupId && <button type="button" className="corridor-back-icon" aria-label="返回走廊列表" title="返回走廊列表" onClick={overviewCorridors}>←</button>}
         <h2>{hasReferences ? "选线参考 · 未找到可行线" : groups.length ? "选线方案" : `选线方案 · ${portfolio ? modeCount(portfolio, state.displayMode) : `${front.length} 条线路}`}`}
-          {groups.length > 0 && <> · <button type="button" className="corridor-count-toggle" aria-pressed={showAllCorridorRoutes}
-            title={showAllCorridorRoutes ? "点击后地图仅显示筛选保留线路" : "点击后地图显示该范围内的全部线路；再次点击恢复筛选保留线路"}
-            onClick={toggleCorridorRoutes}>{countText}</button></>}</h2>
+          {groups.length > 0 && <> · {countText}</>}</h2>
       {!hasReferences && !groups.length && <RankingMapOptions mode={mapMode} onChange={setMapMode} grouped={false} showTopTen={false}
         retainedCount={activeIds.length} totalCount={sourceRoutes.length} />}
         <button type="button" className="agent-min" aria-label="关闭选线结果" title="关闭" onClick={onClose}>×</button>
@@ -342,10 +341,7 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
       {portfolio?.maxTortuosity != null && <p>旧版结果已按 K ≤ {portfolio.maxTortuosity} 筛选，仅显示原清单保存的方案。</p>}
       {groups.length > 0 && (!activeFocusGroupId || limit !== null) && <TortuosityLimit
         routes={sourceRoutes} value={limit} remaining={workspaceRetainedIds.length}
-        onChange={next => {
-          changeLimit(() => ({ limit: next }));
-          updateView(current => ({ ...current, showAllCorridorRoutes: false }));
-        }} />}
+        onChange={next => changeLimit(() => ({ limit: next }))} />}
       {hasReferences && <RoutingReferences items={references!} state={state} />}
       {state.bundle?.relaxation && <RelaxationNotice relaxation={state.bundle.relaxation} selected={selected} />}
       {!hasReferences && (resultStale || state.constraintsPending) && <p role="status">{state.constraintsPending
@@ -402,9 +398,12 @@ export function RoutingResults({ active = true, open = true, topInset = 0, onClo
       <colgroup><col style={{ width: 26 }} /><col style={{ width: 76 }} />{fields.map(({ key }) => <col key={key} />)}</colgroup>
       <thead>
       <tr><th scope="col">对比</th><th scope="col"><div className="routing-number-header"><span>编号</span>
-        <label title="取消后地图不再显示当前列表中的线路，再勾选要看的线路"><DisplayCheck label="全选线路" scope={selectable(rankingRoutes.map(routeId))} shown={shownIds} onToggle={toggleDisplayed} />全选</label>
-        <label title="地图只显示当前排序结果的前十条，少于十条时按实际条数显示"><input type="checkbox" checked={mapMode === "top-ten"}
-          onChange={(event) => updateView((current) => ({ ...current, manualRouteIds: null, mapMode: event.target.checked ? "top-ten" : groups.length ? "grouped" : "retained" }))} />只看前十</label></div></th>
+        <label title="取消后地图不再显示当前列表中的线路，再勾选要看的线路"><input type="checkbox" aria-label="全选线路" disabled={!selectAllScope.length}
+          checked={selectAllOn} ref={(node) => { if (node) node.indeterminate = mapMode !== "top-ten" && selectAllCount > 0 && selectAllCount < selectAllScope.length; }}
+          onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}
+          onChange={() => selectAllOn ? toggleDisplayed(selectAllScope) : setMapMode(retainedMapMode)} />全选</label>
+        <RankingMapOptions mode={mapMode === "top-ten" ? "top-ten" : "retained"} grouped={false} showAll={false}
+          onChange={(mode) => setMapMode(mode === "top-ten" ? "top-ten" : retainedMapMode)} /></div></th>
         {fields.map(({ key, label }) => <th key={key} scope="col"><div className="ranking-header-stack">
           <RankingColumnHeader label={label} field={key} sort={displaySort} workflow={ranking}
             onSort={changeColumnSort} />

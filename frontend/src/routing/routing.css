@@ -64,9 +64,6 @@
 .routing-results { position:absolute; z-index:4; right:0; bottom:18px; display:flex; flex-direction:column; box-sizing:border-box; width:560px; max-width:100%; height:600px; max-height:calc(100% - var(--results-top-inset, 0px) - 18px); min-width:0; min-height:0; overflow:hidden; padding:16px; border:1px solid #35535e; border-radius:12px; background:var(--panel-bg, #10232ff2); color:var(--text, #e3eef5); box-shadow:0 8px 30px #0004; }
 .routing-results-head { display:flex; align-items:center; gap:8px; flex:none; }
 .routing-results-head h2 { display:flex; flex:1; min-width:0; align-items:baseline; flex-wrap:nowrap; gap:0 6px; margin:0; white-space:nowrap; }
-.routing-results .corridor-count-toggle { padding:0; border:0; background:transparent; color:inherit; font:inherit; text-align:left; }
-.routing-results .corridor-count-toggle:hover { text-decoration:underline; }
-.routing-results .corridor-count-toggle[aria-pressed="true"] { background:transparent; color:inherit; border-color:transparent; }
 .routing-results .corridor-back-icon { flex:none; padding:0 3px; border:0; background:transparent; font-size:24px; line-height:1; }
 .routing-results .corridor-back-icon:hover { color:#fff; }
 .routing-results-body { box-sizing:border-box; flex:1 1 auto; min-width:0; min-height:0; overflow:auto; scrollbar-gutter:stable; padding-right:12px; }
@@ -114,6 +111,7 @@
 .routing-number-header { display:flex; flex-direction:column; align-items:center; gap:3px; font-size:11px; }
 .routing-number-header label { display:flex; align-items:center; gap:3px; font-size:9px; font-weight:400; white-space:nowrap; cursor:pointer; }
 .routing-number-header input { width:12px; height:12px; margin:0; accent-color:#49e4cf; }
+.routing-number-header .ranking-map-options { margin-left:0; gap:3px; font-size:9px; }
 .routing-table-toolbar { display:flex; justify-content:flex-end; margin:4px 0; font-size:11px; }
 .routing-table-toolbar label { display:flex; align-items:center; gap:4px; }
 .routing-results .routing-table-toolbar button { padding:3px 6px; font-size:11px; }
