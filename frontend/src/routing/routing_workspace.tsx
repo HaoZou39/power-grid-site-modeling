@@ -58,7 +58,7 @@ export function RoutingWorkspace(props: RoutingWorkspaceProps & { state: Routing
       onChangeTowerType={(index, type) => void state.changeTowerType(index, type)}
       onRestore={() => void state.restoreSelected()}
       onRetry={() => void state.reviewRoutes([state.selected!])}
-      onReview={() => void state.reviewRoutes(state.catalog)}
+      onReview={() => void state.reviewRoutes(state.batchReviewRoutes)}
       compared={state.compared.includes(state.selected.id)} onToggleCompare={() => state.toggleCompared(state.selected!.id)}
       onFavorite={() => void (async () => {
         const route = state.selected!;

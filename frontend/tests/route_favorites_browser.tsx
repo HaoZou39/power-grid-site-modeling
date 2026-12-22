@@ -32,6 +32,7 @@ const terrain = { mountain_slope_deg: defaults.routing_tower_pricing.mountain_sl
 const archivedOptions = { relief_factor: relief_factors[1], valley_strength: "conservative" as const };
 const customTerrain = { ...terrain, terrain_options: { ...archivedOptions, method: terrain.terrain_options.method } };
 let savedProfile: ProfileUpdate | undefined;
+const savedEngineering = new Map<string, ProfileUpdate>();
 let submittedJob: Record<string, unknown> | null = null;
 let currentReviewRegions: StoredSceneRegion[] = [], reviewConfig: Record<string, unknown> = {};
 const cluster = { id: "0123456789abcdef", kind: "building_cluster", area_m2: 96, coverage: 0.6, patches: 3,
@@ -41,10 +42,18 @@ let groupActive = false;
 window.fetch = async (input, init) => {
   const url = String(input), method = init?.method ?? "GET";
   if (url.endsWith("/routing-engineering")) {
-    if (method === "PUT") savedProfile = JSON.parse(String(init?.body));
-    const saved = url.endsWith("/start/routing-engineering") ? savedProfile : undefined;
+    const scene = /\/scenes\/([^/]+)\/routing-engineering$/.exec(url)?.[1] ?? "";
+    if (method === "PUT") {
+      const body = JSON.parse(String(init?.body)) as ProfileUpdate;
+      if (body.voltage_kv) {
+        savedEngineering.set(scene, body);
+        if (scene === "start") savedProfile = body;
+      }
+    }
+    const saved = savedEngineering.get(scene);
     return Response.json({ rules_version, profiles: saved ? { ...profiles, [saved.voltage_kv]: saved.profile } : profiles,
-      icing_return_period_years: saved?.icing_return_period_years ?? null, terrain: saved?.terrain ?? terrain });
+      icing_return_period_years: saved?.icing_return_period_years ?? null,
+      selected_voltage_kv: saved?.voltage_kv ?? null, terrain: saved?.terrain ?? terrain });
   }
   if (url.endsWith("/regions?catalog=true")) {
     const reviewing = url.includes("/review/regions"), group = reviewing && groupActive;
@@ -230,11 +239,32 @@ async function run() {
   prepareStart = async () => { throw new Error("模拟土地保存失败"); };
   flushSync(() => root.render(<Harness key="start" sceneId="start" />));
   await until(() => controller.routeFavorites.ready && !controller.clusters.blocked && !controller.sharedPower.blocked && Boolean(controller.computeInventory) && Object.keys(controller.edit.algorithm).length > 0);
-  await until(() => Boolean(controller.engineering.settings));
-  await controller.start();
-  await until(() => controller.error.includes("选择本次选线的电压等级"));
-  check(submitted.length === 0 && !savedProfile, "未选择电压时不应保存工程参数或提交选线");
+  await until(() => Boolean(controller.engineering.settings) && controller.engineering.voltage === 110 && controller.engineering.period === 30);
+  check(controller.edit.voltage === 110 && controller.edit.values.flat_straight_wan === String(profiles[110].flat_straight_wan)
+    && controller.edit.highriseClearance === String(profiles[110].highrise_clearance_m)
+    && controller.edit.values.parallel_line_clearance_m === String(profiles[110].parallel_line_clearance_m),
+    "场景载入后应按 110 kV 档位同步工程参数");
+  flushSync(() => controller.selectVoltage(220));
+  await until(() => controller.engineering.voltage === 220 && controller.edit.voltage === 220);
+  check(controller.edit.values.flat_straight_wan === String(profiles[220].flat_straight_wan)
+    && controller.edit.highriseClearance === String(profiles[220].highrise_clearance_m)
+    && controller.edit.values.parallel_line_clearance_m === String(profiles[220].parallel_line_clearance_m),
+    "改选 220 kV 后应按该电压档位同步工程参数");
+  await controller.saveProfile();
+  await until(() => savedProfile?.voltage_kv === 220);
+  flushSync(() => root.render(<Harness key="start-reload" sceneId="start" />));
+  await until(() => Boolean(controller.engineering.settings) && controller.engineering.voltage === 220 && controller.edit.voltage === 220);
+  check(controller.edit.values.flat_straight_wan === String(profiles[220].flat_straight_wan)
+    && controller.edit.highriseClearance === String(profiles[220].highrise_clearance_m)
+    && controller.edit.values.parallel_line_clearance_m === String(profiles[220].parallel_line_clearance_m),
+    "刷新后应恢复已保存的 220 kV 及对应工程参数");
+  flushSync(() => root.render(<Harness key="other-scene" sceneId="other" />));
+  await until(() => Boolean(controller.engineering.settings) && controller.engineering.voltage === 110 && controller.edit.voltage === 110);
+  check(controller.edit.values.flat_straight_wan === String(profiles[110].flat_straight_wan), "未保存电压的场景应默认 110 kV");
+  flushSync(() => root.render(<Harness key="start" sceneId="start" />));
+  await until(() => Boolean(controller.engineering.settings) && controller.engineering.voltage === 220 && controller.edit.voltage === 220);
   flushSync(() => controller.selectVoltage(110));
+  await until(() => controller.engineering.voltage === 110 && controller.edit.voltage === 110);
   flushSync(() => controller.selectPeriod(50));
   flushSync(() => controller.update(controller.edit.withTerrain(customTerrain).picked("start", { x: 2, y: 8 }, frame).picked("end", { x: 28, y: 8 }, frame)
     .copy({ values: { ...controller.edit.values, max_span_m: "30", tower_radius_m: "1", max_turn_deg: "90", road_setback_m: "0", highway_setback_m: "0", water_setback_m: "0" }, existingLineBuffer: "0" }).algorithmParameter("devices", ["cpu"])));
@@ -255,6 +285,7 @@ async function run() {
   check(submitted.length === 0, "保存未完成不得提前提交选线");
   releasePublish!(); await pendingStart;
   await until(() => submitted.length === 1);
+  check(controller.engineering.voltage === 110 && controller.engineering.period === 50, "提交后应保留本次电压和覆冰重现期");
   check(savedProfile?.voltage_kv === 110 && savedProfile.icing_return_period_years === 50 &&
     JSON.stringify(savedProfile.terrain) === JSON.stringify(customTerrain), "场景未保存本次电压、覆冰重现期和地形参数");
   check(submitted[0].voltage_kv === 110 && submitted[0].icing_return_period_years === 50 &&
@@ -280,6 +311,7 @@ async function run() {
   };
   await controller.loadHistory(reviewCase);
   await until(() => controller.catalog.length === 2 && !controller.sharedPower.blocked && !controller.clusters.blocked);
+  check(!savedEngineering.has("review") && controller.edit.voltage === 110, "加载历史案例不得改写场景已保存的电压等级");
   await new Promise(resolve => setTimeout(resolve, 20));
   const [older, latest] = controller.catalog;
   check(older.constraint_review_pending && !latest.constraint_review_pending, "重新打开时须逐条核对工程约束版本");

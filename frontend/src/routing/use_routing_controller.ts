@@ -19,7 +19,7 @@ import type { FilterSnapshot } from "../results/filter_snapshot";
 import type { FilterCaseSource } from "../results/use_filter_case_source";
 import type { RoutingBundle, RoutingSolution, TowerType } from "./routing_result";
 import { retainedRoutingChoices, routingOutcomeNotice, routingRouteNumbers, sameEvaluationValue } from "./routing_result";
-import { DEFAULT_ROUTING_MODE, mergePortfolioEdits, readRoutingPortfolio, routingModeContent, routingFileRoutes } from "./routing_portfolio";
+import { DEFAULT_ROUTING_MODE, mergePortfolioEdits, readRoutingPortfolio, routingModeContent, routingFileRoutes, routingBatchReviewRoutes } from "./routing_portfolio";
 import type { RoutingDisplayMode, RoutingPortfolio } from "./routing_portfolio";
 import type { RoutingCorridorView, RoutingInspection, RoutingMapState } from "./routing_layer";
 import { routingExperimentName } from "../experiment_name";
@@ -58,11 +58,10 @@ export interface RoutingWorkspaceProps {
 }
 
 import { useSceneEngineering } from "./use_scene_engineering";
-import { currentTerrain, terrainMethodChanged, type Voltage, type IcingPeriod } from "./routing_engineering";
+import { currentTerrain, sceneVoltage, terrainMethodChanged, type Voltage, type IcingPeriod } from "./routing_engineering";
 
 export function useRoutingController({ active, scene, sceneRevision, sceneVersion, frame, onBusy, onBeginPick, sceneRegions, requestRegionRemoval, landuseBlocked, landuseStartBlocked: landusePublishBlocked = false, beforeStart, externalBusy }: RoutingWorkspaceProps) {
   const engineering = useSceneEngineering(active && scene?.ready ? scene.id : null);
-  const resetVoltage = engineering.reset;
   const [storedEdit, setEdit] = useState(new RoutingEdit());
   const experimentIdRef = useRef<string | null>(null);
   const routeFavorites = useRouteFavorites(scene?.id, frame, experimentIdRef);
@@ -108,7 +107,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     setFocus({ scene: sceneRegions, points, token: regionFocusToken.current });
   }, [sceneRegions]);
   const clusters = useBuildingClusters(sceneRegions, locateRegion, active && scene?.ready ? scene.id : null, sceneRevision ?? scene?.frame?.scene_revision);
-  const resultStale = Boolean(bundle?.routes.some(route => route.constraint_review_pending)) || Boolean(resultTask && clusters.data && historicalClusters?.digest !== clusters.data.pin?.digest)
+  const sharedContextStale = Boolean(resultTask && clusters.data && historicalClusters?.digest !== clusters.data.pin?.digest)
     || Boolean(resultTask && sharedPower.layer &&
       !sameEvaluationValue(resultTask.shared_power_lines, sharedPower.layer.pin));
   const [loadedExperimentId, setLoadedExperimentId] = useState<string | null>(null);
@@ -262,6 +261,10 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     engineering.setPeriod(value);
     if (engineering.voltage) update(edit.copy({icingPeriod: value}));
   }
+  useEffect(() => {
+    if (!engineering.settings || engineering.voltage || resultTask) return;
+    selectVoltage(sceneVoltage(engineering.settings.selected_voltage_kv));
+  }, [engineering.settings, engineering.voltage, engineering.period, resultTask, edit]);
   async function saveTerrain() {
     const scope = workspaceEpoch.current;
     try {
@@ -390,6 +393,9 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
 
   const routeNumbers = useMemo(() => routingRouteNumbers(catalog, filterSnapshot?.candidates), [catalog, filterSnapshot]);
   const fileRoutes = useMemo(() => routingFileRoutes(portfolio, bundle?.routes ?? []), [portfolio, bundle]);
+  const batchReviewRoutes = useMemo(() => routingBatchReviewRoutes(portfolio, bundle?.routes ?? [], catalog), [portfolio, bundle, catalog]);
+  const constraintsPending = batchReviewRoutes.some((route) => route.constraint_review_pending === true);
+  const resultStale = constraintsPending || sharedContextStale;
   const saveCount = fileRoutes.length;
   const front = modeView?.mapRoutes ?? published;
   const selected = catalog.find((route) => route.id === selectedId) ?? null;
@@ -588,7 +594,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     setFilterSnapshot(snapshot);
     setResultLoad((value) => value + 1);
     setTowerEditRouteId(null); setAddingTowerRouteId(null);
-    resetVoltage();
+    engineering.adopt(restored.voltage, restored.icingPeriod);
     setSelectedId(null);
     setEdit(restored);
     routeFavoritesLive.current.retry();
@@ -730,7 +736,6 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
       onBeginPick();
       const created = await createJob({ plugin_id: "routing.nsga2", config: { ...task, shared_power_lines: sharedPower.layer?.pin ?? null, building_cluster_zones: buildingPin } });
       if (!generation.current.isCurrent(token)) throw new Error("选线工作区已切换。");
-      resetVoltage();
       if (next !== edit) setEdit(next);
       if (!sameEvaluationValue(sharedPower.layer?.pin, created.config.shared_power_lines)) refreshPower();
       liveJob.current = created.job_id;
@@ -987,8 +992,8 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     setResultTask(displayTask);
     setSavedReviewJobId(reviewJob.job_id);
     setTrustedReviews((current) => rememberRouteReviews(current, reviewJob.job_id, accepted.map(route => route.id)));
-    const feasible = data.routes.filter((route) => route.is_feasible).length;
-    setNotice(data.routes.length === 1 ? "目标与约束已重新评价" : `重新评价完成：${data.routes.length}条线路，其中${feasible}条可行、${data.routes.length - feasible}条不可行。`);
+    const feasible = accepted.filter((route) => route.is_feasible).length;
+    setNotice(accepted.length === 1 ? "目标与约束已重新评价" : `重新评价完成：${accepted.length}条线路，其中${feasible}条可行、${accepted.length - feasible}条不可行。`);
     if (feasible === 0) setNotice((current) => `${current} 当前没有可行线路，可继续调整或重新选线。`);
     settle(true);
   }, [active, sourceReady, reviewJob, reviewJobId, sceneVersion?.scene_revision, liveEvaluation]);
@@ -1046,11 +1051,11 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   const checkpointLineDistanceM = frame ? edit.lineDistanceM(frame) : null;
   const checkpointEligible = frame ? edit.checkpointEligible(frame) : false;
   return { engineering, forkEngineering, selectVoltage, selectPeriod, saveProfile, saveTerrain, historicalRules: resultTask && resultTask.engineering_rules_version !== 1, adjustmentBook, adjustmentSide, routeFavorites, favoriteParameters: bundle?.relaxation && resultTask?.relaxation && liveTask ? { ...liveTask, relaxation: resultTask.relaxation } : liveTask ?? resultTask, edit, checkpointLineDistanceM, checkpointEligible, savedRegions, locateRegion, outsideRegions, regionProblem, landuseStartBlocked, sharedPower, clusters, beginClusterReview: () => { beginPick(null); onBeginPick(); setAddingTowerRouteId(null); setTowerEditRouteId(null); }, computeInventory, pick, draft, busy, endpointsLocked, jobId, job, error: [jobId && !missing ? error || pollError : error, reviewJobId && !reviewMissing ? reviewPollError : ""].filter(Boolean).join(" "), notice, history,
-    bundle, resultTask, resultSummary, resultStale, referenceStale, referenceIndex, setReferenceIndex, loadedExperimentId, resultRead, filterSnapshot, saveCount, fileRoutes, regionVisibility, setRegionVisibility, front, catalog, routeNumbers, selected, selectedId, compared, portfolio, displayMode, setDisplayMode: changeDisplayMode, paretoPage, setParetoPage, routeQuery, setRouteQuery: (value: string) => { setRouteQuery(value); setParetoPage(0); }, update, beginPick, removeRegion, removeExistingLine,
+    bundle, resultTask, resultSummary, resultStale, referenceStale, referenceIndex, setReferenceIndex, loadedExperimentId, resultRead, filterSnapshot, saveCount, fileRoutes, batchReviewRoutes, regionVisibility, setRegionVisibility, front, catalog, routeNumbers, selected, selectedId, compared, portfolio, displayMode, setDisplayMode: changeDisplayMode, paretoPage, setParetoPage, routeQuery, setRouteQuery: (value: string) => { setRouteQuery(value); setParetoPage(0); }, update, beginPick, removeRegion, removeExistingLine,
     toggleCompared, clearCompared: () => setCompared([]), selectRoute, deselectRoute, inspection, inspectionToken,
     closeInspection: () => { if (towerEditRouteId) return; setInspection(null); }, resultLoad, layer, start, startRelaxation, relaxationBlockedReason, submitRouting, startBlockedReason, cancel, refreshHistory, loadHistory, clearRoutes, clearRoutesDisabled,
     towerEditRouteId, addingTowerRouteId, deletingTowerRouteId, setTowerEditRouteId, setAddingTowerRouteId, setDeletingTowerRouteId, beginTowerEdit, finishTowerEdit, reviewRoutes, changeTowerType, restoreSelected, ensureReviewed, editRevision,
-    reviewJob, reviewJobId, reviewing, savedReviewJobId, trustedReviews, constraintsPending: catalog.some((route) => route.constraint_review_pending === true),
+    reviewJob, reviewJobId, reviewing, savedReviewJobId, trustedReviews, constraintsPending,
     sketchPending: routingSketchPending(pick, draft.length, boxAnchor.current != null) };
 }
 

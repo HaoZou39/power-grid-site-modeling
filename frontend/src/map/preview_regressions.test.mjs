@@ -7,7 +7,6 @@ import { SiteEdit } from "../../.tmp-problem-snapshot/map/site_edit.js";
 import { activateSiteFrame, siteFrame, footprintCorners, uprightRectangleRing } from "../../.tmp-problem-snapshot/map/site_frame.js";
 import { applyOps, proposalPreview } from "../../.tmp-problem-snapshot/agent/edit_ops.js";
 import { refineSquare } from "../../.tmp-problem-snapshot/map/decision_run.js";
-import { sceneSquareRing } from "../../.tmp-problem-snapshot/map/scene_rect_select.js";
 import * as viewport from "../../.tmp-problem-snapshot/map/site_viewport.js";
 import * as sceneExport from "../../.tmp-problem-snapshot/map/scene_export.js";
 
@@ -156,7 +155,7 @@ test("dateline preview bounds and rendered polygon use a local continuous interv
     && n.arguments[1]?.getText().includes("buildPreviewRing"));
   assert.equal(effects.length, 2);
   for (const lon of [180, -180, 179.999, -179.999, 120.2]) {
-    const ring = sceneSquareRing(27.5, lon, 1800);
+    const ring = [[lon - 0.01, 27.51], [lon + 0.01, 27.51], [lon + 0.01, 27.49], [lon - 0.01, 27.49], [lon - 0.01, 27.51]];
     const bounds = viewport.siteLngLatBounds(ring);
     assert.ok(bounds[1][0] - bounds[0][0] < 0.1, `longitude ${lon}`);
     const paints = [], fits = [], cleanups = [];

@@ -8,10 +8,10 @@ export type RankingField<Key extends string> = { key: Key; label: string };
 export type { RankingDisplaySort };
 
 export type { RankingMapMode };
-export function RankingMapOptions({ mode, onChange, grouped = false, retainedCount, totalCount, showTopTen = true }: {
+export function RankingMapOptions({ mode, onChange, grouped = false, retainedCount, totalCount, showTopTen = true, showAll = true }: {
   mode: RankingMapMode; onChange: (mode: RankingMapMode) => void; grouped?: boolean;
   retainedCount?: number; totalCount?: number;
-  showTopTen?: boolean;
+  showTopTen?: boolean; showAll?: boolean;
 }) {
   const fallback = grouped ? "grouped" : "retained";
   return <div className="ranking-map-options" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
@@ -22,8 +22,8 @@ export function RankingMapOptions({ mode, onChange, grouped = false, retainedCou
     }
     {grouped && <label title="地图显示通过全部筛选轮次的线路；不受分页影响"><input type="checkbox" checked={mode === "retained"}
       onChange={() => onChange("retained")} />全部保留{retainedCount == null ? "" : ` ${retainedCount}`}</label>}
-    <label title="地图显示当前结果档的所有候选，包括灰色筛除项和指标不可用项；未收窄筛选时与全部保留相同"><input type="checkbox" checked={mode === "all"}
-      onChange={(event) => onChange(event.target.checked ? "all" : fallback)} />全部方案{grouped && totalCount != null ? ` ${totalCount}` : ""}</label>
+    {showAll && <label title="地图显示当前结果档的所有候选，包括灰色筛除项和指标不可用项；未收窄筛选时与全部保留相同"><input type="checkbox" checked={mode === "all"}
+      onChange={(event) => onChange(event.target.checked ? "all" : fallback)} />全部方案{grouped && totalCount != null ? ` ${totalCount}` : ""}</label>}
   </div>;
 }
 

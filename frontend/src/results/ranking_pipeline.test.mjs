@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { commitSliderEdge, hasRankingFilter, rankThroughThresholds, sliderStepCount, sliderTickToBound, valueExtent } from "../../.tmp-ranking/results/ranking_pipeline.js";
+import { commitSliderEdge, hasRankingFilter, rankThroughThresholds, rankingMapIds, sliderStepCount, sliderTickToBound, valueExtent } from "../../.tmp-ranking/results/ranking_pipeline.js";
 
 const valueOf = (item, key) => item[key];
 const values = [1, 2, 3, 4, 5];
@@ -81,3 +81,20 @@ assert.equal(rankThroughThresholds(right, [openStage()], valueOf).active.length,
 const saved = JSON.parse(JSON.stringify([lowered]));
 assert.equal(count(saved), count([lowered]));
 assert.equal(count(JSON.parse(JSON.stringify([restoredUpper]))), 5, "restoring a released end should keep every candidate");
+
+const ranked = rankThroughThresholds(
+  Array.from({ length: 12 }, (_, index) => ({ id: `r${index}`, value: index + 1 })),
+  [{ key: "value", direction: "ascending", lower: 3, upper: 12 }],
+  valueOf,
+);
+const idOf = (item) => item.id;
+assert.equal(rankingMapIds(ranked.rows, idOf, "retained").join(), "r2,r3,r4,r5,r6,r7,r8,r9,r10,r11");
+assert.equal(rankingMapIds(ranked.rows, idOf, "top-ten").join(), "r2,r3,r4,r5,r6,r7,r8,r9,r10,r11");
+assert.equal(rankingMapIds(ranked.rows, idOf, "all").length, 12);
+const many = rankThroughThresholds(Array.from({ length: 12 }, (_, index) => ({ id: `r${index}`, value: index + 1 })), [], valueOf);
+assert.equal(rankingMapIds(many.rows, idOf, "top-ten").join(), "r0,r1,r2,r3,r4,r5,r6,r7,r8,r9");
+assert.equal(rankingMapIds(many.rows, idOf, "retained").length, 12);
+assert.equal(rankingMapIds([], idOf, "top-ten").length, 0);
+const few = rankThroughThresholds(many.rows.map((row) => row.item), [{ key: "value", direction: "ascending", lower: 8, upper: 12 }], valueOf);
+assert.equal(rankingMapIds(few.rows, idOf, "top-ten").join(), rankingMapIds(few.rows, idOf, "retained").join());
+assert.equal(rankingMapIds(few.rows, idOf, "top-ten").length, 5);

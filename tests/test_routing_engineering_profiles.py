@@ -24,6 +24,7 @@ def test_settings_are_durable_independent_per_voltage_and_checked_at_submission(
     url = f"/api/v1/scenes/{scene.name}/routing-engineering"
     settings = client.get(url).json()
     assert settings["icing_return_period_years"] is None
+    assert settings["selected_voltage_kv"] is None
     assert settings["profiles"]["110"]["mountain_straight_wan"] + settings["profiles"]["110"]["flat_turn_wan"] == 155
     assert settings["profiles"]["220"]["mountain_straight_wan"] + settings["profiles"]["220"]["flat_turn_wan"] == 220
 
@@ -50,6 +51,30 @@ def test_settings_are_durable_independent_per_voltage_and_checked_at_submission(
     assert client.get("/api/v1/jobs/" + job["job_id"]).json()["config"] == frozen
     restored = RoutingEngineeringRepository(db).get(scene.name)
     assert restored["profiles"]["110"] == settings["profiles"]["110"] and restored["icing_return_period_years"] == 100
+    assert restored["selected_voltage_kv"] == 220
+
+
+def test_legacy_engineering_rows_gain_voltage_without_losing_saved_profiles(tmp_path):
+    import sqlite3
+
+    db = tmp_path / "legacy.sqlite3"
+    from config.project_config import load_default_config
+    profile = {**load_default_config().routing_engineering.profiles["220"], "steel_pipe_wan": 129}
+    with sqlite3.connect(db) as connection:
+        connection.execute("CREATE TABLE routing_engineering (scene TEXT PRIMARY KEY, period INTEGER NOT NULL, profiles TEXT NOT NULL)")
+        connection.execute("INSERT INTO routing_engineering VALUES ('alpha', 50, ?)",
+                           (json.dumps({"220": profile}),))
+    repo = RoutingEngineeringRepository(db)
+    restored = repo.get("alpha")
+    assert restored["icing_return_period_years"] == 50 and restored["selected_voltage_kv"] is None
+    assert restored["profiles"]["220"]["steel_pipe_wan"] == 129
+    repo.set("alpha", SceneEngineeringUpdate(voltage_kv=220, icing_return_period_years=50,
+                                            profile=restored["profiles"]["220"]))
+    saved = RoutingEngineeringRepository(db).get("alpha")
+    assert saved["selected_voltage_kv"] == 220 and saved["profiles"]["110"] == restored["profiles"]["110"]
+    repo.set("beta", SceneEngineeringUpdate(voltage_kv=110, icing_return_period_years=30,
+                                           profile=saved["profiles"]["110"]))
+    assert repo.get("alpha")["selected_voltage_kv"] == 220 and repo.get("beta")["selected_voltage_kv"] == 110
 
 
 def test_concurrent_profile_updates_keep_both_tiers(tmp_path):
@@ -61,6 +86,8 @@ def test_concurrent_profile_updates_keep_both_tiers(tmp_path):
     with ThreadPoolExecutor(max_workers=2) as pool:
         list(pool.map(edit, [110, 220]))
     assert [row["parallel_line_clearance_m"] for row in repo.get("alpha")["profiles"].values()] == [11, 22]
+    saved = repo.get("alpha")
+    assert saved["selected_voltage_kv"] in (110, 220)
     assert repo.get("beta") == settings
 
 
@@ -184,12 +211,15 @@ def test_scene_terrain_is_independent_of_voltage_and_applied_to_new_jobs(tmp_pat
     assert client.put(url, json={**custom, "mountain_slope_deg": 100}).status_code == 422
     update = dict(voltage_kv=110, icing_return_period_years=30, profile=original["profiles"]["110"])
     assert client.put(url, json=update).json()["terrain"] == custom
+    assert client.get(url).json()["selected_voltage_kv"] == 110
     repo = RoutingEngineeringRepository(db)
     assert repo.get("other")["terrain"] == original["terrain"]
     raw = {**_task(frame).model_dump(exclude_unset=True), "voltage_kv": 220}
     current = resolve_new_engineering(raw, repo.for_submission(scene.name))
     assert all(current[k] == v for k, v in custom.items())
-    assert client.put(url, json={**update, "terrain": original["terrain"]}).json()["terrain"] == original["terrain"]
+    terrain_saved = client.put(url, json={**update, "terrain": original["terrain"]}).json()
+    assert terrain_saved["terrain"] == original["terrain"] and terrain_saved["selected_voltage_kv"] == 110
+    assert client.put(url, json=original["terrain"]).json()["selected_voltage_kv"] == 110
     assert current["terrain_options"] == custom["terrain_options"]
     repo.delete_for_scene(scene.name)
     assert repo.get(scene.name)["terrain"] == original["terrain"]

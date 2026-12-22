@@ -3452,6 +3452,8 @@ export interface components {
             rules_version: 1;
             /** Icing Return Period Years */
             icing_return_period_years: (30 | 50 | 100) | null;
+            /** Selected Voltage Kv */
+            selected_voltage_kv: (110 | 220) | null;
             terrain: components["schemas"]["SceneTerrainSettings"];
             /** Profiles */
             profiles: {

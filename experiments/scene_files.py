@@ -91,20 +91,38 @@ def scene_frame_info(scene_dir: Path) -> dict[str, Any] | None:
         return None
     if abs(transform[1]) > 1e-8 or abs(transform[3]) > 1e-8 or width <= 0 or height <= 0:
         return None
-    from data_tools.display_grid import display_grid, supported_crs
+    from data_tools.display_grid import supported_crs
     from data_tools.metric_grid import recorded_frame_aliases
-    from data_tools.study_domain import crop_grid, study_domain
     from experiments.scene_version import scene_data_version
 
     if not supported_crs(crs):
         return None
     frame = {"crs": crs, "transform": transform, "width": width, "height": height}
-    domain = study_domain(frame)
     version = scene_data_version(scene_dir, metadata)
     aliases = recorded_frame_aliases(metadata, version["frame_id"])
-    return {**frame, **version, **({"legacy_frame_ids": aliases} if aliases else {}),
-            "display_frame": crop_grid(display_grid(frame), domain["window"]), "study_domain": domain,
+    return {**scene_display_frame(frame), **version, **({"legacy_frame_ids": aliases} if aliases else {}),
             "units": metadata.get("coordinate_units", "web_mercator_projected_m")}
+
+
+def scene_display_frame(frame: dict[str, Any]) -> dict[str, Any]:
+    """Attach the true-north study domain and cropped display grid to a model grid."""
+
+    from data_tools.display_grid import display_grid
+    from data_tools.study_domain import crop_grid, study_domain
+
+    grid = {"crs": frame["crs"], "transform": list(frame["transform"]),
+            "width": int(frame["width"]), "height": int(frame["height"])}
+    domain = study_domain(grid)
+    return {**grid, "display_frame": crop_grid(display_grid(grid), domain["window"]), "study_domain": domain}
+
+
+def preview_scene_frame(lat: float, lon: float, side_length_m: int) -> dict[str, Any]:
+    """Study-domain frame for a scene that has not been built. Does not write files."""
+
+    from data_tools.metric_grid import metric_grid
+
+    grid = metric_grid(lat, lon, side_length_m)
+    return {**scene_display_frame(grid), "units": grid["units"]}
 
 
 def read_scene_json(path: Path) -> dict[str, Any]:

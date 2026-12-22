@@ -232,6 +232,12 @@ export type SceneRecord = {
 
 export const getScenes = () => request<SceneRecord[]>("/api/v1/scenes");
 
+/** Study-domain frame for a scene that has not been built. Does not switch scenes. */
+export const getScenePreview = (lat: number, lon: number, sideLengthM: number) =>
+  request<SceneFrameInfo>(
+    `/api/v1/scene-preview?lat=${encodeURIComponent(String(lat))}&lon=${encodeURIComponent(String(lon))}&side_length_m=${encodeURIComponent(String(sideLengthM))}`,
+  );
+
 /** Physically remove a scene directory and its favorites; experiment outputs are kept. */
 export const deleteScene = (sceneId: string) =>
   request<{ id: string; deleted: boolean; favorites_removed: number; regions_removed: number }>(

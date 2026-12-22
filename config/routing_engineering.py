@@ -117,6 +117,7 @@ class SceneEngineeringSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     rules_version: Literal[1]
     icing_return_period_years: Literal[30, 50, 100] | None
+    selected_voltage_kv: Literal[110, 220] | None
     terrain: SceneTerrainSettings
     profiles: dict[Literal["110", "220"], EngineeringProfile]
 

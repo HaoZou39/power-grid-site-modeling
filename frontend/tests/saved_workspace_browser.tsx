@@ -90,7 +90,8 @@ async function run() {
     check(card.textContent!.includes(`代表线路 ${2 * i + 1}`) &&
       card.textContent!.includes(`代表线路曲折系数 K ${rep.tortuosity_k!.toFixed(3)}`), "display designated representative K");
   }
-  check(document.querySelector(".corridor-count-toggle")!.textContent?.includes("筛选后 3 条"), "overview title sums independent corridor filters");
+  check(document.querySelector(".routing-results-head h2")!.textContent?.includes("筛选后 3 条"), "overview title sums independent corridor filters");
+  check(!document.querySelector(".corridor-count-toggle") && !document.querySelector(".routing-results-head h2 button"), "overview title count is plain text");
   const overviewRect = document.querySelector(".routing-results")!.getBoundingClientRect();
   const cardsRect = document.querySelector(".corridor-groups")!.getBoundingClientRect();
   check(overviewRect.right - cardsRect.right < 48 && cardsRect.width > overviewRect.width - 48, "overview cards fill the panel width");

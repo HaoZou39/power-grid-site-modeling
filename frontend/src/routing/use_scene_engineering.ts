@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getRoutingEngineering, putRoutingEngineering } from "../api";
-import { applyProfile, profileUpdate, terrainSettings } from "./routing_engineering";
+import { applyProfile, profileUpdate, sceneIcingPeriod, terrainSettings, validIcingPeriod, validVoltage } from "./routing_engineering";
 import type { IcingPeriod, ProfileUpdate, SceneEngineering, SceneTerrain, Voltage } from "./routing_engineering";
 import type { RoutingEdit } from "./routing_edit";
 
@@ -15,8 +15,12 @@ export function useSceneEngineering(sceneId: string | null) {
   liveScene.current = sceneId;
   const settings = sceneId && record?.id === sceneId ? record.settings : null;
   const legacyTerrainApi = !!settings && !settings.terrain;
-  const period = periodDraft === undefined ? settings?.icing_return_period_years ?? null : periodDraft;
+  const period = periodDraft === undefined ? (settings ? sceneIcingPeriod(settings.icing_return_period_years) : null) : periodDraft;
   const reset = useCallback(() => { setVoltage(null); setPeriod(undefined); }, []);
+  const adopt = useCallback((nextVoltage: unknown, nextPeriod: unknown) => {
+    if (validVoltage(nextVoltage)) setVoltage(nextVoltage);
+    if (validIcingPeriod(nextPeriod)) setPeriod(nextPeriod);
+  }, []);
 
   useEffect(() => {
     reset(); setError(""); setSaving(false); setRecord(null);
@@ -51,5 +55,5 @@ export function useSceneEngineering(sceneId: string | null) {
   }
   const save = (edit: RoutingEdit) => persist(profileUpdate(edit));
   const saveTerrain = (edit: RoutingEdit) => persist(terrainSettings(edit));
-  return {settings, error, voltage, period, saving, legacyTerrainApi, saveTerrain, readyToRun: Boolean(settings && voltage && period && !saving), reset, setPeriod, resolve, select, save, retry: () => setRetry(n => n + 1)};
+  return {settings, error, voltage, period, saving, legacyTerrainApi, saveTerrain, readyToRun: Boolean(settings && voltage && period && !saving), reset, adopt, setPeriod, resolve, select, save, retry: () => setRetry(n => n + 1)};
 }

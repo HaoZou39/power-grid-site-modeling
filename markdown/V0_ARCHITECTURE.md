@@ -245,12 +245,13 @@ API 层不读取算法代码，Worker 不处理 HTTP，插件不读取数据库�
 - `POST /api/v1/jobs/{job_id}/cancel`
 - `GET /api/v1/jobs/{job_id}`
 - `GET /api/v1/jobs/{job_id}/result`
+- `GET /api/v1/scene-preview` 按 `lat`、`lon`、`side_length_m` 返回与建成场景相同的研究域 frame。它只计算边界，不构建场景、不下载数据、不切换场景，也不改全局坐标系。
 - `GET /api/v1/scenes`
 - `GET /api/v1/scenes/{scene_id}/landuse-overlay/{layer}`
 - `GET /api/v1/scenes/{scene_id}/obstacle-overlay`
 - `GET /api/v1/scenes/{scene_id}/map-layers`
 - `GET /api/v1/scenes/{scene_id}/dem-overlay`
-- `GET /api/v1/scenes/{scene_id}/routing-engineering` 返回当前场景的 `terrain`，内含 `mountain_slope_deg` 和 `terrain_options`（周边高差倍数 `relief_factor`、谷地档位 `valley_strength`）。同一路径的 PUT 可单独保存该对象，或随电压工程表单一起保存。两档电压共用地形设置，省略时保留已保存值。新任务按显式参数、场景设置、系统默认依次取值并写入快照。重评、另存、收藏与评价一致性检查保留当时的设置。旧客户端漏传地形设置时从来源任务补全。历史任务不自动升级，主动切换新版后重评另存。删除场景同时清理场景参数。
+- `GET /api/v1/scenes/{scene_id}/routing-engineering` 返回当前场景的 `terrain`，内含 `mountain_slope_deg` 和 `terrain_options`（周边高差倍数 `relief_factor`、谷地档位 `valley_strength`），以及已保存的 `selected_voltage_kv` 和覆冰重现期；没有电压记录时 `selected_voltage_kv` 为空。同一路径的 PUT 可单独保存该对象，或随电压工程表单一起保存电压、重现期和该电压档位。两档电压共用地形设置，省略时保留已保存值。新任务按显式参数、场景设置、系统默认依次取值并写入快照。重评、另存、收藏与评价一致性检查保留当时的设置。旧客户端漏传地形设置时从来源任务补全。历史任务不自动升级，主动切换新版后重评另存。删除场景同时清理场景参数。
 - `GET /api/v1/scenes/{scene_id}/terrain-classification-overlay`（选线山地/平地判定只读参考图）。查询参数含 `mountain_slope_deg`、`relief_factor`、`valley_strength`，响应头 `X-Terrain-Mountain-Percent` 给出图中山地像元百分比。进程内按场景、DEM、用地、网格元数据、判定配置、坡度、周边高差门槛、谷地识别和显示尺寸缓存完成投影、研究区裁剪和最近邻缩放的 PNG。文件版本同时检查文件标识、大小、修改时间和状态变更时间。相同请求共用计算，响应保持 `no-store`。调坡度时复用同一 DEM 和判定配置的只读粗网格特征，仅留最近一组，受内存上限约束且不写场景文件。仅地形预览对最近邻重投影使用可用的选线计算线程，在同一张调色板图上依次完成研究区裁剪和限长边缩放，最后仅编码一次。未指定显示尺寸的内部调用仍返回完整图。
 - `GET /api/v1/scenes/{scene_id}/road-segments`
 - `GET /api/v1/scenes/{scene_id}/admin-boundaries`
@@ -288,7 +289,7 @@ API 层不读取算法代码，Worker 不处理 HTTP，插件不读取数据库�
 - `PUT /api/v1/agent/preferences/defaults`
 - `POST /api/v1/agent/preferences/choices`
 
-`GET /scenes` 固定返回 `cangnan`（苍南）和 `yongjia`（永嘉），即使后者尚未构建。每项包含 `ready`、`missing`、显示名和地图 frame；就绪 frame 来自场景 metadata，未就绪预览 frame 来自该场景真实 reference GeoTIFF 与 landuse shape。`site.prepare_scene` 接受当前场景 id。苍南、永嘉使用 `experiments/scene_store.py` 中受控的四文件路径；其他已发布场景使用该目录 `scene.json` 记录的原始文件。构建在私有临时目录完成后发布；失败不产生 ready 场景。已 ready 场景在普通打开时直接复用；`rebuild: true` 会重新生成并融合官方水系。具体输入路径和发布口径见 `markdown/DATA_MODULE_SUMMARY.md`。
+`GET /scenes` 固定返回 `cangnan`（苍南）和 `yongjia`（永嘉），即使后者尚未构建。每项包含 `ready`、`missing`、显示名和地图 frame；就绪 frame 来自场景 metadata，未就绪预览 frame 来自该场景真实 reference GeoTIFF 与 landuse shape，并同样带上正北研究域。`site.prepare_scene` 接受当前场景 id。苍南、永嘉使用 `experiments/scene_store.py` 中受控的四文件路径；其他已发布场景使用该目录 `scene.json` 记录的原始文件。构建在私有临时目录完成后发布；失败不产生 ready 场景。已 ready 场景在普通打开时直接复用；`rebuild: true` 会重新生成并融合官方水系。具体输入路径和发布口径见 `markdown/DATA_MODULE_SUMMARY.md`。
 
 `/scenes/{scene_id}/pose-objectives` 接收决策搜索的约束字段（`searchConfig()` 去掉 `scene_name`）和至多 200 个解码后的 `{x, y, theta}`，按 `experiments.launch_site_run.evaluate_form_poses` 返回与 `solutions.csv` 同列的记录。它不提交任务。Worker 在优化阶段把进站距离场的安全数组缓存发布到 API 与 Worker 共享的场景卷；`pose-objectives` 与 `site-report` 按 `markdown/MODELING_MODULE_SUMMARY.md` 的原点绑定与失效规则跨进程复用。API 仍保留进程内 LRU；共享缓存缺失、损坏或版本不兼容时回退到原有构建流程。两个接口只在读取场景文件快照时持有场景锁，距离场在锁外读取或构建；同一缓存键用 `.haul_field_cache/.building/<key>.lock` 跨进程只构建一次，后到者等前者写完再读盘。`site-report` 进程内缓存命中不取场景锁。`POST /jobs` 取场景锁最多等待 30 s（`SUBMIT_SCENE_LOCK_WAIT_SECONDS`），仍被占用时返回 409 `scene_busy`，不再报 422。两个接口的日志都输出分段耗时：`pose_objectives total_s/scene_s/eval_s` 与 `pose_objectives scene_build inputs_s/building_s/total_s`，进站距离场读盘或构建耗时记录在 `haul_field_cache`，详情耗时记录在 `site_report total_s/field_s/...`。前端何时调用见 `markdown/FRONTEND_IMPLEMENTATION_SPEC.md` 7.5。
 
@@ -369,7 +370,7 @@ Worker 的每个进度检查点通过一次带 running 状态条件的原子更�
 
 ### 选线任务的电压与工程参数
 
-新选线须由用户指定规划线路电压。每个场景独立保存两档电压各自的五种塔价、高层楼群退距、既有线路并行退距，以及上次选择的覆冰重现期。创建任务时冻结电压、两项退距、塔价、分区图版本、重现期和各区完整分档表。旧任务按原始配置读取。使用新版规则重评旧案时，沿用所提交的杆塔坐标并生成一份独立案例，原案例及关联收藏可继续回看。
+新选线面板优先沿用该场景已保存的电压等级，没有保存记录时默认为 110 kV，用户可改选 220 kV。每个场景独立保存两档电压各自的五种塔价、高层楼群退距、既有线路并行退距、上次选择的电压等级，以及上次选择的覆冰重现期。面板优先沿用该场景已保存的有效重现期，没有有效保存值时默认为 30 年。保存本场景工程参数或成功提交选线后，同步保存当前电压和重现期。加载历史案例只恢复该案例的工程参数，不改写场景已保存的电压等级。创建任务时冻结电压、两项退距、塔价、分区图版本、重现期和各区完整分档表。旧任务按原始配置读取。使用新版规则重评旧案时，沿用所提交的杆塔坐标并生成一份独立案例，原案例及关联收藏可继续回看。
 
 逐塔覆冰成本系数表随选线任务冻结。移塔、改塔型和普通另存读取该案例的计价表。缺少系数表的旧版电压任务沿用原有冰厚提示和塔型单价。收藏和人工调整记录保留作出评价时的计价条件，报告仅在计价表、几何和场景等评价条件一致时复用。
 
