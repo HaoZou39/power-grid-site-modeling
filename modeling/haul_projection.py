@@ -1,5 +1,7 @@
 """Exact road contacts for raster gate centres and individual site reports."""
 
+from fractions import Fraction
+
 import numpy as np
 from shapely import STRtree, box, linestrings
 
@@ -16,12 +18,24 @@ def _project(points, starts, spans, length_squared):
     return np.where((length_squared == 0)[..., None], starts, projected)
 
 
+def exact_connector(start, segment):
+    """Recompute a single ambiguous projection using the binary input coordinates."""
+    x, y = (Fraction(float(v)) for v in start)
+    ax, ay, bx, by = (Fraction(float(v)) for v in segment)
+    dx, dy = bx - ax, by - ay
+    norm2 = dx * dx + dy * dy
+    dot = (x - ax) * dx + (y - ay) * dy
+    t = min(1, max(0, dot / norm2)) if norm2 else 0
+    return (x, y), (ax + t * dx, ay + t * dy)
+
+
 def nearest_on_segments(points: np.ndarray, segments: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Exhaustive projection, with the first road winning ties in rounded distance."""
     contacts = np.empty((len(points), 2), dtype=np.float64)
     edges = np.empty(len(points), dtype=np.int64)
     if not len(points):
         return contacts, edges
+    segments = np.asarray(segments, dtype=np.float64)
     starts = segments[:, :2]
     spans = segments[:, 2:] - starts
     length_squared = np.sum(spans * spans, axis=1)

@@ -251,6 +251,7 @@ def test_checkpoint_unreachable_preflight_and_reevaluation_contract():
     res = routing_search(problem, cfg)
     assert res.stop_reason == "endpoint_unreachable"
     assert "checkpoint_exit" in res.unreachable_endpoints
+    assert res.execution["phase_evaluations"] == {"checkpoint_search": 0}
 
     # Report & reevaluation round-trip on a >= 5km frame.
     frame = _long_frame(6000, 1000)

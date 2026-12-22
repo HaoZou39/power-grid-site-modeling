@@ -204,6 +204,7 @@ def checkpoint_routing_search(problem: RoutingProblem, config: RoutingConfig,
                 "devices": ["cpu"],
                 "requested_devices": config.devices,
                 "timings": {"endpoint_preflight_s": preflight_s},
+                "phase_evaluations": {"checkpoint_search": 0},
                 "checkpoint": {**checkpoint, "unreachable_endpoints": blocked_names},
             },
             unreachable_endpoints=tuple(blocked_names),
@@ -230,15 +231,19 @@ def checkpoint_routing_search(problem: RoutingProblem, config: RoutingConfig,
             checkpoint["disconnected_segment"] = name
             timings["total_s"] = time.perf_counter() - search_started
             remaining = minimum_towers(suffix_problem) if name == "prefix" else 0
+            total_evals = sum(s.evaluation_count for s in segments)
             return RoutingResult(
                 routes=[], evaluations=[], pareto_indices=[], expansions=[],
                 lower=lower, initial_upper=2 + remaining + sum(s.initial_upper for s in segments),
                 final_upper=2 + remaining + sum(s.final_upper for s in segments),
-                evaluation_count=sum(s.evaluation_count for s in segments),
+                evaluation_count=total_evals,
                 generation_count=sum(s.generation_count for s in segments),
                 initialization_evaluations=sum(s.initialization_evaluations for s in segments),
                 stop_reason=ENGINEERING_DISCONNECTED,
-                execution={**result.execution, "checkpoint": checkpoint, "timings": timings},
+                execution={
+                    **result.execution, "checkpoint": checkpoint, "timings": timings,
+                    "phase_evaluations": {"checkpoint_search": total_evals},
+                },
             )
     prefix_result, suffix_result = segments
     if reporter:
@@ -313,6 +318,7 @@ def checkpoint_routing_search(problem: RoutingProblem, config: RoutingConfig,
     execution.setdefault("requested_devices", config.devices)
     execution["validation_s"] = combine_s
     execution["validated_routes"] = len(routes)
+    execution["phase_evaluations"] = {"checkpoint_search": total_evals}
     execution["timings"] = {
         **timings,
         "combine_and_validation_s": combine_s,

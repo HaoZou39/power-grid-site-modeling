@@ -58,6 +58,21 @@ def test_post_filter_uses_dominated_segment_before_truncating():
     assert result.routes[result.published_indices[0]].towers[0, 1] == 26.
 
 
+@pytest.mark.parametrize("disconnected,total", [("prefix", 15), ("suffix", 18), (None, 19)])
+def test_checkpoint_phase_includes_all_completed_work(disconnected, total):
+    def run(part, *args, **kw):
+        side = "prefix" if part.start_heading is None else "suffix"
+        count = 15 if side == "prefix" else 3
+        result = archive(part, [Route(np.empty((0, 2)))])
+        return replace(result, evaluation_count=count,
+                       stop_reason="engineering_disconnected" if side == disconnected else "completed",
+                       execution={"phase_evaluations": {"initialization": count}})
+
+    result = checkpoint_routing_search(problem_at(), _cpu_standard_config(), run)
+    assert result.evaluation_count == total
+    assert result.execution["phase_evaluations"] == {"checkpoint_search": total}
+
+
 def test_segment_prices_include_both_fixed_towers_without_double_counting():
     p = problem_at()
     parts = []

@@ -29,7 +29,7 @@ from modeling.haul_field import HaulField, build_haul_field, query_route
 from modeling.slope import DEFAULT_SLOPE_LIMIT_DEG, footprint_max_slope_deg
 
 
-_SITE_REPORT_FIELD_VERSION = "haul-field-elevation-dijkstra-v4-grid-connectors"
+_SITE_REPORT_FIELD_VERSION = "haul-field-elevation-dijkstra-v5-exact-contacts"
 _SITE_REPORT_CACHE_LOCK = threading.RLock()
 _LOGGER = logging.getLogger("uvicorn.error")
 

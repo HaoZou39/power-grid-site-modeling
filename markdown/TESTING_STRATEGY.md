@@ -29,7 +29,10 @@ For a full regression, run `pytest -q tests` and `pytest -q masking_pipeline/tes
     and absent, protected farmland, and passable surface above tunnels.
     Exercise short crossings between samples, corner and grid-line cases,
     ordinary land-use restrictions before the contact cell, and rerouting when
-    a second gate remains available. Cache reuse preserves intrinsic gate
+    a second gate remains available. Reverse a road whose projection lies on a
+    grid line or creates an exact vertex crossing. A genuine near miss must
+    remain distinct from an exact crossing in both directions. Check float32
+    road inputs and the cell of the stored contact. Cache reuse preserves intrinsic gate
     validity separately from network reachability, including after disk reload
     and origin changes. Values and routes must match a fresh field exactly.
     Missing or incompatible gate-validity arrays rebuild.
@@ -743,6 +746,8 @@ Run `tests/test_shared_power_lines.py` for ZIP validation, version conflicts, au
 `tests/test_route_favorites.py` protects API persistence, duplicate creation, scene isolation, invalid geometry, read-only scenes, snapshot replacement after deletion, and equality with manually drawn existing-line evaluation. It also checks that favorites stay out of the existing-line snapshot until their "as existing line" switch is on, that favorites in an older database come up switched off, and that switching is refused on a read-only scene. Route favorites never enter candidate collections; clearing candidates retains their independent state. Browser regression coverage lives in `frontend/tests/route_favorites_browser.tsx`, including the original detail-card action: save, two-step removal, cancel, failed removal retention, and restoring the save action without opening a separate popup. The same controller test restores a moved tower on an infeasible route, checks that the returned report clears the pending state for the original geometry, and verifies that other routes keep their review status.
 
 Reference-only routing results require exact CPU diagnostics, a separate payload and zero published candidates. Cover mixed conflicts, geometry rejection, fixed checkpoints, empty results, cancellation, closing a gap under the original rules, and the case where a display filter alone removed the result. The map must identify diagnostic towers and spans separately from interactive route features.
+
+For checkpoint searches, compare the phase total with the number of segment and whole-route evaluations. Cover preflight rejection, disconnection in either segment, completed combinations and recovery by reference search.
 
 `tests/test_routing_relaxation.py` covers setback relaxation. It checks the common-cap rule, bisection order and probe count, and the stop when 0 m fails. It also checks task validation (checkpoint tasks and zero originals rejected, originals recorded once), a quick probe that finds an open route, a probe cut short by its deadline, and a barrier that ends as `disconnected` or `not_found`. Two end-to-end runs go through `launch_routing_run`. The first relaxes a road setback and checks the cap, the tested levels, the resolved setbacks and the summary record. It also checks that every saved geometry carries `original_issues`, including terrain variants in the full Pareto set, and that probe progress rises level by level. The second blocks the corridor with a wall and checks that a failing 0 m level ends with `relaxation_exhausted` without a full search. The frontend parser rejects a relaxation record whose missing cap disagrees with published routes or a stricter level, or whose setbacks and step are not finite. Moving a tower clears the route's `original_issues`.
 

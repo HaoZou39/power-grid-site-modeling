@@ -16,7 +16,7 @@ import numpy as np
 from numba import njit
 
 from modeling.construction_cost import build_approach_grid, rasterize_road_mask
-from modeling.haul_projection import nearest_on_segments as _nearest_on_segments, project_gate_centers
+from modeling.haul_projection import exact_connector, nearest_on_segments as _nearest_on_segments, project_gate_centers
 from modeling.logistics_cost import RoadNetwork, RoadOriginRoutes, nearest_road_point
 
 
@@ -63,6 +63,36 @@ def _connector_crosses(
         if ty <= tx:
             row += sy
     return forbidden(end_row, end_col)
+
+
+def _ambiguous_projection(start, end, segment) -> bool:
+    x0, y0 = start
+    x, y = end
+    error = 32 * math.ulp(max(1., abs(x0), abs(y0), *map(abs, segment)))
+    if abs(x - round(x)) <= error or abs(y - round(y)) <= error:
+        return True
+    c0, r0, c1, r1 = map(math.floor, (x0, y0, x, y))
+    if c0 == c1 or r0 == r1:
+        return False
+    if abs(c1 - c0) > 1 or abs(r1 - r0) > 1:
+        return True
+    # Adjacent diagonal cells share one vertex. Only recompute near collinearity.
+    vx, vy = max(c0, c1) - x0, max(r0, r1) - y0
+    return abs(vx * (y - y0) - vy * (x - x0)) <= 2 * error
+
+
+def _checked_contact(start, contact, segment, blocked, walkable) -> tuple[float, float] | None:
+    start = tuple(map(float, start))
+    contact = tuple(map(float, contact))
+    x, y = contact
+    if _ambiguous_projection(start, contact, segment):
+        start, contact = exact_connector(start, segment)
+        # A coordinate immediately below an integer may round up when stored.
+        x, y = (math.nextafter(float(v), -math.inf) if math.floor(float(v)) > math.floor(v)
+                else float(v) for v in contact)
+    if _connector_crosses(start, contact, blocked, walkable):
+        return None
+    return x, y
 
 
 def access_barrier_mask(
@@ -189,15 +219,11 @@ def build_haul_field(
     # 有进货原点时，offroad_m 已加上原点到道路的直线空隙，以便和 TerrainHaulCost.measures 一致。
     # 没有原点时，这张表只是站址走到进站口的长度。
     for gate_index, (gate, center, contact, contact_edge) in enumerate(zip(gates, centers, contacts, contact_edges)):
-        contact_point = (float(contact[0]), float(contact[1]))
         # The straight link from a gate to the OSM centreline is new road, not OSM travel.
-        if _connector_crosses(
-            (float(center[0]), float(center[1])),
-            contact_point,
-            connector_blocked,
-            buildable,
-        ):
+        contact_point = _checked_contact(center, contact, segments[contact_edge], connector_blocked, buildable)
+        if contact_point is None:
             continue
+        contacts[gate_index] = contact_point
         gate_valid[gate_index] = True
         route = None
         if routes is not None:
@@ -731,7 +757,8 @@ def _access_ids(field: HaulField) -> np.ndarray:
 def _access_contact(field: HaulField, site: tuple[float, float]) -> tuple[tuple[float, float], int]:
     ids = _access_ids(field)
     contacts, edges = _nearest_on_segments(np.asarray([site], dtype=np.float64), field.segments[ids])
-    contact = (float(contacts[0, 0]), float(contacts[0, 1]))
-    if _connector_crosses(site, contact, field.connector_blocked, field.buildable):
+    edge = int(ids[edges[0]])
+    contact = _checked_contact(site, contacts[0], field.segments[edge], field.connector_blocked, field.buildable)
+    if contact is None:
         raise UnreachableAccess("new access connector crosses blocked cells")
-    return contact, int(ids[edges[0]])
+    return contact, edge

@@ -166,6 +166,56 @@ def test_direct_road_connector_checks_intermediate_cells_and_contact(explicit):
         assert query_route(field, site)["road_contact"] == (18.06, 18.10)
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_projected_gate_cannot_cut_corner_in_either_road_direction(dtype, reverse):
+    # The perpendicular from (17.5, 17.5) to x+y=36.25 crosses (18, 18).
+    a, b = (.03125, 36.21875), (34.53125, 1.71875)
+    roads = np.array([[*b, *a] if reverse else [*a, *b]], dtype=dtype)
+    mask = np.zeros((40, 40), bool)
+    mask[18, 17] = True
+    walkable = np.zeros_like(mask)
+    walkable[11:21, 4:13] = walkable[17, 13:19] = True
+    field = build_haul_field(np.zeros_like(mask, float), walkable, roads, connector_blocked=mask)
+    assert field.gate_cells.tolist() == [[17, 17]]
+    assert not field.gate_valid[0]
+    assert query_exact(field, np.array([[6.5, 17.5]]))[1][0] == 1
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("a,b,cell,blocked", [
+    ((.03125, 36.21875), (34.53125, 1.71875), (18, 17), True),
+    ((.296875, 35.703125), (35.09375, .90625), (18, 18), True),
+    ((.296875, 35.703125), (35.09375, .90625), (18, 17), False),
+    # The true line misses the corner by a fraction of a floating-point step.
+    ((.03125, 36.21875), (34.53125, np.nextafter(1.71875, 0.)), (18, 17), False),
+])
+def test_direct_contact_respects_exact_grid_boundaries(a, b, cell, blocked, reverse):
+    site = (17.75, 17.75)
+    roads = np.array([[*b, *a] if reverse else [*a, *b], [17., 17., 17.125, 17.125]])
+    mask = np.zeros((40, 40), bool)
+    mask[cell] = True
+    field = build_haul_field(np.zeros_like(mask, float), ~mask, roads, connector_blocked=mask)
+    assert field.road_cells[17, 17]
+    assert query_exact(field, np.array([site]))[1][0] == int(blocked)
+    if blocked:
+        with pytest.raises(ValueError, match="connector.*blocked"):
+            query_route(field, site)
+    else:
+        assert query_route(field, site)["road_contact"] == pytest.approx((sum(a) / 2,) * 2)
+
+
+def test_contact_immediately_below_grid_line_stays_in_its_cell_when_stored():
+    # The projection is below (18, 18) on both axes but rounds to that vertex.
+    roads = np.array([[.296875, 35.703125, 35.09375, np.nextafter(.90625, 0.)],
+                      [17., 17., 17.125, 17.125]])
+    mask = np.zeros((40, 40), bool)
+    mask[18, 18] = True
+    field = build_haul_field(np.zeros_like(mask, float), ~mask, roads, connector_blocked=mask)
+    route = query_route(field, (17.75, 17.75))
+    assert route["road_contact"] == (np.nextafter(18., 0.),) * 2
+
+
 def test_grid_line_connector_uses_floor_at_edges_and_checks_both_sides_of_a_diagonal():
     from modeling.haul_field import _connector_crosses
 

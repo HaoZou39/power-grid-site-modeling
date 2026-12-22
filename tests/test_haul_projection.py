@@ -3,6 +3,15 @@ import numpy as np
 from modeling import haul_projection
 
 
+def test_direct_projection_uses_double_precision_for_float32_road_lengths():
+    # Both endpoints lie exactly on x+y=36.25, but the squared length rounds in float32.
+    shift = 2. ** -12
+    road = np.array([[.03125, 36.21875, 34.53125 + shift, 1.71875 - shift]], dtype=np.float32)
+    points = np.array([[17.75, 17.75]])
+    contact, _ = haul_projection.nearest_on_segments(points, road)
+    np.testing.assert_allclose(contact, [[18.125, 18.125]], rtol=0, atol=1e-14)
+
+
 def test_indexed_contacts_match_exhaustive_for_ties_and_uncovered_gates(monkeypatch):
     segments = np.array([
         [1, 2.0 ** -26, 1, 2.0 ** -26], [1, 0, 1, 0],
