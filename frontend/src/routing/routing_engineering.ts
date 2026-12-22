@@ -59,6 +59,9 @@ export function validIcingPeriod(value: unknown): value is IcingPeriod {
 export function sceneIcingPeriod(saved: unknown): IcingPeriod {
   return validIcingPeriod(saved) ? saved : DEFAULT_ICING_PERIOD;
 }
+export function sceneVoltage(saved: unknown): Voltage {
+  return validVoltage(saved) ? saved : DEFAULT_ROUTING_VOLTAGE;
+}
 export function applyProfile(edit: RoutingEdit, voltage: Voltage, period: IcingPeriod | null, profile: EngineeringProfile): RoutingEdit {
   const values = { ...edit.values };
   for (const key of profileFields) values[key] = String(profile[key]);

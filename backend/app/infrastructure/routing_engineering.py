@@ -18,6 +18,9 @@ class RoutingEngineeringRepository(UserStateDatabase):
         with self._connection() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS routing_engineering (
                 scene TEXT PRIMARY KEY, period INTEGER NOT NULL, profiles TEXT NOT NULL)""")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(routing_engineering)")}
+            if "selected_voltage_kv" not in columns:
+                db.execute("ALTER TABLE routing_engineering ADD COLUMN selected_voltage_kv INTEGER")
 
             db.execute("""CREATE TABLE IF NOT EXISTS routing_terrain (
                 scene TEXT PRIMARY KEY, settings TEXT NOT NULL)""")
@@ -63,14 +66,16 @@ class RoutingEngineeringRepository(UserStateDatabase):
 
     def _settings(self, db, scene):
         defaults = load_default_config().routing_engineering
-        row = db.execute("SELECT period, profiles FROM routing_engineering WHERE scene=?", (scene,)).fetchone()
+        row = db.execute("SELECT period, profiles, selected_voltage_kv FROM routing_engineering WHERE scene=?", (scene,)).fetchone()
         profiles = deepcopy(defaults.profiles)
         if row:
             profiles.update(json.loads(row["profiles"]))
         terrain = db.execute("SELECT settings FROM routing_terrain WHERE scene=?", (scene,)).fetchone()
         settings = SceneTerrainSettings.model_validate_json(terrain["settings"]) if terrain else SceneTerrainSettings.defaults()
+        voltage = row["selected_voltage_kv"] if row else None
         return {"terrain": settings.model_dump(),
                 "rules_version": defaults.rules_version, "icing_return_period_years": row["period"] if row else None,
+                "selected_voltage_kv": voltage if voltage in (110, 220) else None,
                 "profiles": profiles}
 
     def get(self, scene):
@@ -89,9 +94,10 @@ class RoutingEngineeringRepository(UserStateDatabase):
             row = db.execute("SELECT profiles FROM routing_engineering WHERE scene=?", (scene,)).fetchone()
             overrides = json.loads(row["profiles"]) if row else {}
             overrides[str(change.voltage_kv)] = change.profile.model_dump()
-            db.execute("""INSERT INTO routing_engineering VALUES (?, ?, ?)
-                ON CONFLICT(scene) DO UPDATE SET period=excluded.period, profiles=excluded.profiles""",
-                       (scene, change.icing_return_period_years, json.dumps(overrides)))
+            db.execute("""INSERT INTO routing_engineering (scene, period, profiles, selected_voltage_kv) VALUES (?, ?, ?, ?)
+                ON CONFLICT(scene) DO UPDATE SET period=excluded.period, profiles=excluded.profiles,
+                selected_voltage_kv=excluded.selected_voltage_kv""",
+                       (scene, change.icing_return_period_years, json.dumps(overrides), change.voltage_kv))
             return self._settings(db, scene)
 
     def delete_for_scene(self, scene):

@@ -58,7 +58,7 @@ export interface RoutingWorkspaceProps {
 }
 
 import { useSceneEngineering } from "./use_scene_engineering";
-import { currentTerrain, DEFAULT_ROUTING_VOLTAGE, terrainMethodChanged, type Voltage, type IcingPeriod } from "./routing_engineering";
+import { currentTerrain, sceneVoltage, terrainMethodChanged, type Voltage, type IcingPeriod } from "./routing_engineering";
 
 export function useRoutingController({ active, scene, sceneRevision, sceneVersion, frame, onBusy, onBeginPick, sceneRegions, requestRegionRemoval, landuseBlocked, landuseStartBlocked: landusePublishBlocked = false, beforeStart, externalBusy }: RoutingWorkspaceProps) {
   const engineering = useSceneEngineering(active && scene?.ready ? scene.id : null);
@@ -263,7 +263,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
   }
   useEffect(() => {
     if (!engineering.settings || engineering.voltage || resultTask) return;
-    selectVoltage(DEFAULT_ROUTING_VOLTAGE);
+    selectVoltage(sceneVoltage(engineering.settings.selected_voltage_kv));
   }, [engineering.settings, engineering.voltage, engineering.period, resultTask, edit]);
   async function saveTerrain() {
     const scope = workspaceEpoch.current;
