@@ -20,7 +20,7 @@ from experiments.scene_lock import scene_write_lock
 from experiments.scene_files import (
     ROAD_PRODUCT_FILES, ROAD_REBUILD_MARKER, SCENE_ARRAYS, SCENE_METADATA,
     ensure_scene_readable, ensure_scene_writable, missing_scene_files,
-    read_scene_json as _read_json, scene_directory, scene_frame_info, scenes_root,
+    read_scene_json as _read_json, scene_directory, scene_display_frame, scene_frame_info, scenes_root,
 )
 from experiments.scene_overlays import (
     DEM_OVERLAY, DEM_OVERLAY_METADATA, OBSTACLE_OVERLAY,
@@ -545,7 +545,7 @@ def source_scene_frame_info(scene_name: str, config_path: str | Path = "config/d
     if not config.data.landuse_path.is_file() or not config.data.reference_geotiff_path.is_file():
         return None
     if scene_name == DEFAULT_SCENE:
-        return dict(config.data.target_grid)
+        return scene_display_frame(config.data.target_grid)
     import rasterio
     from rasterio.transform import from_bounds
 
@@ -561,12 +561,12 @@ def source_scene_frame_info(scene_name: str, config_path: str | Path = "config/d
         if str(reference.crs) != "EPSG:3857":
             raise ValueError(f"reference GeoTIFF must use EPSG:3857, got {reference.crs}")
         transform = from_bounds(*reference.bounds, width, height)
-    return {
+    return scene_display_frame({
         "crs": "EPSG:3857",
         "transform": [float(value) for value in list(transform)[:6]],
         "width": width,
         "height": height,
-    }
+    })
 
 
 def rename_scene(scene_name: str, title: str, root: str | Path | None = None) -> dict[str, str]:

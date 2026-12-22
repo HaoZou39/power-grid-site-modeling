@@ -18,7 +18,7 @@ import { CoordinateDialog } from "./coordinate_dialog";
 import { CoordinateInputs } from "./coordinate_inputs";
 import { coordinatePosition, originCoordinatePosition } from "./pose_coordinates";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ApiRequestError, cancelJob, createJob, deleteExperiment, deleteProtectedFarmland, deleteScene, fetchArtifactText, fetchConstructionFeasibilityOverlay, fetchPoseObjectives, fetchSiteReport, fetchTerrainClassificationOverlay, getAdminBoundaries, getExperiment, getExperiments, getJob, getLanduseEdits, getPlugins, getRoadSegments, getSceneLayerInfo, getScenes, isPowerLineSourceChanged, pickLandusePatch, renameScene, replaceLanduseEdits } from "../api";
+import { ApiRequestError, cancelJob, createJob, deleteExperiment, deleteProtectedFarmland, deleteScene, fetchArtifactText, fetchConstructionFeasibilityOverlay, fetchPoseObjectives, fetchSiteReport, fetchTerrainClassificationOverlay, getAdminBoundaries, getExperiment, getExperiments, getJob, getLanduseEdits, getPlugins, getRoadSegments, getSceneLayerInfo, getScenePreview, getScenes, isPowerLineSourceChanged, pickLandusePatch, renameScene, replaceLanduseEdits } from "../api";
 import type { AdminBoundaryCollection, ExperimentRecord, JobRecord, RoadSegment, SceneLayerInfo, SceneRecord, SiteReport } from "../api";
 import { mapJobStatusLine, submittedExperimentId } from "../run_status";
 import { completionAlert } from "./completion_alert_browser";
@@ -79,7 +79,7 @@ import type { WorkspaceLayerState } from "../agent/workspace_snapshot";
 import { applyOps, proposalPreview } from "../agent/edit_ops";
 import type { EditOp } from "../agent/edit_ops";
 import type { LocalPoint } from "./site_frame";
-import { activateSiteFrame, canonicalFrameId, clampFootprintCenter, sameSceneGrid, siteFrame } from "./site_frame";
+import { activateSiteFrame, canonicalFrameId, clampFootprintCenter, sameSceneGrid, siteFrame, siteFrameFromInfo } from "./site_frame";
 import type { SceneFrameInfo, SiteFrame } from "./site_frame";
 import {solutionContext, requireSolutionContext, contextFromMetadata} from "./solution_context";
 import type {SolutionContext} from "./solution_context";
@@ -175,7 +175,7 @@ import {
   selectBuiltScene,
 } from "./scene_build";
 import { SceneBuildDialog } from "./scene_build_dialog";
-import { rectToSceneConfig, sceneSquareRing } from "./scene_rect_select.js";
+import { rectToSceneConfig } from "./scene_rect_select.js";
 import { SceneExportDialog } from "./scene_export_dialog";
 import type { SceneExportDialogValue } from "./scene_export_dialog";
 import {
@@ -290,6 +290,7 @@ export function MapWorkspace({ health }: { health: string }) {
   const [zoneReview, setZoneReview] = useState<{ scope: string; keys: ReadonlyMap<string, string> } | null>(null);
   const [buildPreviewRing, setBuildPreviewRing] = useState<readonly [number, number][] | null>(null);
   const [buildPreviewFocus, setBuildPreviewFocus] = useState(0);
+  const buildPreviewSeq = useRef(0);
   const [sceneExportOpen, setSceneExportOpen] = useState(false);
   const [sceneExportFilter, setSceneExportFilter] = useState<FilterSnapshot | null>(null);
   const [farmlandImportOpen, setFarmlandImportOpen] = useState(false);
@@ -1033,6 +1034,7 @@ export function MapWorkspace({ health }: { health: string }) {
     publicationPending.current = null;
     setPublicationBlocked(false);
     setPendingSceneSwitch(null);
+    buildPreviewSeq.current += 1;
     setBuildPreviewRing(null);
     setBuildPreviewFocus(0);
     landuseStateRef.current = gate.state;
@@ -1587,16 +1589,28 @@ export function MapWorkspace({ health }: { health: string }) {
     }
   }
 
-  function showBuildPreview(lat: number, lon: number, sideLengthM: number): boolean {
-    if (!sceneFrame) return false;
-    const ring = sceneSquareRing(lat, lon, sideLengthM);
-    if (!ring) return false;
-    setBuildPreviewRing(ring);
-    setBuildPreviewFocus((token) => token + 1);
-    return true;
+  function clearBuildPreview() {
+    buildPreviewSeq.current += 1;
+    setBuildPreviewRing(null);
   }
 
-  function locateBuild() {
+  async function showBuildPreview(lat: number, lon: number, sideLengthM: number): Promise<"shown" | "stale" | "failed"> {
+    if (!sceneFrame) return "failed";
+    const seq = ++buildPreviewSeq.current;
+    try {
+      const info = await getScenePreview(lat, lon, sideLengthM);
+      if (seq !== buildPreviewSeq.current) return "stale";
+      setBuildPreviewRing(siteFrameFromInfo(info).ring());
+      setBuildPreviewFocus((token) => token + 1);
+      return "shown";
+    } catch (reason) {
+      if (seq !== buildPreviewSeq.current) return "stale";
+      setNotice(reason instanceof Error ? reason.message : "无法预览场景范围。");
+      return "failed";
+    }
+  }
+
+  async function locateBuild() {
     if (optimizationActive()) return;
     const parsed = parseBuildSceneConfig({
       lat: buildLat,
@@ -1609,8 +1623,14 @@ export function MapWorkspace({ health }: { health: string }) {
       setNotice(parsed.error);
       return;
     }
-    if (!showBuildPreview(parsed.config.lat, parsed.config.lon, parsed.config.side_length_m)) {
+    if (!sceneFrame) {
       setBuildFormError("当前没有可显示的地图。");
+      return;
+    }
+    const preview = await showBuildPreview(parsed.config.lat, parsed.config.lon, parsed.config.side_length_m);
+    if (preview === "stale") return;
+    if (preview !== "shown") {
+      setBuildFormError("无法预览场景范围。");
       return;
     }
     setBuildFormError("");
@@ -1619,7 +1639,7 @@ export function MapWorkspace({ health }: { health: string }) {
   }
 
   function focusCurrentSite() {
-    setBuildPreviewRing(null);
+    clearBuildPreview();
     setFocusToken((token) => token + 1);
   }
 
@@ -3550,7 +3570,9 @@ export function MapWorkspace({ health }: { health: string }) {
           setBuildLat(String(Number(config.lat.toFixed(6))));
           setBuildLon(String(Number(config.lon.toFixed(6))));
           setBuildSide(String(config.sideLengthM));
-          showBuildPreview(config.lat, config.lon, config.sideLengthM);
+          void showBuildPreview(config.lat, config.lon, config.sideLengthM).then((preview) => {
+            if (preview === "failed") setBuildFormError(sceneFrame ? "无法预览场景范围。" : "当前没有可显示的地图。");
+          });
         }}
         onRectSelectCancel={() => {
           setRectSelecting(false);
@@ -3759,9 +3781,9 @@ export function MapWorkspace({ health }: { health: string }) {
         lon={buildLon}
         side={buildSide}
         name={buildName}
-        onLat={(value) => { setBuildFormError(""); setBuildLat(value); setBuildPreviewRing(null); }}
-        onLon={(value) => { setBuildFormError(""); setBuildLon(value); setBuildPreviewRing(null); }}
-        onSide={(value) => { setBuildFormError(""); setBuildSide(value); setBuildPreviewRing(null); }}
+        onLat={(value) => { setBuildFormError(""); setBuildLat(value); clearBuildPreview(); }}
+        onLon={(value) => { setBuildFormError(""); setBuildLon(value); clearBuildPreview(); }}
+        onSide={(value) => { setBuildFormError(""); setBuildSide(value); clearBuildPreview(); }}
         onName={(value) => { setBuildFormError(""); setBuildName(value); }}
         submitDisabled={running || routingBusy}
         formError={buildFormError}

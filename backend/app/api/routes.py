@@ -413,6 +413,16 @@ def router() -> APIRouter:
     def experiments(request: Request) -> ExperimentCatalog:
         return request.app.state.experiment_catalog
 
+    @api.get("/scene-preview")
+    async def scene_preview(lat: float, lon: float, side_length_m: int) -> dict[str, Any]:
+        """Return the study-domain frame for a new scene. Does not build or switch scenes."""
+        from experiments.scene_files import preview_scene_frame
+
+        try:
+            return await asyncio.to_thread(preview_scene_frame, lat, lon, side_length_m)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     @api.get("/scenes", response_model=list[SceneResponse])
     async def list_scenes(request: Request) -> list[dict[str, Any]]:
         from experiments.scene_store import list_scenes as read_scenes
