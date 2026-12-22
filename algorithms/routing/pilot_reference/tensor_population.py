@@ -246,7 +246,15 @@ def select_population(population, size, config, workspace_bytes, diagnostics, *,
             diagnostics["population_duplicates_removed"] = diagnostics.get("population_duplicates_removed", 0) + len(population) - len(unique)
             population = population.take(unique)
         else:
-            diagnostics["population_dedup_rollbacks"] = diagnostics.get("population_dedup_rollbacks", 0) + 1
+            # Unlike the original PILOT rollback, every distinct route survives;
+            # ranked duplicates only fill the remaining slots.
+            diagnostics["population_dedup_fills"] = diagnostics.get("population_dedup_fills", 0) + 1
+            rank, distance = ranked(population, config, workspace_bytes)
+            order = tensor_order(rank, distance, len(population))
+            representative = torch.zeros(len(population), dtype=torch.bool, device=order.device)
+            representative[unique] = True
+            kept = representative[order]
+            return population.take(torch.cat((order[kept], order[~kept]))[:size])
     rank, distance = ranked(population, config, workspace_bytes)
     if shape_samples and problem is not None and len(population) > size:
         order = torch.argsort(rank, stable=True)

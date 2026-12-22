@@ -105,12 +105,24 @@ def test_exact_dedup_matches_cpu_nontransitive_tolerance_and_signed_zero(device)
     assert n == m and torch.equal(before, after)
 
 
-def test_environment_dedup_rollback_and_pending_candidates(device):
+def test_environment_dedup_keeps_every_distinct_route_before_filling(device):
+    config = state_for().config
+    a, b, c = [[0., 1.]], [[2., 3.]], [[4., 5.]]
+    pop = population([[0] * 4] * 4 + [[1] * 4, [2] * 4], [0] * 6, device, [a] * 4 + [b, c])
+    diagnostics = {}
+    selected = select_population(pop, 4, config, 128, diagnostics, deduplicate=True)
+    kept = [r.towers.tolist() for r in selected.routes.routes()]
+    assert kept == [a, b, c, a] and diagnostics == {"population_dedup_fills": 1}
+    assert selected.ids[:3].tolist() == [0, 4, 5]
+
+
+def test_environment_dedup_fill_and_pending_candidates(device):
     config = state_for().config
     pop = population([[1] * 4] * 4, [0] * 4, device, [[[1., 2.]]] * 3 + [[[3., 4.]]])
     diagnostics = {}
     selected = select_population(pop, 3, config, 128, diagnostics, deduplicate=True)
-    assert len(selected) == 3 and diagnostics["population_dedup_rollbacks"] == 1
+    assert len(selected) == 3 and diagnostics["population_dedup_fills"] == 1
+    assert {tuple(r.towers.ravel()) for r in selected.routes.routes()} == {(1., 2.), (3., 4.)}
     pop.ids[0] = -1
     with pytest.raises(ValueError, match="fully evaluated"):
         ranked(pop, config, 128)
