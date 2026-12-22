@@ -58,11 +58,10 @@ export interface RoutingWorkspaceProps {
 }
 
 import { useSceneEngineering } from "./use_scene_engineering";
-import { currentTerrain, terrainMethodChanged, type Voltage, type IcingPeriod } from "./routing_engineering";
+import { currentTerrain, DEFAULT_ROUTING_VOLTAGE, terrainMethodChanged, type Voltage, type IcingPeriod } from "./routing_engineering";
 
 export function useRoutingController({ active, scene, sceneRevision, sceneVersion, frame, onBusy, onBeginPick, sceneRegions, requestRegionRemoval, landuseBlocked, landuseStartBlocked: landusePublishBlocked = false, beforeStart, externalBusy }: RoutingWorkspaceProps) {
   const engineering = useSceneEngineering(active && scene?.ready ? scene.id : null);
-  const resetVoltage = engineering.reset;
   const [storedEdit, setEdit] = useState(new RoutingEdit());
   const experimentIdRef = useRef<string | null>(null);
   const routeFavorites = useRouteFavorites(scene?.id, frame, experimentIdRef);
@@ -262,6 +261,10 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     engineering.setPeriod(value);
     if (engineering.voltage) update(edit.copy({icingPeriod: value}));
   }
+  useEffect(() => {
+    if (!engineering.settings || engineering.voltage || resultTask) return;
+    selectVoltage(DEFAULT_ROUTING_VOLTAGE);
+  }, [engineering.settings, engineering.voltage, engineering.period, resultTask, edit]);
   async function saveTerrain() {
     const scope = workspaceEpoch.current;
     try {
@@ -588,7 +591,7 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
     setFilterSnapshot(snapshot);
     setResultLoad((value) => value + 1);
     setTowerEditRouteId(null); setAddingTowerRouteId(null);
-    resetVoltage();
+    engineering.adopt(restored.voltage, restored.icingPeriod);
     setSelectedId(null);
     setEdit(restored);
     routeFavoritesLive.current.retry();
@@ -730,7 +733,6 @@ export function useRoutingController({ active, scene, sceneRevision, sceneVersio
       onBeginPick();
       const created = await createJob({ plugin_id: "routing.nsga2", config: { ...task, shared_power_lines: sharedPower.layer?.pin ?? null, building_cluster_zones: buildingPin } });
       if (!generation.current.isCurrent(token)) throw new Error("选线工作区已切换。");
-      resetVoltage();
       if (next !== edit) setEdit(next);
       if (!sameEvaluationValue(sharedPower.layer?.pin, created.config.shared_power_lines)) refreshPower();
       liveJob.current = created.job_id;

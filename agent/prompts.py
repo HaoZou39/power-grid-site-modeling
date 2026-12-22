@@ -131,7 +131,7 @@ OP_GUIDES: dict[str, str] = {
     "set_layer_visibility": "设置一个 GIS 图层是否显示：layer 取 dem、field、building、road、water、osm_roads、admin_boundaries、exclusion、feasible，visible 写 true 或 false。road 是土地利用中的道路区域，osm_roads 是道路网络，admin_boundaries 是行政边界（区县和乡镇/街道界线与名称，非官方界线，仅供空间参考），不能混用。隐藏禁区或可行域只影响显示，不删除范围；隐藏农田不改建设策略。启用数据图层前检查快照中的 scene_ready 和对应 available。",
     "set_dem_opacity": "设置 DEM 高程图层透明度，opacity 在 0 到 1 之间。用户说 40% 就写 0.4。只影响渲染，不修改 DEM 数据或优化目标；资源未准备好或不可用时不能提出这个操作。",
     "set_layer_panel_open": "打开或关闭 GIS 图层控制面板。用户说打开图层面板、展开图层设置时，open=true；用户说关闭图层面板、收起图层界面时，open=false。此操作只改变面板是否显示，不改变任何地图图层的显隐状态，也不改变优化参数。",
-    "run_routing": "仅在选线模式提议运行一次。用户指定本次规划电压时填 voltage_kv；面板未选且用户未指定则询问。重现期沿用面板。沿用地图起终点且面板已有电压时可写 {kind: 'run_routing'}；只有用户明确给出新端点时才写对应 start 或 end，格式为 {lng: 经度, lat: 纬度}，保留原精度。地图没有该端且用户尚未提供时，先询问坐标。确认后才会提交。",
+    "run_routing": "仅在选线模式提议运行一次。面板默认 110 kV，场景无有效保存重现期时默认 30 年。用户指定本次规划电压时填 voltage_kv；面板未选且用户未指定则询问。重现期沿用面板。沿用地图起终点且面板已有电压时可写 {kind: 'run_routing'}；只有用户明确给出新端点时才写对应 start 或 end，格式为 {lng: 经度, lat: 纬度}，保留原精度。地图没有该端且用户尚未提供时，先询问坐标。确认后才会提交。",
 }
 
 

@@ -93,7 +93,13 @@ const schema = { "x-checkpoint-min-line-distance-m": checkpointDistance,
   properties: { ...Object.fromEntries(Object.entries({ ...constraintFields, ...defaults.routing_tower_pricing }).map(([key, value]) => [key, { default: value }])),
   algorithm: { default: defaults.routing, "x-quick-generations": defaults.routing_quick_generations } } };
 let edit = new RoutingEdit().defaults(schema);
-const {applyProfile, profileUpdate, currentTerrain, terrainMethodChanged} = await import("../../.tmp-routing/routing/routing_engineering.js");
+const {applyProfile, profileUpdate, currentTerrain, terrainMethodChanged, sceneIcingPeriod, DEFAULT_ROUTING_VOLTAGE, DEFAULT_ICING_PERIOD} = await import("../../.tmp-routing/routing/routing_engineering.js");
+assert.equal(DEFAULT_ROUTING_VOLTAGE, 110);
+assert.equal(DEFAULT_ICING_PERIOD, 30);
+assert.equal(sceneIcingPeriod(50), 50);
+assert.equal(sceneIcingPeriod(null), 30);
+assert.equal(sceneIcingPeriod(undefined), 30);
+assert.equal(sceneIcingPeriod(20), 30);
 const sceneProfile = {flat_straight_wan:65, flat_turn_wan:110, mountain_straight_wan:45, mountain_turn_wan:65, steel_pipe_wan:90, parallel_line_clearance_m:10, highrise_clearance_m:10};
 const voltageEdit = applyProfile(edit, 110, 50, sceneProfile);
 assert.deepEqual(profileUpdate(voltageEdit), {voltage_kv:110, icing_return_period_years:50, profile:sceneProfile});

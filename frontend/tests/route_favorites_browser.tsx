@@ -228,11 +228,11 @@ async function run() {
   prepareStart = async () => { throw new Error("模拟土地保存失败"); };
   flushSync(() => root.render(<Harness key="start" sceneId="start" />));
   await until(() => controller.routeFavorites.ready && !controller.clusters.blocked && !controller.sharedPower.blocked && Boolean(controller.computeInventory) && Object.keys(controller.edit.algorithm).length > 0);
-  await until(() => Boolean(controller.engineering.settings));
-  await controller.start();
-  await until(() => controller.error.includes("选择本次选线的电压等级"));
-  check(submitted.length === 0 && !savedProfile, "未选择电压时不应保存工程参数或提交选线");
-  flushSync(() => controller.selectVoltage(110));
+  await until(() => Boolean(controller.engineering.settings) && controller.engineering.voltage === 110 && controller.engineering.period === 30);
+  check(controller.edit.voltage === 110 && controller.edit.values.flat_straight_wan === String(profiles[110].flat_straight_wan)
+    && controller.edit.highriseClearance === String(profiles[110].highrise_clearance_m)
+    && controller.edit.values.parallel_line_clearance_m === String(profiles[110].parallel_line_clearance_m),
+    "场景载入后应按 110 kV 档位同步工程参数");
   flushSync(() => controller.selectPeriod(50));
   flushSync(() => controller.update(controller.edit.withTerrain(customTerrain).picked("start", { x: 2, y: 8 }, frame).picked("end", { x: 28, y: 8 }, frame)
     .copy({ values: { ...controller.edit.values, max_span_m: "30", tower_radius_m: "1", max_turn_deg: "90", road_setback_m: "0", highway_setback_m: "0", water_setback_m: "0" }, existingLineBuffer: "0" }).algorithmParameter("devices", ["cpu"])));
@@ -253,6 +253,7 @@ async function run() {
   check(submitted.length === 0, "保存未完成不得提前提交选线");
   releasePublish!(); await pendingStart;
   await until(() => submitted.length === 1);
+  check(controller.engineering.voltage === 110 && controller.engineering.period === 50, "提交后应保留本次电压和覆冰重现期");
   check(savedProfile?.voltage_kv === 110 && savedProfile.icing_return_period_years === 50 &&
     JSON.stringify(savedProfile.terrain) === JSON.stringify(customTerrain), "场景未保存本次电压、覆冰重现期和地形参数");
   check(submitted[0].voltage_kv === 110 && submitted[0].icing_return_period_years === 50 &&

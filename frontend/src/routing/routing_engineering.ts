@@ -35,6 +35,7 @@ export function terrainSettings(edit: RoutingEdit): SceneTerrain {
 export type SceneEngineering = components["schemas"]["SceneEngineeringSettings"];
 export type EngineeringProfile = ProfileUpdate["profile"];
 export type Voltage = ProfileUpdate["voltage_kv"];
+export const DEFAULT_ROUTING_VOLTAGE: Voltage = 110;
 export type IcingThresholds = Record<string, Record<string, number[]>>;
 export function isIcingThresholds(value: unknown): value is IcingThresholds {
   return value !== null && typeof value === "object" && ["south", "central"].every(region => {
@@ -46,6 +47,7 @@ export function isIcingThresholds(value: unknown): value is IcingThresholds {
   });
 }
 export type IcingPeriod = ProfileUpdate["icing_return_period_years"];
+export const DEFAULT_ICING_PERIOD: IcingPeriod = 30;
 export const profileFields = ["flat_straight_wan", "flat_turn_wan", "mountain_straight_wan", "mountain_turn_wan", "steel_pipe_wan", "parallel_line_clearance_m"] as const;
 
 export function validVoltage(value: unknown): value is Voltage {
@@ -53,6 +55,9 @@ export function validVoltage(value: unknown): value is Voltage {
 }
 export function validIcingPeriod(value: unknown): value is IcingPeriod {
   return value === 30 || value === 50 || value === 100;
+}
+export function sceneIcingPeriod(saved: unknown): IcingPeriod {
+  return validIcingPeriod(saved) ? saved : DEFAULT_ICING_PERIOD;
 }
 export function applyProfile(edit: RoutingEdit, voltage: Voltage, period: IcingPeriod | null, profile: EngineeringProfile): RoutingEdit {
   const values = { ...edit.values };
