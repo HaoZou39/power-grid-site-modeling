@@ -69,6 +69,8 @@ class ObstacleSoft(SiteObjective):
     name = "obstacle_soft"
 
     def evaluate(self, batch: ObjectiveBatch) -> torch.Tensor:
+        if batch.obstacle_tensor.shape != batch.dem_tensor.shape:
+            raise ValueError("obstacle tensor must match the DEM shape")
         return compute_obstacle_soft_loss(batch.obstacle_tensor, batch.footprint["grid"], batch.footprint["weights"])
 
 
@@ -78,6 +80,8 @@ class RoadDistance(SiteObjective):
     name = "road_distance"
 
     def evaluate(self, batch: ObjectiveBatch) -> torch.Tensor:
+        if batch.road_voronoi_tensor.shape != batch.dem_tensor.shape[-2:]:
+            raise ValueError("road_voronoi must match the DEM grid shape")
         return compute_road_distance_loss(batch.road_segments_tensor, batch.road_voronoi_tensor, batch.pose_batch)
 
 
@@ -131,6 +135,8 @@ class ObstacleCountConstraint(SiteConstraint):
         rect_h_m: float,
         device: str = "cuda",
     ) -> dict[str, torch.Tensor]:
+        if obstacle_mask.shape != dem.shape:
+            raise ValueError("obstacle mask must match the DEM shape")
         footprints = compute_hard_footprints(pose_batch, rect_w_m, rect_h_m, dem.shape)
         hard_indices = [footprint.inside for footprint in footprints]
         dem_metrics = compute_dem_hard_loss(dem, hard_indices, device=device)
@@ -168,6 +174,8 @@ class SiteModel:
         soft_mask_sharpness: float,
         objective_names: tuple[str, ...] | None = None,
     ) -> dict[str, torch.Tensor]:
+        if dem_tensor.ndim != 4 or dem_tensor.shape[:2] != (1, 1) or not dem_tensor.numel():
+            raise ValueError("DEM must have non-empty shape [1, 1, H, W]")
         footprint = compute_soft_footprint(pose_batch, rect_w_m, rect_h_m, dem_tensor.shape[-2:], soft_mask_sharpness)
         batch = ObjectiveBatch(
             dem_tensor,

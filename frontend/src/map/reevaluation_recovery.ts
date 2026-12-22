@@ -63,14 +63,24 @@ export function prepareSiteReview(workspace: ReviewWorkspace, sceneId: string, i
 
 function requireSupportedInputs(inputs: PendingReevaluation["inputs"]): void {
   if (inputs.include_demand !== false || !["allowed", "blocked"].includes(inputs.field_policy) || inputs.field_cost !== 0.5) {
-    throw new Error("旧重评任务使用了已停用的需求点比较或农田成本设置。原记录已保留，请查看任务结果；放弃恢复后可按当前设置重新评价。");
+    throw new Error("旧重评任务使用了已停用的需求点比较或农田成本设置。原记录已保留，可查看任务结果或按当前设置重新评价。");
   }
 }
 
 export function readReevaluation(raw: string): PendingReevaluation {
-  const saved = JSON.parse(raw) as PendingReevaluation;
-  requireSolutionContext(saved.context, saved.sceneId);
+  let saved: PendingReevaluation;
+  try {
+    saved = JSON.parse(raw);
+    requireSolutionContext(saved.context, saved.sceneId);
+  } catch (reason) {
+    // A broken snapshot is a local failure, never a network error to retry at startup.
+    if (reason instanceof SyntaxError || reason instanceof TypeError) {
+      throw new Error("无法读取旧重评记录，原记录已保留，可按当前设置重新评价。");
+    }
+    throw reason;
+  }
   if (saved.format !== 2 || !saved.jobId || !Array.isArray(saved.poses) || !saved.poses.length
+    || saved.poses.some(pose => !pose?.id || ![pose.x, pose.y, pose.theta].every(Number.isFinite))
     || !saved.inputs?.scene_revision || saved.inputs.scene_name !== saved.sceneId
     || ![1, 2, 3].includes(saved.diversityLevel)) {
     throw new Error("旧重评记录缺少完整工作区信息，已保留记录，请查看任务结果。");

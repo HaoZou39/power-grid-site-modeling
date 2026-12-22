@@ -279,7 +279,9 @@ not submit this batch plugin.
 
 The map assistant reads `AGENT_BASE_URL`, `AGENT_MODEL`, and `AGENT_API_KEY` from the repo-root `.env` on every new chat. A process environment value that differs from `.env` wins for that key, and the settings page refuses to pretend a save changed it. Names and the confirm flow are in `markdown/AGENT_MODULE.md`. A missing value makes the assistant return 503. Do not commit `.env`. The assistant memory is `memory/MEMORY.md` under the repo root, or `AGENT_MEMORY_PATH`. The API creates it on first use; it stays on this machine and out of git.
 
-On a native Windows deployment the in-app update runs `.\restart.ps1 -Pull` instead of `restart.sh`, with the same checks, rollback and status; see "Natively without administrator rights". A deployment inside WSL2 runs `restart.sh` as on Linux.
+On a native Windows deployment the in-app update runs `.\restart.ps1 -Pull` instead of `restart.sh`, with the same checks, rollback and status. A deployment inside WSL2 runs `restart.sh` as on Linux.
+
+Both update scripts create `outputs/dev-servers/frontend-install.pending` before installing changed dependencies and remove it only after a successful install. If installation fails, the checkout stays at the pulled commit and the running services stay up. Correct the npm issue and retry the update. Even if the remote has no new commit, the scripts retry installation before stopping any service. The clean checkout and fast-forward checks still apply. This retry is part of the update command, separate from a manual restart without a pull. A PowerShell window restores its previous update variables after the child process exits, so the next update starts with the normal lock and pull checks.
 
 ### Checks before changing search code
 
@@ -296,7 +298,7 @@ The Compose stack in `deploy/compose.yaml` is a separate production-shaped layou
 
 ## Deploy on a Windows GPU machine
 
-When an administrator can enable WSL, run the decision map inside WSL2 with Ubuntu. It then uses the same `torch311` environment, ports 8010 and 5176, and `restart.sh` as a Linux server. Without administrator rights, run it as native Windows processes from the user's own Conda installation. Whenever a scene has water or existing power lines, the CUDA routing evaluator runs Triton kernels for the water setback and line crossings, with no CPU fallback. Linux PyTorch wheels include Triton; native Windows needs the separately built `triton-windows` package, and the Settings tab update is unavailable there. The Compose stack has no recorded end-to-end GPU run.
+When an administrator can enable WSL, run the decision map inside WSL2 with Ubuntu. It then uses the same `torch311` environment, ports 8010 and 5176, and `restart.sh` as a Linux server. Without administrator rights, run it as native Windows processes from the user's own Conda installation. Whenever a scene has water or existing power lines, the CUDA routing evaluator runs Triton kernels for the water setback and line crossings, with no CPU fallback. Linux PyTorch wheels include Triton. Native Windows needs the separately built `triton-windows` package. The Compose stack has no recorded end-to-end GPU run.
 
 Both layouts clone `master` from GitHub and copy only the selected prepared scenes and the source machine's user state. Earlier result directories stay on the source machine.
 

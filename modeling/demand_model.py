@@ -31,8 +31,10 @@ def compute_demand_distance_loss(
         raise ValueError("demand_weights must have shape [N]")
     if demand_weights.device != pose_batch.device:
         raise ValueError("demand_weights and pose_batch must be on the same device")
-    if not torch.isfinite(demand_weights).all() or torch.any(demand_weights < 0) or demand_weights.sum() <= 0:
+    peak = demand_weights.max()
+    if not torch.isfinite(demand_weights).all() or torch.any(demand_weights < 0) or peak <= 0:
         raise ValueError("demand_weights must be finite, non-negative, and have positive sum")
-    weights = demand_weights / demand_weights.sum()
+    scaled = demand_weights / peak
+    weights = scaled / scaled.sum()
     return (dist * weights[None, :]).sum(dim=1)
 

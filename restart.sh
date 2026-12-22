@@ -265,7 +265,7 @@ rollback() {
 }
 
 prepare_pull() {
-  local upstream after
+  local upstream after pending="$LOG_DIR/frontend-install.pending"
   cd "$ROOT"
   git rev-parse --is-inside-work-tree >/dev/null 2>&1 || refuse "这里不是 git 仓库，无法拉取。软件仍在运行。"
   [[ -z "$(git status --porcelain)" ]] || refuse "工作区有未提交的修改，已拒绝更新。软件仍在运行。"
@@ -280,10 +280,12 @@ prepare_pull() {
   fi
   after="$(git rev-parse HEAD)"
   echo "代码  $(git log -1 --oneline)"
-  if [[ "$UPDATE_BEFORE" != "$after" ]] && frontend_deps_changed "$UPDATE_BEFORE" "$after"; then
-    echo "前端依赖有变化，执行 npm install"
+  if [[ -f "$pending" ]] || { [[ "$UPDATE_BEFORE" != "$after" ]] && frontend_deps_changed "$UPDATE_BEFORE" "$after"; }; then
+    echo "安装前端依赖"
+    printf '%s\n' "$after" > "$pending"
     ensure_npm
-    npm install --prefix "$ROOT/frontend" || refuse "npm install 失败，软件仍在运行。"
+    npm install --prefix "$ROOT/frontend" || refuse "npm install 失败，软件仍在运行。解决安装问题后再次更新会重试安装。"
+    rm -f -- "$pending"
   fi
 }
 

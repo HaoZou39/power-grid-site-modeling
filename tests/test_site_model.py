@@ -7,6 +7,7 @@ import torch
 from algorithms.common.scalarization import OBJECTIVE_NAMES
 from algorithms.common.search import SiteSearch
 from algorithms.cma_es.cma_es import CmaEsSearch
+from modeling.evaluator import compute_hard_constraints, evaluate_site_objectives
 from modeling.site_model import (
     DemandDistance,
     DemSoft,
@@ -28,6 +29,27 @@ def test_default_model_keeps_the_pareto_objective_names() -> None:
     assert all(isinstance(item, SiteObjective) for item in model.objectives)
     assert isinstance(model.constraint, SiteConstraint)
     assert [type(item) for item in model.objectives] == [DemSoft, ObstacleSoft, RoadDistance, DemandDistance]
+
+
+@pytest.mark.parametrize("misaligned", ["obstacle", "road_voronoi"])
+def test_only_requested_objectives_require_aligned_grids(misaligned):
+    obstacle = torch.zeros((1, 1, 8, 16 if misaligned == "obstacle" else 8))
+    voronoi = torch.zeros((16 if misaligned == "road_voronoi" else 8, 8), dtype=torch.long)
+    inputs = (
+        torch.zeros((1, 1, 8, 8)), obstacle, torch.tensor([[1., 0., 1., 8.]]), voronoi,
+        torch.zeros((1, 2)), None, torch.tensor([[3.5, 3.5, 0.]]), 2., 2., 8.,
+    )
+    values = default_site_model().evaluate_objectives(*inputs, objective_names=("dem_soft",))
+    assert values["dem_soft"].item() == 0.
+    with pytest.raises(ValueError, match=misaligned):
+        evaluate_site_objectives(*inputs)
+
+
+def test_hard_constraints_reject_misaligned_mask_even_when_indices_fit():
+    with pytest.raises(ValueError, match="obstacle"):
+        compute_hard_constraints(
+            np.zeros((8, 8)), np.zeros((16, 8)), torch.tensor([[3.5, 3.5, 0.]]), 2., 2., "cpu"
+        )
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda"])

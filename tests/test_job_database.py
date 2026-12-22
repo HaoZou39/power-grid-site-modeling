@@ -60,6 +60,30 @@ def test_claim_and_cancellation_are_conditional_on_current_status(repository):
     assert repository.get_job(record.id).status.value == "cancelled"
 
 
+@pytest.mark.parametrize("recover", [False, True])
+def test_cancel_just_before_failure_write_releases_scene(repository, monkeypatch, recover):
+    service = JobService(repository, InMemoryTaskQueue(), build_registry())
+    job = service.create_job("demo.algorithm", {"scene_name": "race", "values": [1]})
+    fail = repository.fail_job
+
+    def cancel_before_write(job_id, error):
+        repository.cancel_job(job_id)
+        assert repository.get_job(job_id).status.value == "cancelling"
+        return fail(job_id, error)
+
+    monkeypatch.setattr(repository, "fail_job", cancel_before_write)
+    if recover:
+        assert repository.start_job(job.id)
+        service.recover_jobs()
+    else:
+        with patch.object(service.registry.get(job.plugin_id), "run", side_effect=ValueError("interrupted")):
+            service.execute_job(job.id)
+    result = repository.get_job(job.id)
+    assert result.status.value == "cancelled"
+    assert result.error is None
+    assert "race" not in repository.active_scene_names()
+
+
 def test_queue_wakeup_claims_oldest_persisted_job_and_skips_cancelled(repository):
     service = JobService(repository, InMemoryTaskQueue(), build_registry())
     first, cancelled = [repository.create_job(str(uuid4()), "demo.algorithm", "0", {"values": [1]}) for _ in range(2)]

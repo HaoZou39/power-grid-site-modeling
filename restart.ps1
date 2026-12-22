@@ -197,9 +197,12 @@ function Invoke-Pull {
     }
     $after = Get-Git "rev-parse HEAD"
     Write-Host "代码  $after"
-    if ($UpdateBefore -ne $after -and (Test-FrontendDepsChanged $UpdateBefore $after)) {
-        Write-Host "前端依赖有变化，执行 npm install"
-        if ((Invoke-Shown "npm install" $Frontend) -ne 0) { Refuse "npm install 失败，软件仍在运行。" }
+    $pending = Join-Path $LogDir "frontend-install.pending"
+    if ((Test-Path -LiteralPath $pending) -or ($UpdateBefore -ne $after -and (Test-FrontendDepsChanged $UpdateBefore $after))) {
+        Write-Host "安装前端依赖"
+        [IO.File]::WriteAllText($pending, $after)
+        if ((Invoke-Shown "npm install" $Frontend) -ne 0) { Refuse "npm install 失败，软件仍在运行。解决安装问题后再次更新会重试安装。" }
+        Remove-Item -LiteralPath $pending
     }
 }
 
@@ -258,14 +261,22 @@ function Main {
         Restart-Pulled
     } else {
         Lock-Update
-        if (-not $UpdateId) { $script:UpdateId = "$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())-$PID" }
-        Invoke-Pull
-        $env:UPDATE_ID = $UpdateId
-        $env:UPDATE_BEFORE = $UpdateBefore
-        $env:RESTART_PULLED = "1"
-        if ($Python) { $env:PYTHON = $Python }
-        & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $Self -Pull
-        exit $LASTEXITCODE
+        # 在同一窗口再次执行 -Pull 时，不能把上一次的子进程阶段当成这一次的入口。
+        $previous = $env:UPDATE_ID, $env:UPDATE_BEFORE, $env:RESTART_PULLED, $env:PYTHON,
+                    $env:GIT_TERMINAL_PROMPT, $env:GCM_INTERACTIVE
+        try {
+            if (-not $UpdateId) { $script:UpdateId = "$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())-$PID" }
+            Invoke-Pull
+            $env:UPDATE_ID = $UpdateId
+            $env:UPDATE_BEFORE = $UpdateBefore
+            $env:RESTART_PULLED = "1"
+            if ($Python) { $env:PYTHON = $Python }
+            & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $Self -Pull
+            exit $LASTEXITCODE
+        } finally {
+            $env:UPDATE_ID, $env:UPDATE_BEFORE, $env:RESTART_PULLED, $env:PYTHON,
+            $env:GIT_TERMINAL_PROMPT, $env:GCM_INTERACTIVE = $previous
+        }
     }
 }
 

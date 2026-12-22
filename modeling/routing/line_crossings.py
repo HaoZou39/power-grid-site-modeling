@@ -140,6 +140,11 @@ def _point_segment_gap(px, py, ax, ay, bx, by):
         return math.hypot(px - ax, py - ay)
     if (px - bx) * dx + (py - by) * dy >= 0:
         return math.hypot(px - bx, py - by)
+    # Avoid rounding an exact axis separation below the clearance limit.
+    if dx == 0:
+        return abs(px - ax)
+    if dy == 0:
+        return abs(py - ay)
     return abs(dx * (py - ay) - dy * (px - ax)) / math.hypot(dx, dy)
 
 

@@ -298,7 +298,7 @@ ranks[]       { key, label, value, rank, of, best_value, best_pose_id, best_inde
               label 与前端方案小窗同名；best_index 从 1 开始
 strengths[]   名次在前 25% 的目标键
 weaknesses[]  名次在后 25% 的目标键
-road_distance 该方案的 road_distance，只报值，不排名；没有则为 null
+road_distance 站址中心到普通道路的距离估计，只报值，不排名，缺失时为 null。新计算按像元中心插值，历史值按快照解释。进站路径长度另见 offroad_haul_m
 footprint     footprint_terrain 的结果（见 markdown/MODELING_MODULE_SUMMARY.md）
 site_report   evaluate_pose 的结果；报 ValueError 时为 { error }
 ```

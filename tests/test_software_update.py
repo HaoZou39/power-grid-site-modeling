@@ -240,6 +240,35 @@ def test_no_pull_restarts_the_current_commit_without_update_status(tmp_path: Pat
     assert (repo / "README").read_text(encoding="utf-8") == "uncommitted\n"
 
 
+def test_pull_retries_failed_install_before_restart(tmp_path: Path) -> None:
+    repo = _repo(tmp_path, upstream=True)
+    clone = tmp_path / "clone"
+    _git(repo, "clone", str(tmp_path / "origin.git"), str(clone))
+    (repo / "frontend").mkdir()
+    (repo / "frontend/package.json").write_text("{}")
+    _git(repo, "add", "frontend/package.json")
+    _git(repo, "commit", "-m", "change dependencies")
+    _git(repo, "push", "origin", "HEAD")
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    script = """
+        set -eu
+        source "$1"
+        ROOT="$2"
+        LOG_DIR="$3"
+        UPDATE_ID=""
+        npm() { echo "$1" >> "$LOG_DIR/calls"; return "$exit_code"; }
+        exit_code="$4"
+        prepare_pull
+        echo ready >> "$LOG_DIR/calls"
+    """
+    for install_exit in (1, 1, 0, 0):
+        result = subprocess.run(["bash", "-c", script, "bash", str(ROOT / "restart.sh"),
+                                 str(clone), str(logs), str(install_exit)], capture_output=True, text=True)
+        assert result.returncode == install_exit, result.stderr
+    assert (logs / "calls").read_text().splitlines() == ["install"] * 3 + ["ready"] * 2
+
+
 def test_windows_restart_script_is_utf8_with_bom() -> None:
     raw = (ROOT / "restart.ps1").read_bytes()
     assert raw.startswith(codecs.BOM_UTF8) and not raw[3:].startswith(codecs.BOM_UTF8)
@@ -267,6 +296,61 @@ def _run_with_restart_ps1(tmp_path: Path, body: str, **popen) -> subprocess.Comp
     if popen:
         return subprocess.Popen(command, text=True, **popen)
     return subprocess.run(command, check=True, capture_output=True, text=True)
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="PowerShell is not installed")
+def test_windows_pull_retries_failed_install_before_restart(tmp_path: Path) -> None:
+    result = _run_with_restart_ps1(tmp_path, r"""
+        $LogDir = $PSScriptRoot
+        $head = 'old'
+        $calls = 0
+        function Get-Git($arg) {
+            switch ($arg) {
+                'rev-parse --is-inside-work-tree' { 'true' }
+                'rev-parse HEAD' { $head }
+                'rev-parse --abbrev-ref --symbolic-full-name @{upstream}' { 'origin/master' }
+            }
+        }
+        function Write-Status {}
+        function Refuse { throw 'refused' }
+        function Test-FrontendDepsChanged { $true }
+        function Invoke-Shown($command) {
+            if ($command -eq 'git pull --ff-only') { $script:head = 'new'; return 0 }
+            if ($command -ne 'npm install') { throw $command }
+            $script:calls++
+            return $installExit
+        }
+        foreach ($installExit in 1,1,0,0) {
+            try { Invoke-Pull; 'ready' } catch {
+                if ($_.Exception.Message -ne 'refused') { throw }
+                'blocked'
+            }
+        }
+        "calls=$calls"
+    """)
+    steps = [s for s in result.stdout.splitlines() if s in ('ready', 'blocked') or s.startswith('calls=')]
+    assert steps == ["blocked", "blocked", "ready", "ready", "calls=3"]
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="PowerShell is not installed")
+def test_windows_pull_does_not_leave_restart_phase_in_open_window(tmp_path: Path):
+    (tmp_path / "child.ps1").write_text(
+        'if ($env:RESTART_PULLED -ne "1" -or $env:UPDATE_BEFORE -ne "base") { exit 2 }\nexit 0\n'
+    )
+    (tmp_path / "parent.ps1").write_text(textwrap.dedent(f"""
+        . '{ROOT / 'restart.ps1'}'
+        $Pull = $true
+        $Self = Join-Path $PSScriptRoot child.ps1
+        function Lock-Update {{}}
+        function Invoke-Pull {{ $script:UpdateBefore = 'base' }}
+        Main
+    """), encoding="utf-8-sig")
+    result = _run_with_restart_ps1(tmp_path, r"""
+        $env:UPDATE_ID = $env:UPDATE_BEFORE = $env:RESTART_PULLED = $null
+        & (Join-Path $PSScriptRoot parent.ps1)
+        "$LASTEXITCODE|$env:UPDATE_ID|$env:UPDATE_BEFORE|$env:RESTART_PULLED"
+    """)
+    assert result.stdout.strip() == "0|||"
 
 
 @pytest.mark.skipif(not POWERSHELL, reason="PowerShell is not installed")

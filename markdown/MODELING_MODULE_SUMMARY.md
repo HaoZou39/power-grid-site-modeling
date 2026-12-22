@@ -576,23 +576,25 @@ pose_batch: torch.Tensor            # shape: [B, 3], [x, y, theta]
 
 对每个候选点 `(x, y)`：
 
-1. 找到它所在的栅格单元：
+1. Voronoi 标签采样在像元中心。将候选点换成以首个中心为原点的连续索引。最外半格沿用最近一行或一列的标签，只有一行或一列时同样适用。
 
 ```python
-col = floor(x)
-row = floor(y)
+u = clamp(x - 0.5, 0, W - 1)
+v = clamp(y - 0.5, 0, H - 1)
+col, row = floor(u), floor(v)
+right, bottom = min(col + 1, W - 1), min(row + 1, H - 1)
 ```
 
-2. 取这个单元四个角对应的最近道路线段：
+2. 取相邻四个像元中心对应的最近道路线段：
 
 ```python
-seg00 = road_voronoi[row,     col    ]
-seg10 = road_voronoi[row,     col + 1]
-seg01 = road_voronoi[row + 1, col    ]
-seg11 = road_voronoi[row + 1, col + 1]
+seg00 = road_voronoi[row, col]
+seg10 = road_voronoi[row, right]
+seg01 = road_voronoi[bottom, col]
+seg11 = road_voronoi[bottom, right]
 ```
 
-3. 对四个 `seg_id` 分别计算候选点到对应道路线段的真实几何距离。
+3. 对四个 `seg_id` 分别计算候选点到对应道路线段的真实几何距离。几何投影使用原始 `P = [x, y]`，不平移或夹紧候选点。
 
 ```python
 A = [x1, y1]
@@ -606,11 +608,11 @@ d = ||P - proj||
 
 当最近位置落在线段端点时，点到线段距离会自然退化为点到端点距离，因此道路距离建模不单独维护 endpoint 分支。
 
-4. 根据候选点在当前 1 m 栅格单元内的小数位置做双线性加权：
+4. 按中心索引的小数部分对四个距离做双线性加权。已保存的历史值保持原样，新计算和主动重评使用此公式。
 
 ```python
-a = x - floor(x)
-b = y - floor(y)
+a = u - col
+b = v - row
 
 w00 = (1 - a) * (1 - b)
 w10 = a * (1 - b)
@@ -630,8 +632,8 @@ road_distance_loss.shape == [B]
 
 道路 Voronoi 距离 loss 是分段可微的：
 
-- `floor(x) / floor(y)` 和 `road_voronoi` 查表本身不可微。
-- 在同一个 1 m 栅格单元内部，四个 `seg_id` 固定。
+- `floor(u)`、`floor(v)` 和 `road_voronoi` 查表本身不可微。
+- 在同一组相邻像元中心围成的单元内部，四个 `seg_id` 固定。
 - 点到线段投影距离和双线性权重都对 `(x, y)` 可微。
 
 因此这个 loss 可以用于训练，但它在跨越 Voronoi label 或栅格边界时会出现分段变化。这一点是道路 Voronoi 方法本身的建模口径，不需要在数据层额外保存距离矩阵。

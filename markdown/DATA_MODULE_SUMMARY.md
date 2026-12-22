@@ -390,7 +390,7 @@ demand_metadata: dict
 - 坐标必须落在与 1 m 输出矩阵一致的局部空间范围内，即 `x in [0, W]`、`y in [0, H]`。
 - `H, W` 必须来自 `primary_grid_shape`，不允许由 `half_side_m` 反推。
 - 是否限制需求点只能落在可建设区域内，作为显式参数控制。
-- 如果 `demand_on_buildable_only=True`，必须使用 `obstacle_mask` 从可建设像素内抽样。
+- 如果 `demand_on_buildable_only=True`，必须使用 `obstacle_mask` 从可建设像素内抽样。输出转成 float32 后，`floor(x)` 和 `floor(y)` 仍须对应原抽中像素的列和行，不能因舍入跨入相邻格。
 
 ## 参数化要求
 

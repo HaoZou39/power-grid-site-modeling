@@ -33,6 +33,28 @@ def test_compiled_matches_random_terrain_landuse_and_polygons():
     assert_equal(problem, routes)
 
 
+@pytest.mark.parametrize("vertical", [False, True])
+def test_float32_dem_interpolation_keeps_icing_price_at_threshold(vertical):
+    dem = np.zeros((32, 32), dtype=np.float32)
+    samples = np.array([.2, 10.], dtype=np.float32)
+    threshold = float(samples.mean(dtype=np.float64))
+    dem[8, 9:11] = samples
+    dem[9:11, 8] = samples[::-1]
+    p = make_problem(dem=dem, start=(8.5, 8.5), end=(8.5, 11.5) if vertical else (11.5, 8.5))
+    p = replace(p, tower_pricing=replace(p.tower_pricing, icing_elevation_m=threshold))
+    routes = [Route([[8.5, 10. - d] if vertical else [10. + d, 8.5]])
+              for d in (-1e-9, 0., 1e-9, .25)]
+    reference = RouteEvaluator(p).evaluate_many(routes)
+    base = reference[0].objectives[0]
+    assert [r.objectives[0] for r in reference] == [base, base, 2 * base, 2 * base]
+    compiled = CompiledRouteEvaluator(p)
+    for details in (True, False):
+        for actual, expected in zip(compiled.evaluate_many(routes, details=details), reference):
+            np.testing.assert_allclose(actual.objectives, expected.objectives, atol=1e-8, rtol=1e-10)
+            if details:
+                np.testing.assert_array_equal(actual.elevations, expected.elevations)
+
+
 @pytest.mark.parametrize("radius", [.4, 1., 3.])
 def test_compiled_tangency_spacing_span_turn_and_zero_edges(radius):
     land = np.zeros((32, 32), dtype=np.int32); land[8, 10] = 2

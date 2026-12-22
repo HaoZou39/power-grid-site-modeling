@@ -11,8 +11,8 @@ import torch
 
 
 def compute_safe_margin(rect_w_m: float, rect_h_m: float) -> float:
-    if rect_w_m <= 0 or rect_h_m <= 0:
-        raise ValueError("rectangle dimensions must be positive")
+    if not (0 < rect_w_m < math.inf and 0 < rect_h_m < math.inf):
+        raise ValueError("rectangle dimensions must be positive and finite")
     return 0.5 * math.sqrt(rect_w_m**2 + rect_h_m**2)
 
 

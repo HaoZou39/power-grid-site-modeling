@@ -64,6 +64,29 @@ and comparison but includes output allocation and device-to-host copies.
 
 ## Core checks
 
+The road-distance tests use adjacent pixel centers, fractional positions,
+single-row and single-column labels, both outer half cells and gradients on
+CPU and CUDA. Demand sampling must retain the chosen buildable cell after
+float32 rounding. Weighted distance and geometric median checks include
+large finite weights, zero weights and an initial center on a demand point.
+Site objectives reject misaligned grids for the requested objectives.
+
+Routing checks cover axis-aligned clearance at the exact limit and its two
+adjacent floating-point values. A float32 elevation raster must give the same
+interpolated heights, line lengths and legacy icing prices in compiled and
+reference evaluation.
+
+Job tests inject cancellation immediately before a failure write during both
+execution and startup recovery. The scene must become available on SQLite
+and PostgreSQL. The site review hook uses the real snapshot parser for
+incompatible records, failed archival and shared storage changes across tabs.
+Pending policy or setback changes must hide prior metrics from the assistant.
+
+The updater tests simulate two failed frontend installs followed by success
+and an unchanged pull. Bash uses temporary local Git repositories. PowerShell
+uses command doubles and a child shell to verify that the caller's environment
+does not keep the restart phase. Neither test restarts live services.
+
 Filtered-site roundtrip checks retain an edited pose's current display metrics,
 full-precision values and feasibility independently of its original baseline.
 Explicit reset must still restore the original pose and metrics; legacy snapshots

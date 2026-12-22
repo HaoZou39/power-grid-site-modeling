@@ -9,6 +9,19 @@ const storageKey = "site-pending-reevaluation";
 const archivePrefix = "site-pending-reevaluation-archive:";
 type OpenResult = {sceneId: string; experimentId: string};
 
+function compatibleReview(raw: string | null) {
+  if (!raw) return null;
+  try { return readReevaluation(raw); }
+  catch { return null; }
+}
+
+function archiveReview(raw: string, jobId = "unreadable") {
+  const base = archivePrefix + jobId;
+  let key = base;
+  for (let index = 1; localStorage.getItem(key) !== null; index++) key = base + ":" + index;
+  localStorage.setItem(key, raw);
+}
+
 type Options = {
   job: JobRecord | null;
   layersReady: boolean;
@@ -41,8 +54,13 @@ export function useSiteReevaluation(options: Options) {
     setError(message);
   }
 
-  function discard() {
-    localStorage.removeItem(storageKey);
+  function discard(jobId: string) {
+    // Another tab can move our record into the archive and start a different job.
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i);
+      if (key && (key === storageKey || key.startsWith(archivePrefix + jobId))
+        && compatibleReview(localStorage.getItem(key))?.jobId === jobId) localStorage.removeItem(key);
+    }
     pending.current = null;
     recoveryBlocking.current = false;
     setError("");
@@ -73,10 +91,11 @@ export function useSiteReevaluation(options: Options) {
 
   function findSavedReview() {
     let raw = localStorage.getItem(storageKey);
-    if (raw && !belongsToWorkspace(readReevaluation(raw), options.workspace())) {
-      const saved = readReevaluation(raw);
-      // Retain another workspace's task before replacing the active recovery slot.
-      localStorage.setItem(archivePrefix + saved.jobId, raw);
+    const saved = compatibleReview(raw);
+    if (raw !== null && (!saved || !belongsToWorkspace(saved, options.workspace()))) {
+      // Only an explicit submission archives an incompatible startup record.
+      try { archiveReview(raw, saved?.jobId); }
+      catch { throw new Error("无法归档旧重评记录，原记录已保留。请检查浏览器存储空间后重试。"); }
       localStorage.removeItem(storageKey);
       raw = null;
     }
@@ -86,13 +105,8 @@ export function useSiteReevaluation(options: Options) {
         if (!key?.startsWith(archivePrefix)) continue;
         const candidate = localStorage.getItem(key);
         if (!candidate) continue;
-        let saved: PendingReevaluation;
-        try {
-          saved = readReevaluation(candidate);
-        } catch {
-          continue;
-        }
-        if (!belongsToWorkspace(saved, options.workspace())) continue;
+        const saved = compatibleReview(candidate);
+        if (!saved || !belongsToWorkspace(saved, options.workspace())) continue;
         localStorage.setItem(storageKey, candidate);
         localStorage.removeItem(key);
         raw = candidate;
@@ -142,16 +156,17 @@ export function useSiteReevaluation(options: Options) {
     const review = prepareSiteReview(current, sceneId, requested);
     if (!review) return "empty";
     const owner = options.navigation();
+    const previous = localStorage.getItem(storageKey);
     const job = await options.submitJob(review.request);
     const record = {...review.pending, jobId: job.job_id};
     const count = review.request.config.poses.length;
     const changed = owner !== options.navigation();
     if (!changed) pending.current = record;
     try {
-      localStorage.setItem(storageKey, JSON.stringify(record));
+      if (localStorage.getItem(storageKey) === previous) localStorage.setItem(storageKey, JSON.stringify(record));
+      else archiveReview(JSON.stringify(record), record.jobId);
     } catch (reason) {
       if (!(reason instanceof DOMException && reason.name === "QuotaExceededError")) throw reason;
-      localStorage.removeItem(storageKey);
       options.notice(`已提交 ${count} 个方案重评。浏览器存储空间不足，请保留此页面查看结果。`);
       return "ok";
     }
@@ -162,14 +177,15 @@ export function useSiteReevaluation(options: Options) {
 
   async function recover(navigation: number, cancelled: () => boolean, open?: OpenResult | null, knownJob?: JobRecord) {
     const raw = localStorage.getItem(storageKey);
-    if (!raw) return;
+    if (!raw) throw new Error("重评记录已清除，未恢复旧工作区。");
     const saved = readReevaluation(raw);
     if (open && saved.experimentId !== undefined && (saved.sceneId !== open.sceneId || saved.experimentId !== open.experimentId)) {
       retain();
       return;
     }
     const [scenes, job] = await Promise.all([getScenes(), knownJob ?? getJob(saved.jobId)]);
-    if (cancelled() || localStorage.getItem(storageKey) !== raw) return;
+    if (cancelled()) return;
+    if (localStorage.getItem(storageKey) !== raw) throw new Error("重评记录已变化，未恢复旧工作区。");
     if (options.navigation() !== navigation) {
       retain("工作区已变化，重评记录已保留。");
       return;
@@ -239,7 +255,7 @@ export function useSiteReevaluation(options: Options) {
         return;
       }
       for (const key of keys) options.failures.delete(key);
-      discard();
+      discard(saved.jobId);
       options.notice(saved.experimentId ? "重评完成，已保存到实验记录。" : "方案重评完成。");
     }
     if (next && next.navigation === options.navigation()) {

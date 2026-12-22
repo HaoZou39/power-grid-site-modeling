@@ -63,6 +63,14 @@ const zoneConfig = zoned.searchConfig();
 const stored = measured;
 const freshness = (pose, inputs) => poseFreshness(pose.evaluatedFor, 'scene', inputs, pose);
 assert.equal(freshness(stored, config), 'current');
+for (const change of [{ field_policy: 'blocked' }, { road_setback_m: 17 }]) {
+  const state = freshness(stored, { ...config, ...change });
+  assert.equal(state, 'pending');
+  const snapshot = toSnapshot(edit.withPoses([presentChoice(stored, state)])).poses[0];
+  assert.equal(snapshot.objectives, undefined);
+  assert.equal(snapshot.feasible, undefined);
+  assert.equal(freshness(stored, config), 'current');
+}
 assert.equal(freshness(stored, zoneConfig), 'zone-stale');
 assert.equal(freshness(stored, edit.addFeasible(ring).searchConfig()), 'zone-stale');
 assert.equal(freshness(stored, zoned.removeRegion(zoned.regions[0].id).searchConfig()), 'current');

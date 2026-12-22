@@ -5,7 +5,7 @@ import {runInNewContext} from "node:vm";
 import ts from "typescript";
 import {SiteEdit} from "../../.tmp-problem-snapshot/map/site_edit.js";
 import * as evaluation from "../../.tmp-problem-snapshot/map/pose_evaluation.js";
-import {matchesReviewWorkspace, mergeReevaluation, prepareSiteReview} from "../../.tmp-problem-snapshot/map/reevaluation_recovery.js";
+import {matchesReviewWorkspace, mergeReevaluation, prepareSiteReview, readReevaluation} from "../../.tmp-problem-snapshot/map/reevaluation_recovery.js";
 import {mergeSiteEdits, recordedSitePose} from "../../.tmp-problem-snapshot/map/site_edited_result.js";
 import {manualChoice, restoreChoice} from "../../.tmp-problem-snapshot/map/decision_run.js";
 const text = readFileSync(new URL("./map_workspace.tsx", import.meta.url), "utf8");
@@ -99,11 +99,17 @@ const report = {coordinate_context:ownership, data_version:{scene_revision:"v2"}
   const api = {getJob:async()=>job, getScenes:async()=>[{id:"scene",frame}], ApiRequestError:class extends Error {}};
   const deps = {react, "../api":api, "./decision_run":{JobFollowUp:{isActive:s=>s==="running"}},
     "./pose_evaluation":evaluation, "./reevaluation_recovery":{matchesReviewWorkspace, mergeReevaluation, prepareSiteReview,
-      readReevaluation:JSON.parse}, "./solution_context":{requireSolutionContext}};
+      readReevaluation}, "./solution_context":{requireSolutionContext}};
+  let storageFull=false, retries=0, startupErrors=0;
   const useHook = runInNewContext(compile(hookText)+"\nexports.useSiteReevaluation", {
-    require:key=>deps[key], exports:{}, Error, localStorage:{getItem:k=>storage.get(k)??null, setItem:(k,v)=>storage.set(k,v),
+    require:key=>deps[key], exports:{}, Error, TypeError, DOMException, window:{setTimeout:()=>++retries},
+    localStorage:{getItem:k=>storage.get(k)??null, setItem:(k,v)=>{
+      if(storageFull) throw new DOMException("full","QuotaExceededError");
+      storage.set(k,v);
+    },
       removeItem:k=>storage.delete(k), key:i=>[...storage.keys()][i], get length(){return storage.size;}}});
   const options = {layersReady:true, routingAtStartup:true, workspace:()=>live, navigation:()=>1, canRestore:()=>true,
+    onStartupError:()=>startupErrors++,
     failures:new Map(), notice:m=>messages.push(m), trackJob:record=>{job=record;},
     restore:()=>{live=workspace;}, apply:result=>{live={...live,...result};},
     submitJob:async request=>{submissions.push(request.config);return {job_id:"new"};}};
@@ -155,6 +161,69 @@ const report = {coordinate_context:ownership, data_version:{scene_revision:"v2"}
   assert.ok(storage.has(activeKey));
   await failedMerge.submit("scene",["a"]);
   assert.equal(submissions.length,1);
+
+  const legacy=JSON.stringify({...pending,experimentId:"other",inputs:{...pending.inputs,include_demand:true}});
+  options.routingAtStartup=false;
+  for(const timing of ["beforeRequest","duringRequest"]) {
+    reset();
+    startupErrors=0;
+    const hook=render();
+    if(timing==="beforeRequest") storage.delete(activeKey);
+    effects[0]();
+    if(timing==="duringRequest") storage.set(activeKey,legacy);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(hook.recoveryBlocking.current,false);
+    assert.equal(startupErrors,1);
+    assert.equal(storage.get(activeKey),timing==="beforeRequest" ? undefined : legacy);
+  }
+  for(const raw of [legacy, JSON.stringify({...pending,format:1}), JSON.stringify({...pending,context:null}),
+    JSON.stringify({...pending,context:{...ownership,frame:{}}}), "null", "{"]) {
+    reset();
+    storage.set(activeKey,raw);
+    storage.set(activeKey+"-archive:unreadable","prior archive");
+    retries=startupErrors=0;
+    render(); effects[0]();
+    await new Promise(resolve=>setImmediate(resolve));
+    const hook=render();
+    assert.equal(retries,0);
+    assert.equal(startupErrors,1);
+    assert.equal(hook.recoveryBlocking.current,false);
+    assert.equal(submissions.length,0);
+    assert.equal(storage.get(activeKey),raw);
+    assert.equal(await hook.submit("scene",["a"]),"ok");
+    assert.equal(submissions.length,1);
+    assert.equal(submissions[0].source_experiment_id,"source");
+    assert.equal(submissions[0].include_demand,false);
+    assert.equal(JSON.parse(storage.get(activeKey)).jobId,"new");
+    assert.equal(storage.get(activeKey+"-archive:unreadable"),"prior archive");
+    assert.ok([...storage.values()].includes(raw));
+    assert.doesNotMatch(hook.error,/放弃恢复/);
+  }
+  reset();
+  storage.set(activeKey,legacy);
+  storageFull=true;
+  await assert.rejects(render().submit("scene",["a"]),/无法归档/);
+  assert.equal(storage.get(activeKey),legacy);
+  assert.equal(submissions.length,0);
+  storageFull=false;
+
+  reset();
+  await render().submit("scene",["a"]);
+  const otherTab=JSON.stringify({...pending,jobId:"other-job"});
+  const ownArchive=activeKey+"-archive:job";
+  storage.set(ownArchive,storage.get(activeKey));
+  storage.set(activeKey,otherTab);
+  await finish("succeeded");
+  assert.equal(storage.get(activeKey),otherTab);
+  assert.equal(storage.has(ownArchive),false);
+
+  reset();
+  storage.clear();
+  const submitting=render().submit("scene",["a"]);
+  storage.set(activeKey,otherTab);
+  await submitting;
+  assert.equal(storage.get(activeKey),otherTab);
+  assert.equal(JSON.parse(storage.get(activeKey+"-archive:new")).jobId,"new");
 }
 const merge = (data=report, live=workspace, generation=3) =>
   mergeReevaluation(pending,data,live.edit,live.pool,live,generation);

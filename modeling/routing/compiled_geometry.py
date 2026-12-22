@@ -20,12 +20,13 @@ def dem_value(dem, x, y):
     col, row = int(x), int(y)
     right, bottom = min(col + 1, width - 1), min(row + 1, height - 1)
     fx, fy = x - col, y - row
-    anchor = float(dem[row, col])
+    # Numba's float() can preserve float32. Widen both samples before subtraction.
+    anchor = np.float64(dem[row, col])
     value = 0.
     for rr, cc, weight in ((row, col, (1 - fx) * (1 - fy)), (row, right, fx * (1 - fy)),
                            (bottom, col, (1 - fx) * fy), (bottom, right, fx * fy)):
         if weight > 0:
-            value += (float(dem[rr, cc]) - anchor) * weight
+            value += (np.float64(dem[rr, cc]) - anchor) * weight
     return anchor + value
 
 

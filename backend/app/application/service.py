@@ -143,8 +143,13 @@ class JobService:
             if record.status == JobStatus.CANCELLING:
                 self.repository.finish_cancel(record.id)
             elif record.status == JobStatus.RUNNING:
-                self.repository.fail_job(record.id, {"type": "WorkerInterrupted", "job_id": record.id,
+                self._fail_or_finish_cancel(record.id, {"type": "WorkerInterrupted", "job_id": record.id,
                     "stage": record.stage, "message": "Worker 已中断；未自动重跑，请检查后重新提交。"})
+
+    def _fail_or_finish_cancel(self, job_id: str, error: dict[str, Any]) -> None:
+        self.repository.fail_job(job_id, error)
+        # A concurrent cancel can win the conditional failure write after our last read.
+        self.repository.finish_cancel(job_id)
 
     def get_job(self, job_id: str) -> JobRecord | None:
         return self.repository.get_job(job_id)
@@ -220,7 +225,7 @@ class JobService:
             }
             logger.exception("job %s failed during stage %s", job_id, stage)
             try:
-                self.repository.fail_job(job_id, error)
+                self._fail_or_finish_cancel(job_id, error)
             except Exception:
                 logger.exception("could not persist failure for job %s", job_id)
                 raise

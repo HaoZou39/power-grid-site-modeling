@@ -26,16 +26,19 @@ def compute_road_distance_loss(
     if not torch.isfinite(road_segments_local).all() or not torch.isfinite(pose_batch).all():
         raise ValueError("road inputs contain NaN or Inf")
     h, w = road_voronoi.shape
-    x = pose_batch[:, 0]
-    y = pose_batch[:, 1]
-    col = torch.floor(x).long().clamp(0, w - 2)
-    row = torch.floor(y).long().clamp(0, h - 2)
+    if not h or not w:
+        raise ValueError("road_voronoi grid must be nonempty")
+    # Labels live at pixel centers. Clamp only the lookup, never the projection point.
+    u = (pose_batch[:, 0] - 0.5).clamp(0, w - 1)
+    v = (pose_batch[:, 1] - 0.5).clamp(0, h - 1)
+    col, row = u.long(), v.long()
+    right, bottom = (col + 1).clamp_max(w - 1), (row + 1).clamp_max(h - 1)
     seg_ids = torch.stack(
         [
             road_voronoi[row, col],
-            road_voronoi[row, col + 1],
-            road_voronoi[row + 1, col],
-            road_voronoi[row + 1, col + 1],
+            road_voronoi[row, right],
+            road_voronoi[bottom, col],
+            road_voronoi[bottom, right],
         ],
         dim=1,
     )
@@ -51,8 +54,8 @@ def compute_road_distance_loss(
     t = t.clamp(0.0, 1.0)
     proj = a + t[:, :, None] * ab
     d = torch.sqrt(((p - proj) ** 2).sum(dim=-1) + eps)
-    a_frac = x - torch.floor(x)
-    b_frac = y - torch.floor(y)
+    a_frac = u - col
+    b_frac = v - row
     weights = torch.stack(
         [
             (1.0 - a_frac) * (1.0 - b_frac),

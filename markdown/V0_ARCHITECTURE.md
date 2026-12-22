@@ -193,7 +193,7 @@ API 层不读取算法代码，Worker 不处理 HTTP，插件不读取数据库�
 4. 插件通过 reporter 写入进度、阶段和消息。
 5. 插件返回结构化结果，Worker 将任务更新为 `succeeded`；异常则更新为 `failed`。失败阶段留在任务的 `stage` 上；没有阶段信息时记为 `failed`。
 6. 前端通过 `GET /api/v1/jobs/{job_id}` 查询状态，通过 `/result` 查询结果。刷新页面后仍读取同一条任务记录。
-7. `POST /api/v1/jobs/{job_id}/cancel` 将排队任务直接取消，运行任务改为 `cancelling`，执行器到检查点退出后才确认为 `cancelled`。取消中仍占用场景，进度检查和发布前检查不得省略。任务失败的公开响应不含 traceback；完整堆栈只写服务端日志。
+7. `POST /api/v1/jobs/{job_id}/cancel` 将排队任务直接取消，运行任务改为 `cancelling`，执行器到检查点退出后才确认为 `cancelled`。取消中仍占用场景，进度检查和发布前检查不得省略。若在执行器处理异常或恢复中断任务时，取消先于失败写入生效，执行器仍须确认取消并释放场景。任务失败的公开响应不含 traceback，完整堆栈只写服务端日志。
 
 部署只允许一个 Worker（含内置 Worker），用共享输出目录下的 `user-state/worker.lock` 系统锁独占。持锁启动时将遗留运行任务标失败、取消中任务确认取消。已排队的任务保留在数据库中，由 Worker 继续领取。
 

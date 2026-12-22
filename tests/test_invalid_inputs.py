@@ -22,6 +22,12 @@ def test_soft_footprint_rejects_nan(model_device: torch.device) -> None:
         compute_soft_footprint(pose, 4.0, 4.0, (32, 32))
 
 
+@pytest.mark.parametrize("size", [(float("nan"), 2.0), (2.0, float("inf"))])
+def test_pose_rejects_nonfinite_rectangle_dimensions(size):
+    with pytest.raises(ValueError, match="rectangle dimensions"):
+        decode_raw_pose(torch.zeros((1, 3)), (8, 8), *size)
+
+
 def test_demand_weights_must_be_valid(model_device: torch.device) -> None:
     demand_points = torch.tensor([[0.0, 0.0], [1.0, 1.0]], dtype=torch.float32, device=model_device)
     pose = torch.tensor([[2.0, 2.0, 0.0]], dtype=torch.float32, device=model_device)

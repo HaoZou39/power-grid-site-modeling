@@ -20,10 +20,11 @@ def _normalized_weights(demand_points: np.ndarray, demand_weights: np.ndarray | 
         raise ValueError("demand_weights contains NaN or Inf")
     if np.any(weights < 0):
         raise ValueError("demand_weights must be non-negative")
-    total = float(weights.sum())
-    if total <= 0:
+    peak = weights.max()
+    if peak <= 0:
         raise ValueError("demand_weights sum must be positive")
-    return weights / total
+    scaled = weights / peak
+    return scaled / scaled.sum()
 
 
 def compute_weighted_geometric_median(
@@ -39,17 +40,21 @@ def compute_weighted_geometric_median(
     weights = _normalized_weights(points, demand_weights)
     current = np.sum(points * weights[:, None], axis=0)
     for _ in range(max_iters):
-        dist = np.linalg.norm(points - current[None, :], axis=1)
+        offsets = points - current
+        dist = np.linalg.norm(offsets, axis=1)
         near = dist < eps
-        if np.any(near):
-            current = points[int(np.argmax(weights * near))]
-            dist = np.maximum(np.linalg.norm(points - current[None, :], axis=1), eps)
-        inv = weights / np.maximum(dist, eps)
-        nxt = np.sum(points * inv[:, None], axis=0) / inv.sum()
-        if np.linalg.norm(nxt - current) <= tol:
-            return nxt.astype(np.float64)
-        current = nxt
-    return current.astype(np.float64)
+        inv = np.divide(weights, dist, out=np.zeros_like(weights), where=~near)
+        direction = inv @ offsets
+        strength = np.linalg.norm(direction)
+        # A coincident point is optimal only if its mass balances the other directions.
+        mass = weights[near].sum()
+        if strength <= mass:
+            return current
+        step = (1 - mass / strength) * direction / inv.sum()
+        current = current + step
+        if np.linalg.norm(step) <= tol:
+            break
+    return current
 
 
 def compute_demand_ideal_value(

@@ -56,6 +56,24 @@ def test_span_boundaries_and_crossing_objective(points, clearance, angle, passes
         assert detail["gap_m"] == pytest.approx(LineString([p.start, p.end]).distance(LineString(points)))
 
 
+@pytest.mark.parametrize("vertical", [False, True])
+@pytest.mark.parametrize("offset,allowed", [
+    (math.nextafter(17., -math.inf), False),
+    (17., True),
+    (math.nextafter(17., math.inf), True),
+])
+def test_axis_aligned_clearance_at_exact_limit(vertical, offset, allowed):
+    # Multiplying the exact gap by 25.64 and dividing back rounds it down.
+    def point(x, y):
+        return (y, x) if vertical else (x, y)
+
+    p = problem_with(LineString([point(6., offset), point(19., offset)]))
+    p = replace(p, start=np.array(point(2., 12.)), end=np.array(point(27.64, 12.)))
+    report = RouteEvaluator(p).evaluate(Route(np.empty((0, 2))), report=True)
+    assert report.is_feasible == allowed
+    assert CompiledRouteEvaluator(p).spans_allowed(p.end[None], p.start[None]).tolist() == [allowed]
+
+
 def test_bend_and_manual_review_locate_both_reasons_once():
     p = problem_with(MultiLineString([[(16, 4), (16, 15), (25, 15)], [(8, 17), (25, 17)]]),
                      zones=[[(10, 11), (12, 11), (12, 13), (10, 13)]])

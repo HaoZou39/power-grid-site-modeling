@@ -170,7 +170,7 @@ compute_demand_ideal_value(...)
 - `demand_weights is None` 时使用等权。
 - 权重在函数内部归一化。
 - 需求点为空、shape 不合法、权重为负或权重和为零时直接 `ValueError`。
-- 迭代点与需求点距离过小时稳定处理，避免除零。
+- 迭代点与需求点重合时，合计重合点权重，把其余点指向需求方向的加权单位向量相加。合向量长度不超过重合权重时，该点已最优。否则按修正 Weiszfeld 迭代，向其余点的常规更新位置移动，步长比例为 `1 - 重合权重 / 合向量长度`。零权重点不影响迭代。
 - Weiszfeld 只参与 normalization 初始化，不在每个偏好或每个优化 step 中重复计算。
 
 ## 7. 切比雪夫标量化
@@ -234,13 +234,7 @@ scalarize_tchebycheff_torch_batched(
 
 ## 8. Hard Feasible 公共口径
 
-搜索阶段不使用 hard constraint 删除候选。候选搜索完成后，通过建模模块统一计算 hard metrics。
-
-最终可行性只由以下条件判断：
-
-```text
-is_feasible = obstacle_hard_count == 0
-```
+候选的最终可行性读取建模模块的 `is_feasible`。建筑足迹同时检查图内禁止格和图外部分，见 `markdown/MODELING_MODULE_SUMMARY.md`。引导式搜索还检查进站可达性等已启用约束，见 `markdown/GUIDED_SEARCH.md`。
 
 以下内容不能改变 hard feasible 判定：
 
@@ -250,7 +244,7 @@ is_feasible = obstacle_hard_count == 0
 - DEM hard range。
 - DEM hard variance。
 
-这些值可以记录和报告，但不替代 `obstacle_hard_count == 0`。
+这些值可以记录和报告，但不替代硬约束结果。
 
 ## 9. Pareto 提取
 
@@ -362,7 +356,7 @@ is_feasible
 - PyTorch 切比雪夫入口保留计算图和有限梯度。
 - Batched PyTorch 入口支持每个候选使用不同权重；权重行相同时与现有 PyTorch 入口数值一致，并保留有限梯度。
 - obstacle soft penalty 会增加 scalar。
-- hard feasible 只使用 `obstacle_hard_count == 0`。
+- 可行性与第 8 节一致。
 - Pareto 只使用 hard feasible 候选和三个原始目标。
 - Pareto 输出保留候选的全部输入字段。
 
@@ -383,7 +377,7 @@ is_feasible
 - 对新候选反复应用固定 normalization，不重新估计 normalization 参数。
 - 使用切比雪夫形式，不改成线性加权和。
 - obstacle soft 只作为搜索惩罚，不进入三目标权重和 Pareto。
-- hard feasible 只使用 `obstacle_hard_count == 0`。
+- 可行性与第 8 节一致。
 - Pareto 使用 hard feasible 候选的三个原始目标。
 - CMA-ES 和多起点 Adam 必须共享同一套公共实现。
 

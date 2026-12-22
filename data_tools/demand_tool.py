@@ -34,7 +34,9 @@ def generate_demand_points(
             raise ValueError("not enough buildable cells for requested demand points")
         chosen = buildable[rng.choice(len(buildable), size=n_demand_points, replace=False)]
         jitter = rng.random((n_demand_points, 2), dtype=np.float32)
-        points = np.column_stack([chosen[:, 1] + jitter[:, 0], chosen[:, 0] + jitter[:, 1]])
+        origin = chosen[:, ::-1].astype(np.float32)
+        # Rounding a point up to the next integer would put it in a different cell.
+        points = np.minimum(origin + jitter, np.nextafter(origin + 1, origin))
     else:
         points = rng.random((n_demand_points, 2), dtype=np.float32) * np.array([w, h], dtype=np.float32)
     if not np.isfinite(points).all():
@@ -46,4 +48,4 @@ def generate_demand_points(
         "demand_on_buildable_only": demand_on_buildable_only,
         "local_coord_convention": LOCAL_COORD_CONVENTION,
     }
-    return points.astype(np.float32), None, metadata
+    return points, None, metadata
