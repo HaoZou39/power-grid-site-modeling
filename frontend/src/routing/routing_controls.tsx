@@ -13,7 +13,7 @@ import type { ReactNode } from "react";
 
 type Controls = Pick<RoutingController, "edit" | "checkpointLineDistanceM" | "checkpointEligible" | "engineering" | "forkEngineering" | "selectVoltage" | "selectPeriod" | "saveProfile" | "resultTask" | "historicalRules" | "clusters" | "beginClusterReview" | "sharedPower" | "computeInventory" | "pick" | "draft" | "busy" | "endpointsLocked" | "resultRead" | "jobId" | "job" | "error" | "notice" |
   "update" | "beginPick" | "removeRegion" | "removeExistingLine" | "start" | "landuseStartBlocked" | "locateRegion" | "savedRegions" | "outsideRegions" | "regionProblem" | "cancel" | "clearRoutes" | "clearRoutesDisabled" |
-  "routeFavorites" | "constraintsPending" | "catalog" | "reviewRoutes" | "reviewJob" | "reviewJobId" | "towerEditRouteId" | "sketchPending">;
+  "routeFavorites" | "constraintsPending" | "catalog" | "batchReviewRoutes" | "reviewRoutes" | "reviewJob" | "reviewJobId" | "towerEditRouteId" | "sketchPending">;
 
 export function RoutingControls({ open, onClose, state, scene, landuseBlocked, resizeHandle, buildingMaskControl, terrainControl, children }: {
   open: boolean; onClose: () => void;
@@ -22,7 +22,7 @@ export function RoutingControls({ open, onClose, state, scene, landuseBlocked, r
 }) {
   const { edit, computeInventory, pick, draft, busy, endpointsLocked, resultRead, jobId, job, error, notice, update,
     beginPick, removeRegion, removeExistingLine, start, cancel, clearRoutes, clearRoutesDisabled,
-    constraintsPending, catalog, reviewRoutes, reviewJob, reviewJobId, towerEditRouteId, sketchPending } = state;
+    constraintsPending, catalog, batchReviewRoutes, reviewRoutes, reviewJob, reviewJobId, towerEditRouteId, sketchPending } = state;
   const shownJob = reviewJobId ? reviewJob : job;
   const shownJobId = reviewJobId ?? jobId;
   const reviewingLines = shownJob?.plugin_id === "routing.reevaluate_routes";
@@ -158,7 +158,7 @@ export function RoutingControls({ open, onClose, state, scene, landuseBlocked, r
       </fieldset>
       <div className="routing-actions">
         <button type="button" className="primary" onClick={() => void start()} disabled={busy || !state.engineering.readyToRun || !scene?.ready || scene?.read_only === true || !!state.regionProblem || state.landuseStartBlocked || state.sharedPower.blocked || state.clusters.blocked || !state.routeFavorites.ready || state.routeFavorites.saving}>开始选线</button>
-        {(constraintsPending || state.forkEngineering) && <button type="button" onClick={() => void reviewRoutes(catalog)} disabled={busy || sketchPending || Boolean(towerEditRouteId) || (Boolean(state.engineering.voltage) && !state.engineering.period) || !scene?.ready || scene?.read_only === true || landuseBlocked || state.sharedPower.blocked || state.clusters.blocked || !state.routeFavorites.ready || state.routeFavorites.saving}>{state.forkEngineering ? "按新规则重评并另存" : "重新评价旧方案"}</button>}
+        {(constraintsPending || state.forkEngineering) && <button type="button" onClick={() => void reviewRoutes(state.forkEngineering ? catalog : batchReviewRoutes)} disabled={busy || sketchPending || Boolean(towerEditRouteId) || (Boolean(state.engineering.voltage) && !state.engineering.period) || !scene?.ready || scene?.read_only === true || landuseBlocked || state.sharedPower.blocked || state.clusters.blocked || !state.routeFavorites.ready || state.routeFavorites.saving}>{state.forkEngineering ? "按新规则重评并另存" : "重新评价旧方案"}</button>}
         {constraintsPending && sketchPending && <p className="hud-note" role="status">请先完成或取消当前绘制</p>}
         <button type="button" onClick={clearRoutes} disabled={clearRoutesDisabled}>清空方案</button>
         {busy && shownJobId && <button type="button" disabled={shownJob?.status === "cancelling"} onClick={cancel}>

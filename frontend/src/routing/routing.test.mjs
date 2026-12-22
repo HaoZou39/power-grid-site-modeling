@@ -22,7 +22,7 @@ import { proposedRoutingEdit, routingJobFeedback, routingSearchState } from "../
 import { routingAttachment, routingContext, routingMessages } from "../../.tmp-routing/agent/routing_context.js";
 import { defaultRoutingPreference, readRoutingPreference, writeRoutingPreference } from "../../.tmp-routing/agent/routing_preference.js";
 import { toolbarCommands } from "../../.tmp-routing/map/toolbar_commands.js";
-import { DEFAULT_ROUTING_MODE, FILTERED_EMPTY_MESSAGE, HISTORICAL_FILTER_MESSAGE, LEGACY_PORTFOLIO_MESSAGE, ROUTING_MODES, parseRoutingPortfolio, readRoutingPortfolio, routingModeContent, routingFileRoutes } from "../../.tmp-routing/routing/routing_portfolio.js";
+import { DEFAULT_ROUTING_MODE, FILTERED_EMPTY_MESSAGE, HISTORICAL_FILTER_MESSAGE, LEGACY_PORTFOLIO_MESSAGE, ROUTING_MODES, parseRoutingPortfolio, readRoutingPortfolio, routingModeContent, routingFileRoutes, routingBatchReviewRoutes } from "../../.tmp-routing/routing/routing_portfolio.js";
 import { corridorMapRouteIds, groupRoutingCorridors, readCorridorSnapshot } from "../../.tmp-routing/routing/corridor_groups.js";
 import { ROUTING_JOB_INTERRUPTED, clearRoutingRecovery, missingRoutingJob, rememberCompletedRouting, rememberRoutingJob, rememberRoutingWorkspace, routingExperimentKey, routingExperimentMatches, routingJobKey, routingWorkspaceToResume } from "../../.tmp-routing/routing/routing_recovery.js";
 
@@ -786,6 +786,7 @@ for (const id of ["routing-start", "routing-end", "routing-adjust-endpoints"]) a
 assert.equal(fixedEndpoints.find((item) => item.id === "routing-no_cross").disabled, false);
 const controlsSource = readFileSync(new URL("./routing_controls.tsx", import.meta.url), "utf8");
 assert.match(controlsSource, /\{\(constraintsPending \|\| [^\n]+按新规则重评并另存[^\n]+重新评价旧方案/);
+assert.match(controlsSource, /reviewRoutes\(state\.forkEngineering \? catalog : batchReviewRoutes\)/);
 assert.match(controlsSource, /className="routing-pair"/, "保留新版双列布局");
 for (const field of ["value={edit[which].lng}", "value={edit[which].lat}", "地图点选{which", "调整起终点", "清空卡口"]) {
   const control = controlsSource.split("\n").find((line) => line.includes(field));
@@ -904,6 +905,8 @@ assert.match(controllerSource, /setSelectedId\(null\);\s+setEdit\(restored\)/);
 assert.equal(controllerSource.includes("setSelectedId(opening"), false);
 assert.equal(controllerSource.includes("closeInspection: () => { if (towerEditRouteId) return; setInspection(null); }"), true);
 assert.equal(controllerSource.includes("routing.reevaluate_routes"), true);
+assert.equal(controllerSource.includes("routingBatchReviewRoutes(portfolio, bundle?.routes ?? [], catalog)"), true);
+assert.equal(controllerSource.includes("constraintsPending: catalog.some"), false);
 assert.equal(controllerSource.includes("请重新选线"), false);
 const resultsSource = readFileSync(new URL("./routing_results.tsx", import.meta.url), "utf8").replaceAll("\r\n", "\n");
 assert.match(resultsSource, /const resultKey = routingViewScope\(state\.resultLoad\)/);
@@ -1529,6 +1532,10 @@ assert.equal(routingFileRoutes({ ...portfolio, filteredRouteIds: [] }, bundle.ro
 assert.equal(routingFileRoutes({ ...portfolio, filteredRouteIds: null }, bundle.routes).length, 0);
 assert.equal(routingFileRoutes({ ...portfolio, status: "failed" }, bundle.routes).length, 0);
 assert.equal(routingFileRoutes(null, bundle.routes).length, bundle.routes.length);
+assert.deepEqual(routingBatchReviewRoutes(portfolio, bundle.routes, bundle.routes).map((route) => route.id), portfolio.filteredRouteIds);
+assert.equal(routingBatchReviewRoutes({ ...portfolio, filteredRouteIds: null }, bundle.routes, bundle.routes).length, bundle.routes.length);
+assert.equal(routingBatchReviewRoutes(null, bundle.routes, bundle.routes).length, bundle.routes.length);
+assert.equal(routingBatchReviewRoutes({ ...portfolio, filteredRouteIds: [] }, bundle.routes, bundle.routes).length, 0);
 const terrainInput = JSON.parse(previewText);
 const terrainManifest = { ...JSON.parse(manifestText), terrain_refinement: { seconds: 1 } };
 for (const raw of terrainInput.routes.filter(r => terrainManifest.filtered_route_ids.includes(r.id))) {
