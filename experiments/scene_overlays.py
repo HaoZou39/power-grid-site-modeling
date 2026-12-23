@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -128,11 +129,14 @@ def construction_feasibility_png(
     return render_construction_feasibility_png(scene_name, form, root)
 
 
-def _file_signature(path: Path) -> tuple[int, int, int, int] | None:
+def _file_signature(path: Path) -> tuple[int, int, int, int, bytes] | None:
     if not path.is_file():
         return None
-    stat = path.stat()
-    return (stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
+    # Same-size in-place rewrites can share both timestamps on coarse filesystems.
+    with path.open("rb") as source:
+        stat = path.stat()
+        digest = hashlib.file_digest(source, "sha256").digest()
+    return (stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, digest)
 
 
 def _remember_terrain_png(key: tuple[Any, ...], content: tuple[bytes, float]) -> None:

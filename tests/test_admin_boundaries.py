@@ -100,5 +100,7 @@ def test_admin_boundary_api_reads_scene_frame_and_missing_data(regional, tmp_pat
         response = client.get("/api/v1/scenes/test/admin-boundaries")
         assert response.status_code == 404
         assert response.json()["detail"]["code"] == "admin_boundaries_missing"
+        assert str(tmp_path) not in response.text
+        assert "admin_boundaries.geojson" in response.json()["detail"]["message"]
         monkeypatch.setattr(scene_store, "scene_frame_info", lambda directory: None)
         assert client.get("/api/v1/scenes/test/admin-boundaries").status_code == 404

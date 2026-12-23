@@ -258,7 +258,7 @@ API 层不读取算法代码，Worker 不处理 HTTP，插件不读取数据库�
 - `GET /api/v1/scenes/{scene_id}/map-layers`
 - `GET /api/v1/scenes/{scene_id}/dem-overlay`
 - `GET /api/v1/scenes/{scene_id}/routing-engineering` 返回当前场景的 `terrain`，内含 `mountain_slope_deg` 和 `terrain_options`（周边高差倍数 `relief_factor`、谷地档位 `valley_strength`），以及已保存的 `selected_voltage_kv` 和覆冰重现期；没有电压记录时 `selected_voltage_kv` 为空。同一路径的 PUT 可单独保存该对象，或随电压工程表单一起保存电压、重现期和该电压档位。两档电压共用地形设置，省略时保留已保存值。新任务按显式参数、场景设置、系统默认依次取值并写入快照。重评、另存、收藏与评价一致性检查保留当时的设置。旧客户端漏传地形设置时从来源任务补全。历史任务不自动升级，主动切换新版后重评另存。删除场景同时清理场景参数。
-- `GET /api/v1/scenes/{scene_id}/terrain-classification-overlay`（选线山地/平地判定只读参考图）。查询参数含 `mountain_slope_deg`、`relief_factor`、`valley_strength`，响应头 `X-Terrain-Mountain-Percent` 给出图中山地像元百分比。进程内按场景、DEM、用地、网格元数据、判定配置、坡度、周边高差门槛、谷地识别和显示尺寸缓存完成投影、研究区裁剪和最近邻缩放的 PNG。文件版本同时检查文件标识、大小、修改时间和状态变更时间。相同请求共用计算，响应保持 `no-store`。调坡度时复用同一 DEM 和判定配置的只读粗网格特征，仅留最近一组，受内存上限约束且不写场景文件。仅地形预览对最近邻重投影使用可用的选线计算线程，在同一张调色板图上依次完成研究区裁剪和限长边缩放，最后仅编码一次。未指定显示尺寸的内部调用仍返回完整图。
+- `GET /api/v1/scenes/{scene_id}/terrain-classification-overlay`（选线山地/平地判定只读参考图）。查询参数含 `mountain_slope_deg`、`relief_factor`、`valley_strength`，响应头 `X-Terrain-Mountain-Percent` 给出图中山地像元百分比。进程内按场景、DEM、用地、网格元数据、判定配置、坡度、周边高差门槛、谷地识别和显示尺寸缓存完成投影、研究区裁剪和最近邻缩放的 PNG。每次预览在场景锁内核对 DEM、用地、网格元数据的文件标识、大小、修改时间、状态变更时间和完整内容的 SHA-256。即使同尺寸文件原地改写且时间戳不变，也要重新生成受影响的预览。用地或网格元数据变化不使 DEM 特征失效。相同请求共用计算，响应保持 `no-store`。调坡度时复用同一 DEM 和判定配置的只读粗网格特征，仅留最近一组，受内存上限约束且不写场景文件。仅地形预览对最近邻重投影使用可用的选线计算线程，在同一张调色板图上依次完成研究区裁剪和限长边缩放，最后仅编码一次。未指定显示尺寸的内部调用仍返回完整图。
 - `GET /api/v1/scenes/{scene_id}/road-segments`
 - `GET /api/v1/scenes/{scene_id}/admin-boundaries`
 - `POST /api/v1/scenes/{scene_id}/data-import/preview`（multipart：可选 farmland、roads，外部道路须 provider）
@@ -305,7 +305,7 @@ API 层不读取算法代码，Worker 不处理 HTTP，插件不读取数据库�
 
 三个地图图层 GET 接口都是只读可视化服务。`map-layers` 返回 DEM、四类 landuse 图片和当前道路段（含供应来源、道路产品 id 和永农内容哈希）的可用状态及 DEM 真实高程范围；`dem-overlay` 返回由对齐后 DEM 生成的缓存 PNG；`road-segments` 返回既有 `[x1, y1, x2, y2]` 局部米坐标与逐段 `kinds`，道路到 WGS84 的显示转换仍统一由前端 `SiteFrame` 完成。这些接口不改变场景数组、优化配置或实验结果，DEM 图片缺失也不改变场景就绪状态。
 
-`admin-boundaries` 也是只读可视化服务：按场景显示范围加少量缓冲裁剪 `masking_pipeline/data/regional/admin_boundaries.geojson`，返回 WGS84 GeoJSON（区县级与乡镇级边界及名称标注点），前端直接作为地图 source，不经 `SiteFrame`。它是区域显示数据，不随场景数据版本变化，不参与场景锁；来源与提取口径见 `markdown/DATA_MODULE_SUMMARY.md`「行政边界显示数据」。
+`admin-boundaries` 也是只读可视化服务：按场景显示范围加少量缓冲裁剪 `masking_pipeline/data/regional/admin_boundaries.geojson`，返回 WGS84 GeoJSON（区县级与乡镇级边界及名称标注点），前端直接作为地图 source，不经 `SiteFrame`。边界文件缺失时，直接请求返回 404 和 `admin_boundaries_missing`，只提示待补齐的相对路径。它是区域显示数据，不随场景数据版本变化，不参与场景锁；来源与提取口径见 `markdown/DATA_MODULE_SUMMARY.md`「行政边界显示数据」。
 
 `/agent/chat` 接收当前工作区快照和对话，返回说明以及可选的编辑提案。提案里的操作清单、校验和确认流程以 `markdown/AGENT_MODULE.md` 为准。`/agent/ops` 只返回这组操作的 JSON Schema。`/agent/settings` 管理长期记忆开关和私密模型配置，写操作不需要管理员密码；GET 不返回 API Key。记忆和偏好的写接口只在用户确认或点击后调用，口径同样以 `markdown/AGENT_MODULE.md` 为准。部署时只有 API 挂载忽略提交的 `memory/` 目录，用于保存设置、文字记忆与偏好记录。
 

@@ -22,7 +22,7 @@ From the repository root, use Node.js 22 or newer, npm and the project interpret
 conda run --no-capture-output -n torch311 python deploy/build_release.py --ref HEAD
 ```
 
-The builder reads the Git snapshot, runs `npm ci` in a temporary directory and writes the ZIP, SHA-256 checksum and file inventory under `outputs/releases/`. The application runs from a writable extracted folder with `torch311`. The recipient needs neither Node nor Git. See the Chinese instructions in the ZIP for installation, scene inputs and optional dependencies. Run `bash start.sh` on Linux or `start.bat` on Windows. Use `--no-browser --port 18010` for a headless smoke test. Keep the application on loopback.
+The builder reads the Git snapshot, runs `npm ci` in a temporary directory and writes the ZIP, SHA-256 checksum and file inventory under `outputs/releases/`. The application runs from a writable extracted folder with `torch311`. Preparing or rebuilding the default Cangnan scene requires both regional water layers and their sidecars listed under [Build a scene from coordinates](#13-build-a-scene-from-coordinates), in addition to the four site inputs. Opening a complete, prepared scene does not rebuild it. The recipient needs neither Node nor Git. See the Chinese instructions in the ZIP for installation, scene inputs and optional dependencies. Run `bash start.sh` on Linux or `start.bat` on Windows. Use `--no-browser --port 18010` for a headless smoke test. Keep the application on loopback.
 
 ## Continuous tower placement
 

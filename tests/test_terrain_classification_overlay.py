@@ -133,6 +133,31 @@ def test_adjusting_slope_reuses_only_the_current_dem_features(tmp_path, monkeypa
     assert len(calls) == 3
 
 
+def test_preview_rechecks_contents_when_file_attributes_repeat(tmp_path, monkeypatch):
+    from pathlib import Path
+    from experiments.scene_overlays import terrain_classification_png
+
+    scene, dem, landuse = _write_scene(tmp_path)
+    files = {path: path.stat() for path in scene.glob("*.npy")}
+    original_stat = Path.stat
+
+    def fixed_stat(path, *args, **kwargs):
+        return files.get(path) or original_stat(path, *args, **kwargs)
+
+    def preview():
+        return terrain_classification_png(scene.name, 10., tmp_path)
+
+    monkeypatch.setattr(Path, "stat", fixed_stat)
+    mountain = preview()
+    assert np.asarray(Image.open(BytesIO(mountain))).any()
+    np.save(scene / "landuse_1m.npy", np.full_like(landuse, 5))
+    assert not np.asarray(Image.open(BytesIO(preview()))).any()
+    np.save(scene / "landuse_1m.npy", landuse)
+    assert preview() == mountain
+    np.save(scene / "dem_1m.npy", np.zeros_like(dem))
+    assert not np.asarray(Image.open(BytesIO(preview()))).any()
+
+
 def test_cached_display_png_matches_original_crop_then_bound(tmp_path):
     from backend.app.api.map_images import bounded_png, study_domain_png
     from experiments.scene_files import scene_frame_info

@@ -858,9 +858,11 @@ def router() -> APIRouter:
                 detail={"code": "scene_frame_missing", "message": f"场景 {scene_id} 未就绪"})
         try:
             return await asyncio.to_thread(load_boundaries, frame)
-        except (FileNotFoundError, ValueError, OSError) as exc:
+        except (ValueError, OSError) as exc:
+            message = ("缺少行政边界文件，请补齐 masking_pipeline/data/regional/admin_boundaries.geojson 后刷新。"
+                       if isinstance(exc, FileNotFoundError) else "行政边界文件无法读取，请检查文件格式和读取权限。")
             raise HTTPException(status_code=404,
-                detail={"code": "admin_boundaries_missing", "message": str(exc)}) from exc
+                detail={"code": "admin_boundaries_missing", "message": message}) from exc
 
     @api.post("/scenes/{scene_id}/landuse-patch")
     async def scene_landuse_patch(scene_id: str, payload: LandusePatchRequest) -> dict[str, Any]:
