@@ -14,6 +14,16 @@ The code reads and writes text files with Python's default encoding and expects 
 
 Do not run those commands with the base Conda interpreter (`python` or `python3` while the base environment is active). That interpreter does not have this repository's packages. `ModuleNotFoundError: No module named 'shapely'` means the command used the base interpreter. Activate `torch311`, or keep the `conda run -n torch311` prefix. Node.js commands for the decision map stay outside this environment.
 
+## Standalone ZIP
+
+From the repository root, use Node.js 22 or newer, npm and the project interpreter. Commit the release sources first. Build a trusted revision with:
+
+```bash
+conda run --no-capture-output -n torch311 python deploy/build_release.py --ref HEAD
+```
+
+The builder reads the Git snapshot, runs `npm ci` in a temporary directory and writes the ZIP, SHA-256 checksum and file inventory under `outputs/releases/`. The application runs from a writable extracted folder with `torch311`. The recipient needs neither Node nor Git. See the Chinese instructions in the ZIP for installation, scene inputs and optional dependencies. Run `bash start.sh` on Linux or `start.bat` on Windows. Use `--no-browser --port 18010` for a headless smoke test. Keep the application on loopback.
+
 ## Continuous tower placement
 
 The default routing configuration uses Clarabel to adjust tower positions after an initial corridor search. New installations get the solver through the repository requirements. Rebuild the API and worker images after updating their requirements. For an existing local installation, update the same environment that runs the API and worker before starting new routing jobs.

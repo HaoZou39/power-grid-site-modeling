@@ -227,6 +227,10 @@ conda run -n torch311 python experiments/validate_modeling.py
 
 It writes configuration, matrix shapes, CUDA memory, soft gradients and hard metrics to its output directory. Guided-search CPU fallback has a separate acceptance entry below.
 
+## Standalone ZIP acceptance
+
+Run `tests/test_release.py` and the software update tests. Build the intended revision and extract the ZIP outside the checkout into a writable path with spaces and non-ASCII characters. Check the digest and inventory, then start without Git, Node, a scene or a checkout on the Python path. Verify the local page, bundled assets, health, scene inventory, disabled updates, worker and browser interactions. Confirm the server cannot serve private files. Check missing dependencies and an occupied port. Supply temporary scene inputs separately and compare site and routing jobs, reevaluation, saved results and reloads against the same revision. Record the OS actually tested and any unverified platform in the acceptance report. Never publish test inputs or results in the ZIP.
+
 ## v0.1 software shell checks
 
 Job lifecycle regressions cover cancellation acknowledgement, busy scenes while

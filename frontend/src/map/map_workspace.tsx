@@ -198,6 +198,7 @@ function landuseOverlayShape(item: LanduseDraftItem) {
   return { id: item.id, classId: item.class_id, points };
 }
 
+const STANDALONE = import.meta.env.MODE === "standalone";
 const PREPARE_PLUGIN = "site.prepare_scene";
 const DEFAULT_SCENE = "cangnan";
 type EvaluationState = "idle" | "loading" | "success" | "error" | "stale";
@@ -303,7 +304,7 @@ export function MapWorkspace({ health }: { health: string }) {
   const [exportingScene, setExportingScene] = useState(false);
   const [sceneExportError, setSceneExportError] = useState("");
   const [scene, setScene] = useState<SceneRecord | null>(null);
-  const [sceneFrame, setSceneFrame] = useState<SiteFrame | null>(siteFrame);
+  const [sceneFrame, setSceneFrame] = useState<SiteFrame | null>(STANDALONE ? null : siteFrame);
   const sceneRegions = useSceneRegions(scene?.ready ? scene.id : null, scene?.frame?.frame_id, sceneFrame);
   const regionRemoval = useRegionRemoval(sceneRegions, problemType, setNotice);
   const savedSiteRegions = sceneRegions.snapshot().site;
@@ -3605,7 +3606,9 @@ export function MapWorkspace({ health }: { health: string }) {
         onRoutingProjection={setRoutingProjection}
       /> : (
         <div className="map-viewport-shell map-unavailable" role="status">
-          当前场景缺少可用的 reference GeoTIFF 或 landuse 网格；请补齐四份原始文件后构建场景数据。
+          {STANDALONE
+            ? "当前场景尚未准备好。请从场景列表选择已准备的场景，或按运行包中的《使用说明》补齐数据。"
+            : "当前场景缺少可用的 reference GeoTIFF 或 landuse 网格；请补齐四份原始文件后构建场景数据。"}
         </div>
       )}
       {problemType === "site" && tool === "adjust" && selectedCoordinates && (
@@ -3724,7 +3727,7 @@ export function MapWorkspace({ health }: { health: string }) {
           writeMapTheme(window.localStorage, next);
           setTheme(next);
         }}
-        updateDisabled={softwareUpdate.busy}
+        updateDisabled={STANDALONE || softwareUpdate.busy}
         agentOpen={agentOpen}
         resultsAvailable={problemType === "routing" ? routing.bundle != null : edit.poses.length > 0}
         resultsOpen={problemType === "routing" ? routingResultsOpen : siteResultsOpen}

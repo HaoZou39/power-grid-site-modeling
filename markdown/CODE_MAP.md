@@ -221,6 +221,8 @@ frontend/backend/worker/plugins 只通过任务和结果契约使用 experiments
 
 ### `plugins/`、`worker/`、`deploy/`
 
+- `deploy/build_release.py` 与 `deploy/standalone/` 负责[精简运行包](V0_ARCHITECTURE.md#精简运行包)的构建、启动和使用说明。
+
 - `plugins/demo/plugin.py`：用于验证软件外壳链路的确定性 Demo 插件。
 - `plugins/site_plugin.py`：引导式多目标搜索、矩形分区并行搜索、CMA-ES、多起点 Adam、预置场景构建和 `site.build_scene` 的配置 schema。决策界面使用 `site.guided_search`；`site.partitioned_guided_search` 通过现有 Jobs API 调用，不改前端。界面不注册 VAE-like。
 - `experiments/coordinate_scene.py`：校验经纬度和边长，调用 masking pipeline，检查四文件，再把现有场景重建接到该 bundle。

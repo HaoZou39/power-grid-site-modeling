@@ -105,6 +105,9 @@ def update_in_progress(root: Path) -> bool:
 
 def read_status(root: Path | None = None) -> dict[str, object]:
     root = root or repo_root()
+    if os.getenv("POWERGRID_STANDALONE") == "1":
+        return {"configured": False, "updating": False, "id": "", "result": None,
+                "message": "运行包请通过新版 ZIP 升级。", "commit": os.getenv("SOURCE_REVISION", "")}
     payload = _status_file(root)
     updating = update_in_progress(root)
     phase = str(payload.get("phase") or "")
@@ -134,6 +137,8 @@ def begin_update(
     spawn: Spawn = spawn_detached,
     now: float | None = None,
 ) -> dict[str, str]:
+    if os.getenv("POWERGRID_STANDALONE") == "1":
+        raise UpdateRejected(409, "update_standalone", "运行包请通过新版 ZIP 升级。")
     verify_admin_password(password, purpose="update", now=now)
     root = root or repo_root()
     if update_in_progress(root):
