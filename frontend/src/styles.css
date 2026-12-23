@@ -517,7 +517,7 @@ pre { overflow: auto; padding: 14px; background: #f4f8f9; border-radius: 10px; f
 .layer-swatch.routing-tower { background: #a96432; }
 .layer-swatch.feasible { background: #3dd68c; }
 .layer-status, .layer-note { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
-.layer-status.error { color: var(--warn); }
+.layer-status.error { color: var(--warn); overflow-wrap: anywhere; }
 .dem-controls { display: grid; gap: 7px; padding: 2px 0 6px 42px; }
 .dem-legend { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 6px; font-size: 10px; color: var(--muted); }
 .dem-legend i { height: 8px; background: linear-gradient(90deg, #1c4a7a, #2a8984, #75b06f, #dabc67, #f8efd3); border-radius: 999px; }
