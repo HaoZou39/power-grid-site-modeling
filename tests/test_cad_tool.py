@@ -1,5 +1,7 @@
 """Independent CAD geometry, layer semantics and known-grid checks."""
 from pathlib import Path
+import platform
+import subprocess
 
 import ezdxf
 import numpy as np
@@ -91,10 +93,73 @@ def test_wrong_crs_extent_and_invalid_geometry_are_rejected(tmp_path):
 def test_missing_dwg_converter_is_explicit(tmp_path, monkeypatch):
     monkeypatch.delenv("CAD_DWG_CONVERTER", raising=False)
     monkeypatch.setattr("data_tools.cad_tool.shutil.which", lambda _: None)
+    monkeypatch.setattr(platform, "machine", lambda: "arm64")
     path = tmp_path / "drawing.dwg"
     path.write_bytes(b"not parsed")
     with pytest.raises(ValueError, match="未配置 DWG 转换工具"):
         read_cad_drawing(path)
+
+
+@pytest.mark.parametrize("system,machine,relative", [
+    ("Linux", "x86_64", "linux-x64/dwg2dxf"),
+    ("Windows", "AMD64", "windows-x64/dwg2dxf.exe"),
+])
+def test_offline_dwg_conversion_selects_checked_bundle(tmp_path, monkeypatch, system, machine, relative):
+    from data_tools.cad_tool import _dxf_path
+    root = Path(__file__).resolve().parents[1] / "third_party/libredwg"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("CAD_DWG_CONVERTER", raising=False)
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(platform, "system", lambda: system)
+    monkeypatch.setattr(platform, "machine", lambda: machine)
+    source = tmp_path / "苍南 图纸.dwg"
+    source.write_bytes(b"DWG")
+
+    def convert(command, **kwargs):
+        assert Path(command[0]) == root / relative
+        cwd = Path(kwargs.get("cwd") or tmp_path)
+        assert (cwd / command[3]).read_bytes() == b"DWG"
+        if system == "Windows":
+            assert command[2].isascii() and command[3].isascii()
+        (cwd / command[2]).write_bytes(b"DXF")
+        return subprocess.CompletedProcess(command, 0, b"", b"")
+
+    monkeypatch.setattr(subprocess, "run", convert)
+    assert _dxf_path(source, tmp_path, None)[0].read_bytes() == b"DXF"
+
+
+def test_dwg_converter_priority_and_damaged_library(tmp_path, monkeypatch):
+    from data_tools import cad_tool
+    monkeypatch.setattr(platform, "system", lambda: "Windows")
+    monkeypatch.setattr(platform, "machine", lambda: "AMD64")
+    monkeypatch.setattr(cad_tool, "DWG_DIR", tmp_path)
+    monkeypatch.setenv("CAD_DWG_CONVERTER", "configured")
+    monkeypatch.setattr(cad_tool.shutil, "which", lambda _: "installed")
+    source = tmp_path / "drawing.dwg"
+    source.write_bytes(b"DWG")
+    calls = []
+
+    def convert(command, **kwargs):
+        calls.append(command[0])
+        (tmp_path / "drawing.dxf").write_bytes(b"DXF")
+        return subprocess.CompletedProcess(command, 0, b"", b"")
+
+    monkeypatch.setattr(subprocess, "run", convert)
+    cad_tool._dxf_path(source, tmp_path, "argument")
+    cad_tool._dxf_path(source, tmp_path, None)
+    monkeypatch.setenv("CAD_DWG_CONVERTER", "")
+    cad_tool._dxf_path(source, tmp_path, None)
+    monkeypatch.setattr(cad_tool.shutil, "which", lambda _: None)
+    folder = tmp_path / "windows-x64"
+    folder.mkdir()
+    original = Path(__file__).resolve().parents[1] / "third_party/libredwg/windows-x64/dwg2dxf.exe"
+    (folder / original.name).write_bytes(original.read_bytes())
+    with pytest.raises(ValueError, match="缺失"):
+        cad_tool._dxf_path(source, tmp_path, None)
+    (folder / "libredwg-0.dll").write_bytes(b"bad")
+    with pytest.raises(ValueError, match="校验"):
+        cad_tool._dxf_path(source, tmp_path, None)
+    assert calls == ["argument", "configured", "installed"]
 
 
 @pytest.mark.parametrize("diagnostics,expected", [
@@ -104,13 +169,15 @@ def test_missing_dwg_converter_is_explicit(tmp_path, monkeypatch):
     ("Warning: unknown conversion issue", "兼容性提示"),
 ])
 def test_dwg_warnings_are_chinese_and_raw_diagnostics_stay_in_logs(tmp_path, monkeypatch, caplog, diagnostics, expected):
-    import subprocess
     from data_tools.cad_tool import _dxf_path
+    source = tmp_path / "drawing.dwg"
+    source.write_bytes(b"DWG")
+
     def convert(command, **kwargs):
-        Path(command[2]).write_bytes(b"DXF")
+        (tmp_path / command[2]).write_bytes(b"DXF")
         return subprocess.CompletedProcess(command, 0, b"", diagnostics.encode("utf-8"))
     monkeypatch.setattr("data_tools.cad_tool.subprocess.run", convert)
-    _, warnings = _dxf_path(tmp_path / "drawing.dwg", tmp_path, "converter")
+    _, warnings = _dxf_path(source, tmp_path, "converter")
     if expected is None:
         assert warnings == []
     else:

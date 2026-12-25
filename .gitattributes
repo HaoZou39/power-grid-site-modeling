@@ -5,3 +5,7 @@
 data/sites/cangnan-utm-v2/* -text
 # Published planning map editions are verified by SHA-256.
 data/reference/*.geojson -text
+# Keep the upstream distribution and executable bytes intact on Windows.
+third_party/libredwg/*-x64/* binary
+third_party/libredwg/*.tar.xz binary
+third_party/libredwg/COPYING -text

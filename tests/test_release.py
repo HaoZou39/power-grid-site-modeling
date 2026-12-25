@@ -5,6 +5,7 @@ from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
+import platform
 import signal
 import socket
 import subprocess
@@ -71,6 +72,25 @@ def test_zip_layout_and_checksum(archive):
             line.partition("=")[2] for line in z.read("PowerGrid/.env.example").decode().splitlines()
             if line.startswith(("AGENT_API_KEY=", "UPDATE_PASSWORD="))))
         assert z.read("PowerGrid/使用说明.md").decode()
+        prefix = "PowerGrid/third_party/libredwg/"
+        for name in ("COPYING", "README.md", "libredwg-0.14.tar.xz", "windows-x64/dwg2dxf.exe",
+                     "windows-x64/libredwg-0.dll", "linux-x64/dwg2dxf"):
+            assert z.read(prefix + name) == (ROOT / "third_party/libredwg" / name).read_bytes()
+        assert z.getinfo(prefix + "linux-x64/dwg2dxf").external_attr >> 16 & 0o111
+
+
+def test_unpacked_dwg_converter_runs_offline(archive, tmp_path):
+    if platform.system() not in {"Linux", "Windows"} or platform.machine().lower() not in {"x86_64", "amd64"}:
+        pytest.skip("No native DWG bundle for this platform")
+    folder = tmp_path / "独立 运行包"
+    with zipfile.ZipFile(archive) as z:
+        z.extractall(folder)
+    env = {**os.environ, "PATH": "", "CAD_DWG_CONVERTER": "", "PYTHONPATH": ""}
+    result = subprocess.run([
+        sys.executable, "-c", "from data_tools.cad_tool import _bundled_dwg_converter\n"
+        "import subprocess\nsubprocess.run([_bundled_dwg_converter(), '--version'], check=True)"
+    ], cwd=folder / "PowerGrid", env=env, check=True, capture_output=True)
+    assert b"dwg2dxf 0.14" in result.stdout + result.stderr
 
 
 def test_extracted_runtime_without_checkout_or_scenes(archive, tmp_path):

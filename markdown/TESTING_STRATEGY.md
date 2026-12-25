@@ -177,6 +177,11 @@ CAD converter tests require concise Chinese warnings and actionable errors for
 conversion, startup, timeout and parsing failures. Original diagnostic text stays
 in server logs and must not appear in user-facing messages; structure warnings
 must still tell the user that boundaries may be incomplete.
+With no PATH entry, test selection and checksum validation of both x64
+bundles, including the Windows DLL. Keep explicit overrides and installed
+converters working. `tests/test_release.py` checks that the standalone ZIP
+includes both platforms, the license and corresponding source, and runs the
+native converter from an extracted path containing spaces and Chinese text.
 Frontend import checks exercise appending CAD feasible zones while preserving
 existing zones, exclusions and poses through the normal search/report form.
 

@@ -42,18 +42,30 @@ The automatic tower cut check and narrow outlet search use the same approved eng
 
 ### CAD feasible zones
 
-The project installs `ezdxf` in `torch311` to read DXF files. DWG imports also
-need the `dwg2dxf` executable on the machine or in the container that runs the API.
-An attachment can upload successfully before the API tries to read its geometry.
+Git checkouts and standalone ZIPs include LibreDWG 0.14 for Windows x64 and
+Linux x86-64 with glibc 2.34 or newer. Use **Settings → Software update** in
+a Git deployment, or pull and restart the API. A standalone deployment needs
+a fresh ZIP. Keep [the bundled files](../third_party/libredwg/README.md) together.
+The API runs the converter locally without a network request. The browser needs
+no CAD software. DXF files go directly to `ezdxf` in `torch311`.
+
+Leave `CAD_DWG_CONVERTER` empty for automatic selection. The API checks its
+own `PATH` first and then verifies and runs the matching bundled converter.
+On other platforms, or to override discovery, set `CAD_DWG_CONVERTER` in the
+service environment or repository-root `.env` to the absolute path of a working
+`dwg2dxf` and restart the API after jobs finish. Clear stale overrides before
+retrying. A missing or damaged bundled file requires restoring the complete
+release. On Linux the converter must be on an executable filesystem.
+An attachment can upload successfully before the API reads its geometry.
 
 #### Install the converter on a Linux host
 
-For an API started directly with Uvicorn, install GNU LibreDWG as the account that
-runs the API. On Debian or Ubuntu, install these build tools if needed.
+For a separate native build, use the account that runs the API.
+On Debian or Ubuntu, install these build tools if needed.
 
 ```bash
 sudo apt-get update
-sudo apt-get install --no-install-recommends build-essential ca-certificates curl xz-utils
+sudo apt-get install --no-install-recommends build-essential xz-utils
 ```
 
 The following commands build the same release used in the container images. The
@@ -64,9 +76,8 @@ release and SHA-256 digest are pinned in [the Docker installer](../deploy/instal
   set -eu
   build_dir="$(mktemp -d)"
   trap 'rm -rf -- "$build_dir"' EXIT
+  cp third_party/libredwg/libredwg-0.14.tar.xz "$build_dir/"
   cd "$build_dir"
-  curl -fL -o libredwg-0.14.tar.xz \
-    https://github.com/LibreDWG/libredwg/releases/download/0.14/libredwg-0.14.tar.xz
   echo '62ebb73b984f865960f20ed26619ea5f8789d5e3fd088fa40a2598384da81275  libredwg-0.14.tar.xz' | sha256sum -c -
   tar -xf libredwg-0.14.tar.xz
   cd libredwg-0.14
@@ -79,13 +90,6 @@ release and SHA-256 digest are pinned in [the Docker installer](../deploy/instal
 ```
 
 A successful install prints `dwg2dxf 0.14`.
-With `CAD_DWG_CONVERTER` unset or empty, the API looks up `dwg2dxf` on its own
-`PATH` on each DWG request. If that path already includes the installation directory,
-retry the saved attachment immediately. Otherwise, set `CAD_DWG_CONVERTER` in the
-service environment or repository-root `.env` to the executable's full absolute
-path (for example, `/home/site/.local/bin/dwg2dxf`). An explicit path takes
-precedence over `PATH`. Restart the API after active jobs finish to load a changed
-environment setting.
 
 #### Verify a Docker deployment
 

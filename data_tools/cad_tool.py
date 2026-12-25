@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 from collections import Counter
+import hashlib
 import logging
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
@@ -17,6 +19,17 @@ from shapely.ops import polygonize, split, transform, unary_union
 from data_tools.scene_coordinates import projected_to_local, projection
 
 logger = logging.getLogger(__name__)
+
+DWG_DIR = Path(__file__).resolve().parents[1] / "third_party/libredwg"
+DWG_BINARIES = {
+    "Linux": (
+        ("linux-x64/dwg2dxf", "66caaab638014c449173703b695c31312a19e2837aad91bf86b0486f60051e76"),
+    ),
+    "Windows": (
+        ("windows-x64/dwg2dxf.exe", "955f5f2855bc0c5a8bd7a93424ea259ab14405799638b889b2b3c5918c529e3e"),
+        ("windows-x64/libredwg-0.dll", "cc86e25e755ac225eadc839eaa232c2f2233c7a1b60fcd77b2cd1915761aef12"),
+    ),
+}
 
 CAD_CLASSES = {"field": 1, "road": 3, "building": 2, "water": 5}
 LAYER_WORDS = {
@@ -36,15 +49,42 @@ def suggest_layer_kind(name: str) -> str | None:
     return matches[0] if len(matches) == 1 else None
 
 
+def _bundled_dwg_converter() -> str:
+    system = platform.system()
+    files = DWG_BINARIES.get(system)
+    if not files or platform.machine().lower() not in {"x86_64", "amd64"}:
+        raise ValueError("当前服务未配置 DWG 转换工具，请上传 DXF，或联系维护人员配置后再试")
+    executable = DWG_DIR / files[0][0]
+    try:
+        for name, expected in files:
+            with (DWG_DIR / name).open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+                    raise ValueError("内置 DWG 转换工具校验失败，请重新获取完整软件包，或上传 DXF")
+        # Some ZIP extractors discard Unix executable bits.
+        if system == "Linux" and not os.access(executable, os.X_OK):
+            executable.chmod(executable.stat().st_mode | 0o100)
+    except OSError as exc:
+        logger.exception("Cannot access bundled DWG converter")
+        raise ValueError("内置 DWG 转换工具缺失或无访问权限，请检查软件包和权限，或上传 DXF") from exc
+    return str(executable)
+
+
 def _dxf_path(source: Path, temporary: Path, converter: str | None) -> tuple[Path, list[str]]:
     if source.suffix.lower() == ".dxf":
         return source, []
-    executable = converter or os.getenv("CAD_DWG_CONVERTER") or shutil.which("dwg2dxf")
-    if not executable:
-        raise ValueError("当前服务未配置 DWG 转换工具，请上传 DXF，或联系维护人员配置后再试")
+    executable = (converter or os.getenv("CAD_DWG_CONVERTER") or shutil.which("dwg2dxf")
+                  or _bundled_dwg_converter())
     target = temporary / "drawing.dxf"
+    cwd = None
     try:
-        result = subprocess.run([executable, "-o", str(target), str(source.resolve())],
+        if platform.system() == "Windows":
+            # The native CLI uses narrow filenames. Pass only ASCII names inside its private directory.
+            shutil.copyfile(source, temporary / "input.dwg")
+            cwd = temporary
+            input_name, output_name = "input.dwg", target.name
+        else:
+            input_name, output_name = str(source.resolve()), str(target)
+        result = subprocess.run([executable, "-o", output_name, input_name], cwd=cwd,
                                 capture_output=True, timeout=120, check=False)
     except subprocess.TimeoutExpired as exc:
         logger.exception("DWG conversion timed out: %s; stderr=%r", source, exc.stderr)

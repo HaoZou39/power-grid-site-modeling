@@ -16,11 +16,14 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = "agent algorithms backend config data_tools experiments figures masking_pipeline modeling plugins".split()
+LINUX_DWG = "third_party/libredwg/linux-x64/dwg2dxf"
 RESOURCES = (
     ".env.example", "environment.yml", "requirements.txt", "config/default_config.json",
     "algorithms/routing/flow_matching/fm_steer_v3.pt",
     "algorithms/routing/pilot_reference/provenance.json",
     "data/reference/wenzhou-oujiang-v1.geojson",
+    LINUX_DWG, "third_party/libredwg/windows-x64/dwg2dxf.exe", "third_party/libredwg/windows-x64/libredwg-0.dll",
+    "third_party/libredwg/COPYING", "third_party/libredwg/README.md", "third_party/libredwg/libredwg-0.14.tar.xz",
 )
 LAUNCHERS = ("launcher.py", "start.sh", "start.bat", "使用说明.md")
 FRONTEND = ("frontend/src", "frontend/index.html", "frontend/package.json",
@@ -96,7 +99,7 @@ def write_release(files: dict[str, bytes], revision: str, dest: Path, timestamp:
         for name, content in sorted({**files, "VERSION": (revision + "\n").encode()}.items()):
             info = ZipInfo(f"PowerGrid/{name}", gmtime(timestamp)[:6])
             info.create_system = 3
-            info.external_attr = (0o100755 if name == "start.sh" else 0o100644) << 16
+            info.external_attr = (0o100755 if name in {"start.sh", LINUX_DWG} else 0o100644) << 16
             bundle.writestr(info, content, compress_type=ZIP_DEFLATED, compresslevel=9)
             manifest.append(f"{hashlib.sha256(content).hexdigest()}  {len(content):9}  {info.filename}\n")
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()

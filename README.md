@@ -73,7 +73,7 @@ For the production-shaped local stack, use Docker Compose:
 docker compose -f deploy/compose.yaml up --build
 ```
 
-If the deployment accepts DWG drawings, install the converter for a native API or verify it inside the running containers. See the [CAD deployment and import checks](markdown/LOCAL_RUN_GUIDE.md#install-the-converter-on-a-linux-host).
+DWG import includes a local converter on Windows x64 and Linux x86-64 with glibc 2.34 or newer. See the [CAD deployment and import checks](markdown/LOCAL_RUN_GUIDE.md#cad-feasible-zones) for overrides, other platforms and Docker.
 
 In development mode, the API listens on port `8010` and the decision map on
 port `5176`. With Docker Compose, the API is exposed at `http://localhost:8000`.

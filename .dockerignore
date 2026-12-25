@@ -7,6 +7,7 @@ outputs
 __pycache__
 *.pyc
 .pytest_cache
+third_party/libredwg/*-x64/
 
 paper
 算法改进建议.md

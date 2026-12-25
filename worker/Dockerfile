@@ -1,5 +1,6 @@
 FROM python:3.11-slim AS cad-converter
 COPY deploy/install_libredwg.sh /tmp/install_libredwg.sh
+COPY third_party/libredwg/libredwg-0.14.tar.xz /tmp/libredwg.tar.xz
 RUN sh /tmp/install_libredwg.sh
 
 FROM python:3.11-slim

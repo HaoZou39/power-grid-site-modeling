@@ -3842,3 +3842,10 @@ IGD+ 五 seed 中位数如下，越小越好；每列使用自己的共同经验
 - **目的与版本** 验证 `3070c89a72af` 中缺少行政边界的提示能否完整显示。修订与本条同一提交，状态为有效。脚本及结果在 `outputs/validation/qa-Cf33LMeZ/`，最终 ZIP 版本见包内 `VERSION`。
 - **入口与结果** 使用 Linux、Chromium 和 160 × 128 米临时场景，`width/runner.py` 测得启动后的 GIS 图层面板内容宽 340 像素，可用宽 308 像素。让过长的报错内容换行，重新构建独立页面，同一断言复测为 308 和 308 像素。没有更改图层内容、接口、助手操作或计算。
 - **独立验收** `3070c89a72af` 解压后加装独立测试，在 GPU 上通过 283 项应用回归、37 项掩膜回归及 29 个子测试。另有 13 组算法与编辑验收通过。提供合成边界和缺少边界两种场景均完成收藏、导出、另存及恢复。缺文件时预期的单次 404 单独核对，未屏蔽其他请求错误。原验收脚本曾写死上个提交号，改为核对本次实际提交号后重新跑完所有组。
+
+## 2026-12-25 随软件交付 DWG 转换器
+
+- **目的与版本** 以 `27ca4e8b2f42` 为基线，验证没有系统转换器的源码部署与精简运行包可在本地读取 DWG。程序、测试和文档与本条同一提交，状态为有效。
+- **入口和配置** `outputs/validation/dwg-bundle-20261225/verify.py` 在苍南场景临时副本中清空 PATH 和 `CAD_DWG_CONVERTER`，使用 `torch311`、LibreDWG 0.14、EPSG:4549。Linux x86-64 程序由校验过的源码构建，Windows x64 使用官方程序和同包动态库。下载来源与构建方式见[随附说明](../third_party/libredwg/README.md)。
+- **实图结果** 同一张《苍南莒溪镇 (1).dwg》经 Linux 原生程序、Wine 下的 Windows 程序转换。两份结果在 Linux 后端均读出“苍南分乡镇”单面、4,715 个顶点，边界 Hausdorff 距离为 0 米。图层、可行域和 PNG 预览均返回 200，场景内面积 3,096,877.26 平方米，未应用。原图仍有区段读取异常，两个程序结果一致不能证明原图完整。详见上述目录的 `native.json`。未在 Windows 实机运行，Docker Hub 两次拉取基础镜像超时，容器构建未验证。
+- **回归与助手** `tests/test_cad_tool.py`、`tests/test_cad_landuse.py`、`tests/test_scene_cad_files.py`、`tests/test_release.py`、`tests/test_scene_regions.py`、`tests/test_agent.py` 和 `tests/test_agent_sync.py` 共 100 项通过，含 ZIP 解压后的离线版本检查。报告为上述目录的 `tests.xml`。首次沙箱内模型请求失败，使用 `experiments/agent_eval.py` 重跑新增的 DWG 说明用例通过，见 `outputs/agent_eval/dwg-bundle-20261225-retry/`。
